@@ -11,6 +11,11 @@
 projection:
   enabled: true
 
+# Self-service portal (openshell-rhdh reads this file too): offer Container next
+# to VM. Any Keycloak user may request it; their site is containerDefaults.
+portal:
+  deploymentModes: [vm, container, kata]
+
 containerDefaults:
   # OpenClaw with /sandbox searchable by OpenShift namespace UIDs, published by
   # .github/workflows/build-openclaw-image.yml. OpenClaw 2026.11.8 on the AIPCC

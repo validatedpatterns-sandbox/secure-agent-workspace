@@ -164,6 +164,7 @@ clusterGroup:
         # and portal.deploymentModes come from the same files as saw-users.
         - /overrides/saw-container-defaults.yaml
         - /overrides/saw-users.yaml
+        - /overrides/container-network.yaml
     # Kata runtime for Kata workspaces. Reboots the selected workers when
     # enabled (charts/saw-kata); off by default.
     saw-kata:

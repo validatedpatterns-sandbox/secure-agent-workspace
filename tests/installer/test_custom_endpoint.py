@@ -65,7 +65,8 @@ def test_profile_is_valid_and_reads_url_and_model_from_the_secret(ab, profiles, 
     sb = notebook(profiles)
     assert sb.inference_values == {"providerRef": "custom-inference", "protocol": "openai",
                                    "baseUrl": URL, "model": MODEL, "timeoutSeconds": 300,
-                                   "thinking": "off"}
+                                   "thinking": "high", "reasoning": False,
+                                   "maxTokens": 32768, "contextWindow": 128000}
     assert (ab.sandbox_endpoint(sb, custom), ab.sandbox_model(sb, custom)) == (URL, MODEL)
 
 
@@ -392,6 +393,8 @@ def test_a_thinking_level_marks_the_model_as_reasoning_and_sets_its_default(
     """OpenClaw offers only default/off for a custom model unless its entry
     says reasoning: true and lists the efforts; the level is then the model's
     default (a chat's /think still overrides it)."""
+    for key in ("reasoning", "maxTokens", "contextWindow"):
+        notebook(profiles).inference.pop(key, None)
     notebook(profiles).inference["thinking"] = "medium"
     creds = resolve(ab, profiles, custom_secrets)
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
@@ -423,6 +426,34 @@ def test_a_thinking_level_marks_the_model_as_reasoning_and_sets_its_default(
         "agents.defaults.models"][model_id] == {}
 
 
+def test_reasoning_false_keeps_the_thinking_default_and_sets_the_token_limits(
+        ab, fake_env, config, profiles, custom_secrets, governed_catalog):
+    """MODEL_REASONING=false with a thinking level: the level stays the
+    model's default but no reasoning_effort is sent; maxTokens and
+    contextWindow land on the model's entry."""
+    creds = resolve(ab, profiles, custom_secrets)
+    ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
+    state = fake_env.openshell_state()
+    sb = state["sandboxes"]["default/notebook"]
+    sb["openclawConfig"]["models.providers.custom-inference.models"] = [
+        {"id": MODEL, "name": MODEL, "contextWindow": 200000, "reasoning": True,
+         "compat": {"supportedReasoningEfforts": ["low", "medium", "high"]}}]
+    fake_env.set_openshell_state(state)
+    ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
+    cfg = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    assert cfg["models.providers.custom-inference.models"] == [
+        {"id": MODEL, "name": MODEL, "contextWindow": 128000, "maxTokens": 32768, "reasoning": False}]
+    assert cfg["agents.defaults.models"][f"custom-inference/{MODEL}"] == {"params": {"thinking": "high"}}
+
+
+@pytest.mark.parametrize("key,value", [("reasoning", "no"), ("maxTokens", 0),
+                                       ("contextWindow", "big"), ("maxTokens", True)])
+def test_bad_reasoning_or_token_limits_are_refused(ab, profiles, key, value):
+    sb = notebook(profiles)
+    sb.inference[key] = value
+    assert ab.sandbox_inference_problems(sb, {"custom-inference": "custom-inference"})
+
+
 @pytest.mark.parametrize("level", ["max", "Medium", 1])
 def test_an_unknown_thinking_level_is_refused(ab, profiles, level):
     sb = notebook(profiles)
@@ -434,5 +465,5 @@ def test_an_unquoted_yaml_off_means_off(ab):
     """YAML 1.1 reads `thinking: off` as false; it still means off."""
     files = profile_files("custom-inference")
     key = next(k for k in files if k.endswith("__sandbox.yaml"))
-    files[key] = files[key].replace('timeoutSeconds: "300"', 'timeoutSeconds: "300"\n        thinking: off')
+    files[key] = files[key].replace("thinking: high", "thinking: off")
     assert notebook(ab.parse_profiles(files)).inference["thinking"] == "off"

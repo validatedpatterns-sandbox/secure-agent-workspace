@@ -31,7 +31,13 @@ spec:
           title: Model
         # Self-hosted models can take longer than the agent's default.
         timeoutSeconds: "300"
-        # Not a reasoning model (MODEL_REASONING=false): no reasoning_effort is sent.
-        thinking: off
+        # The model's default thinking level (a chat's /think overrides it).
+        thinking: high
+        # Not a reasoning model (MODEL_REASONING=false): no reasoning_effort
+        # is sent, whatever the thinking level.
+        reasoning: false
+        # MODEL_MAX_TOKENS / MODEL_CONTEXT_WINDOW for the model's entry.
+        maxTokens: 32768
+        contextWindow: 128000
       ui:
         route: true

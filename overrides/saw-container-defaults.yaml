@@ -18,9 +18,9 @@ containerDefaults:
   # Disconnected clusters can build it in-cluster (make container-notebook-image).
   profileImageOverrides:
     data-science:
-      notebook: "ghcr.io/linoybitan1/saw-openclaw@sha256:3134170981ca6d93e9f1c673a5dce8bdf46a86e1cd7d7a9cf9704d8bf8479282"
+      notebook: "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:253088059de3a93dd5ed0dc852cf70a13bddcf1dcb83167938e4f2d273a0a046"
     custom-inference:
-      notebook: "ghcr.io/linoybitan1/saw-openclaw@sha256:3134170981ca6d93e9f1c673a5dce8bdf46a86e1cd7d7a9cf9704d8bf8479282"
+      notebook: "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:253088059de3a93dd5ed0dc852cf70a13bddcf1dcb83167938e4f2d273a0a046"
   automaticEnrollment:
     # Enrollment stays off until an operator reviews a workspace's boundary;
     # then set enabled: true, the reviewed reference and approvedProfiles

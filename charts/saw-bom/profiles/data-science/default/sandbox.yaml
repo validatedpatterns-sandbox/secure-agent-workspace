@@ -8,7 +8,7 @@ spec:
       enabled: true
       # OpenClaw 2026.11.8 on the AIPCC runtime, prepared for OpenShift UIDs.
       # Multi-arch index: each VM or worker pulls its own architecture.
-      image: ghcr.io/linoybitan1/saw-openclaw@sha256:3134170981ca6d93e9f1c673a5dce8bdf46a86e1cd7d7a9cf9704d8bf8479282
+      image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:253088059de3a93dd5ed0dc852cf70a13bddcf1dcb83167938e4f2d273a0a046
       providers:
         - nvidia
         # Enable the matching provider in providers.yaml before uncommenting:

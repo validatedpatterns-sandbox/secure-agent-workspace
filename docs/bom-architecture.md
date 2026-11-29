@@ -136,7 +136,7 @@ charts/saw-bom/profiles/
 | Type | Image | Use Case | Gateway | Entrypoint |
 |------|-------|----------|---------|------------|
 | nemoclaw | nemoclaw-sandbox:latest | NemoClaw-managed agent with inference | OpenClaw via sandbox exec | NemoClaw supervisor |
-| openclaw | ghcr.io/linoybitan1/saw-openclaw (OpenClaw 2026.11.8) | Standalone OpenClaw agent | OpenClaw via sandbox exec | CSB entrypoint (wrapped) |
+| openclaw | ghcr.io/validatedpatterns-sandbox/saw-openclaw (OpenClaw 2026.11.8) | Standalone OpenClaw agent | OpenClaw via sandbox exec | CSB entrypoint (wrapped) |
 | generic | base | Plain sandbox for tools/scripts | None | OpenShell supervisor |
 
 ## Inference (OpenShell 0.1.x: no inference routes)

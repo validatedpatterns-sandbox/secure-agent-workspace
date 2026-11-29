@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-PREPARED_OPENCLAW = "ghcr.io/linoybitan1/saw-openclaw@sha256:"
+PREPARED_OPENCLAW = "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:"
 
 
 def openclaw_sandboxes():

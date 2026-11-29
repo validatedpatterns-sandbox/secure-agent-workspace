@@ -11,8 +11,8 @@ upstream namespace. To test a fork's publications, set
 override the gateway disk source, installer `bom.spec.nemoclaw.cliImage`,
 interceptor `image`, and SAW-BOM profile image references listed below. Keep
 those deployment overrides local when preparing changes for upstream. The
-OpenClaw 2026.11.8 profiles pin this branch's public AIPCC-based build under
-`ghcr.io/linoybitan1/saw-openclaw`.
+OpenClaw 2026.11.8 profiles pin the project's public AIPCC-based build under
+`ghcr.io/validatedpatterns-sandbox/saw-openclaw`.
 
 | Image | CI tags | Consumers |
 | --- | --- | --- |
@@ -45,8 +45,11 @@ SAW deployments using OpenShell older than 0.1.6 must deploy fresh; see
 Rollout results are recorded in
 [#157](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/issues/157).
 
-Pull requests build without registry credentials or pushing. Publishing is
-restricted to `main`, including manual workflow dispatches. Every push verifies
+Pull requests build without registry credentials or pushing. Most workflows
+publish only from `main`. The OpenClaw workflow also accepts an explicit
+`publish=true` manual dispatch from a trusted branch, publishing only its
+`sha-<commit>` tag. Its `latest` and version tags move only from `main`.
+Every push verifies
 the published commit tag with an empty Docker auth configuration (harness builds
 check their signed digest): a private package
 fails CI. CI adds the repository source label to associate its packages with the
@@ -349,7 +352,7 @@ CI. Rewriting their registry would point at unverified or nonexistent images.
 | Quay path | Reason retained |
 | --- | --- |
 | `quay.io/opendatahub/odh-openshell-{cli,gateway,supervisor,sandbox}` | Versioned OpenShell component images; installer BOM and gateway-image builder pins. The CI-built `openshell-gateway` is a VM disk, not a replacement for the gateway component image. |
-| `quay.io/aipcc/base-images/agentic/openclaw` | Digest-pinned standalone OpenClaw sandbox in the BOM profiles. |
+| `quay.io/aipcc/base-images/agentic/openclaw` | Digest-pinned base for the project's OpenClaw runtime in `images/saw-openclaw/Containerfile`. |
 | `quay.io/gkrumbach07/openshell-dashboard` | External dashboard running inside the VM. |
 | `quay.io/oauth2-proxy/oauth2-proxy` | External dashboard and sandbox UI authentication proxy. |
 | `quay.io/validatedpatterns/*` | External Validated Patterns tooling and framework images/charts, including `utility-container`, `patternizer`, `imperative-container`, `pattern-install`, and the operator UI catalog. |

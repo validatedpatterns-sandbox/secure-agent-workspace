@@ -645,6 +645,14 @@ def test_portal_rejects_nontraversable_image_before_vault(portal, world, monkeyp
         "automaticEnrollment": {"approvedProfiles": {"data-science": "a" * 64}},
     }, mode)
     del site["profileImageOverrides"]["data-science"]["notebook"]
+    # Exercise the legacy image regardless of the current published default.
+    catalog_path = Path(portal.env("CATALOG_PATH"))
+    fixture_catalog = json.loads(catalog_path.read_text())
+    for workspace in fixture_catalog["profiles"]["data-science"]["workspaces"]:
+        for sandbox in workspace["sandboxes"]:
+            if sandbox["name"] == "notebook":
+                sandbox["image"] = next(iter(portal._preflight.NON_TRAVERSABLE_WORKLOAD_IMAGES))
+    catalog_path.write_text(json.dumps(fixture_catalog))
     monkeypatch.setenv("SAW_DEPLOYMENT_MODES", json.dumps(["vm", mode]))
     monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
     fake.request("saw-req-inaccessible", ds_request(

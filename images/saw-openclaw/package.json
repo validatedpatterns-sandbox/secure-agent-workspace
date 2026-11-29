@@ -1,0 +1,17 @@
+{
+  "name": "saw-openclaw-runtime",
+  "version": "2026.11.8",
+  "private": true,
+  "dependencies": {
+    "openclaw": "2026.11.8"
+  },
+  "allowScripts": {
+    "@google/genai": false,
+    "esbuild": true,
+    "protobufjs": true,
+    "openclaw": true
+  },
+  "overrides": {
+    "npm": "12.2.3"
+  }
+}

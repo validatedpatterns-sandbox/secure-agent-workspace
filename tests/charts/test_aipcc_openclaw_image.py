@@ -1,7 +1,6 @@
-"""The shared BOM pins AIPCC OpenClaw. Container sites add UID traversal at build time.
+"""The shared BOM pins SAW's AIPCC-based OpenClaw image for VMs and containers.
 
-It replaced openclaw-openshell, an image of our own built on it. What that
-image added is now covered elsewhere:
+The release build preserves these AIPCC runtime requirements:
 - nsenter and nft (OpenShell's supervisor): in the AIPCC image since 2026.9.6.
 - OpenClaw under /opt/openclaw, where the sandbox could not read it: the
   sandbox policy allows /opt/openclaw (read only), not all of /opt.
@@ -21,7 +20,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-AIPCC = "quay.io/aipcc/base-images/agentic/openclaw@sha256:"
+PREPARED_OPENCLAW = "ghcr.io/linoybitan1/saw-openclaw@sha256:"
 
 
 def openclaw_sandboxes():
@@ -32,14 +31,19 @@ def openclaw_sandboxes():
 
 
 @pytest.mark.ci_external
-def test_openclaw_sandboxes_use_the_aipcc_image():
+def test_openclaw_sandboxes_use_the_prepared_aipcc_image():
     found = list(openclaw_sandboxes())
     assert found
     for path, sb in found:
         if path.relative_to(ROOT / "charts/saw-bom/profiles").parts[0] == "audited-openclaw":
             assert sb["image"] == "ghcr.io/openclaw/openclaw@sha256:0a5ff5e682e62afa19149df126aa50063bf65ef885b5c94713ce32dc0eb12e15"
         else:
-            assert sb["image"].startswith(AIPCC), f"{path}: {sb['image']}"
+            assert sb["image"].startswith(PREPARED_OPENCLAW), f"{path}: {sb['image']}"
+            defaults = yaml.safe_load((ROOT / "overrides/saw-container-defaults.yaml").read_text())
+            overrides = defaults["containerDefaults"]["profileImageOverrides"]
+            profile = path.relative_to(ROOT / "charts/saw-bom/profiles").parts[0]
+            if profile in overrides:
+                assert sb["image"] == overrides[profile][sb["name"]]
 
 
 @pytest.mark.ci_external
@@ -52,7 +56,7 @@ def test_the_policy_lets_the_sandbox_read_openclaw_under_opt():
 
 
 @pytest.mark.ci_external
-def test_no_image_of_our_own_is_built():
+def test_legacy_openclaw_image_builder_stays_retired():
     assert not (ROOT / "image-builder-charts" / "helm" / "openclaw-openshell-image").exists()
     assert "openclaw-openshell" not in (ROOT / "Makefile-quickstart").read_text()
 

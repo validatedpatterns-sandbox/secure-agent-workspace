@@ -35,7 +35,7 @@ data:
       - name: notebook
         type: openclaw
         enabled: true
-        image: ghcr.io/linoybitan1/saw-openclaw@sha256:3551decd392c5acd524e053708dbba9163025aea7e7e56bb12e4c1b2c2ba5c5b
+        image: ghcr.io/linoybitan1/saw-openclaw@sha256:3134170981ca6d93e9f1c673a5dce8bdf46a86e1cd7d7a9cf9704d8bf8479282
         providers:
         - nvidia
         - incluster-mcp-probe

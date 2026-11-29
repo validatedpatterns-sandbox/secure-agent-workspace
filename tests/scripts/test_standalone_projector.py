@@ -56,8 +56,14 @@ def test_gitops_preflight_stops_stale_policy_before_projection(projector):
 def test_gitops_rejects_nontraversable_image_before_projection(projector):
     cfg = config()
     del cfg["containerSites"]["alice"]["profileImageOverrides"]["data-science"]["notebook"]
+    # Exercise the legacy image regardless of the current published default.
+    profiles = catalog()
+    for workspace in profiles["data-science"]["workspaces"]:
+        for sandbox in workspace["sandboxes"]:
+            if sandbox["name"] == "notebook":
+                sandbox["image"] = next(iter(projector.preflight.NON_TRAVERSABLE_WORKLOAD_IMAGES))
     with pytest.raises(projector.ProjectionError, match="WorkloadImageNotNamespaceAccessible"):
-        projector.parameters(cfg, catalog(), lambda _: {})
+        projector.parameters(cfg, profiles, lambda _: {})
 
 
 def test_gitops_kata_preflight_checks_live_runtime(projector):

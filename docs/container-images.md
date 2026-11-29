@@ -42,8 +42,9 @@ SAW deployments using OpenShell older than 0.1.6 must deploy fresh; see
 Rollout results are recorded in
 [#157](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/issues/157).
 
-Pull requests build without registry credentials or pushing. Publishing is
-restricted to `main`, including manual workflow dispatches. Every push verifies
+Pull requests build without registry credentials or pushing. Publishing normally
+uses `main`; explicit OpenClaw branch publishes use only the commit tag.
+Every push verifies
 the published commit tag with an empty Docker auth configuration (harness builds
 check their signed digest): a private package
 fails CI. CI adds the repository source label to associate its packages with the
@@ -251,18 +252,24 @@ published image blobs while any site references their digests.
 
 ## Prepare the data-science notebook for container workspaces
 
-The shipped notebook image sets `WORKDIR /sandbox` with mode `0770` and
+The AIPCC base image sets `WORKDIR /sandbox` with mode `0770` and
 ownership `1000:0`. Container workspaces run with the OpenShift namespace UID
 and group. They need search permission on this directory to start the sandbox
 entrypoint.
 
 CI publishes the prepared image: `.github/workflows/build-openclaw-image.yml`
-builds `images/saw-openclaw/Containerfile` from the notebook BOM's pinned
-image and pushes `ghcr.io/<repository owner>/saw-openclaw` (linux/amd64 and
-linux/arm64), tagged
-`src-<first 12 hex of the source digest>`. Pin that tag's digest in
-`containerDefaults.profileImageOverrides` (public, so no `imagePull` is
-needed). A changed source digest in the BOM publishes a new tag.
+builds `images/saw-openclaw/Containerfile` from a digest-pinned AIPCC base,
+installing OpenClaw `2026.11.8` and its dependencies with `package-lock.json`
+and the explicit lifecycle-script policy in `package.json`. The npm override
+fixes high-severity advisories in OpenClaw's bundled tooling.
+`XDG_CACHE_HOME=/tmp/.cache` keeps SQLite staging outside group-writable
+workspace mounts. The AIPCC sandbox user, layout and OpenShell tools remain.
+
+The workflow pushes `ghcr.io/<repository owner>/saw-openclaw` (linux/amd64
+and linux/arm64), with `src-<first 12 hex of the AIPCC base digest>` tags on
+`main`. Pin the published index digest in the notebook BOM profiles and
+`containerDefaults.profileImageOverrides`, then run `make catalog`.
+The image must be public so no `imagePull` is needed.
 
 Disconnected clusters can prepare the image once in the same build namespace
 as the runtime instead:
@@ -332,7 +339,7 @@ CI. Rewriting their registry would point at unverified or nonexistent images.
 | Quay path | Reason retained |
 | --- | --- |
 | `quay.io/opendatahub/odh-openshell-{cli,gateway,supervisor,sandbox}` | Versioned OpenShell component images; installer BOM and gateway-image builder pins. The CI-built `openshell-gateway` is a VM disk, not a replacement for the gateway component image. |
-| `quay.io/aipcc/base-images/agentic/openclaw` | Digest-pinned standalone OpenClaw sandbox in the BOM profiles. |
+| `quay.io/aipcc/base-images/agentic/openclaw` | Digest-pinned base for the project's OpenClaw runtime in `images/saw-openclaw/Containerfile`. |
 | `quay.io/gkrumbach07/openshell-dashboard` | External dashboard running inside the VM. |
 | `quay.io/oauth2-proxy/oauth2-proxy` | External dashboard and sandbox UI authentication proxy. |
 | `quay.io/validatedpatterns/*` | External Validated Patterns tooling and framework images/charts, including `utility-container`, `patternizer`, `imperative-container`, `pattern-install`, and the operator UI catalog. |

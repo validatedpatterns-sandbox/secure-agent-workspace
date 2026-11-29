@@ -257,12 +257,22 @@ and group. They need search permission on this directory to start the sandbox
 entrypoint.
 
 CI publishes the prepared image: `.github/workflows/build-openclaw-image.yml`
-builds `images/saw-openclaw/Containerfile` from the notebook BOM's pinned
-image and pushes `ghcr.io/<repository owner>/saw-openclaw` (linux/amd64 and
-linux/arm64), tagged
-`src-<first 12 hex of the source digest>`. Pin that tag's digest in
-`containerDefaults.profileImageOverrides` (public, so no `imagePull` is
-needed). A changed source digest in the BOM publishes a new tag.
+builds `images/saw-openclaw/Containerfile` from a digest-pinned AIPCC base,
+preserving its sandbox user, filesystem layout and OpenShell utilities.
+`images/saw-openclaw/package-lock.json` pins OpenClaw `2026.11.8` and its npm
+dependencies; lifecycle scripts run only for the packages explicitly allowed
+in `package.json`. The npm override updates the tooling bundled with OpenClaw
+to fix its high-severity dependency advisories.
+
+The workflow pushes `ghcr.io/<repository owner>/saw-openclaw` for linux/amd64
+and linux/arm64. A main-branch build also publishes the OpenClaw version tag;
+a manual branch publish uses only `sha-<commit>`. Publish and inspect the
+multi-architecture index before changing consumers. Pin its digest in the
+data-science, custom-inference and ci-nvidia notebook BOM profiles and in
+`containerDefaults.profileImageOverrides`, then regenerate the catalog with
+`make catalog`. The image must be public so no `imagePull` is needed.
+Keep the previous image digest available for rollback. Updating the image
+recreates sandboxes, so save workspace data before applying the new BOM.
 
 Disconnected clusters can prepare the image once in the same build namespace
 as the runtime instead:

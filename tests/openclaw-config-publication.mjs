@@ -14,6 +14,7 @@ const env = {
   PATH: process.env.PATH, HOME: directory, OPENCLAW_HOME: directory,
   OPENCLAW_STATE_DIR: directory, OPENCLAW_CONFIG_PATH: target,
   XDG_CONFIG_HOME: directory, TMPDIR: directory,
+  XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
   OPENAI_API_KEY: 'synthetic-config-test-only'
 };
 function cli(...args) {

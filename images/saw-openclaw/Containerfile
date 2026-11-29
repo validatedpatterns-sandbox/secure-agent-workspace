@@ -1,15 +1,19 @@
-# The stock OpenClaw image with /sandbox searchable by any UID.
-#
-# Its /sandbox is 0770 and owned by 1000:0, but OpenShift runs each workspace
-# as its namespace's UID, which then cannot reach the volumes SAW mounts under
-# /sandbox. This adds only the search bit (o+x); nothing else changes. The same
-# steps as make container-notebook-image, built in CI instead of in-cluster.
-#
-# SOURCE_IMAGE: the digest-pinned stock image (the notebook BOM's image).
-# IMAGE_USER: the stock image's own USER, restored after the change.
-ARG SOURCE_IMAGE
+# Preserve AIPCC's sandbox user, layout and OpenShell tools while upgrading
+# OpenClaw independently. The lockfile pins the complete npm dependency graph.
+ARG SOURCE_IMAGE=quay.io/aipcc/base-images/agentic/openclaw@sha256:1f4e62b4ebd88639f7c820265f110f5d53cc0ba31d68ffea027379ecfa6bf480
 FROM ${SOURCE_IMAGE}
-ARG IMAGE_USER
+ARG OPENCLAW_VERSION=2026.11.8
+ARG IMAGE_USER=sandbox:sandbox
 USER 0
-RUN test -d /sandbox && chmod o+x /sandbox
+COPY package.json package-lock.json /opt/openclaw/
+RUN cd /opt/openclaw && npm ci --omit=dev --strict-allow-scripts \
+    && npm cache clean --force \
+    && test "$(node -p 'require("./node_modules/openclaw/package.json").version')" = "${OPENCLAW_VERSION}" \
+    && test -d /sandbox && chmod o+x /sandbox
+LABEL io.openshell.harness.version="${OPENCLAW_VERSION}" \
+      org.opencontainers.image.version="${OPENCLAW_VERSION}" \
+      description="SAW OpenClaw ${OPENCLAW_VERSION} on the AIPCC runtime"
 USER ${IMAGE_USER}
+RUN openclaw --version && command -v nsenter && command -v nft
+# SQLite snapshot staging rejects cache paths below group-writable workspace mounts.
+ENV XDG_CACHE_HOME=/tmp/.cache

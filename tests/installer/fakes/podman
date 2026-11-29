@@ -158,6 +158,9 @@ elif cmd == "inspect":
               f"exit={details.get('exit', 0)} oom={str(details.get('oom', False)).lower()} "
               f"{details.get('error', '')}")
         sys.exit(0)
+    if args[args.index("--format") + 1] == "{{.ImageName}}":
+        print(sb.get("image") or "")
+        sys.exit(0)
     mounts = []
     if not sb.get("noSandboxVolume"):
         import shutil

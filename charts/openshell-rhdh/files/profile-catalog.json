@@ -28,7 +28,7 @@
             {
               "enabled": true,
               "harnessRequired": false,
-              "image": "quay.io/aipcc/base-images/agentic/openclaw@sha256:896d1526ee29b53167034ba65d1c758c8da777f441ed094e19f3bcf6d7445c61",
+              "image": "ghcr.io/linoybitan1/saw-openclaw@sha256:3551decd392c5acd524e053708dbba9163025aea7e7e56bb12e4c1b2c2ba5c5b",
               "name": "notebook",
               "type": "openclaw",
               "uiRoute": true
@@ -111,7 +111,7 @@
               "enabled": true,
               "endpointInput": "inference.url",
               "harnessRequired": false,
-              "image": "quay.io/aipcc/base-images/agentic/openclaw@sha256:896d1526ee29b53167034ba65d1c758c8da777f441ed094e19f3bcf6d7445c61",
+              "image": "ghcr.io/linoybitan1/saw-openclaw@sha256:3551decd392c5acd524e053708dbba9163025aea7e7e56bb12e4c1b2c2ba5c5b",
               "modelInput": "inference.model",
               "name": "notebook",
               "type": "openclaw",
@@ -177,7 +177,7 @@
             {
               "enabled": true,
               "harnessRequired": false,
-              "image": "quay.io/aipcc/base-images/agentic/openclaw@sha256:896d1526ee29b53167034ba65d1c758c8da777f441ed094e19f3bcf6d7445c61",
+              "image": "ghcr.io/linoybitan1/saw-openclaw@sha256:3551decd392c5acd524e053708dbba9163025aea7e7e56bb12e4c1b2c2ba5c5b",
               "modelInput": "inference.model",
               "name": "notebook",
               "type": "openclaw",

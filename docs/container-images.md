@@ -1,7 +1,7 @@
 # Container images
 
 Project CI publishes public images to `ghcr.io/<lowercase repository owner>/`.
-The shipped defaults use the upstream project's public namespace,
+Most shipped defaults use the upstream project's public namespace,
 `ghcr.io/validatedpatterns-sandbox`. Fork CI publishes under the fork owner;
 consuming a fork requires overriding the Make and Helm image references.
 These upstream deployment defaults are intentional: running CI in a fork does
@@ -10,7 +10,9 @@ upstream namespace. To test a fork's publications, set
 `IMAGE_REPO=ghcr.io/<lowercase fork owner>` for mirror and build commands, and
 override the gateway disk source, installer `bom.spec.nemoclaw.cliImage`,
 interceptor `image`, and SAW-BOM profile image references listed below. Keep
-those deployment overrides local when preparing changes for upstream.
+those deployment overrides local when preparing changes for upstream. The
+OpenClaw 2026.11.8 profiles pin this branch's public AIPCC-based build under
+`ghcr.io/linoybitan1/saw-openclaw`.
 
 | Image | CI tags | Consumers |
 | --- | --- | --- |
@@ -18,12 +20,13 @@ those deployment overrides local when preparing changes for upstream.
 | `openshell-gateway-docker` | `latest`, `sha-<commit>` | x86_64-only Docker VM disk, `make gateway-build-docker` |
 | `nemoclaw-cli` | `latest`, `sha-<commit>` | Installer BOM `spec.nemoclaw.cliImage` |
 | `nemoclaw-sandbox` | `latest`, `sha-<commit>` | Data-science default and CUDA profiles |
+| `saw-openclaw` | `latest`, `sha-<commit>`, OpenClaw version (multi-arch) | OpenClaw notebook profiles for VM, container and Kata workspaces |
 | `governance-interceptor` | `latest`, `sha-<commit>`, OpenShell ref (currently `v0.1.10`) | Interceptor deployment and image builder |
 | `saw-credential-proxy` | `latest`, `sha-<commit>` (multi-arch) | Chart default `credentialProxy.image` (digest pinned in `charts/openshell-saw/values.yaml`) |
 | `saw-kubernetes-runtime` | `latest`, `sha-<commit>` (multi-arch) | Container reconciler, preparation/enrollment helpers, standalone projector and relay membership Job; operator site values pin the manifest digest. |
 | `saw-harness-<bundle>` | Bundle version, `sha-<commit>` | Optional digest-pinned `harnessRef.image` |
 
-`openshell-gateway`, `nemoclaw-cli`, `nemoclaw-sandbox`, `saw-credential-proxy`, `saw-kubernetes-runtime` and `governance-interceptor` tags are
+`openshell-gateway`, `nemoclaw-cli`, `nemoclaw-sandbox`, `saw-openclaw`, `saw-credential-proxy`, `saw-kubernetes-runtime` and `governance-interceptor` tags are
 multi-architecture indexes (`linux/amd64`, `linux/arm64`): each architecture
 builds natively and pushes by digest, and the merge job joins the digests with
 `.github/actions/merge-image`. `make images-mirror` on an arm64 cluster gets
@@ -251,7 +254,7 @@ published image blobs while any site references their digests.
 
 ## Prepare the data-science notebook for container workspaces
 
-The shipped notebook image sets `WORKDIR /sandbox` with mode `0770` and
+The AIPCC base image sets `WORKDIR /sandbox` with mode `0770` and
 ownership `1000:0`. Container workspaces run with the OpenShift namespace UID
 and group. They need search permission on this directory to start the sandbox
 entrypoint.

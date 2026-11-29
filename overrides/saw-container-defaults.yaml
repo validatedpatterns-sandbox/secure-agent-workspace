@@ -13,14 +13,14 @@ projection:
 
 containerDefaults:
   # OpenClaw with /sandbox searchable by OpenShift namespace UIDs, published by
-  # .github/workflows/build-openclaw-image.yml. Pin the src-<12 hex> tag that
-  # matches the BOM's source image (for now the amd64 build of 896d1526ee29).
+  # .github/workflows/build-openclaw-image.yml. OpenClaw 2026.11.8 on the AIPCC
+  # runtime; the multi-arch digest matches the shared notebook BOM.
   # Disconnected clusters can build it in-cluster (make container-notebook-image).
   profileImageOverrides:
     data-science:
-      notebook: "ghcr.io/sauagarwa/saw-openclaw@sha256:05f17f3872f864e44231fb3cea30cd4dd2ba9887b382a67b261f068a234b79a2"
+      notebook: "ghcr.io/linoybitan1/saw-openclaw@sha256:3551decd392c5acd524e053708dbba9163025aea7e7e56bb12e4c1b2c2ba5c5b"
     custom-inference:
-      notebook: "ghcr.io/sauagarwa/saw-openclaw@sha256:05f17f3872f864e44231fb3cea30cd4dd2ba9887b382a67b261f068a234b79a2"
+      notebook: "ghcr.io/linoybitan1/saw-openclaw@sha256:3551decd392c5acd524e053708dbba9163025aea7e7e56bb12e4c1b2c2ba5c5b"
   automaticEnrollment:
     # Enrollment stays off until an operator reviews a workspace's boundary;
     # then set enabled: true, the reviewed reference and approvedProfiles

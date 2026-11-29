@@ -262,6 +262,10 @@ entrypoint.
 CI publishes the prepared image: `.github/workflows/build-openclaw-image.yml`
 builds `images/saw-openclaw/Containerfile` from a digest-pinned AIPCC base,
 preserving its sandbox user, filesystem layout and OpenShell utilities.
+It sets `XDG_CACHE_HOME=/tmp/.cache`: OpenClaw 2026.11.8 requires private SQLite
+snapshot staging outside the group-writable workspace mount. OpenClaw creates
+the cache with private permissions at runtime; workspace state stays on its
+existing volume.
 `images/saw-openclaw/package-lock.json` pins OpenClaw `2026.11.8` and its npm
 dependencies; lifecycle scripts run only for the packages explicitly allowed
 in `package.json`. The npm override updates the tooling bundled with OpenClaw

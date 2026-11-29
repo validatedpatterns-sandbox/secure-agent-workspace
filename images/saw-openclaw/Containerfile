@@ -15,3 +15,5 @@ LABEL io.openshell.harness.version="${OPENCLAW_VERSION}" \
       description="SAW OpenClaw ${OPENCLAW_VERSION} on the AIPCC runtime"
 USER ${IMAGE_USER}
 RUN openclaw --version && command -v nsenter && command -v nft
+# SQLite snapshot staging rejects cache paths below group-writable workspace mounts.
+ENV XDG_CACHE_HOME=/tmp/.cache

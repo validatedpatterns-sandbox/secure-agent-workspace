@@ -9,11 +9,15 @@ COPY package.json package-lock.json /opt/openclaw/
 RUN cd /opt/openclaw && npm ci --omit=dev --strict-allow-scripts \
     && npm cache clean --force \
     && test "$(node -p 'require("./node_modules/openclaw/package.json").version')" = "${OPENCLAW_VERSION}" \
-    && test -d /sandbox && chmod o+x /sandbox
+    && test -d /sandbox && chmod o+x /sandbox \
+    && rm -rf /sandbox/.npm /sandbox/.openclaw/state/node-compile-cache
 LABEL io.openshell.harness.version="${OPENCLAW_VERSION}" \
       org.opencontainers.image.version="${OPENCLAW_VERSION}" \
       description="SAW OpenClaw ${OPENCLAW_VERSION} on the AIPCC runtime"
 USER ${IMAGE_USER}
-RUN openclaw --version && command -v nsenter && command -v nft
+RUN openclaw --version && command -v nsenter && command -v nft \
+    && for cache in /sandbox/.npm /sandbox/.openclaw/state/node-compile-cache; do \
+         [ ! -e "$cache" ] || test -w "$cache" || exit 1; \
+       done
 # SQLite snapshot staging rejects cache paths below group-writable workspace mounts.
 ENV XDG_CACHE_HOME=/tmp/.cache

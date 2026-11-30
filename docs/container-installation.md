@@ -18,6 +18,10 @@ owned by the pattern or RHDH. Both VM and container users can coexist in a
 `saw-users` installation. Each registration has one backend; it is not an
 in-place VM-to-container migration setting.
 
+Kata workspaces run the same container workspace in a Kata VM, with the same
+Kubernetes lifecycle and workspace BOM; for their extra placement steps, follow
+the [Kata installation and Developer Hub guide](kata-workspaces.md).
+
 ## Shared platform prerequisites
 
 Start with the SAW platform services: Keycloak/owner accounts, governance,
@@ -85,8 +89,6 @@ individual workspace must not uninstall this cluster-wide dependency.
 
 ## Public inputs and credential references
 
-For Kata workload placement, follow the [Kata installation and Developer Hub guide](kata-workspaces.md). Both modes use the same Kubernetes lifecycle and workspace BOM.
-
 The same site object is used as `containerSites.<owner>` for static installs or
 `portal.containerSites.<owner>` for RHDH. It is administrator-owned, not a form
 field. The component wiring (namespaces, service accounts, SANs, the
@@ -127,12 +129,13 @@ owner. The portal Task needs the existing read-only directory client projection
 
 ### Prepare large images on cold nodes
 
-The pinned stock OpenShell driver rolls back a sandbox whose bootstrap remains
-unfinished for five minutes. A slow first image pull can consume that entire
-window. Check cold nodes when qualifying a profile. For large images, install
+The stock OpenShell driver rolls back a sandbox whose runtime bootstrap is
+still unfinished after `runtime_bootstrap_grace_seconds`, 300 seconds by
+default (the SAW gateway chart keeps the default). A slow first image pull can
+consume that entire window. Check cold nodes when qualifying a profile. For large images, install
 the optional `charts/saw-image-cache` chart through the clustergroup before
 creating workspaces. Give it the same immutable digests selected by the BOM
-and site overrides. [Pinned driver](https://github.com/opendatahub-io/openshell/blob/305c8b3d7bbdb97a6f2f7264c3ad43b0087c307f/crates/openshell-driver-kubernetes/src/driver.rs#L284)
+and site overrides. [Driver configuration](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-driver-kubernetes/src/config.rs)
 
 ```yaml
 # Site values
@@ -750,11 +753,6 @@ python3 scripts/portal-container/check-pod-admission.py \
 Each probe must report denial by the workspace Pod policy. An RBAC error,
 missing API, or collision with an existing Pod fails the check.
 
-The Task reads the Tekton-owned `tekton.dev/pipelineRun` Pod label through the
-downward API to identify its credential reservation. If a pending writer disappears, inspect its PipelineRun and the owned
-Vault generation before clearing the writer annotation. A missing holder fails
-closed. A terminated failed run can be retried for the same registration.
-
 ### Interrupted creates and updates
 
 RHDH reserves the registration before writing credentials. The catalog keeps
@@ -764,6 +762,12 @@ requires operator diagnosis. On an interrupted update, GitOps continues to
 project the last committed public configuration. Retry the create form with
 all required inputs to finish the same registration. Vault writes to multiple
 secrets are independent; an earlier write may already be visible to ESO.
+
+The portal's registration Task reads the Tekton-owned `tekton.dev/pipelineRun`
+Pod label through the downward API to identify its credential reservation. If a
+pending writer disappears, inspect its PipelineRun and the owned Vault
+generation before clearing the writer annotation. A missing holder fails
+closed. A terminated failed run can be retried for the same registration.
 
 The reconciler records the ID from a successful sandbox create before waiting
 for readiness. It replays an interrupted create with the original request ID
@@ -816,9 +820,9 @@ network and request decisions) over OTLP/gRPC to the collector in
 The demonstration debug exporter writes complete event bodies, sandbox IDs and
 trace details to the collector's log, with detailed output and sampling disabled.
 Pod logs are not durable audit storage; replace the exporter with your SIEM or
-log store in `charts/saw-telemetry/values.yaml` for production. W6 inspects the
-demo collector's detailed logs and requires a fresh OCSF JSON body whose sandbox
-ID matches both the body and the log record's `openshell.sandbox.id` attribute.
+log store in `charts/saw-telemetry/values.yaml` for production. The OCSF check
+in `make e2e-workspace` (W6) inspects the demo collector's detailed logs and
+requires a fresh OCSF JSON body whose sandbox ID matches both the body and the log record's `openshell.sandbox.id` attribute.
 When using an external exporter, verify records in that backend separately. Set
 `telemetry.ocsfEndpoint: ""` in `containerDefaults` to turn export off.
 OpenShell drops events it cannot export, and nothing waits for the collector.

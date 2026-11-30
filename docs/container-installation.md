@@ -570,27 +570,6 @@ in the `saw-users-awaiting-owner` ConfigMap, so other users still sync. Set it
 from `make keycloak-user-info KC_USER=<name>` once the account exists. With
 `make saw-create`, an omitted `ownerSubject` is resolved from Keycloak.
 
-Before install, `make saw-init` checks the cluster for these entries: OVN-Kubernetes,
-AdminNetworkPolicy and ValidatingAdmissionPolicy, a shared-filesystem
-(ReadWriteMany) StorageClass for the audit exchange volume, and an
-anonymous pull of the runtime image from inside the cluster. `pattern-install`
-and `make saw-create DEPLOYMENT_MODE=container|kata` run it first.
-
-Without a ReadWriteMany class, `saw-init` creates one for development and demo
-clusters: a privileged NFS server Pod on a default-class volume in namespace
-`saw-nfs`, the upstream NFS subdirectory provisioner and StorageClass `saw-nfs`,
-then verifies a read/write mount. It is a single Pod with no replication. For
-production, install a real shared filesystem first (ODF CephFS, EFS, vendor NFS);
-`saw-init` then leaves storage alone. `SAW_SHARED_STORAGE=efs` instead offers to
-create EFS on AWS (filesystem, mount targets, security group, the AWS EFS CSI
-Driver Operator and StorageClass `saw-efs`) with working `aws` credentials, and
-`SAW_SHARED_STORAGE=none` only reports.
-
-A container entry without `ownerSubject` waits: it renders nothing and is listed
-in the `saw-users-awaiting-owner` ConfigMap, so other users still sync. Set it
-from `make keycloak-user-info KC_USER=<name>` once the account exists. With
-`make saw-create`, an omitted `ownerSubject` is resolved from Keycloak.
-
 For static pattern users, put the same values under `overrides/saw-users.yaml`,
 enable `projection`, commit them and let the existing `saw-users` Application
 reconcile. Its namespace must be separate from Argo CD. VM users keep their
@@ -776,7 +755,6 @@ downward API to identify its credential reservation. If a pending writer disappe
 Vault generation before clearing the writer annotation. A missing holder fails
 closed. A terminated failed run can be retried for the same registration.
 
-
 ### Interrupted creates and updates
 
 RHDH reserves the registration before writing credentials. The catalog keeps
@@ -844,8 +822,9 @@ ID matches both the body and the log record's `openshell.sandbox.id` attribute.
 When using an external exporter, verify records in that backend separately. Set
 `telemetry.ocsfEndpoint: ""` in `containerDefaults` to turn export off.
 OpenShell drops events it cannot export, and nothing waits for the collector.
-OpenShell 0.1.6 does not export the agent's own tool calls; those are in the
-tool gate's log below.
+The gateway also relays the agent's own OTLP traces (`telemetry.agentTraces`),
+but OpenClaw does not send them yet, so its tool calls appear only in the tool
+gate's log below.
 
 #### Audit receipts
 

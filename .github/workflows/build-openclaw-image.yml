@@ -64,7 +64,7 @@ jobs:
           {
             echo "image=$image"
             echo "user=$user"
-            echo "tag=src-${digest:0:12}"
+            echo "tag=src-${digest:0:12}-${GITHUB_SHA}"
           } >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/build-push-image
         with:
@@ -98,7 +98,7 @@ jobs:
         run: |
           image=$(sed -n 's/^ARG SOURCE_IMAGE=//p' images/saw-openclaw/Containerfile)
           digest="${image##*@sha256:}"
-          echo "tag=src-${digest:0:12}" >> "$GITHUB_OUTPUT"
+          echo "tag=src-${digest:0:12}-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/merge-image
         with:
           image_name: saw-openclaw

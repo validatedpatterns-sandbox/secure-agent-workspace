@@ -127,6 +127,23 @@ def test_env_update_preserves_files(ab, fake_env, config, tmp_path, env, expecte
     assert ("sandbox upload" in ops) == recreated
 
 
+def test_openclaw_image_upgrade_preserves_workspace(ab, fake_env, config, tmp_path):
+    _, sandbox, profiles = _env_sandbox(ab, {})
+    sandbox.image = "registry.test/openclaw@sha256:" + "a" * 64
+    fake_env.set_images({sandbox.image: {}, "registry.test/openclaw@sha256:" + "b" * 64: {}})
+    _secret(tmp_path, "inference", api_key="k")
+    _apply(ab, config, tmp_path, profiles)
+    state = fake_env.openshell_state()
+    state["sandboxes"]["default/chat"]["files"] = {"notes.md": "keep me"}
+    fake_env.set_openshell_state(state)
+    sandbox.image = "registry.test/openclaw@sha256:" + "b" * 64
+    _apply(ab, config, tmp_path, profiles)
+    current = fake_env.openshell_state()["sandboxes"]["default/chat"]
+    assert current["image"] == sandbox.image
+    assert current["files"]["notes.md"] == "keep me"
+    assert sum(c[:2] == ["sandbox", "delete"] for c in fake_env.openshell_calls()) == 1
+
+
 def test_a_failed_backup_never_deletes_the_sandbox(ab, fake_env, config, tmp_path):
     """Review (bc750ad6, P1): the apply fails and the old sandbox, its files
     and its env stay exactly as they were."""

@@ -3295,6 +3295,17 @@ class ProfileApplier:
                                  f"workspace '{ws.name}': {', '.join(found)}")
         return found[0]
 
+    def sandbox_image_ok(self, ws, sb):
+        if sb.type != "openclaw" or not sb.image or "@sha256:" not in sb.image:
+            return True
+        name = self.workload_container(ws, sb)
+        got = (self._podman("inspect", "--format", "{{.ImageName}}", name,
+                            check=False, quiet=True) if name else None)
+        if not got or not got.ok or not got.out.strip():
+            raise InstallerError(f"cannot inspect the image of sandbox '{sb.name}'; "
+                                 "nothing was deleted")
+        return got.out.strip().split("@")[-1] == sb.image.split("@")[-1]
+
     def sandbox_mount_map(self, ws, sb):
         """Relevant workload mounts keyed by destination; False if uninspectable.
 
@@ -3630,7 +3641,15 @@ class ProfileApplier:
             state = "missing"
         if state == "running" and labels is not None and key not in self.migrations:
             have = labels[0] or "none"             # created before the label: had no env
-            if have != env_label(sb.env_values):
+            if not self.sandbox_image_ok(ws, sb):
+                self._podman("pull", sb.image, timeout=900)
+                if key in self.confinement_stops:
+                    raise InstallerError(f"sandbox '{sb.name}' needs workspace confinement "
+                                         "repair before its image can change")
+                self.quiesce_openclaw(ws, sb, for_migration=True)
+                self.begin_migration(ws, sb, labels, reason="a different image", via_volume=True)
+                state = "missing"
+            elif have != env_label(sb.env_values):
                 self.begin_migration(ws, sb, labels)
                 state = "missing"
             elif not self.sandbox_wiring_ok(ws, sb):
@@ -3791,15 +3810,16 @@ class ProfileApplier:
                 log(f"  waiting for sandbox '{sb.name}' to be ready")
             time.sleep(self.POLL_SECONDS)
 
-    def quiesce_openclaw(self, ws, sb):
-        """Stop the relauncher and agent before repairing unsafe filesystem config.
+    def quiesce_openclaw(self, ws, sb, for_migration=False):
+        """Stop writers before a confinement repair or image-migration snapshot.
 
         If exec cannot prove they stopped, stop the workload from the host and
         fail apply. Never replace its permissive policy in that case.
         """
         # Persist before either stop: a crash or failed readback must retain
         # both the no-delete guard and the obligation to resume after repair.
-        if not self.sh.dry_run:
+        # Migration retries use volume recovery, not a confinement hold.
+        if not self.sh.dry_run and not for_migration:
             self.confinement_stops[self.migration_key(ws, sb)] = True
             write_json_atomic(self.confinement_stops_path, self.confinement_stops, mode=0o600)
         script = "\n".join([
@@ -4830,6 +4850,35 @@ class ProfileApplier:
                 raise InstallerError(f"could not restore the files of '{sb.name}' ({why}); the "
                                      "restore is retried on the next apply")
 
+    def recover_openclaw_lock(self, ws, sb):
+        """Recover copied ownership only in the identified, restored replacement."""
+        if sb.type != "openclaw" or self.sh.dry_run:
+            return
+        exec_cmd = ("sandbox", "exec", "-n", sb.name, *ws_args(ws.name), "--no-tty", "--")
+        guard = (f"{_GATEWAY_PIDS_SH}; {_SUP_PIDS_SH}; "
+                 '[ -z "$(gateway_pids)$(sup_pids)" ] || exit 1; ')
+        command = f"{OPENCLAW_EXEC_ENV} openclaw gateway recover-lock --json"
+        inspected = self.cli(*exec_cmd, "sh", "-c", guard + command, check=False, quiet=True)
+        if not inspected.ok and re.search(r"unknown command ['\"]recover-lock['\"]",
+                                          inspected.out + inspected.err):
+            return  # Older OpenClaw releases do not have state ownership leases.
+        try:
+            owner = json.loads(inspected.out) if inspected.ok else None
+        except ValueError:
+            owner = None
+        if isinstance(owner, dict) and owner.get("present") is False:
+            return
+        fingerprint = owner.get("confirmation") if isinstance(owner, dict) else None
+        if not (isinstance(owner, dict) and owner.get("present") is True
+                and isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{64}", fingerprint)):
+            raise InstallerError(f"cannot inspect the restored OpenClaw lock of '{sb.name}'; "
+                                 "the verified archive is retained for retry")
+        recovered = self.cli(*exec_cmd, "sh", "-c", guard + command + " --confirm " + fingerprint,
+                             check=False, quiet=True)
+        if not recovered.ok:
+            raise InstallerError(f"cannot recover the restored OpenClaw lock of '{sb.name}'; "
+                                 "the verified archive is retained for retry")
+
     def complete_migration(self, ws, sb):
         """The restore verified: forget the record and the archive. The only
         place the archive is ever deleted."""
@@ -4889,6 +4938,7 @@ class ProfileApplier:
             log(f"Finishing the recreation of sandbox '{sb.name}': restoring its files")
             self.wait_exec_ready(ws, sb)
             self.restore_sandbox(ws, sb, record)
+            self.recover_openclaw_lock(ws, sb)
             self.complete_migration(ws, sb)
             log(f"Sandbox '{sb.name}': files restored")
             return "running"

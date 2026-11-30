@@ -266,8 +266,9 @@ fixes high-severity advisories in OpenClaw's bundled tooling.
 workspace mounts. The AIPCC sandbox user, layout and OpenShell tools remain.
 
 The workflow pushes `ghcr.io/<repository owner>/saw-openclaw` (linux/amd64
-and linux/arm64), with `src-<first 12 hex of the AIPCC base digest>` tags on
-`main`. Pin the published index digest in the notebook BOM profiles and
+and linux/arm64), with `src-<first 12 hex of the AIPCC base digest>-<full commit SHA>`
+tags on `main`, so recipe or dependency updates with the same base get distinct
+tags. Pin the published index digest in the notebook BOM profiles and
 `containerDefaults.profileImageOverrides`, then run `make catalog`.
 The image must be public so no `imagePull` is needed.
 

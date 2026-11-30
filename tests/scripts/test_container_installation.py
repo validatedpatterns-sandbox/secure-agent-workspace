@@ -123,9 +123,19 @@ def test_make_preflight_accepts_a_first_registration_with_complete_approval(monk
     assert calls == [("namespace", "saw-alice")]
 
 
-def test_make_preflight_rejects_nontraversable_image_before_cluster_reads(monkeypatch):
+def test_make_preflight_rejects_nontraversable_image_before_cluster_reads(monkeypatch, tmp_path):
     values, user = install.select(inputs(), "alice")
     del values["containerSites"]["alice"]["profileImageOverrides"]["data-science"]["notebook"]
+    # Keep testing legacy images after the shipped notebook becomes accessible.
+    catalog_path = Path("charts/saw-users/files/profile-catalog.json")
+    catalog = json.loads((ROOT / catalog_path).read_text())
+    for workspace in catalog["profiles"]["data-science"]["workspaces"]:
+        for sandbox in workspace["sandboxes"]:
+            if sandbox["name"] == "notebook":
+                sandbox["image"] = next(iter(install.preflight_checks.NON_TRAVERSABLE_WORKLOAD_IMAGES))
+    (tmp_path / catalog_path).parent.mkdir(parents=True)
+    (tmp_path / catalog_path).write_text(json.dumps(catalog))
+    monkeypatch.setattr(install, "ROOT", tmp_path)
     calls = []
     monkeypatch.setattr(install, "get", lambda *args: calls.append(args))
     with pytest.raises(install.InstallError, match="WorkloadImageNotNamespaceAccessible"):

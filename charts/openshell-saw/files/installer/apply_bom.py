@@ -3997,9 +3997,17 @@ class ProfileApplier:
         except ValueError as exc:
             raise InstallerError(f"cannot read OpenClaw managed models: {exc}") from None
         thinking = (sb.inference_values or {}).get("thinking", "")
-        if thinking:
+        # An explicit reasoning flag wins (MODEL_REASONING=false keeps a
+        # thinking default but sends no reasoning_effort); otherwise any
+        # thinking level but off marks the model as reasoning.
+        reasoning = (sb.inference_values or {}).get("reasoning")
+        if reasoning is None and thinking:
+            reasoning = thinking != "off"
+        limits = {k: (sb.inference_values or {})[k] for k in MODEL_LIMIT_KEYS
+                  if k in (sb.inference_values or {})}
+        if reasoning is not None or limits:
             self.mark_reasoning_model(exec_cmd, oc_env, provider.type, model_id,
-                                      reasoning=thinking != "off")
+                                      reasoning=reasoning, limits=limits)
         if (sb.inference_values or {}).get("models") or previous or thinking:
             current_models = self.cli(*exec_cmd, "sh", "-c",
                                      f"{oc_env} openclaw config get agents.defaults --json",
@@ -4088,13 +4096,17 @@ class ProfileApplier:
         self.clear_confinement_stop(ws, sb)
         self.install_keepalive(ws, sb)
 
-    def mark_reasoning_model(self, exec_cmd, oc_env, provider_type, model_id, reasoning=True):
-        """Set whether OpenClaw treats a custom provider's model as reasoning.
+    def mark_reasoning_model(self, exec_cmd, oc_env, provider_type, model_id, reasoning=True,
+                             limits=None):
+        """Set whether OpenClaw treats a custom provider's model as reasoning,
+        and its maxTokens / contextWindow when the profile gives them.
 
         OpenClaw knows which of its own models reason; a custom model offers
         only default and off unless its entry says reasoning: true and lists
         the efforts the endpoint accepts (sent as reasoning_effort). Thinking
-        off marks it reasoning: false, so no effort is sent."""
+        off (or reasoning: false) marks it reasoning: false, so no effort is
+        sent. reasoning None leaves the flag as it is."""
+        limits = limits or {}
         key = f"models.providers.{shlex.quote(provider_type)}.models"
         found = self.cli(*exec_cmd, "sh", "-c", f"{oc_env} openclaw config get {key} --json",
                          check=False, quiet=True)
@@ -4108,19 +4120,21 @@ class ProfileApplier:
         entry = next((m for m in models or [] if isinstance(m, dict) and m.get("id") in (bare, model_id)), None)
         if entry is None:
             log(f"WARN: {provider_type} has no model entry for '{bare}'; its thinking level "
-                "applies only if OpenClaw already treats it as a reasoning model")
+                "and token limits apply only if OpenClaw already has them")
             return
-        compat = entry.setdefault("compat", {})
-        efforts = REASONING_EFFORTS if reasoning else None
-        if entry.get("reasoning") is reasoning and compat.get("supportedReasoningEfforts") == efforts:
+        before = json.dumps(entry, sort_keys=True)
+        entry.update(limits)
+        if reasoning is not None:
+            compat = entry.setdefault("compat", {})
+            entry["reasoning"] = reasoning
+            if reasoning:
+                compat["supportedReasoningEfforts"] = REASONING_EFFORTS
+            else:
+                compat.pop("supportedReasoningEfforts", None)
+                if not compat:
+                    entry.pop("compat")
+        if json.dumps(entry, sort_keys=True) == before:
             return
-        entry["reasoning"] = reasoning
-        if reasoning:
-            compat["supportedReasoningEfforts"] = REASONING_EFFORTS
-        else:
-            compat.pop("supportedReasoningEfforts", None)
-            if not compat:
-                entry.pop("compat")
         self.cli(*exec_cmd, "sh", "-c",
                  f"{oc_env} openclaw config set {key} {shlex.quote(json.dumps(models))}")
 

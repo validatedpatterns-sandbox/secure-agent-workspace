@@ -86,7 +86,7 @@ in [Versioned BOM installer](versioned-bom-installer.md).
 │  │     │                                        │                 │  │
 │  │     │  ┌─────────────────────────────────┐   │                 │  │
 │  │     │  │  notebook (openclaw)             │  │                 │  │
-│  │     │  │  Image: aipcc openclaw:2026.9.6  │  │                 │  │
+│  │     │  │  Image: SAW OpenClaw 2026.11.8  │  │                 │  │
 │  │     │  │  Workspace: default              │  │                 │  │
 │  │     │  │  Provider: nvidia                │  │                 │  │
 │  │     │  │  OpenClaw Gateway (:18789)       │  │                 │  │
@@ -136,7 +136,7 @@ charts/saw-bom/profiles/
 | Type | Image | Use Case | Gateway | Entrypoint |
 |------|-------|----------|---------|------------|
 | nemoclaw | nemoclaw-sandbox:latest | NemoClaw-managed agent with inference | OpenClaw via sandbox exec | NemoClaw supervisor |
-| openclaw | quay.io/aipcc/base-images/agentic/openclaw:2026.9.6 | Standalone OpenClaw agent | OpenClaw via sandbox exec | CSB entrypoint (wrapped) |
+| openclaw | ghcr.io/validatedpatterns-sandbox/saw-openclaw (OpenClaw 2026.11.8) | Standalone OpenClaw agent | OpenClaw via sandbox exec | CSB entrypoint (wrapped) |
 | generic | base | Plain sandbox for tools/scripts | None | OpenShell supervisor |
 
 ## Inference (OpenShell 0.1.x: no inference routes)

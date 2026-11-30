@@ -593,6 +593,9 @@ elif op == "sandbox exec":
         sb["mcpWrites"] = sb.get("mcpWrites", 0) + 1
         save()
         sys.exit(0)
+    if "openclaw gateway recover-lock --json" in script:
+        print(json.dumps({"present": False}))
+        sys.exit(0)
     if "# SAW: quiesce OpenClaw for workspace confinement" in script:
         fault_file = state_dir / "workspace-confinement.json"
         faults = json.loads(fault_file.read_text()) if fault_file.exists() else {}

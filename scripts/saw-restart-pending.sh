@@ -2,16 +2,28 @@
 # Restart the SAW VMs whose spec changed while they were running.
 #
 # KubeVirt does not restart a running VM when its template changes (a new
-# gateway.toml after switching global.governance.engine, a BOM or profile
-# change without vm.liveInputs): it sets the RestartRequired condition and the
-# guest keeps its old config until the next boot. This lists those VMs and,
-# with CONFIRM=yes, restarts them. Users' running sandboxes stop with the VM.
+# gateway.toml after switching global.governance.engine, a BOM change without
+# vm.liveInputs): the guest keeps its old config until the next boot. KubeVirt
+# sets RestartRequired for some changes but not for the chart's
+# openshell.pattern/*-checksum annotations, so a VM is also pending when its
+# template's checksums differ from the running instance's. This lists those
+# VMs and, with CONFIRM=yes, restarts them. Users' running sandboxes stop with
+# the VM.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 vms="$(oc get vm -A -l openshell.pattern/role=gateway -o json)"
-pending="$(jq -r '.items[]
-  | select(any(.status.conditions[]?; .type == "RestartRequired" and .status == "True"))
+vmis="$(oc get vmi -A -l openshell.pattern/role=gateway -o json)"
+pending="$(jq -r --argjson vmis "${vmis}" '
+  def checksums: (.metadata.annotations // {})
+    | with_entries(select(.key | startswith("openshell.pattern/") and endswith("-checksum")));
+  ($vmis.items | map({key: "\(.metadata.namespace)/\(.metadata.name)", value: checksums})
+    | from_entries) as $running
+  | .items[]
+  | $running["\(.metadata.namespace)/\(.metadata.name)"] as $booted
+  | ((.spec.template // {}) | checksums) as $wanted
+  | select(any(.status.conditions[]?; .type == "RestartRequired" and .status == "True")
+      or ($booted != null and $wanted != {} and $wanted != $booted))
   | [.metadata.namespace, .metadata.name] | @tsv' <<<"${vms}")"
 
 if [[ -z "${pending}" ]]; then
@@ -19,7 +31,7 @@ if [[ -z "${pending}" ]]; then
   exit 0
 fi
 
-echo "SAW VMs waiting for a restart (RestartRequired):"
+echo "SAW VMs waiting for a restart:"
 while IFS=$'\t' read -r ns name; do
   printf '  %-20s %s\n' "${name}" "${ns}"
 done <<<"${pending}"

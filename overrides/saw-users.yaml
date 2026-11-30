@@ -6,7 +6,7 @@
 users:
   - name: alice
     profiles: [custom-inference]
-    vaultPrefix: secret/data/hub/saw-alice/d2565216ccf6a6c0
+    vaultPrefix: secret/data/hub/saw-alice
     webSearch:
       enabled: false
     values:

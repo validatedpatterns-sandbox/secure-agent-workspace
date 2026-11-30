@@ -137,13 +137,17 @@ def secret_ref(src):
 
 def sandbox_fields(sandbox, providers=None):
     """(secret, field) for each input a sandbox reads from a Secret, as the
-    installer does: its `inference:` settings (baseUrl: a URL field; model and
-    timeoutSeconds: text). `env:` entries are literals fixed by the profile
+    installer does: its `inference:` settings (baseUrl: a URL field; model,
+    timeoutSeconds and the model settings: text). `env:` entries are literals fixed by the profile
     (a Secret value belongs on a provider) and are not asked for."""
     inference = sandbox.get("inference") or {}
     for key, kind, title in (("baseUrl", "url", "Endpoint base URL"),
                              ("model", "text", "Model"),
-                             ("timeoutSeconds", "text", "Request timeout (seconds)")):
+                             ("timeoutSeconds", "text", "Request timeout (seconds)"),
+                             ("thinking", "text", "Default thinking level"),
+                             ("reasoning", "text", "Reasoning model (true or false)"),
+                             ("maxTokens", "text", "Maximum output tokens"),
+                             ("contextWindow", "text", "Context window (tokens)")):
         src = inference.get(key)
         if secret_ref(src):
             yield secret_ref(src)[0], input_field(src, kind, f"{title} ({sandbox['name']})")

@@ -55,7 +55,7 @@ def run(restart_env, **overrides):
 def test_waits_through_old_missing_and_starting_instances(restart_env):
     result = run(restart_env)
     assert result.returncode == 0, result.stderr
-    assert Path(restart_env[1]["CALLS"]).read_text() == "sudo systemctl poweroff\n"
+    assert Path(restart_env[1]["CALLS"]).read_text() == "sudo systemctl poweroff --no-block\n"
     assert not Path(restart_env[1]["HOST_CALLS"]).exists()
     assert "Replacement VM saw-alice/alice is Running" in result.stdout
     assert "boot install/apply" in result.stdout
@@ -75,7 +75,7 @@ def test_failed_guest_command_does_not_claim_restart_or_force_it(restart_env, ss
     assert "Replacement VM" not in result.stdout
     assert not Path(restart_env[1]["HOST_CALLS"]).exists()
     assert Path(restart_env[1]["COUNTER"]).read_text() == "1"
-    assert Path(restart_env[1]["CALLS"]).read_text() == "sudo systemctl poweroff\n"
+    assert Path(restart_env[1]["CALLS"]).read_text() == "sudo systemctl poweroff --no-block\n"
 
 
 def test_ssh_disconnect_during_poweroff_still_verifies_replacement(restart_env):

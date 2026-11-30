@@ -19,6 +19,9 @@ URL = "https://vllm.models.svc.cluster.local/v1"
 MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ROOT = Path(__file__).resolve().parents[2]
 EXTRA_PROFILE = ROOT / "overrides/governance-profiles/custom-inference.yaml"
+# The optional model settings, as the inference Secret carries them.
+MODEL_SETTINGS = {"thinking": "high", "reasoning": "false", "max_tokens": "32768",
+                  "context_window": "128000"}
 DEFAULT_CATALOG = {"web-search": ["api.tavily.com", "api.search.brave.com", "registry.npmjs.org"],
                    "brave": ["api.search.brave.com"], "nvidia": ["integrate.api.nvidia.com"]}
 
@@ -36,7 +39,7 @@ def governed_catalog(fake_env):
 def custom_secrets(secrets_dir):
     inference = secrets_dir / "inference"
     for key, value in {"provider": "custom-inference",
-                       "url": URL + "/", "model": MODEL}.items():
+                       "url": URL + "/", "model": MODEL, **MODEL_SETTINGS}.items():
         (inference / key).write_text(value + "\n")
     return secrets_dir
 
@@ -465,5 +468,39 @@ def test_an_unquoted_yaml_off_means_off(ab):
     """YAML 1.1 reads `thinking: off` as false; it still means off."""
     files = profile_files("custom-inference")
     key = next(k for k in files if k.endswith("__sandbox.yaml"))
-    files[key] = files[key].replace("thinking: high", "thinking: off")
+    doc = yaml.safe_load(files[key])
+    doc["spec"]["sandboxes"][0]["inference"]["thinking"] = "off"
+    files[key] = yaml.safe_dump(doc).replace("thinking: 'off'", "thinking: off")
     assert notebook(ab.parse_profiles(files)).inference["thinking"] == "off"
+
+
+def test_model_settings_left_out_of_the_secret_are_not_applied(ab, profiles, custom_secrets):
+    """The settings are optional Secret inputs: an absent or empty key leaves
+    the setting out, so OpenClaw keeps its own default."""
+    (custom_secrets / "inference" / "thinking").unlink()
+    (custom_secrets / "inference" / "max_tokens").write_text("\n")
+    resolve(ab, profiles, custom_secrets)
+    values = notebook(profiles).inference_values
+    assert "thinking" not in values and "maxTokens" not in values
+    assert (values["reasoning"], values["contextWindow"]) == (False, 128000)
+    for key in ("reasoning", "context_window"):
+        (custom_secrets / "inference" / key).unlink()
+    profiles2 = ab.parse_profiles(profile_files("custom-inference"))
+    resolve(ab, profiles2, custom_secrets)
+    assert not set(ab.MODEL_SETTING_KEYS) & set(notebook(profiles2).inference_values)
+
+
+@pytest.mark.parametrize("key,value", [("thinking", "max"), ("reasoning", "no"),
+                                       ("max_tokens", "0"), ("context_window", "big")])
+def test_bad_model_settings_in_the_secret_are_refused(ab, profiles, custom_secrets, key, value):
+    (custom_secrets / "inference" / key).write_text(value + "\n")
+    with pytest.raises(ab.InstallerError, match="inference"):
+        resolve(ab, profiles, custom_secrets)
+
+
+def test_the_secret_settings_are_optional_form_fields(ab, profiles):
+    """Shipped as inputs, not literals: valid, and not required."""
+    spec = notebook(profiles).inference
+    for key in ab.MODEL_SETTING_KEYS:
+        assert spec[key]["required"] is False
+    assert not ab.sandbox_inference_problems(notebook(profiles), {"custom-inference": "custom-inference"})

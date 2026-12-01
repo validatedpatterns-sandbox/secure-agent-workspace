@@ -107,6 +107,8 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
         return ["--namespace", "agent-sandbox-system", "--set", "enabled=true"]
     if name == "saw-kata":
         return ["--namespace", "openshift-sandboxed-containers-operator", "--set", "enabled=true"]
+    if name == "saw-trustee":
+        return ["--namespace", "trustee-operator-system", "--set", "global.confidential.enabled=true"]
     if name == "saw-kubernetes-controller":
         return ["--namespace", "saw-ci-trusted", "-f",
                 str(ROOT / "tests/fixtures/saw-kubernetes-controller-values.yaml")]

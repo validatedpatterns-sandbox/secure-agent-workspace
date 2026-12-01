@@ -20,6 +20,11 @@ WORKFLOW = ROOT / ".github" / "workflows" / "profile-catalog.yml"
 HOOK = ROOT / ".githooks" / "pre-commit"
 UI_SOURCE = "charts/openshell-saw/files/installer/saw_ui_limit.py"
 UI_MIRROR = "charts/saw-workspace-relay/files/saw_ui_limit.py"
+PREFLIGHT_SOURCE = "charts/saw-portal-container/files/preflight.py"
+PREFLIGHT_MIRRORS = ("charts/saw-users/files/preflight.py",
+                     "charts/openshell-rhdh/files/preflight.py")
+SOURCE_MIRRORS = [(UI_SOURCE, UI_MIRROR),
+                  *((PREFLIGHT_SOURCE, mirror) for mirror in PREFLIGHT_MIRRORS)]
 
 
 def outputs():
@@ -76,7 +81,8 @@ def test_list_names_every_generated_file():
     assert "charts/openshell-rhdh/files/workspace.py" in listed
     assert "charts/openshell-rhdh/files/saw_keycloak_admin.py" in listed
     assert UI_MIRROR in listed
-    assert len(listed) == 10 + len(shipped) + 1
+    assert set(PREFLIGHT_MIRRORS) <= set(listed)
+    assert len(listed) == 12 + len(shipped) + 1
     assert sorted(p.rsplit("/", 1)[1] for p in mirrored) == shipped
     assert "charts/openshell-saw/files/provider-profiles" in listed
     assert "charts/openshell-rhdh/files/create-workspace.yaml" in listed
@@ -89,7 +95,7 @@ def scratch(tmp_path):
     """A git repo with the generator, the profiles and their outputs, and a
     PATH whose python/python3 are this interpreter (it has PyYAML)."""
     repo = tmp_path / "repo"
-    for rel in ["scripts/saw-profile-catalog.py", ".githooks/pre-commit", "charts/openshell-saw/templates/_governed-proxy-policy.tpl", "charts/saw-users/files/workspace.py", "charts/openshell-keycloak/files/saw_keycloak_admin.py", UI_SOURCE, *outputs()]:
+    for rel in ["scripts/saw-profile-catalog.py", ".githooks/pre-commit", "charts/openshell-saw/templates/_governed-proxy-policy.tpl", "charts/saw-users/files/workspace.py", "charts/openshell-keycloak/files/saw_keycloak_admin.py", UI_SOURCE, PREFLIGHT_SOURCE, *outputs()]:
         if (ROOT / rel).is_dir():          # the mirror directory is listed as an owned path
             continue
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -242,23 +248,26 @@ def test_the_workflow_runs_on_profile_changes_without_pull_request_target():
     assert "charts/saw-bom/profiles/**" in on["pull_request"]["paths"]
     assert doc["permissions"] == {"contents": "write"}
     for event in ("pull_request", "push"):
-        assert UI_SOURCE in on[event]["paths"]
-        assert UI_MIRROR in on[event]["paths"]
+        for source, mirror in SOURCE_MIRRORS:
+            assert source in on[event]["paths"]
+            assert mirror in on[event]["paths"]
 
 
-@pytest.mark.parametrize("changed", [UI_SOURCE, UI_MIRROR])
-def test_transport_source_or_mirror_only_change_runs_generation(scratch, changed):
+@pytest.mark.parametrize("source,mirror", SOURCE_MIRRORS)
+@pytest.mark.parametrize("change_source", [True, False], ids=["source", "mirror"])
+def test_source_or_mirror_only_change_runs_generation(scratch, source, mirror, change_source):
     repo, env, git = scratch
+    changed = source if change_source else mirror
     target = repo / changed
-    target.write_text(target.read_text() + "\n# transport fixture change\n")
+    target.write_text(target.read_text() + "\n# mirror fixture change\n")
     git("add", changed)
     result = subprocess.run(["bash", ".githooks/pre-commit"], cwd=repo, env=env,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (repo / UI_MIRROR).read_bytes() == (repo / UI_SOURCE).read_bytes()
-    assert git("show", ":" + UI_MIRROR).stdout == (repo / UI_SOURCE).read_text()
-    if changed == UI_SOURCE:
-        assert UI_MIRROR in git("diff", "--cached", "--name-only").stdout
+    assert (repo / mirror).read_bytes() == (repo / source).read_bytes()
+    assert git("show", ":" + mirror).stdout == (repo / source).read_text()
+    if change_source:
+        assert mirror in git("diff", "--cached", "--name-only").stdout
     else:
         assert git("diff", "--cached", "--name-only").stdout == ""
 

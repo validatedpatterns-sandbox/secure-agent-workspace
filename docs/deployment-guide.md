@@ -52,7 +52,14 @@ All applications are defined in `values-prod.yaml` and deployed by the Validated
 | `governance-policy` | `openshell-agents` | Policy ConfigMaps (profiles + sandbox policy) |
 | `governance-interceptor` | `openshell-agents` | gRPC interceptor deployment; with `global.governance.engine: apf`, the APF inputs and an Argo CD app for the APF chart ([apf.md](apf.md)) |
 
-**Operator Subscriptions:** OpenShift Virtualization, RHBK (Keycloak), External Secrets Operator, RHDH, OpenShift AI.
+**Operator Subscriptions:** OpenShift Virtualization, RHBK (Keycloak), External Secrets Operator, RHDH, OpenShift AI, OpenShift Pipelines, OpenShift sandboxed containers, and OpenTelemetry. The pattern installs the sandboxed containers Operator on user workload clusters; Kata enrollment also verifies its installed CSV is `Succeeded`.
+
+Red Hat build of Trustee is optional: `global.confidential.enabled: true`
+selects the shared confidential overrides and adds its operator and restrictive
+configuration. Prepare its certificate Secrets and review its manual InstallPlan
+as described in [Trustee setup](trustee.md). This installs attestation services;
+the runtime and per-workspace attestation/credential integration have separate
+qualification requirements.
 
 ## Deployment Phases
 

@@ -40,6 +40,10 @@ COMMON_CHECKS = (
     "storage", "secrets", "registry", "providerEgress", "revisions",
 )
 KATA_CHECKS = ("osc", "kataConfig", "workers", "runtimeClass")
+OSC_NAMESPACE = "openshift-sandboxed-containers-operator"
+OSC_API = "/apis/operators.coreos.com/v1alpha1/namespaces/" + OSC_NAMESPACE
+OSC_SUBSCRIPTIONS_PATH = OSC_API + "/subscriptions"
+OSC_CSVS_PATH = OSC_API + "/clusterserviceversions"
 
 # This pinned image has /sandbox mode 0770, owned by 1000:0. The OpenShift
 # namespace UID cannot traverse it. The reviewed notebook build adds o+x.
@@ -368,6 +372,44 @@ def crd_established(obj):
         and condition.get("status") == "True" for condition in conditions)
 
 
+def sandboxed_operator_ready(subscriptions, csvs):
+    """Require the OSC Subscription's installed CSV, not a leftover Kata CRD."""
+    if not isinstance(subscriptions, list) or not isinstance(csvs, list):
+        return False
+    installed = set()
+    for csv in csvs:
+        if not isinstance(csv, dict):
+            continue
+        metadata, status = csv.get("metadata") or {}, csv.get("status") or {}
+        if (isinstance(metadata, dict) and isinstance(status, dict)
+                and metadata.get("namespace") == OSC_NAMESPACE
+                and not metadata.get("deletionTimestamp")
+                and status.get("phase") == "Succeeded"):
+            name = metadata.get("name")
+            if isinstance(name, str):
+                installed.add(name)
+    for subscription in subscriptions:
+        if not isinstance(subscription, dict):
+            continue
+        metadata = subscription.get("metadata") or {}
+        spec, status = subscription.get("spec") or {}, subscription.get("status") or {}
+        if not all(isinstance(value, dict) for value in (metadata, spec, status)):
+            continue
+        if (metadata.get("namespace") != OSC_NAMESPACE or metadata.get("deletionTimestamp")
+                or spec.get("name") != "sandboxed-containers-operator"):
+            continue
+        conditions = status.get("conditions") or []
+        if not isinstance(conditions, list) or any(
+                isinstance(item, dict) and item.get("status") == "True"
+                and item.get("type") in {"ResolutionFailed", "InstallPlanFailed"}
+                for item in conditions):
+            continue
+        name = status.get("installedCSV")
+        if isinstance(name, str) and name in installed:
+            return True
+    return False
+
+
 def api_resources_available(discovery, group_version, resource_names):
     """Check served API resources from discovery, including built-in APIs."""
     if not isinstance(discovery, dict) or discovery.get("groupVersion") != group_version:
@@ -429,6 +471,8 @@ def verify_kata_platform(site, runtime_class, kata_configs, nodes, api_readiness
     if not isinstance(api_readiness, dict):
         raise PreflightError("AgentSandboxUnavailable")
     if api_readiness.get("kataconfigs.kataconfiguration.openshift.io") is not True:
+        raise PreflightError("SandboxedContainersUnavailable")
+    if api_readiness.get("sandboxedOperator") is not True:
         raise PreflightError("SandboxedContainersUnavailable")
     if not isinstance(kata_configs, list):
         raise PreflightError("KataConfigNotReady")

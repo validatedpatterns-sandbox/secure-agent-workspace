@@ -319,6 +319,7 @@ def test_kata_platform_requires_ready_cluster_kataconfig_workers_and_apis():
         "spec": {},
     }]
     api_readiness = {name: True for name in (
+        "sandboxedOperator",
         "kataconfigs.kataconfiguration.openshift.io", "sandboxes.agents.x-k8s.io",
         "externalsecrets.external-secrets.io", "adminnetworkpolicies.policy.networking.k8s.io",
         "admissionregistration.k8s.io/v1",
@@ -327,6 +328,9 @@ def test_kata_platform_requires_ready_cluster_kataconfig_workers_and_apis():
                           "desired": {"version": "4.22.22"}}}
     assert preflight.verify_kata_platform(site, observed, configs, nodes,
                                           api_readiness, version) == ("worker-a",)
+    del api_readiness["sandboxedOperator"]
+    with pytest.raises(preflight.PreflightError, match="SandboxedContainersUnavailable"):
+        preflight.verify_kata_platform(site, observed, configs, nodes, api_readiness, version)
 
 
 def test_kata_platform_rejects_no_ready_node_in_approved_placement():
@@ -349,6 +353,7 @@ def test_kata_platform_rejects_no_ready_node_in_approved_placement():
                                         "installed": ["worker-a"]}}}],
             nodes,
             {name: True for name in (
+                "sandboxedOperator",
                 "kataconfigs.kataconfiguration.openshift.io", "sandboxes.agents.x-k8s.io",
                 "externalsecrets.external-secrets.io", "adminnetworkpolicies.policy.networking.k8s.io",
                 "admissionregistration.k8s.io/v1",

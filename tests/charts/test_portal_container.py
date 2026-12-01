@@ -405,6 +405,29 @@ def test_static_kata_projector_can_read_only_approved_platform_metadata():
     assert any(rule.get("resources") == ["nodes"] and rule.get("verbs") == ["list"]
                for rule in role["rules"])
     assert all("secrets" not in rule.get("resources", []) for rule in role["rules"])
+    olm, = [obj for obj in docs if obj["kind"] == "Role"
+            and obj["metadata"]["namespace"] == "openshift-sandboxed-containers-operator"]
+    assert olm["rules"] == [{"apiGroups": ["operators.coreos.com"],
+                             "resources": ["subscriptions", "clusterserviceversions"], "verbs": ["list"]}]
+
+
+def test_kata_enrollment_has_only_namespace_scoped_operator_read_access():
+    site = copy.deepcopy(SITE)
+    site["kataRuntimeClass"] = {"name": "kata", "uid": "11111111-1111-4111-8111-111111111111",
+                                "sha256": "a" * 64}
+    site["automaticEnrollment"]["reference"].update(
+        sandboxPlacement="a" * 64, sandboxPlacementBinding="b" * 64)
+    resources = render("saw-portal-container", U, "saw-" + U, {
+        "global": GLOBAL, "owner": U, "ownerSubject": site["subject"], "registration": REG,
+        "installationID": user()["installationID"], "vaultPrefix": user()["vaultPrefix"], "site": site})
+    olm, = [obj for obj in resources if obj["kind"] == "Role"
+            and obj["metadata"]["namespace"] == "openshift-sandboxed-containers-operator"]
+    assert olm["rules"] == [{"apiGroups": ["operators.coreos.com"],
+                             "resources": ["subscriptions", "clusterserviceversions"], "verbs": ["list"]}]
+    binding, = [obj for obj in resources if obj["kind"] == "RoleBinding"
+                and obj["metadata"]["name"] == olm["metadata"]["name"]]
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "enroll-" + REG,
+                                    "namespace": "saw-ctl-" + REG}]
 
 
 def test_static_mixed_backends_keep_vm_resolution_in_the_root():

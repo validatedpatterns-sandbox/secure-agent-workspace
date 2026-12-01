@@ -801,6 +801,12 @@ def test_kata_preflight_read_access_includes_the_rhdh_generator():
         ("ServiceAccount", "saw-portal-provisioner", "saw-portal"),
         ("ServiceAccount", "saw-workspaces-generator", "saw-portal"),
     }
+    olm = one(docs, "Role", "saw-portal-osc-preflight")
+    assert olm["metadata"]["namespace"] == "openshift-sandboxed-containers-operator"
+    assert olm["rules"] == [{"apiGroups": ["operators.coreos.com"],
+                             "resources": ["subscriptions", "clusterserviceversions"], "verbs": ["list"]}]
+    olm_binding = one(docs, "RoleBinding", "saw-portal-osc-preflight")
+    assert olm_binding["subjects"] == binding["subjects"]
 
 
 @pytest.mark.ci_external

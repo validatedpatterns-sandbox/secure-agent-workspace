@@ -1,0 +1,5 @@
+apiVersion: v2
+name: saw-trustee
+description: Optional Red Hat build of Trustee with a Restricted profile and closed bootstrap ingress
+type: application
+version: 0.1.0

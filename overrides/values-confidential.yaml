@@ -1,0 +1,42 @@
+# Selected by clusterGroup.sharedValueFiles when global.confidential.enabled
+# is true. Public configuration only; provision TLS keys outside Git.
+# Never set a top-level enabled here: shared files also reach saw-kata.
+clusterGroup:
+  namespaces:
+    trustee-operator-system:
+      operatorGroup: true
+      targetNamespaces:
+        - trustee-operator-system
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  subscriptions:
+    sandboxed-containers:
+      # Review OSC and Trustee as a compatible pair for confidential use.
+      installPlanApproval: Manual
+    trustee:
+      name: trustee-operator
+      namespace: trustee-operator-system
+      channel: stable
+      source: redhat-operators
+      # Upgrades can change token schemas and reference values. Review them.
+      installPlanApproval: Manual
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  applications:
+    saw-trustee:
+      name: saw-trustee
+      namespace: trustee-operator-system
+      path: charts/saw-trustee
+      overrides:
+        # Explicitly forward the resolved parent value, including when supplied
+        # as an installation parameter rather than committed to values-global.
+        - name: global.confidential.enabled
+          value: '{{ .Values.global.confidential.enabled }}'
+          forceString: false
+      # Retain the service on disablement until its registrations are retired.
+      syncPolicy:
+        automated:
+          prune: false
+          selfHeal: true
+        retry:
+          limit: 20

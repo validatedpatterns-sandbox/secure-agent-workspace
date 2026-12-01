@@ -1,0 +1,10 @@
+global:
+  confidential:
+    enabled: false
+
+# Existing kubernetes.io/tls Secrets in the release namespace. The operator
+# reads these; Helm never reads or generates private key material.
+trustee:
+  name: saw-trustee
+  httpsSecretName: saw-trustee-https
+  attestationTokenSecretName: saw-trustee-token

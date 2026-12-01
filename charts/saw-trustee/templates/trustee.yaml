@@ -1,0 +1,35 @@
+{{- if .Values.global.confidential.enabled }}
+{{- $t := .Values.trustee }}
+# Keep bootstrap KBS inaccessible to workloads until measured, registration-
+# specific authorization and ingress are implemented. The vendor operator owns
+# its generated policies; do not race it by pre-creating those ConfigMaps.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $t.name }}-bootstrap-deny
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  podSelector:
+    matchLabels:
+      app: kbs
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: confidentialcontainers.org/v1alpha1
+kind: TrusteeConfig
+metadata:
+  name: {{ $t.name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Prune=false,Delete=false
+spec:
+  profileType: Restricted
+  kbsServiceType: ClusterIP
+  httpsSpec:
+    tlsSecretName: {{ $t.httpsSecretName | quote }}
+  attestationTokenVerificationSpec:
+    tlsSecretName: {{ $t.attestationTokenSecretName | quote }}
+{{- end }}

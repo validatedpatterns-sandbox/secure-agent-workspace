@@ -515,6 +515,12 @@ NEW_KEYS = "hub/saw-alice/" + GEN[1]   # a replacement's
 @pytest.fixture
 def world(portal, monkeypatch, tmp_path):
     fake = Fake()
+    fake.objects[portal._preflight.OSC_SUBSCRIPTIONS_PATH] = {"items": [{
+        "metadata": {"namespace": portal._preflight.OSC_NAMESPACE},
+        "spec": {"name": "sandboxed-containers-operator"}, "status": {"installedCSV": "osc.v1"}}]}
+    fake.objects[portal._preflight.OSC_CSVS_PATH] = {"items": [{
+        "metadata": {"name": "osc.v1", "namespace": portal._preflight.OSC_NAMESPACE},
+        "status": {"phase": "Succeeded"}}]}
     fake.objects["/apis/config.openshift.io/v1/clusterversions/version"] = {
         "status": {"conditions": [{"type": "Available", "status": "True"}],
                    "desired": {"version": "4.22.0"}}}
@@ -2036,6 +2042,29 @@ def test_kata_portal_preflight_rejects_changed_runtime_before_vault(portal, worl
 
     assert portal.main(["create", "saw-req-katabad"]) == 1
     assert "Kata preflight failed: RuntimeClassHandlerMismatch" in capsys.readouterr().out
+    assert not fake.vault and REGISTRY not in fake.objects
+
+
+@pytest.mark.parametrize("missing", ["subscription", "csv", "failed-csv"])
+def test_kata_registration_requires_installed_operator_before_vault(
+        portal, world, monkeypatch, capsys, missing):
+    fake, signer = world
+    site = synthetic_preflight_site(portal, {
+        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
+        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a" * 64}},
+    }, "kata")
+    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","kata"]')
+    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
+    if missing == "subscription":
+        fake.objects[portal._preflight.OSC_SUBSCRIPTIONS_PATH] = {"items": []}
+    elif missing == "csv":
+        fake.objects[portal._preflight.OSC_CSVS_PATH] = {"items": []}
+    else:
+        fake.objects[portal._preflight.OSC_CSVS_PATH]["items"][0]["status"]["phase"] = "Failed"
+    fake.request("saw-req-nooperator", ds_request(
+        signer, deploymentMode="kata", profile="audited-openclaw"))
+    assert portal.main(["create", "saw-req-nooperator"]) == 1
+    assert "SandboxedContainersUnavailable" in capsys.readouterr().out
     assert not fake.vault and REGISTRY not in fake.objects
 
 

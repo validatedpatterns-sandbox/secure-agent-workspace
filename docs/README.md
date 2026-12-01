@@ -33,6 +33,9 @@ quickstart, and the supported-provider and secrets tables.
 
 ## Features & how-to
 
+[Optional Trustee setup](trustee.md) explains the global switch, shared
+overrides, certificate prerequisites, operator installation, and current scope.
+
 | Doc | What it covers |
 |---|---|
 | [Harness bundles](harness-bundles.md) | Ship skills, MCP servers and tool plugins into a sandbox |

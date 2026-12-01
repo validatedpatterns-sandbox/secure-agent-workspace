@@ -8,6 +8,7 @@ on the port the route reaches, which signs in with Keycloak and admits only
 the workspace owner.
 """
 import json
+import re
 import shlex
 
 import pytest
@@ -646,3 +647,23 @@ def test_the_gateway_does_not_use_nemoclaws_explicit_proxy(ab):
         script = ab.openclaw_gateway_script(cfg, ws, sb, "OPENCLAW_HOME=/sandbox")
         assert "openclaw config unset proxy >/dev/null 2>&1 || true" in script
         assert script.index("openclaw config unset proxy") < script.index("openclaw gateway run")
+
+
+def test_the_gateway_starts_with_host_executed_automations_off(ab):
+    """OPENCLAW_DISABLE_CRON_HOST_EXECUTION is read only at gateway start, so
+    the supervisor exports it before `openclaw gateway run`; it is part of
+    the fingerprint, so a gateway started without it is restarted."""
+    script = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
+    sup = script.split("<<'SAWSUP'", 1)[1].split("\nSAWSUP", 1)[0]
+    lines = sup.splitlines()
+    export = lines.index("export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1")
+    run = next(i for i, l in enumerate(lines) if "openclaw gateway run" in l)
+    assert export < run
+    without = ab.openclaw_gateway_script.__globals__["OPENCLAW_GATEWAY_LAUNCH_ENV"]
+    ab.openclaw_gateway_script.__globals__["OPENCLAW_GATEWAY_LAUNCH_ENV"] = ""
+    try:
+        old = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
+    finally:
+        ab.openclaw_gateway_script.__globals__["OPENCLAW_GATEWAY_LAUNCH_ENV"] = without
+    fp = re.compile(r"!= ([0-9a-f]{64})")
+    assert fp.search(script).group(1) != fp.search(old).group(1)

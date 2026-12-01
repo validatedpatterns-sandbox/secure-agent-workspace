@@ -669,6 +669,12 @@ HARNESS_CONFIG_KEYS = ("plugins.load.paths", "skills.load.extraDirs")
 OPENCLAW_CHAT_CHANNELS = frozenset({"slack"})
 OPENCLAW_EXEC_ENV = ("OPENCLAW_HOME=/sandbox SQLITE_TMPDIR=/sandbox/.openclaw/state "
                      "TMPDIR=/sandbox/.openclaw/state OPENCLAW_NIX_MODE=0")
+# The control-UI gateway's launch environment. OpenClaw reads this only at
+# gateway start (config cannot change it): it refuses host-executed
+# automations (command/script payloads, condition triggers, on-exit
+# schedules, gateway-hosted streams), saved and manual runs included.
+# Scheduled agent turns still run.
+OPENCLAW_GATEWAY_LAUNCH_ENV = "OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1"
 # The podman driver's workload container (its supervisor has the same
 # sandbox labels but not the user's mounts): isolation.rs WORKLOAD_FILTER.
 WORKLOAD_ROLE_LABEL = "openshell.ai/isolation-role=sandbox"
@@ -5378,7 +5384,8 @@ def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, pro
     lines.append(f"# providers: {' '.join(sorted(providers))}")
     # Every setting above is fixed text (the secret stays "$secret"), so
     # their digest says whether the running gateway has them.
-    fingerprint = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    # The launch environment is part of it, so changing it restarts the gateway.
+    fingerprint = hashlib.sha256("\n".join([*lines, OPENCLAW_GATEWAY_LAUNCH_ENV]).encode()).hexdigest()
     fp_file = '"${OPENCLAW_HOME:-/sandbox}/.openclaw/saw-gateway.sha256"'
     if users is not None:
         lines += [
@@ -5400,6 +5407,7 @@ def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, pro
         "# SAW: keep the OpenClaw control-UI gateway (:18789) alive; relaunch it",
         "# if it exits. Output goes to a file so a broken PID 1 stderr pipe can",
         "# never take the gateway down; a disposable tail mirrors it to PID 1.",
+        f"export {OPENCLAW_GATEWAY_LAUNCH_ENV}",
         "log=${OPENCLAW_HOME:-/sandbox}/.openclaw/state/openclaw-gateway.log",
         'mkdir -p "${OPENCLAW_HOME:-/sandbox}/.openclaw/state" 2>/dev/null || true',
         ': >> "$log" 2>/dev/null || true',

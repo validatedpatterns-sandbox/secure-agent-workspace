@@ -899,7 +899,9 @@ def test_a_stdio_server_gets_its_key_only_through_the_provider(ab, fake_env, con
     scripts = [c[-1] for c in fake_env.openshell_calls()
                if c[:2] == ["sandbox", "exec"] and c[3] == "notebook"]
     gateway_run = next(s for s in scripts if 'cat > "$SUP"' in s)
-    assert gateway_run.count("export ") == 1, "only the gateway token is exported"
+    # Besides the gateway's own environment, only the automation kill switch.
+    assert gateway_run.count("export ") == 2, "only the gateway token is exported"
+    assert "export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1\n" in gateway_run
     # The server is re-declared in openclaw.json with ${VAR} references only:
     # OpenClaw fills in the placeholder there, never a key.
     declared = notebook(fake_env)["openclawConfig"]["mcp.servers.echo"]

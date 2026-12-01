@@ -11,6 +11,7 @@ from saw_kubernetes.audit import capture
 from saw_kubernetes.compiler import compile_profile_files, digest
 from saw_kubernetes.intent import build_intent
 from preflight import PreflightError, api_resources_available, crd_established, verify_kata_platform
+from preflight import OSC_SUBSCRIPTIONS_PATH, OSC_CSVS_PATH, sandboxed_operator_ready
 from portal_contract import verify_contract
 from receipt import receipt_key
 from gateway_ca import read_public_ca
@@ -67,6 +68,8 @@ def once(x):
             if exc.code == 404:raise PreflightError("ClusterVersionUnavailable") from None
             raise
         api_readiness={}
+        api_readiness["sandboxedOperator"]=sandboxed_operator_ready(
+            api(OSC_SUBSCRIPTIONS_PATH).get("items"), api(OSC_CSVS_PATH).get("items"))
         for name in ("kataconfigs.kataconfiguration.openshift.io", "sandboxes.agents.x-k8s.io",
                      "externalsecrets.external-secrets.io", "adminnetworkpolicies.policy.networking.k8s.io"):
             try:

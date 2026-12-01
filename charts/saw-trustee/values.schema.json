@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["global", "trustee"],
+  "properties": {
+    "global": {
+      "type": "object",
+      "required": ["confidential"],
+      "properties": {
+        "confidential": {
+          "type": "object",
+          "required": ["enabled"],
+          "properties": {"enabled": {"type": "boolean"}}
+        }
+      }
+    },
+    "trustee": {
+      "type": "object",
+      "required": ["name", "httpsSecretName", "attestationTokenSecretName"],
+      "properties": {
+        "name": {"type": "string", "maxLength": 40, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+        "httpsSecretName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+        "attestationTokenSecretName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"}
+      }
+    }
+  }
+}

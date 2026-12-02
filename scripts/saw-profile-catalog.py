@@ -199,6 +199,13 @@ def catalog():
                     sandboxes[-1]["endpointInput"] = ".".join(endpoint_ref)
                 if model_ref:
                     sandboxes[-1]["modelInput"] = ".".join(model_ref)
+                # Optional model settings read from the same Secret: public,
+                # like the model, so a container runtime gets them as inputs.
+                settings = {key: ".".join(secret_ref(sb["inference"][key]))
+                            for key in ("thinking", "reasoning", "maxTokens", "contextWindow")
+                            if secret_ref((sb.get("inference") or {}).get(key))}
+                if settings:
+                    sandboxes[-1]["modelSettingInputs"] = settings
             workspaces.append({"name": name, "description": description, "enabled": enabled,
                                "sandboxes": sandboxes})
             if not enabled:

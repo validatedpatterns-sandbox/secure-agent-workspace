@@ -2282,6 +2282,34 @@ def test_public_nvidia_selector_uses_its_catalog_field(portal, field):
             portal.public_model_inputs(profile, inputs)
 
 
+def test_custom_inference_model_settings_become_public_inputs(portal):
+    """The custom-inference profile's optional model settings reach a
+    container runtime as public inputs, like the model; empty ones do not."""
+    catalog = json.loads((PORTAL.parent / "profile-catalog.json").read_text())
+    profile = catalog["profiles"]["custom-inference"]
+    (sb,) = [sb for ws in profile["workspaces"] for sb in ws["sandboxes"] if sb.get("endpointInput")]
+    assert sb["modelSettingInputs"] == {"thinking": "inference.thinking", "reasoning": "inference.reasoning",
+                                        "maxTokens": "inference.max_tokens",
+                                        "contextWindow": "inference.context_window"}
+    inputs = {"inference": {"api_key": "private-test-key", "url": "https://models.example.test/v1",
+                            "model": "org/model", "thinking": "high", "reasoning": "false",
+                            "max_tokens": "32768", "context_window": ""}}
+    assert portal.public_model_inputs(profile, inputs) == {
+        "inference.model": "org/model", "inference.thinking": "high",
+        "inference.reasoning": "false", "inference.max_tokens": "32768"}
+
+
+@pytest.mark.parametrize("field,value", [("thinking", "max"), ("reasoning", "yes"), ("max_tokens", "0"),
+                                         ("context_window", "1e6"), ("max_tokens", "$(id)"),
+                                         ("thinking", "private-test-key")])
+def test_custom_inference_model_settings_are_validated(portal, field, value):
+    catalog = json.loads((PORTAL.parent / "profile-catalog.json").read_text())
+    profile = catalog["profiles"]["custom-inference"]
+    inputs = {"inference": {"api_key": "private-test-key", "model": "org/model", field: value}}
+    with pytest.raises(portal.PortalError, match="invalid "):
+        portal.public_model_inputs(profile, inputs)
+
+
 def test_owner_state_change_is_generation_scoped_and_does_not_touch_vault(portal, world, monkeypatch):
     fake, signer = world
     site = synthetic_preflight_site(portal, {

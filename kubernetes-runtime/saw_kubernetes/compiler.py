@@ -172,12 +172,38 @@ def compile_profile(profile_dir, config):
     return compile_profile_files(files, config)
 
 
+def _model_settings(info):
+    """The model entry's extra fields and the thinking default, as the VM
+    installer applies them: an explicit reasoning flag wins; otherwise any
+    thinking level but off marks the model as reasoning (with the efforts
+    OpenClaw sends as reasoning_effort)."""
+    entry = {key: info[key] for key in ("contextWindow", "maxTokens") if key in info}
+    thinking = info.get("thinking", "")
+    reasoning = info.get("reasoning")
+    if reasoning is None and thinking:
+        reasoning = thinking != "off"
+    if reasoning is not None:
+        entry["reasoning"] = reasoning
+        if reasoning:
+            entry["compat"] = {"supportedReasoningEfforts": list(shared.REASONING_EFFORTS)}
+    return entry, thinking
+
+
 def _openclaw_startup(kind, info):
     key_env = governed.inference_key_env(kind)
     endpoint = info.get("baseUrl") or shared.NATIVE_BASE_URLS[kind]
     provider_id = shared.openclaw_managed_provider_id(kind)
     timeout = info.get("timeoutSeconds", 0)
+    entry, thinking = _model_settings(info)
+    # Unchanged text when there are no settings, so existing pods keep their command.
+    model_entry = ("{id: model, name: model}" if not entry else
+                   "Object.assign({id: model, name: model}, " + json.dumps(entry, sort_keys=True) + ")")
+    defaults = ("" if not thinking else
+                "config.agents.defaults.models = {['@SAW_PROVIDER_ID@/' + model]: "
+                "{params: {thinking: " + json.dumps(thinking) + "}}};\n")
     return (Path(__file__).with_name("openclaw.sh").read_text()
+            .replace("@SAW_MODEL_ENTRY@", model_entry)
+            .replace("@SAW_MODEL_DEFAULTS@\n", defaults)
             .replace("@SAW_PROVIDER_KEY@", json.dumps(provider_id))
             .replace("@SAW_BASE_URL@", json.dumps(endpoint))
             .replace("@SAW_TIMEOUT@", f"timeoutSeconds: {timeout}, " if timeout else "")
@@ -204,9 +230,20 @@ def _compatible_inference(workspace, sandbox, config):
             raise ContractError("custom inference endpoint is not approved") from exc
     inputs = config.get("modelInputs", {})
     credentials = {(b["secret"], b["key"]) for b in config.get("credentialBindings", [])}
+    # The optional model settings (thinking, reasoning, maxTokens,
+    # contextWindow) this sandbox's profile reads from its inference Secret.
+    # Like the model, the runtime takes them from public inputs; absent is "".
+    settings = set()
+    for name in shared.MODEL_SETTING_KEYS:
+        src = (sandbox.inference or {}).get(name)
+        ref = src.get("secretKeyRef") if isinstance(src, dict) else None
+        if isinstance(ref, dict) and ref.get("name") == provider.credential_secret:
+            settings.add(ref.get("key"))
     def read_model(secret, key):
         if secret != provider.credential_secret or (secret, key) in credentials:
             raise ContractError("model input is outside the public inference binding")
+        if key in settings:
+            return inputs.get(secret + "." + key, "")
         if custom and key == "url":
             return endpoint
         if custom and key != "model":

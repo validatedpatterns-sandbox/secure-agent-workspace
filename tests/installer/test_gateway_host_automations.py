@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import profile_files
+from test_apply_profiles import applier_with_shipped_profiles, creds, profiles  # noqa: F401
 
 KILL_SWITCH = "OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1"
 
@@ -102,20 +103,46 @@ def test_opting_in_or_out_restarts_the_gateway(ab):
     assert fingerprint(False) != fingerprint(True)
 
 
-def verify(ab, output, host_automations=False):
-    applier = SimpleNamespace(cli=lambda *a, **k: SimpleNamespace(ok=True, out=output, err=""))
+def verify(ab, output, host_automations=False, ok=True):
+    applier = SimpleNamespace(cli=lambda *a, **k: SimpleNamespace(ok=ok, out=output, err=""))
     sb = SimpleNamespace(host_automations=host_automations, name="notebook")
     return ab.ProfileApplier.verify_gateway_launch(applier, None, sb, ("sandbox", "exec"))
 
 
 def test_verify_fails_a_gateway_the_read_only_supervisor_did_not_start(ab):
-    assert verify(ab, "gateway trusted\nsupervisor trusted\n") == []
+    done = "scan-complete\n"
+    assert verify(ab, "gateway trusted\nsupervisor trusted\n" + done) == []
     assert any(KILL_SWITCH in f and "did not start" in f
-               for f in verify(ab, "gateway untrusted\nsupervisor trusted\n"))
+               for f in verify(ab, "gateway untrusted\nsupervisor trusted\n" + done))
     assert any("outside the read-only gate mount" in f
-               for f in verify(ab, "gateway trusted\nsupervisor untrusted\n"))
-    # No gateway yet (no usable provider) or an unreadable answer: nothing to judge.
-    assert verify(ab, "") == [] and verify(ab, "garbage\n") == []
+               for f in verify(ab, "gateway trusted\nsupervisor untrusted\n" + done))
+    # A completed scan with no process verdict means no gateway is running.
+    assert verify(ab, done) == []
+    assert verify(ab, "") and verify(ab, "garbage\n")
+    assert verify(ab, done, ok=False)
+
+
+def test_revoking_opt_in_restarts_a_providerless_gateway(
+        ab, fake_env, config, profiles, creds):
+    sb = notebook(profiles)
+    sb.host_automations = True
+    applier_with_shipped_profiles(ab, config, creds).apply(profiles)
+
+    gate = fake_env.state / "volumes" / ab.sandbox_volume_name(
+        ab.GATE_VOLUME_PREFIX, "default", sb.name)
+    supervisor = gate / ab.GATEWAY_SUPERVISOR
+    assert KILL_SWITCH not in supervisor.read_text()
+
+    sb.host_automations = False
+    sb.providers = []
+    retry = applier_with_shipped_profiles(ab, config, creds)
+    before = len(fake_env.openshell_calls())
+    retry.apply(profiles)
+
+    calls = fake_env.openshell_calls()[before:]
+    assert any(c[:2] == ["sandbox", "exec"] and "SUP=/sandbox/.saw/trusted/" in c[-1]
+               for c in calls)
+    assert f"export {KILL_SWITCH}" in supervisor.read_text()
 
 
 def start_gateway(tmp_path, ab, *, supervised):
@@ -145,6 +172,7 @@ def test_the_check_follows_the_gateway_to_its_supervisor(ab, tmp_path, supervise
         out = subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout.splitlines()
         assert expected in out
         assert ("supervisor trusted" in out) is supervised
+        assert "scan-complete" in out
         assert "/environ" not in script
     finally:
         os.killpg(proc.pid, 9)

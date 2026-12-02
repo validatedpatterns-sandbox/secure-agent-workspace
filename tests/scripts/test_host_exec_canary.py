@@ -19,7 +19,7 @@ REFUSAL = ("invalid cron.add params: Automation jobs that execute on the Gateway
            "disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION")
 
 
-def fake_cli(bin_dir, jobs, refuse_at):
+def fake_cli(bin_dir, jobs, refuse_at, *, create_error=False, list_fails=False):
     """OpenClaw 2026.11.8's form: `automations create <name> --cron <expr>
     --command <shell>`. refuse_at: "create" (what the kill switch does, found
     live), "run", or None (host execution allowed)."""
@@ -29,9 +29,11 @@ case "$1 $2" in
   "automations create")
     n=$3; shift 3
     while [ $# -gt 0 ]; do case "$1" in --command) c=$2; shift 2;; *) shift;; esac; done
+    if [ "{create_error}" = True ]; then echo "error: unauthorized" >&2; exit 1; fi
     if [ "{refuse_at}" = create ]; then echo "{REFUSAL}" >&2; exit 1; fi
     printf '%s\\n%s\\n' "$n" "$c" > {jobs}; echo "created";;
   "automations list")
+    if [ "{list_fails}" = True ]; then echo "error: unauthorized" >&2; exit 1; fi
     if [ -f {jobs} ]; then printf '{{"jobs":[{{"id":"job-1","name":"%s"}}]}}' "$(head -1 {jobs})"; else echo '{{"jobs":[]}}'; fi;;
   "automations run")
     if [ "{refuse_at}" = run ]; then echo "{REFUSAL}" >&2; exit 1; fi
@@ -42,14 +44,16 @@ esac
     exe.chmod(0o755)
 
 
-def run_canary(tmp_path, *, supervised=True, switch_on=True, refuse_at="create"):
+def run_canary(tmp_path, *, supervised=True, switch_on=True, refuse_at="create",
+               create_error=False, list_fails=False):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     home = tmp_path / "home"
     (home / ".openclaw" / "state").mkdir(parents=True)
     trusted = home / ".saw" / "trusted"
     trusted.mkdir(parents=True)
-    fake_cli(bin_dir, tmp_path / "jobs", refuse_at)
+    fake_cli(bin_dir, tmp_path / "jobs", refuse_at,
+             create_error=create_error, list_fails=list_fails)
     gateway = 'bash -c \'exec -a "openclaw gateway run" sleep 30\''
     sup = trusted / "saw-gateway-supervise.sh"
     sup.write_text((f"export {SWITCH}=1\n" if switch_on else "") + gateway + "\n")
@@ -89,3 +93,13 @@ def test_a_gateway_the_supervisor_did_not_start_fails(tmp_path):
 def test_a_supervisor_without_the_switch_fails(tmp_path):
     done = run_canary(tmp_path, switch_on=False)
     assert done.returncode == 7 and "trusted-without-switch" in done.stdout
+
+
+def test_an_authentication_error_on_create_fails(tmp_path):
+    done = run_canary(tmp_path, refuse_at=None, create_error=True)
+    assert done.returncode == 8 and "no kill-switch refusal seen" in done.stdout
+
+
+def test_a_failed_automation_list_fails(tmp_path):
+    done = run_canary(tmp_path, refuse_at="create", list_fails=True)
+    assert done.returncode == 8 and "cannot list automations" in done.stdout

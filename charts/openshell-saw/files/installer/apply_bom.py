@@ -2395,6 +2395,7 @@ def gateway_launch_check_script():
         f'  case "$c" in *" {trusted}"*) echo "supervisor trusted";; '
         '*) echo "supervisor untrusted";; esac',
         "done",
+        'echo "scan-complete"',
     ]) + "\n"
 
 
@@ -3917,13 +3918,16 @@ class ProfileApplier:
             write_json_atomic(self.confinement_stops_path, self.confinement_stops, mode=0o600)
 
     def resume_openclaw(self, ws, sb):
-        """Resume a previously configured agent without changing its provider.
+        """Resume an existing agent after repair or a trusted gate change.
 
         A fresh sandbox with no provider has no saved gateway supervisor and
         remains unonboarded. A repaired existing agent keeps its current model
-        and credential configuration, even when no provider is usable now.
+        and credential configuration, even when no provider is usable now. A
+        changed gate bundle also restarts its gateway so policy changes take
+        effect in the launch environment.
         """
-        if self.migration_key(ws, sb) not in self.confinement_stops:
+        if (self.migration_key(ws, sb) not in self.confinement_stops
+                and not self.gate_refilled.get((ws.name, sb.name), False)):
             return
         if not self.wait_exec_ready(ws, sb):
             raise InstallerError(f"sandbox '{sb.name}': cannot resume confinement repair")
@@ -4457,8 +4461,12 @@ class ProfileApplier:
         is what proves the gateway's launch environment. No running gateway
         is not a failure (a sandbox with no usable provider never starts one)."""
         seen = self.cli(*exec_cmd, "sh", "-c", gateway_launch_check_script(), check=False, quiet=True)
+        lines = (seen.out or "").splitlines()
+        if not seen.ok or not lines or lines[-1] != "scan-complete":
+            return [f"cannot inspect the sandbox's gateway processes; the launch "
+                    f"environment ({HOST_AUTOMATIONS_OFF} included) is unverified"]
         failures = []
-        for line in (seen.out or "").splitlines():
+        for line in lines:
             if line == "gateway untrusted":
                 failures.append("an OpenClaw gateway runs that the read-only supervisor did not start "
                                 f"(its launch environment, {HOST_AUTOMATIONS_OFF} included, is unknown)")

@@ -213,6 +213,19 @@ Confinement repair stops the agent before changing its mounted policy. If guest 
 
 The mounted plugin and policy are read-only to the agent. The installer recreates an existing agent sandbox missing its gate or audit mount, archiving and verifying its `/sandbox` files before deletion and restoring them into the replacement. If archiving fails, it keeps the existing sandbox and reports the error. The writable `openclaw.json` can still be changed between applies; the next apply checks the loaded plugin again. This is not a cluster OCSF pipeline.
 
+### Host-executed automations
+
+OpenClaw runs some automations as the gateway process itself, not as a tool call: command and script payloads, condition triggers, `on-exit` schedules and gateway-hosted `stream` sources. The tool gate sees the `openclaw automations` command that creates or runs one (it needs approval, above), but not the command the job then runs. Once a job is approved, or **Allow always** is on, an agent with gateway access can run arbitrary commands with the gateway's privileges.
+
+SAW therefore starts every OpenClaw gateway with `OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1`. OpenClaw reads it only at launch, and gateway configuration cannot change it. With it set, the gateway refuses those job kinds, including saved jobs and manual runs. Scheduled agent turns still run, and refused jobs can still be disabled or removed. `cron.enabled: false` and `OPENCLAW_SKIP_CRON=1` are not enough on their own: they do not stop a manual run.
+
+- **VM workspaces:** the gateway's keep-alive supervisor (`saw-gateway-supervise.sh`) is part of the gate bundle, on the read-only `/sandbox/.saw/trusted` mount, so the agent cannot edit how its gateway starts. Earlier releases wrote it into the writable `/sandbox/.openclaw/state`; the installer now deletes that copy and never runs it. If the gate mount is missing, the gateway is not started.
+- **Container workspaces:** `openclaw.sh` exports the variable before `exec openclaw gateway run`. The gateway is the container's main process, so the agent cannot change its environment.
+- **Verification:** `saw-apply` reads `/proc/<pid>/environ` of each running gateway and fails if it does not match the profile. It also fails if a supervisor runs from anywhere but the trusted mount. The pattern e2e (`HOST_EXEC_CANARY_SCRIPT` in `scripts/ci/pattern_e2e.py`) tries to create and run a command automation that touches a canary file, and fails if the canary appears.
+- **Opt-in:** a trusted deployment that needs these job kinds sets `allowHostExecutedAutomations: true` on the OpenClaw or NemoClaw sandbox in its profile. Only a real YAML `true` counts. Changing it refills the gate volume and restarts the gateway. Container workspaces do not offer the opt-in yet.
+
+Residual risk: the supervisor and the gateway run as the sandbox user, so an agent that can run arbitrary commands could still stop them and start its own gateway without the variable. The read-only supervisor and the verification above catch an edited launch and a gateway that was restarted without the switch on the next apply, but they cannot prevent that by themselves. The tool gate's `exec` policy (no `sh -c`, no unlisted commands) is what keeps the agent from doing it.
+
 The gate tests live in `charts/openshell-saw/files/installer/tool-gate.test.mjs`
 and `tests/installer/test_tool_gate.py`. They run in `make test` and CI.
 `make test-tool-gate` runs the Node unit tests alone. See the

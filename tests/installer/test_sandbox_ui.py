@@ -8,11 +8,10 @@ on the port the route reaches, which signs in with Keycloak and admits only
 the workspace owner.
 """
 import json
-import re
 import shlex
 
 import pytest
-from conftest import TEST_PROXY
+from conftest import TEST_PROXY, stand_in_supervisor
 
 from test_apply_profiles import creds, make_applier, profiles  # noqa: F401 (fixtures)
 
@@ -481,8 +480,9 @@ def test_start_openclaw_sets_the_origins(ab, fake_env, config, profiles, creds):
                if c[:2] == ["sandbox", "exec"] and c[3] == "notebook"]
     assert any("gateway.controlUi.allowedOrigins" in s and
                "https://alice-default-notebook-ui.apps.example.com" in s for s in scripts)
-    run = next(s for s in scripts if 'cat > "$SUP"' in s)
-    assert "--bind lan" in run, "the gateway listens on 0.0.0.0 in the sandbox"
+    assert any('SUP=/sandbox/.saw/trusted/' in s for s in scripts)
+    # The read-only supervisor starts it.
+    assert "--bind lan" in ab.gateway_supervisor_script(), "the gateway listens on 0.0.0.0 in the sandbox"
 
 
 def config_sets(script):
@@ -550,6 +550,9 @@ esac
     script = script.replace("\n  sleep 2\n", "\n  exit 0\n")
     # The test runner's PID 1 stderr is not the sandbox's podman log fd.
     script = script.replace("/proc/1/fd/2", shlex.quote(str(tmp_path / "gateway.log")))
+    stand_in_supervisor(script, ("/sandbox", str(home)), ("tail -n 0 -f", "tail -n 0"),
+                        ("\n  sleep 2\n", "\n  exit 0\n"),
+                        ("/proc/1/fd/2", shlex.quote(str(tmp_path / "gateway.log"))))
     subprocess.run(["sh", "-c", script], check=True, timeout=30,
                    env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
     import time
@@ -634,7 +637,7 @@ def test_start_openclaw_runs_the_gateway_script(ab, fake_env, config, profiles, 
     make_applier(ab, config, creds).apply(profiles)
     scripts = [c[-1] for c in fake_env.openshell_calls()
                if c[:2] == ["sandbox", "exec"] and c[3] == "notebook"]
-    run = next(s for s in scripts if 'cat > "$SUP"' in s)
+    run = next(s for s in scripts if 'SUP=/sandbox/.saw/trusted/' in s)
     assert "gateway.auth.mode '\"trusted-proxy\"'" in run
 
 
@@ -648,22 +651,3 @@ def test_the_gateway_does_not_use_nemoclaws_explicit_proxy(ab):
         assert "openclaw config unset proxy >/dev/null 2>&1 || true" in script
         assert script.index("openclaw config unset proxy") < script.index("openclaw gateway run")
 
-
-def test_the_gateway_starts_with_host_executed_automations_off(ab):
-    """OPENCLAW_DISABLE_CRON_HOST_EXECUTION is read only at gateway start, so
-    the supervisor exports it before `openclaw gateway run`; it is part of
-    the fingerprint, so a gateway started without it is restarted."""
-    script = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
-    sup = script.split("<<'SAWSUP'", 1)[1].split("\nSAWSUP", 1)[0]
-    lines = sup.splitlines()
-    export = lines.index("export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1")
-    run = next(i for i, l in enumerate(lines) if "openclaw gateway run" in l)
-    assert export < run
-    without = ab.openclaw_gateway_script.__globals__["OPENCLAW_GATEWAY_LAUNCH_ENV"]
-    ab.openclaw_gateway_script.__globals__["OPENCLAW_GATEWAY_LAUNCH_ENV"] = ""
-    try:
-        old = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
-    finally:
-        ab.openclaw_gateway_script.__globals__["OPENCLAW_GATEWAY_LAUNCH_ENV"] = without
-    fp = re.compile(r"!= ([0-9a-f]{64})")
-    assert fp.search(script).group(1) != fp.search(old).group(1)

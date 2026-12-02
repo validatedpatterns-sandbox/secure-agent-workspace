@@ -669,12 +669,11 @@ HARNESS_CONFIG_KEYS = ("plugins.load.paths", "skills.load.extraDirs")
 OPENCLAW_CHAT_CHANNELS = frozenset({"slack"})
 OPENCLAW_EXEC_ENV = ("OPENCLAW_HOME=/sandbox SQLITE_TMPDIR=/sandbox/.openclaw/state "
                      "TMPDIR=/sandbox/.openclaw/state OPENCLAW_NIX_MODE=0")
-# The control-UI gateway's launch environment. OpenClaw reads this only at
-# gateway start (config cannot change it): it refuses host-executed
-# automations (command/script payloads, condition triggers, on-exit
-# schedules, gateway-hosted streams), saved and manual runs included.
-# Scheduled agent turns still run.
-OPENCLAW_GATEWAY_LAUNCH_ENV = "OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1"
+# A marker that the installer started this sandbox's agent (the supervisor
+# itself is on the read-only gate mount, so it is always there).
+GATEWAY_STARTED_MARKER = "/sandbox/.openclaw/state/saw-gateway-started"
+# The supervisor's old, sandbox-writable home: removed, never run.
+LEGACY_GATEWAY_SUPERVISOR = "/sandbox/.openclaw/state/saw-gateway-supervise.sh"
 # The podman driver's workload container (its supervisor has the same
 # sandbox labels but not the user's mounts): isolation.rs WORKLOAD_FILTER.
 WORKLOAD_ROLE_LABEL = "openshell.ai/isolation-role=sandbox"
@@ -2365,6 +2364,25 @@ _SUP_PIDS_SH = _GATEWAY_PIDS_SH.replace("gateway_pids()", "sup_pids()").replace(
     '*"openclaw gateway run"*|openclaw-gateway*', "*saw-gateway-supervise.sh*")
 
 
+def gateway_launch_check_script():
+    """Print `gateway on|off` per running gateway (the kill switch in its
+    launch environment or not) and `supervisor trusted|untrusted` per
+    supervisor (run from the gate mount or not)."""
+    return "\n".join([
+        _GATEWAY_PIDS_SH,
+        _SUP_PIDS_SH,
+        "for p in $(gateway_pids); do",
+        f'  if tr "\\000" "\\n" < /proc/$p/environ 2>/dev/null | grep -qx {shlex.quote(HOST_AUTOMATIONS_OFF)}; '
+        'then echo "gateway on"; else echo "gateway off"; fi',
+        "done",
+        "for p in $(sup_pids); do",
+        '  c=$(tr "\\000" " " < /proc/$p/cmdline 2>/dev/null)',
+        f'  case "$c" in *" {GATE_MOUNT}/{GATEWAY_SUPERVISOR}"*) echo "supervisor trusted";; '
+        '*) echo "supervisor untrusted";; esac',
+        "done",
+    ]) + "\n"
+
+
 class HarnessVolume:
     """A sandbox's podman named volume holding its harness bundle tree
     unchanged, plus a marker with the source and tree digest. An unchanged,
@@ -3144,7 +3162,8 @@ class ProfileApplier:
         return _saw_core.tool_gate_identity(owner, self.cfg.get("ownerSubject"), ws.name, sb.name)
 
     def tool_gate_bundle(self, ws, sb):
-        return _saw_core.tool_gate_bundle(Path(__file__).resolve().parent, self.tool_gate_identity(ws, sb))
+        return _saw_core.tool_gate_bundle(Path(__file__).resolve().parent, self.tool_gate_identity(ws, sb),
+                                          supervisor=gateway_supervisor_script(sb.host_automations))
 
     def prepare_tool_gate(self, ws, sb, existing=False):
         """Fill trusted plugin, policy and identity from the host, before create."""
@@ -3897,7 +3916,7 @@ class ProfileApplier:
         exec_cmd = ("sandbox", "exec", "-n", sb.name, *ws_args(ws.name), "--no-tty", "--")
         configured = self.cli(*exec_cmd, "sh", "-c",
                               "# SAW: check saved OpenClaw supervisor\n"
-                              "if test -f /sandbox/.openclaw/state/saw-gateway-supervise.sh; "
+                              f"if test -f {GATEWAY_STARTED_MARKER} || test -f {LEGACY_GATEWAY_SUPERVISOR}; "
                               "then printf present; else printf absent; fi", quiet=True)
         if configured.out.strip() not in ("present", "absent"):
             raise InstallerError(f"sandbox '{sb.name}': cannot read saved OpenClaw supervisor")
@@ -4098,7 +4117,7 @@ class ProfileApplier:
         providers = [p for p in sb.providers if (ws.name, p) not in self.skipped]
         self.cli(*exec_cmd, "sh", "-c",
                  openclaw_gateway_script(self.cfg, ws.name, sb.name, oc_env, refilled=refilled,
-                                         providers=providers))
+                                         providers=providers, host_automations=sb.host_automations))
         self.clear_confinement_stop(ws, sb)
         self.install_keepalive(ws, sb)
 
@@ -4427,6 +4446,27 @@ class ProfileApplier:
         if (not gate or not gate.get("enabled") or gate.get("status") != "loaded"
                 or gate.get("rootDir") != f"{GATE_MOUNT}/plugin"):
             failures.append("OpenClaw has not loaded saw-tool-gate from the trusted mount")
+        failures += self.verify_gateway_launch(ws, sb, exec_cmd)
+        return failures
+
+    def verify_gateway_launch(self, ws, sb, exec_cmd):
+        """The running gateway was started by the read-only supervisor, with
+        host-executed automations off unless the profile allows them. Read
+        from each process's /proc environ, not a shell's: that is what the
+        gateway acted on at launch. No running gateway is not a failure (a
+        sandbox with no usable provider never starts one)."""
+        seen = self.cli(*exec_cmd, "sh", "-c", gateway_launch_check_script(), check=False, quiet=True)
+        failures = []
+        for line in (seen.out or "").splitlines():
+            kind, _, state = line.partition(" ")
+            if kind == "gateway" and state in ("on", "off"):
+                want = "off" if sb.host_automations else "on"
+                if state != want:
+                    failures.append("the OpenClaw gateway runs with host-executed automations "
+                                    + ("disabled, but the profile allows them" if want == "off"
+                                       else f"enabled ({HOST_AUTOMATIONS_OFF} missing from its launch environment)"))
+            elif kind == "supervisor" and state == "untrusted":
+                failures.append("a gateway supervisor runs from outside the read-only gate mount")
         return failures
 
     def cleanup_harness_volumes(self):
@@ -5282,7 +5322,8 @@ _WRITE_PASSWORD_JS = ('const fs=require("fs"),f=process.argv[1];const c=JSON.par
 _NEW_SECRET_JS = 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))'
 
 
-def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, providers=()):
+def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, providers=(),
+                            host_automations=False):
     """The sandbox shell script that configures and (re)starts OpenClaw's
     gateway on 0.0.0.0:18789.
 
@@ -5309,8 +5350,8 @@ def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, pro
     next to the config): a restart cuts live UI and CLI sessions."""
     q = shlex.quote
     users = sandbox_ui_trusted_users(cfg, workspace, sandbox)
-    # The gateway is supervised by a small keep-alive script written into the
-    # sandbox (saw-gateway-supervise.sh): it relaunches the gateway if it
+    # The gateway is supervised by a small keep-alive script on the read-only
+    # gate mount (saw_core.gateway_supervisor_script): it relaunches the gateway if it
     # exits, so a crash no longer 502s the *-ui route until a manual restart.
     # The gateway logs to a file, not /proc/1/fd/2 directly: a broken PID 1
     # stderr pipe used to take the gateway down with it. A disposable tail in
@@ -5384,8 +5425,10 @@ def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, pro
     lines.append(f"# providers: {' '.join(sorted(providers))}")
     # Every setting above is fixed text (the secret stays "$secret"), so
     # their digest says whether the running gateway has them.
-    # The launch environment is part of it, so changing it restarts the gateway.
-    fingerprint = hashlib.sha256("\n".join([*lines, OPENCLAW_GATEWAY_LAUNCH_ENV]).encode()).hexdigest()
+    # The supervisor (with its launch environment) is part of it, so turning
+    # host-executed automations on or off restarts the gateway.
+    fingerprint = hashlib.sha256("\n".join(
+        [*lines, gateway_supervisor_script(host_automations)]).encode()).hexdigest()
     fp_file = '"${OPENCLAW_HOME:-/sandbox}/.openclaw/saw-gateway.sha256"'
     if users is not None:
         lines += [
@@ -5400,28 +5443,11 @@ def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, pro
         _GATEWAY_PIDS_SH,
         _SUP_PIDS_SH,
         "SAW_STATE=${OPENCLAW_HOME:-/sandbox}/.openclaw/state",
-        "SUP=$SAW_STATE/saw-gateway-supervise.sh",
+        f"SUP={GATE_MOUNT}/{GATEWAY_SUPERVISOR}",
         'mkdir -p "$SAW_STATE" 2>/dev/null || true',
-        "cat > \"$SUP\" <<'SAWSUP'",
-        "#!/bin/sh",
-        "# SAW: keep the OpenClaw control-UI gateway (:18789) alive; relaunch it",
-        "# if it exits. Output goes to a file so a broken PID 1 stderr pipe can",
-        "# never take the gateway down; a disposable tail mirrors it to PID 1.",
-        f"export {OPENCLAW_GATEWAY_LAUNCH_ENV}",
-        "log=${OPENCLAW_HOME:-/sandbox}/.openclaw/state/openclaw-gateway.log",
-        'mkdir -p "${OPENCLAW_HOME:-/sandbox}/.openclaw/state" 2>/dev/null || true',
-        ': >> "$log" 2>/dev/null || true',
-        'cleanup() { kill "$mpid" 2>/dev/null; exit 0; }',
-        "trap cleanup INT TERM",
-        '( tail -n 0 -f "$log" >> /proc/1/fd/2 2>/dev/null ) & mpid=$!',
-        "while :; do",
-        '  openclaw gateway run --allow-unconfigured --bind lan --port 18789 >> "$log" 2>&1',
-        '  echo "saw: openclaw-gateway exited ($?); relaunching in 2s" >> "$log"',
-        "  sleep 2",
-        "done",
-        "SAWSUP",
-        'chmod +x "$SUP" 2>/dev/null || true',
-        '[ -s "$SUP" ] || echo "saw: WARNING could not write $SUP; the control-UI gateway is not supervised" >> /proc/1/fd/2 2>/dev/null',
+        # Only the read-only copy may run: the agent can write the state dir.
+        'rm -f "$SAW_STATE/saw-gateway-supervise.sh"',
+        '[ -r "$SUP" ] || { echo "saw: $SUP is missing; the gate volume is not mounted" >&2; exit 1; }',
         # Restart into the supervised gateway when none is supervised yet (first
         # start, or an old unsupervised gateway from before this), on a harness
         # refill, or when the settings changed. Killing the supervisor (TERM)
@@ -5440,6 +5466,7 @@ def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, pro
             "  fi"]),
         f"  echo {fingerprint} 2>/dev/null > {fp_file} || true",
         "fi",
+        ': > "$SAW_STATE/saw-gateway-started" 2>/dev/null || true',
     ]
     return "\n".join(lines) + "\n"
 

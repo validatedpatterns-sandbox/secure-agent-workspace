@@ -470,3 +470,20 @@ def inputs_dir(tmp_path, bom, config, shipped_profile_files, secrets_dir, fake_e
         "bundles": {"ds-default": tree_digest_of_shipped_bundle()}}))
     secrets_dir.rename(root / "secrets")
     return root
+
+
+def stand_in_supervisor(script, *replacements):
+    """Write the gateway supervisor where a test's (rewritten) gateway script
+    expects it. In a sandbox it comes from the read-only gate mount; here the
+    same text, with the test's own (old, new) rewrites applied to it too."""
+    import re as _re
+    found = _re.search(r"^SUP=(\S+)$", script, _re.MULTILINE)
+    if not found:
+        return
+    text = sys.modules["apply_bom"].gateway_supervisor_script()
+    for old, new in replacements:
+        text = text.replace(old, new)
+    path = Path(found.group(1))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+

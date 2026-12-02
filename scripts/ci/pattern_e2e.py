@@ -83,11 +83,16 @@ echo "create: $(printf '%s' "$created" | tail -n 3 | tr '\n' ' ')"
 if [ "$create_status" -ne 0 ]; then
   case "$created" in *"$refusal"*) refused=yes;; esac
 fi
-listed=$(openclaw automations list --json 2>&1) || {
-  echo "list: $(printf '%s' "$listed" | tail -n 3 | tr '\n' ' ')"
+# stderr to a file, not into the JSON: a warning on a successful list would
+# break the parse below and fail a run whose kill switch works.
+errors=/sandbox/.openclaw/state/saw-e2e-list.err
+listed=$(openclaw automations list --json 2>"$errors") || {
+  echo "list: $(tail -n 3 "$errors" 2>/dev/null | tr '\n' ' ')"
   echo "verdict: cannot list automations"
+  rm -f "$errors"
   exit 8
 }
+rm -f "$errors"
 if ! id=$(printf '%s' "$listed" | node -e '
   let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);
   const jobs=Array.isArray(j)?j:j&&j.jobs;if(!Array.isArray(jobs))process.exit(2);

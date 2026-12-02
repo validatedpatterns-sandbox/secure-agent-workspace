@@ -534,6 +534,15 @@ elif op == "sandbox exec":
     if "# SAW: check saved OpenClaw supervisor" in script:
         print("present" if sb.get("gatewayConfigured") else "absent")
         sys.exit(0)
+    if 'echo "scan-complete"' in script:
+        # gateway_launch_check_script: a gateway the read-only supervisor
+        # started, once this sandbox's gateway script has run. The trailing
+        # sentinel is what tells the installer the scan itself completed.
+        if sb.get("gatewayConfigured") and not sb.get("agentStopped"):
+            print("gateway trusted")
+            print("supervisor trusted")
+        print("scan-complete")
+        sys.exit(0)
     if "SUP=/sandbox/.saw/trusted/saw-gateway-supervise.sh" in script:
         sb["gatewayConfigured"] = True
         sb["agentStopped"] = False

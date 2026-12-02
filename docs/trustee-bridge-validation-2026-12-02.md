@@ -21,9 +21,9 @@ only on `cluster-nx6jv`, OpenShift 4.22.22, platform BareMetal.
   three independent resources: supervisor inference for each registration
   and a separate notebook browser proof. They are not real SAW enrollments.
 
-This was a live component deployment from rendered manifests. It was not a
-full SAW installation or a live Argo reconciliation test. The actual parent
-and child Helm configuration was tested separately as described below.
+Initial validation used a live component deployment from rendered manifests.
+The subsequent scoped GitOps qualification below adopted the Trustee and
+bridge resources into Argo CD. Neither stage installed the full SAW pattern.
 
 ## Live results
 
@@ -78,6 +78,82 @@ and child Helm configuration was tested separately as described below.
     attestation. The temporary port-forward was terminated. These are two
     different checks: network isolation and unauthenticated resource denial.
 
+## Scoped GitOps qualification
+
+The follow-up installed OpenShift GitOps Operator 1.22.5 from channel
+`gitops-1.22`, after reviewing and approving only InstallPlan `install-rxx8q`.
+The `vp-gitops` instance runs Argo CD 3.5.9, uses annotation tracking, and has
+no external server Route. The default Argo CD instance is disabled.
+
+The actual clustergroup 0.9.61 chart generated the `saw-trustee` Application
+using the shared confidential overlay, the forwarded global boolean, and
+`tests/fixtures/trustee-bridge-values.yaml` as its per-application values file.
+That generated Application was bootstrapped directly into Argo and pinned to
+Git commit `c573e3d1e2da594864717d7ffe4126f97e162f96` in the implementation
+fork. Argo fetched and rendered the chart and values from Git; chart resources
+were not applied manually during this qualification. Production values keep
+the bridge disabled.
+
+This test deliberately used a restricted AppProject and namespace RoleBindings
+for `trustee-operator-system` and `external-secrets`. Custom controller/server
+roles replace the operator's default managed-namespace roles. No ClusterRoleBinding
+targets the `vp-gitops` ServiceAccounts. The controller can manage the chart's
+named resources and the ESO egress NetworkPolicy, but cannot read the Trustee
+TLS Secret, patch the KBS Deployment, read Vault Secrets, or create cluster role
+bindings. Its own control-plane state is readable only in `vp-gitops`.
+Resource inclusions cover only the chart and relevant generated resource types;
+`resource.respectRBAC: strict` prevents discovery from requiring unrelated CRD
+or Secret permissions. The filter applies to both the API service DNS name and
+its service-IP alias.
+This follows the vendor's
+[managed-namespace role configuration](https://docs.redhat.com/en/documentation/red_hat_openshift_gitops/1.22/html/argo_cd_instance/setting-up-argocd-instance)
+and Argo CD's documented
+[RBAC-aware discovery](https://argo-cd.readthedocs.io/en/release-3.5/operator-manual/declarative-setup/#auto-respect-rbac-for-controller).
+The old Trustee namespace management label was adopted after confirming that
+its previously named `openshift-gitops` instance did not exist.
+
+The full clustergroup parent was not installed: its standard plumbing grants
+cluster-admin, which was unnecessary for this component test. Automatic
+approval review rejected that proposed binding. The initial operator settings
+also generated broader default cluster roles; those roles and bindings were
+removed, cluster-scoped role creation was disabled, and final effective
+permissions were checked before the qualification. The parent/child values
+handoff remains covered by actual chart rendering, while the generated child's
+reconciliation is now tested live. Full Patterns Operator bootstrap and initial
+operator/CRD installation ordering are still outside this test; Trustee, OSC,
+Vault, and ESO were already installed.
+
+The final run, with those restricted permissions and cache settings, passed:
+
+1. Argo synchronized all 18 chart resources and reported `Synced` / `Healthy`.
+   Chart-owned configuration had the expected tracking annotation. ESO
+   retained controller ownership of the three generated credential Secrets.
+2. One synthetic Vault rotation reached the target Secret in 52.0 seconds and
+   the running KBS repository in 81.4 seconds. ESO refresh and bridge scheduling
+   were natural; no force-sync, manual Job, or manual KBS rollout was used.
+   The KBS Pod changed, both other resources retained their expected bytes,
+   and the Application remained `Synced` / `Healthy` after the rollout.
+3. Changing the chart-owned CronJob schedule to `0 0 1 1 *` produced drift.
+   Argo restored `* * * * *` in 8.4 seconds. An earlier probe using the
+   server-defaulted `suspend` field did not establish self-heal because the
+   chart omits that field; it was manually restored to `false` before this
+   final run. The final check deliberately used an explicitly managed field.
+4. A hard refresh reconciled successfully without changing the bridge's
+   reload marker or the running KBS Pod UID.
+5. The Argo application-controller Pod was deleted and replaced. Its
+   replacement became Ready in 19.4 seconds and reconciled the Application.
+   TrusteeConfig, KbsConfig, and generated configuration ConfigMap UIDs stayed
+   unchanged. KBS retained its Pod UID, expected resource bytes, and reload
+   marker. Bootstrap guest ingress remained closed.
+6. Final effective-permission checks again confirmed no cluster role binding
+   creation, Trustee TLS Secret read, KBS Deployment patch, or Vault Secret
+   read. The scoped ESO egress-policy patch remained allowed. The CronJob was
+   unsuspended on its configured minute schedule.
+
+These timings are observations from the synthetic lab, not an SLA. The
+follow-up required no chart or bridge-code changes. The additional repository
+changes document acceptance criteria and these results.
+
 ## Local and schema validation
 
 - 171 affected chart, bridge, deployment-validation, Make-interface, and
@@ -99,7 +175,8 @@ and child Helm configuration was tested separately as described below.
 ## Retained state and remaining qualification
 
 Vault, ESO, Trustee, the bridge, and the synthetic source/target resources
-remain for continued qualification. Production defaults in Git keep the
+remain for continued qualification, together with the scoped `vp-gitops`
+instance and its Application. Production defaults in Git keep the
 bridge disabled. Vault initialization/recovery material is outside Git in
 protected local files under `/tmp/saw-pr2-private`; it has not been persisted
 to a cluster Secret. Back up that lab recovery material through the site's

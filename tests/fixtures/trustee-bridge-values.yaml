@@ -1,0 +1,27 @@
+global:
+  confidential:
+    enabled: true
+trustee:
+  credentialBridge:
+    enabled: true
+    installationID: 802fe583-9329-54b6-b5b4-7be58ec171f3
+    registrations:
+      a8cb6cbd0eb62f31:
+        owner:
+          issuer: https://identity.example.test/realms/saw
+          subject: alice-immutable-subject
+        resources:
+          inference:
+            guestRole: supervisor
+            property: api_key
+          browser-proof:
+            guestRole: notebook
+            property: proof
+      b8cb6cbd0eb62f31:
+        owner:
+          issuer: https://identity.example.test/realms/saw
+          subject: bob-immutable-subject
+        resources:
+          inference:
+            guestRole: supervisor
+            property: api_key

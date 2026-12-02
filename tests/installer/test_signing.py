@@ -360,11 +360,17 @@ def _manifest_text(directory, names):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="shell verifier uses Linux tools")
-def test_edited_bundle_fails_enforce_and_warns(tmp_path):
+@pytest.mark.parametrize("collation", ["C", "en_US.UTF-8"])
+def test_edited_bundle_fails_enforce_and_warns(tmp_path, collation):
     """A test key signs the manifest covering the three installer files.
     Editing apply_bom.py changes its hash, which changes the manifest and
     makes enforce stop and warn continue, without touching an already
     installed binary."""
+    locale_env = {**os.environ, "LC_ALL": collation}
+    if collation != "C" and subprocess.run(
+        ["locale", "charmap"], env=locale_env, check=True, capture_output=True, text=True,
+    ).stdout.strip() != "UTF-8":
+        pytest.skip(f"{collation} locale is unavailable")
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     script = root / "charts" / "openshell-saw" / "files" / "guest" / "verify-bundle"
@@ -400,7 +406,7 @@ def test_edited_bundle_fails_enforce_and_warns(tmp_path):
     installed.write_text("old-binary\n")
     status = tmp_path / "status.json"
     staged_apply_bom = tmp_path / "verified" / "installer" / "apply_bom.py"
-    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}",
+    env = {**locale_env, "PATH": f"{bindir}:{os.environ['PATH']}",
            "SAW_INSTALLER_DIR": str(installer), "SAW_TRUST_DIR": str(trust),
            "SAW_STATUS_FILE": str(status), "SAW_STAGE_ROOT": str(tmp_path / "verified")}
 
@@ -408,7 +414,8 @@ def test_edited_bundle_fails_enforce_and_warns(tmp_path):
         (installer / "config.json").write_text(json.dumps({"signing": {"mode": mode}}))
         return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
 
-    assert run("enforce").returncode == 0
+    verified = run("enforce")
+    assert verified.returncode == 0, verified.stderr
     assert json.loads(status.read_text())["bundle"]["signature"] == "verified"
     assert staged_apply_bom.read_text() == "apply_bom.py\n"
     (installer / "apply_bom.py").write_text("tampered\n")

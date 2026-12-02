@@ -449,6 +449,59 @@ def test_reasoning_false_keeps_the_thinking_default_and_sets_the_token_limits(
     assert cfg["agents.defaults.models"][f"custom-inference/{MODEL}"] == {"params": {"thinking": "high"}}
 
 
+def test_cleared_settings_restore_the_model_entry(
+        ab, fake_env, config, custom_secrets, governed_catalog):
+    """Set, clear, reapply: a setting removed from the Secret gives the model
+    entry its original value back (or removes a field it did not have), and
+    a later apply leaves it alone. OpenClaw's onboarding keeps existing model
+    metadata, so the installer has to undo its own overrides."""
+    original = {"id": MODEL, "name": MODEL, "contextWindow": 200000, "reasoning": True,
+                "compat": {"supportedReasoningEfforts": ["low", "medium", "high"]}}
+
+    def apply():
+        profiles = ab.parse_profiles(profile_files("custom-inference"))
+        ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
+        return fake_env.openshell_state()["sandboxes"]["default/notebook"]
+
+    apply()
+    state = fake_env.openshell_state()
+    state["sandboxes"]["default/notebook"]["openclawConfig"][
+        "models.providers.custom-inference.models"] = [dict(original), {"id": "other"}]
+    fake_env.set_openshell_state(state)
+    sb = apply()
+    assert sb["openclawConfig"]["models.providers.custom-inference.models"][0] == {
+        "id": MODEL, "name": MODEL, "contextWindow": 128000, "maxTokens": 32768, "reasoning": False}
+
+    for key in ("thinking", "reasoning", "max_tokens", "context_window"):
+        (custom_secrets / "inference" / key).unlink()
+    sb = apply()
+    cfg = sb["openclawConfig"]
+    assert cfg["models.providers.custom-inference.models"] == [original, {"id": "other"}]
+    assert cfg["agents.defaults.models"][f"custom-inference/{MODEL}"] == {}
+    assert json.loads(sb["files"][".openclaw/saw-model-settings.json"]) == {}
+    assert apply()["openclawConfig"]["models.providers.custom-inference.models"] == [original, {"id": "other"}]
+
+
+def test_clearing_one_setting_keeps_the_others(ab, fake_env, config, custom_secrets, governed_catalog):
+    """Only the removed setting is restored; a field the model entry did not
+    have before is removed rather than left at the old override."""
+    def apply():
+        profiles = ab.parse_profiles(profile_files("custom-inference"))
+        ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
+        return fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+
+    apply()
+    state = fake_env.openshell_state()
+    state["sandboxes"]["default/notebook"]["openclawConfig"][
+        "models.providers.custom-inference.models"] = [{"id": MODEL, "name": MODEL}]
+    fake_env.set_openshell_state(state)
+    assert apply()["models.providers.custom-inference.models"] == [
+        {"id": MODEL, "name": MODEL, "contextWindow": 128000, "maxTokens": 32768, "reasoning": False}]
+    (custom_secrets / "inference" / "max_tokens").unlink()
+    assert apply()["models.providers.custom-inference.models"] == [
+        {"id": MODEL, "name": MODEL, "contextWindow": 128000, "reasoning": False}]
+
+
 @pytest.mark.parametrize("key,value", [("reasoning", "no"), ("maxTokens", 0),
                                        ("contextWindow", "big"), ("maxTokens", True)])
 def test_bad_reasoning_or_token_limits_are_refused(ab, profiles, key, value):

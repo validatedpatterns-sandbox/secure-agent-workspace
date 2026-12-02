@@ -172,12 +172,22 @@ def compile_profile(profile_dir, config):
     return compile_profile_files(files, config)
 
 
-def _openclaw_startup(kind, info):
+HOST_AUTOMATIONS_OFF_LINE = "export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1\n"
+
+
+def _openclaw_startup(kind, info, host_automations=False):
     key_env = governed.inference_key_env(kind)
     endpoint = info.get("baseUrl") or shared.NATIVE_BASE_URLS[kind]
     provider_id = shared.openclaw_managed_provider_id(kind)
     timeout = info.get("timeoutSeconds", 0)
-    return (Path(__file__).with_name("openclaw.sh").read_text()
+    script = Path(__file__).with_name("openclaw.sh").read_text()
+    if script.count(HOST_AUTOMATIONS_OFF_LINE) != 1:
+        raise ContractError("openclaw.sh must set the host-automation kill switch exactly once")
+    if host_automations:
+        # The profile's allowHostExecutedAutomations: a trusted deployment.
+        script = script.replace(HOST_AUTOMATIONS_OFF_LINE,
+                                "# Host-executed automations are enabled by this sandbox's profile.\n")
+    return (script
             .replace("@SAW_PROVIDER_KEY@", json.dumps(provider_id))
             .replace("@SAW_BASE_URL@", json.dumps(endpoint))
             .replace("@SAW_TIMEOUT@", f"timeoutSeconds: {timeout}, " if timeout else "")
@@ -347,7 +357,7 @@ def compile_profile_files(files, config, gateway_profiles=None):
                            for p in providers):
                     raise ContractError("agent requires an explicitly bound inference credential")
                 kind = inference_provider.type
-                script = _openclaw_startup(kind, info)
+                script = _openclaw_startup(kind, info, sandbox.host_automations)
                 browser = bindings.get(f"{ws_name}/{sandbox.name}", {}).get("browser")
                 extra = ""
                 if browser is not None:

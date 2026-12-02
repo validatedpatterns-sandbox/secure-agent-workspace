@@ -14,10 +14,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 vms="$(oc get vm -A -l openshell.pattern/role=gateway -o json)"
 vmis="$(oc get vmi -A -l openshell.pattern/role=gateway -o json)"
-pending="$(jq -r --argjson vmis "${vmis}" '
+# The VMI list goes in through a file, not argv: with tens of VMs it exceeds
+# the per-argument limit (Argument list too long).
+pending="$(jq -r --slurpfile vmis <(printf '%s' "${vmis}") '
   def checksums: (.metadata.annotations // {})
     | with_entries(select(.key | startswith("openshell.pattern/") and endswith("-checksum")));
-  ($vmis.items | map({key: "\(.metadata.namespace)/\(.metadata.name)", value: checksums})
+  ($vmis[0].items | map({key: "\(.metadata.namespace)/\(.metadata.name)", value: checksums})
     | from_entries) as $running
   | .items[]
   | $running["\(.metadata.namespace)/\(.metadata.name)"] as $booted

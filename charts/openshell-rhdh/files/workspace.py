@@ -87,7 +87,32 @@ def public_model_inputs(profile, secrets):
         if not re.fullmatch(spelling, value):
             raise WorkspaceError("invalid public model selector")
         values[key] = value
+    # Optional model settings (thinking, reasoning, maxTokens, contextWindow):
+    # public, noncredential text fields of the same Secret. The runtime
+    # validates them again when it compiles the workspace.
+    for _, sb in enabled_catalog_sandboxes(profile):
+        for setting, key in (sb.get("modelSettingInputs") or {}).items():
+            secret, field = key.split(".", 1)
+            definition = next((f for f in profile["secrets"].get(secret, {}).get("fields", [])
+                               if f["key"] == field and f["kind"] == "text"), None)
+            pattern = MODEL_SETTING_PATTERNS.get(setting)
+            if definition is None or pattern is None:
+                raise WorkspaceError("invalid model setting input")
+            value = secrets.get(secret, {}).get(field)
+            if value is None or value == "":
+                continue
+            if not isinstance(value, str) or value in confidential or not re.fullmatch(pattern, value.strip()):
+                raise WorkspaceError(f"invalid {setting} for {key}")
+            values[key] = value.strip()
     return values
+
+
+MODEL_SETTING_PATTERNS = {
+    "thinking": r"(?i)off|minimal|low|medium|high",
+    "reasoning": r"(?i)true|false",
+    "maxTokens": r"[1-9][0-9]{0,8}",
+    "contextWindow": r"[1-9][0-9]{0,8}",
+}
 
 
 CUSTOM_INFERENCE_URL = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")

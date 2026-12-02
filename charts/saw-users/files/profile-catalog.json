@@ -137,6 +137,12 @@
               "harnessRequired": false,
               "image": "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686",
               "modelInput": "inference.model",
+              "modelSettingInputs": {
+                "contextWindow": "inference.context_window",
+                "maxTokens": "inference.max_tokens",
+                "reasoning": "inference.reasoning",
+                "thinking": "inference.thinking"
+              },
               "name": "notebook",
               "type": "openclaw",
               "uiRoute": true

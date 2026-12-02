@@ -2365,19 +2365,34 @@ _SUP_PIDS_SH = _GATEWAY_PIDS_SH.replace("gateway_pids()", "sup_pids()").replace(
 
 
 def gateway_launch_check_script():
-    """Print `gateway on|off` per running gateway (the kill switch in its
-    launch environment or not) and `supervisor trusted|untrusted` per
-    supervisor (run from the gate mount or not)."""
+    """Print `gateway trusted|untrusted` per running gateway (started by the
+    read-only supervisor or not) and `supervisor trusted|untrusted` per
+    supervisor (run from the gate mount or not).
+
+    Not the gateway's /proc environ: an exec session runs in its own
+    OpenShell (Landlock) domain, and the kernel refuses it another process's
+    environ even for the same uid (found live). status and cmdline stay
+    readable, so this walks the gateway's parents to its supervisor; that
+    supervisor's text (and so its launch environment) is pinned by the gate
+    volume's digest."""
+    trusted = f"{GATE_MOUNT}/{GATEWAY_SUPERVISOR}"
     return "\n".join([
         _GATEWAY_PIDS_SH,
         _SUP_PIDS_SH,
         "for p in $(gateway_pids); do",
-        f'  if tr "\\000" "\\n" < /proc/$p/environ 2>/dev/null | grep -qx {shlex.quote(HOST_AUTOMATIONS_OFF)}; '
-        'then echo "gateway on"; else echo "gateway off"; fi',
+        "  q=$p; verdict=untrusted; n=0",
+        '  while [ "$n" -lt 6 ]; do',
+        "    q=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$q/status 2>/dev/null)",
+        '    case "$q" in ""|0|1) break;; esac',
+        '    c=$(tr "\\000" " " < /proc/$q/cmdline 2>/dev/null)',
+        f'    case "$c" in *" {trusted}"*) verdict=trusted; break;; esac',
+        "    n=$((n + 1))",
+        "  done",
+        '  echo "gateway $verdict"',
         "done",
         "for p in $(sup_pids); do",
         '  c=$(tr "\\000" " " < /proc/$p/cmdline 2>/dev/null)',
-        f'  case "$c" in *" {GATE_MOUNT}/{GATEWAY_SUPERVISOR}"*) echo "supervisor trusted";; '
+        f'  case "$c" in *" {trusted}"*) echo "supervisor trusted";; '
         '*) echo "supervisor untrusted";; esac',
         "done",
     ]) + "\n"
@@ -4450,22 +4465,18 @@ class ProfileApplier:
         return failures
 
     def verify_gateway_launch(self, ws, sb, exec_cmd):
-        """The running gateway was started by the read-only supervisor, with
-        host-executed automations off unless the profile allows them. Read
-        from each process's /proc environ, not a shell's: that is what the
-        gateway acted on at launch. No running gateway is not a failure (a
-        sandbox with no usable provider never starts one)."""
+        """The running gateway was started by the read-only supervisor on the
+        gate mount. That supervisor sets the kill switch unless the profile
+        opts in, and verify_tool_gate's digest check pins its text, so this
+        is what proves the gateway's launch environment. No running gateway
+        is not a failure (a sandbox with no usable provider never starts one)."""
         seen = self.cli(*exec_cmd, "sh", "-c", gateway_launch_check_script(), check=False, quiet=True)
         failures = []
         for line in (seen.out or "").splitlines():
-            kind, _, state = line.partition(" ")
-            if kind == "gateway" and state in ("on", "off"):
-                want = "off" if sb.host_automations else "on"
-                if state != want:
-                    failures.append("the OpenClaw gateway runs with host-executed automations "
-                                    + ("disabled, but the profile allows them" if want == "off"
-                                       else f"enabled ({HOST_AUTOMATIONS_OFF} missing from its launch environment)"))
-            elif kind == "supervisor" and state == "untrusted":
+            if line == "gateway untrusted":
+                failures.append("an OpenClaw gateway runs that the read-only supervisor did not start "
+                                f"(its launch environment, {HOST_AUTOMATIONS_OFF} included, is unknown)")
+            elif line == "supervisor untrusted":
                 failures.append("a gateway supervisor runs from outside the read-only gate mount")
         return failures
 

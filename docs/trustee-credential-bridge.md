@@ -216,6 +216,45 @@ the reconciler checks the bootstrap policy, not the absence of every overlapping
 policy. The later attestation integration must establish exact measurements and
 registration-specific authorization before adding any workload ingress.
 
+## GitOps acceptance
+
+For the staging milestone, a component deployment can use synthetic Vault
+values and keep all confidential guests off. It must still reconcile the
+Trustee Application through Argo CD: a Helm render alone cannot prove cluster
+permissions, resource ownership, or coexistence with the vendor controllers.
+
+On a disposable qualification cluster, use the generated Trustee Application
+with a reviewed Git revision and public canary registration values. Restrict
+the project and controller permissions to the required namespaces and resource
+types. Keep `prune: false`, `selfHeal: true`, and bootstrap guest ingress closed.
+Vault and ESO must already be healthy and their scoped roles bootstrapped.
+The [live validation record](trustee-bridge-validation-2026-12-02.md#scoped-gitops-qualification)
+describes the component test's scope and its remaining bootstrap limits.
+
+Require the following before accepting that milestone:
+
+1. The Application is `Synced` and `Healthy` at the reviewed revision. Its
+   generated resources include the bridge and the ESO egress rule in the
+   separate controller namespace. Existing certificate Secrets remain outside
+   chart ownership; ESO owns target Secrets and Trustee owns generated KBS
+   resources.
+2. Change one synthetic Vault value and observe natural ESO refresh, scheduled
+   bridge reconciliation, and a vendor-managed KBS rollout. Check the actual
+   repository bytes without printing values, and verify other resources remain
+   unchanged. Argo must accept the bridge's changes to vendor-owned resources.
+3. Introduce harmless drift in an explicitly chart-owned setting, such as
+   temporarily moving the bridge CronJob schedule to a future annual run, and
+   verify Argo restores its configured minute schedule. Restore the schedule
+   even if the check fails. A server-defaulted field omitted from the chart,
+   such as `suspend`, is not a suitable ownership probe.
+4. Hard-refresh the Application and replace the Argo controller Pod. Require
+   successful reconciliation, preserved resource identities and reload marker,
+   no unnecessary KBS rollout, and continued closed guest ingress.
+
+These checks qualify GitOps credential staging. A full SAW deployment, exact
+guest measurements, attested resource authorization, guest credential retrieval,
+and provider inference remain later acceptance stages.
+
 ## Validation and sources
 
 ```bash

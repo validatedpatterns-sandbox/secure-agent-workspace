@@ -228,8 +228,6 @@ with a reviewed Git revision and public canary registration values. Restrict
 the project and controller permissions to the required namespaces and resource
 types. Keep `prune: false`, `selfHeal: true`, and bootstrap guest ingress closed.
 Vault and ESO must already be healthy and their scoped roles bootstrapped.
-The [live validation record](trustee-bridge-validation-2026-12-02.md#scoped-gitops-qualification)
-describes the component test's scope and its remaining bootstrap limits.
 
 Require the following before accepting that milestone:
 
@@ -273,9 +271,5 @@ The [ESO Vault provider documentation](https://external-secrets.io/latest/provid
 defines namespaced Kubernetes authentication and CA configuration. The broader
 [Trustee/ESO integration example](https://confidentialcontainers.org/blog/2026/03/31/integrate-trustee-with-the-external-secrets-operator/)
 describes the bridge architecture; its broad sample ACL and HTTP development
-Vault settings are not used here. The live validation record documents the
-specific vendor versions and reload behavior, rather than assuming the example
-proves compatibility.
-
-See the [2026-12-02 validation record](trustee-bridge-validation-2026-12-02.md)
-for the synthetic staging, automatic rotation, denial, and recovery results.
+Vault settings are not used here. Verify reload behavior against the installed
+vendor versions rather than assuming the example proves compatibility.

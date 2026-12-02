@@ -35,6 +35,8 @@ quickstart, and the supported-provider and secrets tables.
 
 [Optional Trustee setup](trustee.md) explains the global switch, shared
 overrides, certificate prerequisites, operator installation, and current scope.
+[Registration credential staging](trustee-credential-bridge.md) covers scoped
+Vault-to-KBS mappings, automatic reloads, and failure/retirement behavior.
 
 | Doc | What it covers |
 |---|---|

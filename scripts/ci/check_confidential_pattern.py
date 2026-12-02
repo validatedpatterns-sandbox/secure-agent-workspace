@@ -17,6 +17,27 @@ def helm(*args):
     return [item for item in yaml.safe_load_all(result.stdout) if item]
 
 
+def render_child(source):
+    args = []
+    for filename in source["helm"]["valueFiles"]:
+        if filename.startswith("$patternref/"):
+            path = ROOT / filename.removeprefix("$patternref/")
+        elif filename.startswith("/"):
+            path = ROOT / filename.lstrip("/")
+        else:
+            path = ROOT / source["path"] / filename
+        path = path.resolve()
+        if path.is_file():
+            args.extend(("-f", path))
+    for parameter in source["helm"]["parameters"]:
+        value = parameter.get("value")
+        value = str(value).lower() if isinstance(value, bool) else "" if value is None else str(value)
+        args.extend(("--set-string" if parameter.get("forceString") else "--set",
+                     parameter["name"] + "=" + value))
+    return helm("template", "saw-trustee", ROOT / source["path"],
+                "--namespace", "trustee-operator-system", *args)
+
+
 def check(chart, directory):
     selector = directory / "selector"
     (selector / "templates").mkdir(parents=True)
@@ -32,8 +53,14 @@ def check(chart, directory):
         if not overlay.is_file():
             raise ValueError("selected confidential overlay does not exist")
         for multi in ("false", "true"):
+            mode = ["--set", "global.multiSourceSupport=" + multi]
+            if multi == "true":
+                # In clustergroup 0.9, chartVersion selects a multi-source
+                # application; the global flag alone does not change its shape.
+                mode += ["--set", "clusterGroup.applications.saw-trustee.chartVersion=main",
+                         "--set", "global.multiSourceRepoUrl=https://github.com/example/secure-agent-workspace.git"]
             docs = helm("template", "saw", chart, "--namespace", "vp-gitops", *base,
-                        "-f", overlay, *switch, "--set", "global.multiSourceSupport=" + multi,
+                        "-f", overlay, *switch, *mode,
                         "--set", "global.vpArgoNamespace=vp-gitops", "--set",
                         "global.repoURL=https://github.com/example/secure-agent-workspace.git",
                         "--set", "global.targetRevision=main")
@@ -51,6 +78,7 @@ def check(chart, directory):
             osc, = [x for x in subscriptions if x["spec"]["name"] == "sandboxed-containers-operator"]
             assert osc["spec"]["installPlanApproval"] == "Manual"
             spec = apps[0]["spec"]
+            assert ("sources" in spec) == (multi == "true")
             sources = spec.get("sources") or [spec["source"]]
             source, = [x for x in sources if x.get("path") == "charts/saw-trustee"]
             parameters = source["helm"]["parameters"]
@@ -58,12 +86,27 @@ def check(chart, directory):
             assert str(setting["value"]).lower() == "true"
             assert not setting.get("forceString")
             assert any(x.endswith(selection["data"]["path"]) for x in source["helm"]["valueFiles"])
+            assert any(x.endswith("/overrides/trustee-registrations.yaml") for x in source["helm"]["valueFiles"])
             # Render the actual generated child's inputs, including the parent's
             # explicit parameter. This catches a value dropped across app levels.
-            child = helm("template", "saw-trustee", ROOT / "charts/saw-trustee",
-                         "--namespace", "trustee-operator-system", *base, "-f", overlay,
-                         "--set", "global.confidential.enabled=" + str(setting["value"]).lower())
+            child = render_child(source)
             assert {x["kind"] for x in child} == {"NetworkPolicy", "TrusteeConfig"}
+            # Substitute the administrator's per-application registration file
+            # with the checked-in canary fixture, then resolve the actual child
+            # values again in both Argo source modes.
+            staging = helm("template", "saw", chart, "--namespace", "vp-gitops", *base,
+                           "-f", overlay, *switch, *mode,
+                           "--set", "global.vpArgoNamespace=vp-gitops", "--set",
+                           "global.repoURL=https://github.com/example/secure-agent-workspace.git",
+                           "--set", "global.targetRevision=main", "--set",
+                           "clusterGroup.applications.saw-trustee.extraValueFiles[0]=/tests/fixtures/trustee-bridge-values.yaml")
+            app, = [x for x in staging if x["kind"] == "Application" and x["metadata"]["name"] == "saw-trustee"]
+            sources = app["spec"].get("sources") or [app["spec"]["source"]]
+            staged_source, = [x for x in sources if x.get("path") == "charts/saw-trustee"]
+            staged = render_child(staged_source)
+            assert sum(x["kind"] == "ExternalSecret" for x in staged) == 3
+            assert sum(x["kind"] == "CronJob" for x in staged) == 1
+            assert not any(x["kind"] == "Secret" for x in staged)
     print("Optional Trustee: disabled/enabled parent and child renders passed (single/multi-source).")
 
 

@@ -534,7 +534,7 @@ elif op == "sandbox exec":
     if "# SAW: check saved OpenClaw supervisor" in script:
         print("present" if sb.get("gatewayConfigured") else "absent")
         sys.exit(0)
-    if "cat > \"$SUP\"" in script:
+    if "SUP=/sandbox/.saw/trusted/saw-gateway-supervise.sh" in script:
         sb["gatewayConfigured"] = True
         sb["agentStopped"] = False
         save()

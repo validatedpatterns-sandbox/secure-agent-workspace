@@ -650,6 +650,9 @@ tree_digest = _saw_core.tree_digest
 # mount; how podman reports the mount (see sandbox_harness_mount). The 0.1.x
 # admission rules above are from the v0.1.2 source.
 
+# The model-entry values SAW replaced, per model, so a setting removed from
+# the profile can be restored (ProfileApplier.mark_reasoning_model).
+MODEL_SETTINGS_STATE = "/sandbox/.openclaw/saw-model-settings.json"
 HARNESS_MARKER = ".saw-harness-revision"  # written into the volume with the bundle
 HARNESS_VOLUME_PREFIX = "saw-harness-"
 HARNESS_VOLUME_LABEL = "saw.redhat.com/harness-volume"
@@ -4005,9 +4008,10 @@ class ProfileApplier:
             reasoning = thinking != "off"
         limits = {k: (sb.inference_values or {})[k] for k in MODEL_LIMIT_KEYS
                   if k in (sb.inference_values or {})}
-        if reasoning is not None or limits:
-            self.mark_reasoning_model(exec_cmd, oc_env, provider.type, model_id,
-                                      reasoning=reasoning, limits=limits)
+        # Also with nothing to set: a setting removed since the last apply
+        # restores the model entry's original value (mark_reasoning_model).
+        self.mark_reasoning_model(exec_cmd, oc_env, provider.type, model_id,
+                                  reasoning=reasoning, limits=limits)
         if (sb.inference_values or {}).get("models") or previous or thinking:
             current_models = self.cli(*exec_cmd, "sh", "-c",
                                      f"{oc_env} openclaw config get agents.defaults --json",
@@ -4105,38 +4109,81 @@ class ProfileApplier:
         only default and off unless its entry says reasoning: true and lists
         the efforts the endpoint accepts (sent as reasoning_effort). Thinking
         off (or reasoning: false) marks it reasoning: false, so no effort is
-        sent. reasoning None leaves the flag as it is."""
-        limits = limits or {}
+        sent.
+
+        Each field SAW sets keeps the value it replaced (MODEL_SETTINGS_STATE),
+        and a setting the profile no longer gives gets that value back, or is
+        removed when there was none. OpenClaw's onboarding keeps an existing
+        model entry's metadata, so without this a cleared setting would stay."""
+        desired = dict(limits or {})
+        if reasoning is not None:
+            desired["reasoning"] = reasoning
+            desired["compat.supportedReasoningEfforts"] = REASONING_EFFORTS if reasoning else None
+        bare = model_id.removeprefix(f"{provider_type}/")
+        state_read = self.cli(*exec_cmd, "sh", "-c",
+                              f"if [ -f {MODEL_SETTINGS_STATE} ]; then cat {MODEL_SETTINGS_STATE}; "
+                              "else printf '{}'; fi", check=False, quiet=True)
+        if self.sh.dry_run:
+            return
+        try:
+            state = json.loads(state_read.out) if state_read.ok else {}
+            if not isinstance(state, dict):
+                raise ValueError
+        except ValueError:
+            state = {}
+        originals = state.get(model_id) if isinstance(state.get(model_id), dict) else {}
+        if not desired and not originals:
+            return
         key = f"models.providers.{shlex.quote(provider_type)}.models"
         found = self.cli(*exec_cmd, "sh", "-c", f"{oc_env} openclaw config get {key} --json",
                          check=False, quiet=True)
-        if self.sh.dry_run:
-            return
         try:
             models = json.loads(found.out) if found.ok else None
         except ValueError:
             models = None
-        bare = model_id.removeprefix(f"{provider_type}/")
         entry = next((m for m in models or [] if isinstance(m, dict) and m.get("id") in (bare, model_id)), None)
         if entry is None:
-            log(f"WARN: {provider_type} has no model entry for '{bare}'; its thinking level "
-                "and token limits apply only if OpenClaw already has them")
+            if desired:
+                log(f"WARN: {provider_type} has no model entry for '{bare}'; its thinking level "
+                    "and token limits apply only if OpenClaw already has them")
             return
         before = json.dumps(entry, sort_keys=True)
-        entry.update(limits)
-        if reasoning is not None:
-            compat = entry.setdefault("compat", {})
-            entry["reasoning"] = reasoning
-            if reasoning:
-                compat["supportedReasoningEfforts"] = REASONING_EFFORTS
-            else:
-                compat.pop("supportedReasoningEfforts", None)
+
+        def get(field):
+            holder = entry.get("compat", {}) if field.startswith("compat.") else entry
+            name = field.removeprefix("compat.")
+            return {"value": holder[name]} if isinstance(holder, dict) and name in holder else {}
+
+        def put(field, saved):
+            if field.startswith("compat."):
+                compat = entry.setdefault("compat", {})
+                name = field.removeprefix("compat.")
+                if "value" in saved:
+                    compat[name] = saved["value"]
+                else:
+                    compat.pop(name, None)
                 if not compat:
                     entry.pop("compat")
-        if json.dumps(entry, sort_keys=True) == before:
-            return
+            elif "value" in saved:
+                entry[field] = saved["value"]
+            else:
+                entry.pop(field, None)
+
+        for field in sorted(set(desired) | set(originals)):
+            if field in desired:
+                originals.setdefault(field, get(field))
+                put(field, {} if desired[field] is None else {"value": desired[field]})
+            else:
+                put(field, originals.pop(field))
+        if json.dumps(entry, sort_keys=True) != before:
+            self.cli(*exec_cmd, "sh", "-c",
+                     f"{oc_env} openclaw config set {key} {shlex.quote(json.dumps(models))}")
+        if originals:
+            state[model_id] = originals
+        else:
+            state.pop(model_id, None)
         self.cli(*exec_cmd, "sh", "-c",
-                 f"{oc_env} openclaw config set {key} {shlex.quote(json.dumps(models))}")
+                 f"printf '%s\\n' {shlex.quote(json.dumps(state, sort_keys=True))} > {MODEL_SETTINGS_STATE}")
 
     def disable_provider_channels(self, ws, sb, exec_cmd, oc_env):
         """Keep OpenClaw's own chat channel off for a provider that shares

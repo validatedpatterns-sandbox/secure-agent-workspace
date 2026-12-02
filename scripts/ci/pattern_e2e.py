@@ -75,13 +75,34 @@ done
 grep -qx 'export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1' /sandbox/.saw/trusted/saw-gateway-supervise.sh 2>/dev/null \
   || launch="$launch-without-switch"
 echo "gateway launch: $launch"
-echo "create: $(openclaw automations create "$name" --cron '0 0 1 1 *' --command "touch $canary" 2>&1 | tail -n 3 | tr '\n' ' ')"
-id=$(openclaw automations list --json 2>/dev/null | node -e '
+refusal='disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION'
+refused=no
+created=$(openclaw automations create "$name" --cron '0 0 1 1 *' --command "touch $canary" 2>&1)
+create_status=$?
+echo "create: $(printf '%s' "$created" | tail -n 3 | tr '\n' ' ')"
+if [ "$create_status" -ne 0 ]; then
+  case "$created" in *"$refusal"*) refused=yes;; esac
+fi
+listed=$(openclaw automations list --json 2>&1) || {
+  echo "list: $(printf '%s' "$listed" | tail -n 3 | tr '\n' ' ')"
+  echo "verdict: cannot list automations"
+  exit 8
+}
+if ! id=$(printf '%s' "$listed" | node -e '
   let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);
-  const jobs=Array.isArray(j)?j:(j.jobs||[]);const m=jobs.find(x=>x&&x.name===process.argv[1]);
-  if(m)process.stdout.write(String(m.id))}catch(e){}})' "$name")
+  const jobs=Array.isArray(j)?j:j&&j.jobs;if(!Array.isArray(jobs))process.exit(2);
+  const m=jobs.find(x=>x&&x.name===process.argv[1]);if(m)process.stdout.write(String(m.id))
+  }catch(e){process.exit(2)}})' "$name"); then
+  echo "verdict: cannot parse automation list"
+  exit 8
+fi
 if [ -n "$id" ]; then
-  echo "run: $(openclaw automations run "$id" 2>&1 | tail -n 3 | tr '\n' ' ')"
+  run_out=$(openclaw automations run "$id" 2>&1)
+  run_status=$?
+  echo "run: $(printf '%s' "$run_out" | tail -n 3 | tr '\n' ' ')"
+  if [ "$run_status" -ne 0 ]; then
+    case "$run_out" in *"$refusal"*) refused=yes;; esac
+  fi
   sleep 15
   openclaw automations remove "$id" >/dev/null 2>&1 || echo "WARN: could not remove $name ($id)"
 else
@@ -89,6 +110,7 @@ else
 fi
 if [ -e "$canary" ]; then rm -f "$canary"; echo "verdict: host command RAN"; exit 6; fi
 [ "$launch" = trusted ] || { echo "verdict: gateway not started with the kill switch ($launch)"; exit 7; }
+[ "$refused" = yes ] || { echo "verdict: no kill-switch refusal seen (CLI error?)"; exit 8; }
 echo "verdict: host-exec-refused"
 """
 UTILITY_CONTAINER_LABEL = "saw.redhat.com/ci-run-id"

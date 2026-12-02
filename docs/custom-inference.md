@@ -154,6 +154,12 @@ stated (`openai`): the installer cannot infer it for a profile of your own.
   `off` marks it `reasoning: false` instead (like `MODEL_REASONING=false`); an
   unquoted YAML `off` (read as `false`) also means off. A
   chat's `/think` still overrides the default. VM workspaces only for now.
+- `inference.reasoning: false` (like `MODEL_REASONING=false`) marks the model
+  not reasoning whatever the thinking level, so a level such as `high` stays
+  its default but no `reasoning_effort` is sent; `true` forces it on.
+- `inference.maxTokens` and `inference.contextWindow` (like
+  `MODEL_MAX_TOKENS` and `MODEL_CONTEXT_WINDOW`) set the model entry's output
+  and context limits. The bundled profile uses `32768` and `128000`.
 
 ### Keycloak compatibility
 

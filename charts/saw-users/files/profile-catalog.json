@@ -79,6 +79,30 @@
               "kind": "text",
               "required": true,
               "title": "Model"
+            },
+            {
+              "key": "thinking",
+              "kind": "text",
+              "required": false,
+              "title": "Default thinking level"
+            },
+            {
+              "key": "reasoning",
+              "kind": "text",
+              "required": false,
+              "title": "Reasoning model (true or false)"
+            },
+            {
+              "key": "max_tokens",
+              "kind": "text",
+              "required": false,
+              "title": "Maximum output tokens"
+            },
+            {
+              "key": "context_window",
+              "kind": "text",
+              "required": false,
+              "title": "Context window (tokens)"
             }
           ],
           "provider": "custom-inference",

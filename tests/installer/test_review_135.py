@@ -859,7 +859,11 @@ def test_the_shipped_form_fields_match_the_profiles():
     cat = json.loads((ROOT / "charts" / "openshell-rhdh" / "files" /
                       "profile-catalog.json").read_text())["profiles"]
     custom = {f["key"]: f for f in cat["custom-inference"]["secrets"]["inference"]["fields"]}
-    assert set(custom) == {"api_key", "url", "model"}
+    assert set(custom) == {"api_key", "url", "model", "thinking", "reasoning", "max_tokens",
+                           "context_window"}
+    # The model settings are optional: absent, OpenClaw keeps its default.
+    assert not any(custom[k]["required"] for k in ("thinking", "reasoning", "max_tokens",
+                                                     "context_window"))
     assert custom["url"]["kind"] == "url" and custom["url"]["required"]
     ds = {f["key"]: f for f in cat["data-science"]["secrets"]["inference"]["fields"]}
     # One model field per sandbox: selections are not coupled.

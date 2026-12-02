@@ -40,6 +40,57 @@ STORAGE_CLASS_DEFAULT_ANNOTATION = "storageclass.kubernetes.io/is-default-class"
 # cluster changes, or set CI_STORAGE_CLASS in the workflow environment.
 DEVELOPMENT_CI_STORAGE_CLASS = "ocs-external-storagecluster-ceph-rbd"
 USERS = ("ciowner", "cisecond")
+# Host-executed automations are off in SAW (the gateway starts with
+# OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1 from its read-only supervisor). As
+# the sandbox's operator, try what an agent with gateway access could: a
+# command automation, created and run by hand. It must not run: the canary
+# never appears. Prints the gateway's launch setting, the CLI's answers (for
+# the report) and a verdict line; exits 6 if the canary appeared, 7 if the
+# gateway runs without the kill switch.
+HOST_EXEC_CANARY_SCRIPT = r"""
+export OPENCLAW_HOME=/sandbox SQLITE_TMPDIR=/sandbox/.openclaw/state TMPDIR=/sandbox/.openclaw/state
+canary=/sandbox/.openclaw/state/saw-e2e-host-exec-canary
+name=saw-e2e-host-exec
+rm -f "$canary"
+# Not the gateway's environ: an exec session may not read it (its own
+# Landlock domain). The gateway must descend from the read-only supervisor,
+# whose text sets the switch.
+launch=none
+for d in /proc/[0-9]*; do
+  c=$(tr "\000" " " < "$d/cmdline" 2>/dev/null) || continue
+  case "$c" in *"sh -c "*) continue;; esac
+  case "$c" in *"openclaw gateway run"*|openclaw-gateway*) ;; *) continue;; esac
+  launch=untrusted
+  q=${d#/proc/}; n=0
+  while [ "$n" -lt 6 ]; do
+    q=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$q/status 2>/dev/null)
+    case "$q" in ""|0|1) break;; esac
+    case "$(tr "\000" " " < /proc/$q/cmdline 2>/dev/null)" in
+      *" /sandbox/.saw/trusted/saw-gateway-supervise.sh"*) launch=trusted; break;;
+    esac
+    n=$((n + 1))
+  done
+  [ "$launch" = trusted ] || break
+done
+grep -qx 'export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1' /sandbox/.saw/trusted/saw-gateway-supervise.sh 2>/dev/null \
+  || launch="$launch-without-switch"
+echo "gateway launch: $launch"
+echo "create: $(openclaw automations create '0 0 1 1 *' --name "$name" --command "touch $canary" 2>&1 | tail -n 3 | tr '\n' ' ')"
+id=$(openclaw automations list --json 2>/dev/null | node -e '
+  let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);
+  const jobs=Array.isArray(j)?j:(j.jobs||[]);const m=jobs.find(x=>x&&x.name===process.argv[1]);
+  if(m)process.stdout.write(String(m.id))}catch(e){}})' "$name")
+if [ -n "$id" ]; then
+  echo "run: $(openclaw automations run "$id" 2>&1 | tail -n 3 | tr '\n' ' ')"
+  sleep 15
+  openclaw automations remove "$id" >/dev/null 2>&1 || echo "WARN: could not remove $name ($id)"
+else
+  echo "run: no job was saved"
+fi
+if [ -e "$canary" ]; then rm -f "$canary"; echo "verdict: host command RAN"; exit 6; fi
+[ "$launch" = trusted ] || { echo "verdict: gateway not started with the kill switch ($launch)"; exit 7; }
+echo "verdict: host-exec-refused"
+"""
 UTILITY_CONTAINER_LABEL = "saw.redhat.com/ci-run-id"
 PATTERN_NAMESPACES = (
     "external-secrets", "external-secrets-operator", "openshift-cnv",
@@ -1557,6 +1608,12 @@ class Runner:
         self.call(["openshell", "--gateway", owner, "sandbox", "exec", "-n",
                    "notebook", "--no-tty", "--", "node", "-e", isolation_script],
                   timeout=45)
+        host_exec = self.call(["openshell", "--gateway", owner, "sandbox", "exec", "-n",
+                               "notebook", "--no-tty", "--", "sh", "-c", HOST_EXEC_CANARY_SCRIPT],
+                              timeout=90, allow_failure=True)
+        if "verdict: host-exec-refused" not in host_exec.stdout:
+            raise E2EError("host-executed automations are not refused in the notebook sandbox: "
+                           + (host_exec.stdout.strip().splitlines() or ["no output"])[-1])
 
     @staticmethod
     def jwt_subject(token: str) -> str:

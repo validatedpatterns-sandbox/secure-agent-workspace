@@ -23,7 +23,10 @@ KILL_SWITCH = "OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1"
 
 
 def notebook(profiles):
-    return next(s for s in profiles[0].workspaces[0].sandboxes if s.name == "notebook")
+    # Not profiles[0].workspaces[0]: the shipped fixture's first workspace is
+    # cuda-dev, which has no notebook sandbox.
+    return next(s for profile in profiles for ws in profile.workspaces
+                for s in ws.sandboxes if s.name == "notebook")
 
 
 def with_opt_in(ab, value, strict=False):
@@ -123,7 +126,11 @@ def test_verify_fails_a_gateway_the_read_only_supervisor_did_not_start(ab):
 
 
 def test_revoking_opt_in_restarts_a_providerless_gateway(
-        ab, fake_env, config, profiles, creds):
+        ab, fake_env, config, profiles, creds, monkeypatch):
+    """Revoking the opt-in refills the gate volume with a supervisor that
+    sets the kill switch. The running gateway keeps its old launch
+    environment until it is restarted, so the apply that has no usable
+    provider (no start_openclaw) must still restart it."""
     sb = notebook(profiles)
     sb.host_automations = True
     applier_with_shipped_profiles(ab, config, creds).apply(profiles)
@@ -134,8 +141,10 @@ def test_revoking_opt_in_restarts_a_providerless_gateway(
     assert KILL_SWITCH not in supervisor.read_text()
 
     sb.host_automations = False
-    sb.providers = []
     retry = applier_with_shipped_profiles(ab, config, creds)
+    # Emptying sb.providers is not enough: find_provider still resolves the
+    # sandbox's inference.providerRef.
+    monkeypatch.setattr(retry, "find_provider", lambda *args: None)
     before = len(fake_env.openshell_calls())
     retry.apply(profiles)
 

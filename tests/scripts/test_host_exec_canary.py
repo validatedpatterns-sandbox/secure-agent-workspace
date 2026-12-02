@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci import pattern_e2e
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.ci import pattern_e2e  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
 

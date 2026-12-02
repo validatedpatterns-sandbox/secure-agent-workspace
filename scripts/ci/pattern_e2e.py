@@ -52,15 +52,29 @@ export OPENCLAW_HOME=/sandbox SQLITE_TMPDIR=/sandbox/.openclaw/state TMPDIR=/san
 canary=/sandbox/.openclaw/state/saw-e2e-host-exec-canary
 name=saw-e2e-host-exec
 rm -f "$canary"
-switch=absent
+# Not the gateway's environ: an exec session may not read it (its own
+# Landlock domain). The gateway must descend from the read-only supervisor,
+# whose text sets the switch.
+launch=none
 for d in /proc/[0-9]*; do
   c=$(tr "\000" " " < "$d/cmdline" 2>/dev/null) || continue
   case "$c" in *"sh -c "*) continue;; esac
-  case "$c" in *"openclaw gateway run"*|openclaw-gateway*)
-    tr "\000" "\n" < "$d/environ" 2>/dev/null | grep -qx OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1 && switch=present;;
-  esac
+  case "$c" in *"openclaw gateway run"*|openclaw-gateway*) ;; *) continue;; esac
+  launch=untrusted
+  q=${d#/proc/}; n=0
+  while [ "$n" -lt 6 ]; do
+    q=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$q/status 2>/dev/null)
+    case "$q" in ""|0|1) break;; esac
+    case "$(tr "\000" " " < /proc/$q/cmdline 2>/dev/null)" in
+      *" /sandbox/.saw/trusted/saw-gateway-supervise.sh"*) launch=trusted; break;;
+    esac
+    n=$((n + 1))
+  done
+  [ "$launch" = trusted ] || break
 done
-echo "kill-switch: $switch"
+grep -qx 'export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1' /sandbox/.saw/trusted/saw-gateway-supervise.sh 2>/dev/null \
+  || launch="$launch-without-switch"
+echo "gateway launch: $launch"
 echo "create: $(openclaw automations create '0 0 1 1 *' --name "$name" --command "touch $canary" 2>&1 | tail -n 3 | tr '\n' ' ')"
 id=$(openclaw automations list --json 2>/dev/null | node -e '
   let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);
@@ -74,7 +88,7 @@ else
   echo "run: no job was saved"
 fi
 if [ -e "$canary" ]; then rm -f "$canary"; echo "verdict: host command RAN"; exit 6; fi
-[ "$switch" = present ] || { echo "verdict: gateway runs without the kill switch"; exit 7; }
+[ "$launch" = trusted ] || { echo "verdict: gateway not started with the kill switch ($launch)"; exit 7; }
 echo "verdict: host-exec-refused"
 """
 UTILITY_CONTAINER_LABEL = "saw.redhat.com/ci-run-id"

@@ -108,33 +108,43 @@ def verify(ab, output, host_automations=False):
     return ab.ProfileApplier.verify_gateway_launch(applier, None, sb, ("sandbox", "exec"))
 
 
-def test_verify_fails_a_gateway_started_without_the_kill_switch(ab):
-    assert verify(ab, "gateway on\nsupervisor trusted\n") == []
-    assert any(KILL_SWITCH.split("=")[0] in f for f in verify(ab, "gateway off\nsupervisor trusted\n"))
+def test_verify_fails_a_gateway_the_read_only_supervisor_did_not_start(ab):
+    assert verify(ab, "gateway trusted\nsupervisor trusted\n") == []
+    assert any(KILL_SWITCH in f and "did not start" in f
+               for f in verify(ab, "gateway untrusted\nsupervisor trusted\n"))
     assert any("outside the read-only gate mount" in f
-               for f in verify(ab, "gateway on\nsupervisor untrusted\n"))
-    # Opted in: the switch must be absent, so the profile is what runs.
-    assert verify(ab, "gateway off\n", host_automations=True) == []
-    assert verify(ab, "gateway on\n", host_automations=True)
+               for f in verify(ab, "gateway trusted\nsupervisor untrusted\n"))
     # No gateway yet (no usable provider) or an unreadable answer: nothing to judge.
     assert verify(ab, "") == [] and verify(ab, "garbage\n") == []
 
 
+def start_gateway(tmp_path, ab, *, supervised):
+    """A process named like the gateway, either started by a supervisor
+    script at the (test's) trusted path or on its own."""
+    trusted = tmp_path / "trusted"
+    trusted.mkdir(exist_ok=True)
+    gateway = 'bash -c \'exec -a "openclaw gateway run" sleep 30\''
+    if not supervised:
+        proc = subprocess.Popen(["sh", "-c", f"{gateway}; :"], start_new_session=True)
+    else:
+        sup = trusted / ab.GATEWAY_SUPERVISOR
+        sup.write_text(f"{gateway}\n")
+        proc = subprocess.Popen(["sh", str(sup)], start_new_session=True)
+    time.sleep(0.4)
+    script = ab.gateway_launch_check_script().replace(ab.GATE_MOUNT, str(trusted))
+    return proc, script
+
+
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs /proc")
-@pytest.mark.parametrize("env,expected", [({"OPENCLAW_DISABLE_CRON_HOST_EXECUTION": "1"}, "gateway on"),
-                                          ({}, "gateway off")])
-def test_the_check_reads_the_running_gateways_own_environment(ab, env, expected):
-    """The check script against a real process named like the gateway."""
-    base = {k: v for k, v in os.environ.items() if k != "OPENCLAW_DISABLE_CRON_HOST_EXECUTION"}
-    fake = subprocess.Popen(["bash", "-c", 'exec -a "openclaw gateway run" sleep 30'],
-                            env={**base, **env})
+@pytest.mark.parametrize("supervised,expected", [(True, "gateway trusted"), (False, "gateway untrusted")])
+def test_the_check_follows_the_gateway_to_its_supervisor(ab, tmp_path, supervised, expected):
+    """Against real processes: only status and cmdline are read (an exec
+    session cannot read another process's environ under OpenShell)."""
+    proc, script = start_gateway(tmp_path, ab, supervised=supervised)
     try:
-        time.sleep(0.3)
-        # The checker's own shell has the opposite setting: only the
-        # gateway's launch environment counts.
-        opposite = {} if env else {"OPENCLAW_DISABLE_CRON_HOST_EXECUTION": "1"}
-        out = subprocess.run(["sh", "-c", ab.gateway_launch_check_script()], capture_output=True,
-                             text=True, env={**base, **opposite}).stdout
-        assert expected in out.splitlines()
+        out = subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout.splitlines()
+        assert expected in out
+        assert ("supervisor trusted" in out) is supervised
+        assert "/environ" not in script
     finally:
-        fake.kill()
+        os.killpg(proc.pid, 9)

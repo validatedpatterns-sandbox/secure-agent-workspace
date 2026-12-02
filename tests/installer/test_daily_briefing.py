@@ -108,7 +108,7 @@ def test_openclaws_own_slack_channel_stays_off(
     assert "channels.gmail" not in scripts
     # The confinement stop script also recognizes gateway processes; select
     # the script that actually installs and launches the supervisor.
-    gateway = next(i for i, s in enumerate(execs) if 'cat > "$SUP"' in s)
+    gateway = next(i for i, s in enumerate(execs) if 'SUP=/sandbox/.saw/trusted/' in s)
     channel = next(i for i, s in enumerate(execs) if "channels.slack.enabled" in s)
     assert channel < gateway
 

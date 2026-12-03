@@ -1,5 +1,5 @@
 """scripts/keycloak-check.sh and the existing-Keycloak paths of
-scripts/deploy-keycloak.sh (make keycloak-check / make keycloak)."""
+scripts/deploy-keycloak.sh (make keycloak-check / make keycloak-deploy)."""
 import json
 import os
 import subprocess
@@ -103,7 +103,7 @@ def test_check_without_any_keycloak(kc):
     assert r.returncode == 1 and "no Keycloak found in nowhere" in r.stdout
 
 
-# -- deploy-keycloak.sh (make keycloak) -------------------------------------------
+# -- deploy-keycloak.sh (make keycloak-deploy) -------------------------------------------
 
 def test_existing_configured_keycloak_is_used_as_is(kc):
     kc.set(realms={"openshell": GOOD_REALM})

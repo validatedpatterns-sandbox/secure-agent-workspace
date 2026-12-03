@@ -130,7 +130,7 @@ Before installing, `make check-oidc-ca` tells you which case you are in. It look
 `make prereqs-check` also runs this CA check as a warning. It does not change
 the cluster, but the CA check can save `ingress-ca.pem` in the current directory.
 
-To check from inside a VM (`make openshell-saw-vm-ssh` or `virtctl ssh`):
+To check from inside a VM (`make saw-vm-ssh` or `virtctl ssh`):
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' <issuer>/.well-known/openid-configuration
@@ -190,7 +190,7 @@ interactive sign-in. These local settings do not replace the VM settings below.
    - Validated pattern, every user: put it under `defaults.openshellSaw.oidc.caBundle` (a literal block, `caBundle: |`) in the saw-users values.
    - Validated pattern, one user: put it under that user's `values.oidc.caBundle` in `overrides/saw-users.yaml`.
      A user's `values` are admin input: whoever can change `overrides/saw-users.yaml` decides which CA that user's gateway and proxies trust, and can also turn off the proxies' verification (`dashboard.insecureSkipIssuerTlsVerify`). Treat write access to that file like admin access to those workspaces. The self-service portal never writes `values`.
-   - Quickstart, after `make -f Makefile-quickstart openshell-saw-create`: `helm upgrade <name> charts/openshell-saw -n <namespace> --reuse-values --set-file oidc.caBundle=ingress-ca.pem`.
+   - Quickstart, after `make saw-create`: `helm upgrade <name> charts/openshell-saw -n <namespace> --reuse-values --set-file oidc.caBundle=ingress-ca.pem`.
 
 3. **Restart the VM** so it reads the new config: `virtctl restart <user> -n saw-<user>`. On boot, the installer writes the issuer trust files described above and restarts the gateway. The console log shows `Trusting the issuer CA (N certificate(s)) for the gateway and the oauth2-proxies only`, then `install: Done`. Emptying the setting removes the files again.
 
@@ -636,8 +636,7 @@ and cleanup marker logic before using a different pattern or cluster group.
 The runner checks prerequisites, creates or recovers keys, mirrors the
 gateway image, deploys Keycloak and governance, signs in, creates a SAW,
 and waits up to 2400 seconds for both installer phases to be `Done`.
-It exercises `saw-list`, `saw-status`, `saw-configure`, VM SSH, and a
-deprecated alias. A person verifies logs, sandbox SSH, TUI, and GUI.
+It exercises `saw-list`, `saw-status`, `saw-configure`, and VM SSH. A person verifies logs, sandbox SSH, TUI, and GUI.
 Enter `yes` after each interactive check passes. The three executable
 checks send an inference request, verify owner access, and verify denial
 for the second user. Each must return the expected status code. A failed
@@ -809,8 +808,7 @@ the Helm-only `cleanupOnDelete=false` firewall caveat.
 
 ## Make target reference
 
-Targets renamed in earlier releases. The old names remain as aliases for one release. Each alias prints its
-replacement. Use `make help` to see all commands.
+These aliases have been removed. Run `make help` for the current command list.
 
 | Previous target | Current target |
 |---|---|

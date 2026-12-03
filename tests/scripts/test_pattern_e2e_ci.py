@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.ci import e2e_control, pattern_e2e, pattern_e2e_cleanup
+from scripts.ci import e2e_control, pattern_e2e
 
 
 @pytest.fixture
@@ -1405,21 +1405,25 @@ def test_cleanup_failure_keeps_cluster_lock_for_recovery(runner, monkeypatch):
     assert runner.report["cleanup_verified"] is False
 
 
-def test_cleanup_script_uses_recovery_mode(monkeypatch):
-    instances = []
+def test_cleanup_action_uses_recovery_mode(monkeypatch):
+    handlers = {}
 
     class FakeRunner:
         def __init__(self, *, recovery):
-            instances.append(recovery)
+            assert recovery is True
             self.cancelled = False
 
         def recover_cleanup(self):
+            assert set(handlers) == {pattern_e2e.signal.SIGINT, pattern_e2e.signal.SIGTERM}
+            with pytest.raises(KeyboardInterrupt, match="cleanup cancelled"):
+                handlers[pattern_e2e.signal.SIGTERM](None, None)
+            assert self.cancelled
             return 7
 
-    monkeypatch.setattr(pattern_e2e_cleanup, "Runner", FakeRunner)
-    monkeypatch.setattr(pattern_e2e_cleanup.signal, "signal", lambda *_args: None)
-    assert pattern_e2e_cleanup.main() == 7
-    assert instances == [True]
+    monkeypatch.setattr(sys, "argv", ["pattern_e2e.py", "cleanup"])
+    monkeypatch.setattr(pattern_e2e, "Runner", FakeRunner)
+    monkeypatch.setattr(pattern_e2e.signal, "signal", handlers.__setitem__)
+    assert pattern_e2e.main() == 7
 
 
 def test_workflow_finish_retains_source_ref_until_cleanup_is_verified(

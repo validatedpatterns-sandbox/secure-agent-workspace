@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Pattern deployment and live E2E checks on one fresh OpenShift cluster."""
+"""Run or recover Pattern end-to-end checks on an OpenShift cluster."""
 
 from __future__ import annotations
 
@@ -1928,20 +1928,30 @@ class Runner:
 
 
 def main() -> int:
-    if sys.argv[1:]:
-        print("Usage: pattern_e2e.py (CI_E2E_PHASE=all|install|live)", file=sys.stderr)
+    args = sys.argv[1:]
+    if args not in ([], ["cleanup"]):
+        print("Usage: pattern_e2e.py [cleanup] (CI_E2E_PHASE=all|install|live)", file=sys.stderr)
         return 2
+    recovery = args == ["cleanup"]
     try:
-        runner = Runner(phase=os.environ.get("CI_E2E_PHASE", "all"))
+        if recovery:
+            runner = Runner(recovery=True)
+            run = runner.recover_cleanup
+        else:
+            runner = Runner(phase=os.environ.get("CI_E2E_PHASE", "all"))
+            run = runner.run
     except E2EError as exc:
-        print(f"Pattern E2E setup failed: {exc}", file=sys.stderr)
+        label = "Pattern E2E cleanup" if recovery else "Pattern E2E"
+        print(f"{label} setup failed: {exc}", file=sys.stderr)
         return 1
+
     def cancelled(_signal, _frame):
         runner.cancelled = True
-        raise KeyboardInterrupt("runner cancelled")
+        raise KeyboardInterrupt("cleanup cancelled" if recovery else "runner cancelled")
+
     signal.signal(signal.SIGINT, cancelled)
     signal.signal(signal.SIGTERM, cancelled)
-    return runner.run()
+    return run()
 
 
 if __name__ == "__main__":

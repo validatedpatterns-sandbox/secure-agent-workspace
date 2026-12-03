@@ -499,7 +499,7 @@ Keycloak user management, redirect registration, and sandbox UI values.
 ```bash
 make ssh-key-generate           # Create SSH keypair
 make images-mirror               # Mirror the prebuilt golden image
-make gateway-build               # Or build the Podman gateway disk in-cluster
+make gateway-build-podman        # Or build the Podman gateway disk in-cluster
 make keycloak-deploy             # Deploy Keycloak (if not via Argo CD)
 make governance-deploy           # Deploy governance policy and interceptor
 ```
@@ -842,10 +842,9 @@ list.
 | `governance-remove-profile` | `governance-profile-remove` |
 | `governance-create-profile` | `governance-profile-create` |
 
-`make gateway-build` defaults to the supported Podman disk, `openshell-gateway`.
-Use `make gateway-build-podman` to select it explicitly. The former
-`build-gateway-docker` alias now maps to `make gateway-build-podman`; Docker
-compatibility disk builds have been retired. The SAW VM chart requires Podman.
+Use `make gateway-build-podman` in place of the retired `make gateway-build`.
+It builds the Podman disk, `openshell-gateway`, and rejects any
+`CONTAINER_RUNTIME` value other than `podman`. The SAW VM chart requires Podman.
 
 Operator removal happens during pattern uninstall.
 

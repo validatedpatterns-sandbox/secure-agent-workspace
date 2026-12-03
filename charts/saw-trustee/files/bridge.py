@@ -18,6 +18,8 @@ import urllib.request
 
 MANAGED = "saw.redhat.com/trustee-managed-resources"
 REVISION = "saw.redhat.com/trustee-resource-revision"
+VERIFIED = "saw.redhat.com/trustee-verified-versions"
+MAX_RESOURCES = 3
 METADATA = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 NAME = re.compile(r"saw-cc-[a-f0-9]{56}")
@@ -43,7 +45,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class API:
     def __init__(self, server, token_file, ca_file):
-        if not re.fullmatch(r"https://[A-Za-z0-9.:-]+", server):
+        if not re.fullmatch(r"https://(?:[A-Za-z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]+)?", server):
             raise BridgeError("an HTTPS API server without a path is required")
         self.server = server
         self.token_file = Path(token_file)
@@ -60,7 +62,7 @@ class API:
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
         try:
-            with self.opener.open(req, timeout=10) as response:
+            with self.opener.open(req, timeout=3) as response:
                 raw = response.read(2 * 1024 * 1024)
             return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as exc:
@@ -82,6 +84,8 @@ def validate_config(config):
         raise BridgeError("invalid Vault prefix")
     if not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", config["installationID"]):
         raise BridgeError("invalid installation ID")
+    if len(config["resources"]) > MAX_RESOURCES:
+        raise BridgeError("bridge supports at most 3 staged resources per installation")
     seen = set()
     for resource in config["resources"]:
         name = resource["name"]
@@ -140,6 +144,8 @@ def patch_object(api, path, obj, annotations, spec=None):
 
 
 def reconcile(config, api):
+    if config.get("enabled") is False:
+        return {"status": "disabled"}
     validate_config(config)
     ns = config["namespace"]
     core = f"/api/v1/namespaces/{ns}"
@@ -173,11 +179,37 @@ def reconcile(config, api):
         raise BridgeError("invalid managed resource inventory") from None
     if not isinstance(previous, list) or not all(isinstance(x, str) and NAME.fullmatch(x) for x in previous):
         raise BridgeError("invalid managed resource inventory")
-    active, versions, pending = [], [], 0
+    annotations = kbs["metadata"].get("annotations") or {}
+    try:
+        verified = json.loads(annotations.get(VERIFIED, "[]"))
+        if (not isinstance(verified, list) or any(
+                not isinstance(row, list) or len(row) != 3
+                or not all(isinstance(value, str) and value for value in row)
+                or not NAME.fullmatch(row[0]) for row in verified)
+                or len({row[0] for row in verified}) != len(verified)):
+            raise ValueError()
+    except (TypeError, ValueError):
+        raise BridgeError("invalid verified resource inventory") from None
+    current = kbs["spec"].get("kbsSecretResources") or []
+    active, versions = [], []
+    waiting = unsafe = degraded = 0
+    vault = config["vault"]
     for resource in config["resources"]:
         name = resource["name"]
+        attached = name in current and name in previous
+        external = f"/apis/external-secrets.io/v1/namespaces/{ns}"
         try:
-            es = api.request("GET", f"/apis/external-secrets.io/v1/namespaces/{ns}/externalsecrets/{name}")
+            store = api.request("GET", external + "/secretstores/" + name)
+            expected_provider = {"vault": {
+                "server": vault["server"], "path": vault["mount"], "version": "v2",
+                "caProvider": vault["caProvider"],
+                "auth": {"kubernetes": {"mountPath": vault["authMount"], "role": name,
+                         "serviceAccountRef": {"name": name, "audiences": [vault["audience"]]}}}}}
+            if (store.get("metadata", {}).get("deletionTimestamp")
+                    or store.get("spec", {}).get("provider") != expected_provider):
+                unsafe += 1
+                continue
+            es = api.request("GET", external + "/externalsecrets/" + name)
             ready = any(c.get("type") == "Ready" and c.get("status") == "True"
                         for c in es.get("status", {}).get("conditions", []))
             es_spec = es.get("spec", {})
@@ -187,43 +219,64 @@ def reconcile(config, api):
             source_matches = (len(fields) == 1 and fields[0].get("secretKey") == "credential"
                               and fields[0].get("remoteRef", {}).get("key") == resource["vaultPath"]
                               and fields[0].get("remoteRef", {}).get("property") == resource["vaultProperty"])
-            if (not ready or es.get("metadata", {}).get("deletionTimestamp")
+            if (es.get("metadata", {}).get("deletionTimestamp")
                     or target.get("name") != name or target.get("creationPolicy") != "Owner"
                     or template.get("engineVersion") != "v2"
                     or template.get("data") != {"value": CREDENTIAL_TEMPLATE}
                     or es_spec.get("dataFrom")
                     or es_spec.get("secretStoreRef") != {"name": name, "kind": "SecretStore"}
                     or not source_matches):
-                pending += 1
+                unsafe += 1
                 continue
             secret = api.request("GET", core + "/secrets/" + name, metadata=True)
             if (not owned_by(secret, "ExternalSecret", es["metadata"]["uid"])
                     or (secret.get("metadata", {}).get("annotations") or {}).get(SOURCE) != resource["sourceDigest"]
                     or secret.get("metadata", {}).get("deletionTimestamp")):
-                pending += 1
+                unsafe += 1
                 continue
+            version = [name, secret["metadata"]["uid"], secret["metadata"]["resourceVersion"]]
+            if not ready:
+                if attached and version in verified:
+                    degraded += 1  # Keep only the exact previously verified version.
+                elif attached:
+                    unsafe += 1
+                    continue
+                else:
+                    waiting += 1
+                    continue
             active.append(name)
-            versions.append([name, secret["metadata"]["uid"], secret["metadata"]["resourceVersion"]])
+            versions.append(version)
         except APIError as exc:
             if exc.status != 404:
                 raise
-            pending += 1
+            if attached:
+                unsafe += 1
+            else:
+                waiting += 1
     desired = sorted(r["name"] for r in config["resources"])
-    current = kbs["spec"].get("kbsSecretResources") or []
     resources = sorted((set(current) - set(previous) - set(desired)) | set(active))
     inventory = json.dumps(desired, separators=(",", ":"))
-    if resources != current or (kbs["metadata"].get("annotations") or {}).get(MANAGED) != inventory:
-        patch_object(api, path, kbs, {MANAGED: inventory}, {"kbsSecretResources": resources})
-    # The vendor 1.2.1 converter copies Secrets only at startup. Changing only
-    # this ConfigMap's metadata makes its existing operator version tracking
-    # roll KBS; we never patch its Deployment, configuration data, or policies.
-    revision = hashlib.sha256(json.dumps(sorted(versions), separators=(",", ":")).encode()).hexdigest()
-    refreshed = (cm["metadata"].get("annotations") or {}).get(REVISION) != revision
-    if refreshed:
-        patch_object(api, cm_path, cm, {REVISION: revision})
-    if pending:
-        raise BridgeError(f"{pending} resource(s) pending: check ExternalSecret readiness and ownership")
-    return {"registered": len(desired), "ready": len(active), "reloadRequested": refreshed}
+    verified_json = json.dumps(sorted(versions), separators=(",", ":"))
+    revision = hashlib.sha256(verified_json.encode()).hexdigest()
+    membership_changed = resources != current
+    refreshed = False
+    # Membership changes alter the operator's Secret volumes and already roll
+    # KBS. Persist the revision atomically with that change; no second CM bump.
+    # For value-only changes, mark the CM first. A failed checkpoint patch can
+    # then retry without issuing another reload (the CM already has this hash).
+    if not membership_changed and annotations.get(REVISION) != revision:
+        if (cm["metadata"].get("annotations") or {}).get(REVISION) != revision:
+            patch_object(api, cm_path, cm, {REVISION: revision})
+            refreshed = True
+    checkpoint = {MANAGED: inventory, VERIFIED: verified_json, REVISION: revision}
+    if membership_changed or any(annotations.get(key) != value for key, value in checkpoint.items()):
+        patch_object(api, path, kbs, checkpoint,
+                     {"kbsSecretResources": resources} if membership_changed else None)
+    if unsafe or degraded:
+        raise BridgeError(f"{unsafe} unsafe resource(s) detached; {degraded} refresh failure(s) retained")
+    return {"registered": len(desired), "ready": len(active), "waiting": waiting,
+            "status": "waiting" if waiting else "ready",
+            "reloadRequested": membership_changed or refreshed}
 
 
 def bootstrap(config, api):
@@ -256,6 +309,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         config = json.loads(Path(args.config).read_text())
+        if args.command == "reconcile" and config.get("enabled") is False:
+            print(json.dumps({"status": "disabled"}))
+            return 0
         validate_config(config)
         if args.command == "bootstrap":
             if not args.token_file or not args.ca_file:
@@ -263,7 +319,10 @@ def main(argv=None):
             result = bootstrap(config, API(args.vault_server or config["vault"]["server"],
                                            args.token_file, args.ca_file))
         else:
-            server = "https://" + os.environ["KUBERNETES_SERVICE_HOST"] + ":" + os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS", "443")
+            host = os.environ["KUBERNETES_SERVICE_HOST"]
+            if ":" in host and not host.startswith("["):
+                host = "[" + host + "]"
+            server = "https://" + host + ":" + os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS", "443")
             result = reconcile(config, API(server, SA_DIR / "token", SA_DIR / "ca.crt"))
         print(json.dumps(result, sort_keys=True))
         return 0

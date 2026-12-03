@@ -4,6 +4,11 @@ global:
 trustee:
   credentialBridge:
     enabled: true
+    # Test addresses only; installations must discover their own API addresses.
+    egress:
+      apiServerEndpoints:
+        - {cidr: 172.30.0.1/32, port: 443}
+        - {cidr: 192.0.2.10/32, port: 6443}
     installationID: 802fe583-9329-54b6-b5b4-7be58ec171f3
     registrations:
       a8cb6cbd0eb62f31:

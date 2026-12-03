@@ -25,6 +25,11 @@ trustee:
   credentialBridge:
     enabled: true
     installationID: 802fe583-9329-54b6-b5b4-7be58ec171f3
+    egress:
+      apiServerEndpoints:
+        # EXAMPLES ONLY: replace with your cluster's Service and endpoint IPs.
+        - {cidr: 172.30.0.1/32, port: 443}
+        - {cidr: 192.0.2.10/32, port: 6443}
     registrations:
       a8cb6cbd0eb62f31:
         owner:
@@ -48,6 +53,16 @@ work. Never accept this configuration directly from an untrusted workspace.
 The reserved `inference` purpose requires the supervisor role; `browser-proof`
 requires the notebook role. Other purposes require an explicit supported role.
 
+This staging milestone supports **at most three resources in total per
+installation**, across at most three registrations. Helm and the runtime both
+reject larger inventories. The reconciler uses named GETs, with a three-second
+socket timeout, rather than broad Secret listing permissions. At the maximum,
+a normal run makes five foundation GETs, nine resource GETs, and at most two
+patches, within the 90-second Job deadline under bounded API response times.
+Socket timeouts do not guarantee a wall-clock completion time; sustained API
+slowness or failures still require operator attention. Larger inventories need
+separate scalability qualification before raising the limit.
+
 Each resource name is `saw-cc-` plus 56 hexadecimal characters of SHA-256 over
 the JSON array `[installationID, issuer, subject, registrationID, guestRole,
 purpose]`. The 224-bit suffix fits the operator's 63-character volume-name
@@ -70,6 +85,33 @@ The exported mapping includes `vaultPath` and `kbsResource`; use those exact
 strings rather than reconstructing or truncating names. The ESO key is relative
 to the configured mount and deliberately omits its `/data/` API segment.
 No provider keys, Vault tokens, or certificate private keys belong in values.
+
+## Restrict bridge egress to this cluster's API
+
+Before enabling the bridge, discover the Kubernetes API Service and actual
+backend addresses using an administrator account:
+
+```bash
+oc -n default get service kubernetes -o jsonpath='{.spec.clusterIPs}{"\n"}{.spec.ports}{"\n"}'
+oc -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o yaml
+```
+
+Put each Service IP and its port, and each EndpointSlice address and its target
+port, in `egress.apiServerEndpoints`. Use individual `/32` IPv4 or `/128` IPv6
+addresses. Do not copy the example addresses or permit whole networks. Both
+Service and backend entries account for network plugins that enforce policy
+before or after service translation. API endpoint changes require updating the
+allowlist; a stale list fails closed. Confirm which addresses and ports the
+site's supported network plugin actually uses.
+
+The bridge NetworkPolicy denies ingress and all egress except those explicit
+TCP address/port pairs. Its API client uses the numeric
+`KUBERNETES_SERVICE_HOST`, so it needs no DNS rule. DNS, Vault, arbitrary HTTPS,
+and other in-cluster destinations remain blocked. This policy was qualified on
+OpenShift OVN-Kubernetes; requalify reachability and denied destinations for a
+different network plugin. NetworkPolicies are additive: administrators must
+also check for overlapping allow policies selecting these Pods. See OpenShift's
+[network security documentation](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html-single/network_security/index).
 
 ## Bootstrap Vault access and stage a value
 
@@ -115,8 +157,20 @@ in `external-secrets` allowing only the ESO controller to reach Pods labeled
 `app.kubernetes.io/name=vault,component=server` in namespace `vault`, TCP 8200.
 Existing operator DNS and API rules remain in place. Configure
 `trustee.credentialBridge.vaultEgress` for a different in-cluster deployment.
-For an external Vault, set its `enabled` field to false and supply the site's
-reviewed provider egress policy. No KBS ingress is added by this rule.
+The normal hub ClusterSecretStore instead uses Vault's Route on TCP 443. The
+bridge keeps a separately configured, verified service-CA connection so it does
+not assume the Route hostname or ingress CA. The Trustee Application owns this
+additional policy; it does not edit the ESO operator's shared configuration.
+For an external Vault or a site using the existing Route/CA, configure `vault`
+accordingly, set `vaultEgress.enabled` to false, and supply or verify the site's
+reviewed provider egress policy. This replaces the bridge-owned policy's allow
+rules with an empty egress list, including when Argo pruning is disabled. It
+does not remove rules owned by ESO. No KBS ingress is added by this rule.
+
+If changing the ESO namespace, controller selector, or Trustee name, first
+disable and sync using the old values, then explicitly retire the old policy
+under the site's change process. Renaming retained resources cannot revoke the
+old allow rule automatically.
 
 Using the normal Vault secret-management process, put a generated synthetic
 value under the mapping's exact path and configured field. The bridge does
@@ -141,9 +195,14 @@ oc -n trustee-operator-system get kbsconfig saw-trustee-kbs-config \
 The reconciler runs every minute by default, with concurrent runs forbidden.
 It requires the Restricted profile, the correct operator-owned KbsConfig and
 configuration ConfigMap, and the closed bootstrap ingress policy. It checks
-ExternalSecret readiness, the declared source field/path and target, and the
-target Secret's ExternalSecret controller ownership. Secret requests use the
-Kubernetes PartialObjectMetadata API: credential payloads are not downloaded.
+the named SecretStore's complete Vault provider configuration (server, KV
+mount/version, CA reference, Kubernetes auth mount, role, ServiceAccount, and
+audience), the ExternalSecret's declared source field/path and target, and the
+target Secret's ExternalSecret controller ownership. Unexpected provider or
+authentication fields are rejected. It reads each SecretStore directly before
+accepting the target; the static source annotation alone is not source proof.
+Secret requests use the Kubernetes PartialObjectMetadata API: credential
+payloads are not downloaded.
 ESO also stamps a public source marker into the Secret metadata. The reconciler
 requires it to match the configured Vault endpoint, mount, path, and field,
 preventing a previously ready Secret from being accepted while ESO is still
@@ -152,22 +211,37 @@ credential values.
 
 It updates only its tracked entries in `KbsConfig.spec.kbsSecretResources`.
 Unrelated resources, including the operator's demonstration resource, remain
-unchanged. Missing, unready, deleting, or mismatched inputs are detached and
-reported as a failed Job, rather than replaced with an empty credential.
+unchanged. Deleting or missing attached inputs, or source, mapping and ownership
+mismatches, cause detachment and a failed Job. A new mapping that has not synced
+yet reports `status: waiting` and exits successfully without attachment.
+
+A transient ESO refresh failure retains an already attached credential only
+when all source, mapping, deletion, and ownership checks still pass **and its
+Secret UID and resourceVersion exactly match the last verified version**. The
+Job fails with a degraded diagnostic, but no membership or revision changes
+occur. A changed Secret that is not Ready is never accepted or retained as a
+new version. Watch ESO readiness alongside Job failures during outages.
 
 The installed Trustee 1.2.1 converter copies resource Secrets into KBS storage
-only at Pod startup. Updating a Secret alone did not roll KBS in the live
-probe. The bridge therefore records a digest of the active Secret UIDs and
-resourceVersions in the **metadata annotation**
-`saw.redhat.com/trustee-resource-revision` on the generated KBS configuration
-ConfigMap. This digest is a change marker, not a credential hash.
+only at Pod startup. Updating a Secret alone does not roll KBS. Changing
+`kbsSecretResources` changes the operator's Pod volumes and already rolls KBS;
+the bridge does not additionally bump the ConfigMap for that change.
 
-The operator's existing ConfigMap resourceVersion tracking then changes its
-Pod template and rolls KBS. The bridge does not patch the Deployment, edit
-configuration data or policy, or run an init-container replacement. Optimistic
-resourceVersion tests prevent concurrent changes from being overwritten; the
-next scheduled run retries conflicts. With unchanged inputs, it makes no writes
-and requests no further rollouts. Requalify this behavior on operator upgrades.
+For value-only changes, the bridge writes a digest of the active Secret UIDs
+and resourceVersions to the **metadata annotation**
+`saw.redhat.com/trustee-resource-revision` on the generated KBS configuration
+ConfigMap. The operator's ConfigMap resourceVersion tracking rolls KBS. This is
+a public change marker, not a credential hash. KbsConfig metadata records the
+same revision and `saw.redhat.com/trustee-verified-versions` checkpoints. A native
+membership rollout can leave the ConfigMap's marker older than the checkpoint;
+this is intentional and does not request another rollout.
+
+The bridge never patches the Deployment or configuration/policy data. Optimistic
+resourceVersion tests reject concurrent edits. Value-only reconciliation updates
+the ConfigMap before checkpointing KbsConfig, so a checkpoint conflict retries
+without repeating the ConfigMap write. A membership patch checkpoints the
+revision atomically and requires no ConfigMap patch. With unchanged inputs,
+subsequent runs make no writes. Requalify these operator behaviors on upgrades.
 
 Allow for the ESO refresh interval, the reconciler schedule, and the actual
 operator rollout time. A requested rollout or updated Secret alone is not proof
@@ -180,8 +254,9 @@ verification procedure; do not collect credential hashes or values as evidence.
 ## Failure, removal, and trust boundaries
 
 Monitor ExternalSecret readiness, failed bridge Jobs, KBS rollout progress,
-and the operator's readiness. Vault outages and missing properties surface
-through ESO and the Job. Detachment takes effect through an operator rollout;
+and the operator's readiness. Vault outages surface through ESO and degraded
+Jobs for attached resources; new unsynced mappings remain in the waiting state.
+Detachment takes effect through an operator rollout;
 old Pods can retain earlier bytes until termination. This is not an immediate
 revocation guarantee or end-to-end guest rotation qualification.
 
@@ -192,8 +267,25 @@ grant access to all Secrets. The KbsConfig annotation
 `saw.redhat.com/trustee-managed-resources` tracks only this bridge's names.
 Retire all tracked mappings before disabling or removing the bridge.
 
-The Trustee Application deliberately retains resources on disablement and has
-automatic pruning off. Removing values does not delete retained ExternalSecrets,
+To stop reconciliation, set `credentialBridge.enabled: false` **while
+`global.confidential.enabled` is still true**, and sync the Application. The
+chart keeps the same control resource names: the CronJob is suspended, the
+bridge Role has no rules, both bridge-owned egress allowances are closed, and
+the mounted configuration says `enabled: false`. The runtime exits without API
+calls when disabled. Verify the CronJob's `spec.suspend`, the empty Role, empty
+egress rules, and that no bridge Jobs are active. Suspension alone does not
+terminate a running Job; delete active bridge Jobs when immediate shutdown is
+required. RBAC revocation and network isolation also stop subsequent API calls
+from an older running Job, subject to normal cluster policy propagation.
+
+Stopping the bridge does not detach credentials already staged in KBS. Use the
+retirement sequence above for normal removal, or the site's separate incident
+revocation process. Never switch the top-level confidential flag off first:
+that removes the child Application from desired state before it can apply the
+suspended controls. Complete and verify this shutdown sync before disabling
+the overall capability or removing the Application.
+
+The Trustee Application retains resources and has automatic pruning off. Removing values does not delete retained ExternalSecrets,
 Secrets, Vault roles/policies, or source data. After detachment, explicitly
 remove retired ExternalSecrets/SecretStores/ServiceAccounts, retained Secrets,
 and their exact Vault auth roles/policies using the site's retirement process.
@@ -243,8 +335,8 @@ Require the following before accepting that milestone:
 3. Introduce harmless drift in an explicitly chart-owned setting, such as
    temporarily moving the bridge CronJob schedule to a future annual run, and
    verify Argo restores its configured minute schedule. Restore the schedule
-   even if the check fails. A server-defaulted field omitted from the chart,
-   such as `suspend`, is not a suitable ownership probe.
+   even if the check fails. Server-defaulted fields omitted from the chart
+   are not suitable ownership probes. This chart explicitly owns `suspend`.
 4. Hard-refresh the Application and replace the Argo controller Pod. Require
    successful reconciliation, preserved resource identities and reload marker,
    no unnecessary KBS rollout, and continued closed guest ingress.
@@ -263,7 +355,8 @@ make test-dependencies
 
 Deployment validation includes the enabled bridge graph. The pattern check
 resolves the generated child Application's actual values files and exercises
-disabled, foundation-only, and staging configurations in both source shapes.
+disabled, foundation with suspended bridge controls, and staging configurations
+in both source shapes.
 
 Red Hat documents adding resource Secrets through the generated KbsConfig in
 [Customize TrusteeConfig autogenerated resources](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.13/html/deploying_red_hat_build_of_trustee_for_workloads_running_on_microsoft_azure/configure-trustee-overview_azure-trustee#customize-trusteeconfig-generated-resources_azure-trustee).

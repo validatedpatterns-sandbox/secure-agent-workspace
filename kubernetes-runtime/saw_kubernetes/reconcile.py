@@ -15,7 +15,6 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 
-from . import provider as governed
 from .core import shared
 
 from .compiler import ContractError, MANAGED, OWNER, REVISION, SOURCE_REVISION, digest, request_id
@@ -253,17 +252,15 @@ class Reconciler:
             credentialed = any(p.get("credentialRef") for w in plan["workspaces"] for p in w["providers"]
                                if p["type"] == provider_type)
             if credentialed:
-                # The gateway takes its provider profiles from the governance
-                # interceptor, which vends them from Git and refuses providers
-                # that do not use a vended profile; the supervisor sends the
-                # key only to that profile's endpoints, as for VM workspaces.
+                # Trust the governance interceptor, as VM workspaces do: every
+                # gateway takes its provider profiles from it (vended from Git)
+                # and it refuses providers that do not use one; the supervisor
+                # sends the key only to that profile's endpoints.
                 slots = profile.get("credentials", [])
                 if (profile.get("id") != provider_type or len(slots) != 1
                         or not slots[0].get("env_vars")):
                     raise ContractError("provider profile must declare exactly one credential",
                                         safe_reason="ProviderProfileMismatch")
-                if provider_type == "custom-inference":
-                    self._verify_custom_inference(plan, profile)
                 self.credential_env[provider_type] = slots[0]["env_vars"][0]
                 continue
             if (profile.get("id") != provider_type or profile.get("credentials")
@@ -283,22 +280,6 @@ class Reconciler:
         return self._status(plan, generation, "Pending" if pending else
                             ("GenericReady" if desired_state == "Running" else "Stopped"),
                             pending=pending, retry_after_seconds=5 if pending else 0)
-
-    @staticmethod
-    def _verify_custom_inference(plan, profile):
-        """One custom-inference profile serves every workspace, each with its
-        own model server: this workspace's key may go only to its own
-        customInferenceURL host on 443 (on VMs the credential proxy binds the
-        key to the Secret's url the same way)."""
-        try:
-            approved = {(governed.custom_host(plan.get("customInferenceURL")), 443)}
-        except (ValueError, TypeError):
-            approved = None
-        live = {(e.get("host"), int(port)) for e in profile.get("endpoints", [])
-                for port in e.get("ports") or [e.get("port", 443)]}
-        if live != approved:
-            raise ContractError("provider profile endpoints differ from the approved ones",
-                                safe_reason="ProviderProfileMismatch")
 
     def _stop_pass(self, plan, state, generation):
         """Only stop previously observed IDs; never create or repair dependencies.

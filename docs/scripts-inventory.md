@@ -2,13 +2,13 @@
 
 November 30 cleanup follow-up · reviewed December 3, 2026 · worktree based on `8a9f9e21`
 
-**All six planned script consolidations are implemented.** The directory now contains 88 tracked files, down from 94 at the cleanup baseline. Keep 87. The remaining file, `ensure-golden-image.sh`, still supports recovery of an in-progress build and is a retirement candidate pending a downstream usage check.
+**All six planned script consolidations are implemented.** The directory now contains 87 tracked files, down from 94 at the cleanup baseline. All 87 current files are retained.
 
 | Coverage | Files |
 |---|---:|
-| Tracked files still present under `scripts/` | 88 |
+| Tracked files still present under `scripts/` | 87 |
 | New nonignored files under `scripts/` | 0 |
-| Shell / Python / YAML manifests / JSON schemas | 57 / 22 / 2 / 7 |
+| Shell / Python / YAML manifests / JSON schemas | 56 / 22 / 2 / 7 |
 
 ## Merged scripts and replacements
 
@@ -27,7 +27,7 @@ The public Make commands keep their existing names. Direct callers of retired fi
 
 | Candidate | Evidence and decision |
 |---|---|
-| Golden-image recovery | Commit `340d3f89` removed the Make caller `ensure-images`. The current tree has no literal caller of `ensure-golden-image.sh`. The script can reuse a successful DataVolume, follow an in-progress build, defer import when CDI is absent, and wait for readiness. **Recommend removal after confirming whether those recovery behaviors are still needed.** For a published disk, use `make images-mirror`; for an intentional source rebuild, use `make gateway-build-podman`. The latter replaces golden objects. Keep the script if an operator still needs resume-and-wait semantics until that workflow has a tested replacement. [Recovery implementation](../scripts/ensure-golden-image.sh) · [Current build recipe](../Makefile-quickstart#L230) · [Disk source options](deployment-guide.md) |
+| Golden-image recovery | **Removed based on repository usage.** No Make, CI, chart or application code called the standalone script. It could resume a pending build and wait for CDI import; removing it retires that manual recovery path. Use `make images-mirror` to import a published disk or `make gateway-build-podman` to rebuild the source image; neither resumes an interrupted build. [Current build recipe](../Makefile-quickstart#L230) · [Disk source options](deployment-guide.md) |
 | Import from another registry | The same commit removed `make import-golden-image`. Today the direct script is still exercised by registry TLS tests. It creates a named CDI clone source and waits for it. The deployment guide supports using an existing DataSource. **Keep** the standalone import. Tests and supported output establish a distinct contract; production use of this particular script is unknown. [Import](../scripts/import-golden-image.sh) · [TLS test](../tests/scripts/test_registry_tls.py) · [Disk source options](deployment-guide.md) |
 | Manual diagnostics | **Keep** the RHDH before/after bootstrap probe and the two portal-container review tools. Their operators are the callers described in the guides. [Deployment guide](deployment-guide.md) · [Container installation guide](container-installation.md) |
 | Schema files | The validator constructs a path from API group, kind and version. A filename search alone misses some consumers. Keep all seven files individually addressable for kubeconform and preserve the regeneration utility. [Lookup template](../scripts/ci/deployment_validation.py#L46) · [Schema sources](deployment-validation-ci.md#local-checks-and-schema-sources) |
@@ -91,7 +91,6 @@ Paths are relative to `scripts/`. Each filename links to its implementation or s
 | File | Decision | Rationale and compatibility | Evidence |
 |---|---|---|---|
 | [container-notebook-image.sh](../scripts/container-notebook-image.sh) | Keep | Builds a digest-selected notebook variant for OpenShift namespace UIDs and emits site values. The NemoClaw sandbox and gateway disk builds produce different artifacts. | [container-notebook-image](../Makefile-quickstart#L156) |
-| [ensure-golden-image.sh](../scripts/ensure-golden-image.sh) | Remove | Propose retirement after checking recovery users. Its former Make caller was removed. Prefer `make images-mirror` for published disks or `make gateway-build-podman` for a deliberate rebuild. Neither preserves build resumption and CDI readiness waiting. | [Current disk workflow](deployment-guide.md) · Git history `340d3f89` |
 | [import-golden-image.sh](../scripts/import-golden-image.sh) | Keep | Standalone import for a configurable source, destination name and disk size. Creates a reusable CDI DataVolume/DataSource and waits for the import. A registry mirror alone does not create that clone source. | [registry tls test](../tests/scripts/test_registry_tls.py#L39) |
 | [images-mirror.sh](../scripts/images-mirror.sh) | Keep | Main mirror entry point. Selects host or in-cluster transfer, preserves the requested manifest list/tag and reports failed copies. | [images-mirror](../Makefile-quickstart#L276) · [image security test](../tests/scripts/test_image_security.py#L44) |
 | [mirror-images-incluster.sh](../scripts/mirror-images-incluster.sh) | Keep | Runs and monitors per-image skopeo Jobs with a service account and validated inputs. The Darwin path in the parent mirror script delegates here. | [images-mirror.sh](../scripts/images-mirror.sh#L21) · [image security test](../tests/scripts/test_image_security.py#L39) |
@@ -163,6 +162,6 @@ Paths are relative to `scripts/`. Each filename links to its implementation or s
 
 ## Coverage and evidence
 
-The inventory covers every tracked or new nonignored file still present under `scripts/`. The cleanup baseline had 94 tracked files. Six script paths were consolidated into existing entry points; the separate `inspect-stale-operators.sh` retirement removed one more path. Adding the shared `lib/saw-cluster.sh` helper leaves 88 current paths, each listed once. The current inventory keeps 87 and marks `ensure-golden-image.sh` as a retirement candidate pending a decision on its recovery behavior.
+The inventory covers every tracked or new nonignored file still present under `scripts/`. The cleanup baseline had 94 tracked files. Six script paths were consolidated into existing entry points; the separate `inspect-stale-operators.sh` and `ensure-golden-image.sh` retirements removed two more paths. Adding the shared `lib/saw-cluster.sh` helper leaves 87 current paths, each listed once.
 
 Evidence includes Make recipes, shell and Python imports, workflows, tests, documentation and schema lookup. Commit `340d3f89` removed the former Make callers of both golden-image tools. External use of their direct paths is unknown.

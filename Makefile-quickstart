@@ -125,7 +125,7 @@ endif
         governance-profile-list governance-profile-add governance-profile-remove \
         governance-profile-create governance-deploy governance-delete governance-demo portal-vault-setup sandbox-ui \
         nemoclaw-tui openclaw-tui nemoclaw-gui openclaw-gui \
-        clean-stale-operators pre-uninstall uninstall pattern-uninstall \
+        pre-uninstall uninstall pattern-uninstall \
         apf-keys apf-bundle apf-bundle-check governance-apf \
         .check-saw-name .check-ssh-key .check-gateway-ca
 
@@ -281,10 +281,6 @@ images-mirror: ## Mirror prebuilt images from GHCR to the internal registry
 	@$(SCRIPTS_DIR)/images-mirror.sh
 
 ##@ Pattern Lifecycle
-
-clean-stale-operators: ## Deprecated: use scripts/inspect-stale-operators.sh to list virtualization CRDs
-	@echo "Warning: make clean-stale-operators is deprecated. Use scripts/inspect-stale-operators.sh." >&2
-	@$(SCRIPTS_DIR)/inspect-stale-operators.sh
 
 # Delete VMs, HyperConverged CR, and operator CRDs before uninstall so
 # ArgoCD doesn't get stuck on webhook finalizers. OLM cleanup (Subscription/

@@ -850,9 +850,7 @@ Use `make gateway-build-podman` to select it explicitly. The former
 **deprecated** amd64 `openshell-gateway-docker` disk for existing consumers.
 The SAW VM chart requires Podman.
 
-Run `scripts/inspect-stale-operators.sh` to list remaining virtualization CRDs.
-The deprecated `make clean-stale-operators` target still runs this read-only
-diagnostic. Operator removal happens during pattern uninstall.
+Operator removal happens during pattern uninstall.
 
 `make pattern-uninstall` calls the standard `uninstall` target. The old
 `ssh-secret` target is gone. The chart creates a public key Secret for each

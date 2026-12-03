@@ -1,0 +1,143 @@
+"""Profile setup: files and scripts a generic sandbox runs (shared core and the VM installer)."""
+import json
+import os
+import subprocess
+import time
+
+import pytest
+
+from test_apply_profiles import _creates, make_applier
+
+
+SETUP = {
+    "files": [{"path": ".config/tool/config.json", "content": '{"base": "set"}\n'}],
+    "before": [{"name": "configure.sh",
+                "run": '#!/bin/sh\necho "url=$SAW_INFERENCE_BASE_URL model=$SAW_INFERENCE_MODEL" > "$HOME/configured"\n'}],
+    "after": [{"name": "later.sh", "run": '#!/bin/sh\necho done > "$HOME/after-ran"\n'}],
+}
+
+
+@pytest.fixture
+def profiles(ab, shipped_profile_files):
+    return ab.parse_profiles(shipped_profile_files)
+
+
+@pytest.fixture
+def creds(ab, profiles, secrets_dir, config, credential_mode):
+    return ab.resolve_credentials(profiles, secrets_dir, config["credentialProxy"], credential_mode)
+
+
+def _toolbox(profiles):
+    ws = next(ws for p in profiles for ws in p.workspaces if ws.name == "default"
+              and any(s.name == "toolbox" for s in ws.sandboxes))
+    return ws, next(s for s in ws.sandboxes if s.name == "toolbox")
+
+
+def test_setup_problems_accept_a_rendered_block(ab):
+    assert ab.setup_problems(SETUP) == []
+    assert ab.setup_problems({}) == []
+
+
+@pytest.mark.parametrize("setup, problem", [
+    ({"files": [{"path": "../escape", "content": ""}]}, "without '..'"),
+    ({"files": [{"path": "/etc/passwd", "content": ""}]}, "relative to $HOME"),
+    ({"files": [{"path": ".saw/setup/x", "content": ""}]}, "outside .saw/"),
+    ({"files": [{"path": "a", "content": "", "mode": "755"}]}, "octal string"),
+    ({"files": [{"path": "a", "source": "files/a"}]}, "rendered by the saw-bom chart"),
+    ({"before": [{"source": "scripts/a.sh"}]}, "rendered by the saw-bom chart"),
+    ({"before": [{"name": "a.sh", "run": "x"}, {"name": "a.sh", "run": "y"}]}, "listed twice"),
+    ({"after": [{"name": "../a", "run": "x"}]}, "simple file name"),
+    ({"before": [{"name": "a.sh", "run": " "}]}, "non-empty script"),
+    ({"steps": []}, "unknown keys"),
+    ({"files": [{"path": "big", "content": "x" * (64 * 1024 + 1)}]}, "the limit is"),
+])
+def test_setup_problems_refuse_unsafe_or_unrendered_entries(ab, setup, problem):
+    assert any(problem in p for p in ab.setup_problems(setup)), ab.setup_problems(setup)
+
+
+def test_setup_digest_is_empty_without_setup_and_changes_with_content(ab):
+    assert ab.setup_digest({}) == ""
+    changed = json.loads(json.dumps(SETUP))
+    changed["after"][0]["run"] += "# edit\n"
+    assert ab.setup_digest(SETUP) != ab.setup_digest(changed)
+
+
+def test_setup_script_writes_files_runs_before_then_after_then_main(ab, tmp_path):
+    script = ab.setup_script(SETUP, {"SAW_INFERENCE_BASE_URL": "https://models.example.test/v1",
+                                     "SAW_INFERENCE_MODEL": "org/model", "UNRELATED": "dropped"},
+                             main="echo main-ran")
+    home, tmp = tmp_path / "home", tmp_path / "tmp"
+    home.mkdir()
+    tmp.mkdir()
+    result = subprocess.run(["sh", "-c", script], capture_output=True, text=True,
+                            env={"HOME": str(home), "TMPDIR": str(tmp), "PATH": os.environ["PATH"]})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "main-ran"
+    assert "saw setup: before configure.sh" in result.stderr
+    assert (home / ".config/tool/config.json").read_text() == '{"base": "set"}\n'
+    assert (home / "configured").read_text().strip() == "url=https://models.example.test/v1 model=org/model"
+    for _ in range(50):
+        if (home / "after-ran").exists():
+            break
+        time.sleep(0.1)
+    assert (home / "after-ran").read_text().strip() == "done"
+    assert "UNRELATED" not in script
+
+
+def test_a_failing_before_script_stops_the_sandbox(ab, tmp_path):
+    setup = {"before": [{"name": "fail.sh", "run": "#!/bin/sh\nexit 3\n"}]}
+    result = subprocess.run(["sh", "-c", ab.setup_script(setup, {}, main="echo main-ran")],
+                            capture_output=True, text=True,
+                            env={"HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": os.environ["PATH"]})
+    assert result.returncode == 3
+    assert "main-ran" not in result.stdout
+
+
+def test_setup_is_only_for_generic_sandboxes(ab, profiles):
+    notebook = next(s for p in profiles for ws in p.workspaces for s in ws.sandboxes
+                    if s.name == "notebook")
+    notebook.setup = SETUP
+    with pytest.raises(ab.InstallerError, match="setup is only for generic sandboxes"):
+        ab.validate_profiles(profiles)
+
+
+def test_vm_installer_runs_setup_as_the_sandbox_command(ab, fake_env, config, profiles, creds):
+    ws, toolbox = _toolbox(profiles)
+    toolbox.enabled = True
+    toolbox.setup = SETUP
+    make_applier(ab, config, creds).apply(profiles)
+    create, = _creates(fake_env, "toolbox")
+    assert f"{ab.SETUP_LABEL_KEY}={ab.setup_digest(SETUP)}" in create
+    command = create[create.index("--") + 1:]
+    assert command[:2] == ["sh", "-c"]
+    assert "saw setup: before configure.sh" in command[2]
+    assert "export SAW_SANDBOX=toolbox" in command[2] and "exec sleep infinity" in command[2]
+
+
+def test_vm_setup_change_recreates_and_keeps_files(ab, fake_env, config, profiles, creds, capsys):
+    ws, toolbox = _toolbox(profiles)
+    toolbox.enabled = True
+    toolbox.setup = SETUP
+    make_applier(ab, config, creds).apply(profiles)
+    state = fake_env.openshell_state()
+    key = next(k for k in state["sandboxes"] if k.endswith("/toolbox"))
+    state["sandboxes"][key]["files"] = {"proof.txt": "keep this work"}
+    (fake_env.state / "openshell.json").write_text(json.dumps(state))
+    toolbox.setup = {**SETUP, "after": [{"name": "later.sh", "run": "#!/bin/sh\necho changed\n"}]}
+    make_applier(ab, config, creds).apply(profiles)
+    assert len(_creates(fake_env, "toolbox")) == 2
+    assert fake_env.openshell_state()["sandboxes"][key]["files"]["proof.txt"] == "keep this work"
+    assert "different setup files or scripts; recreating it" in capsys.readouterr().out
+    make_applier(ab, config, creds).apply(profiles)
+    assert len(_creates(fake_env, "toolbox")) == 2
+
+
+def test_sandboxes_without_setup_keep_their_command_and_no_label(ab, fake_env, config, profiles, creds):
+    ws, toolbox = _toolbox(profiles)
+    toolbox.enabled = True
+    make_applier(ab, config, creds).apply(profiles)
+    create, = _creates(fake_env, "toolbox")
+    assert create[-3:] == ["sh", "-c", "sleep infinity"]
+    assert not any(arg.startswith(ab.SETUP_LABEL_KEY) for arg in create)
+    make_applier(ab, config, creds).apply(profiles)
+    assert len(_creates(fake_env, "toolbox")) == 1

@@ -266,3 +266,55 @@ def test_a_bundle_name_with_a_double_underscore_fails_the_render(tmp_path):
     (bundle_dir / "harness.yaml").write_text("metadata:\n  name: x\n")
     err = render_error(copy)
     assert "contains \"__\"" in err
+
+
+def _toolbox_with_setup(tmp_path, setup, files=()):
+    """A chart copy whose data-science/default toolbox sandbox has `setup`."""
+    copy = tmp_path / "saw-bom"
+    shutil.copytree(CHART, copy)
+    workspace = copy / "profiles" / "data-science" / "default"
+    for rel, text in files:
+        (workspace / rel).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / rel).write_text(text)
+    path = workspace / "sandbox.yaml"
+    doc = yaml.safe_load(path.read_text())
+    toolbox = next(s for s in doc["spec"]["sandboxes"] if s["name"] == "toolbox")
+    toolbox["setup"] = setup
+    path.write_text(yaml.safe_dump(doc))
+    return copy
+
+
+@pytest.mark.ci_external
+def test_setup_sources_are_inlined_from_the_workspace_directory(tmp_path, ab):
+    configure = "#!/bin/sh\necho configure\n"
+    template = '{"model": "x"}\n'
+    copy = _toolbox_with_setup(tmp_path, {
+        "files": [{"path": ".config/tool/config.json", "source": "files/config.json", "mode": "0600"}],
+        "before": [{"source": "scripts/configure.sh"}],
+        "after": [{"name": "inline.sh", "run": "echo inline\n"}],
+    }, files=[("scripts/configure.sh", configure), ("files/config.json", template)])
+    result = helm_template(copy)
+    assert result.returncode == 0, result.stderr
+    [cm] = [d for d in yaml.safe_load_all(result.stdout) if d]
+    sandbox = yaml.safe_load(cm["data"]["profiles__data-science__default__sandbox.yaml"])
+    setup = next(s for s in sandbox["spec"]["sandboxes"] if s["name"] == "toolbox")["setup"]
+    assert setup["files"] == [{"path": ".config/tool/config.json", "content": template, "mode": "0600"}]
+    assert setup["before"] == [{"name": "configure.sh", "run": configure}]
+    assert setup["after"] == [{"name": "inline.sh", "run": "echo inline\n"}]
+    assert ab.setup_problems(setup) == []
+    # Only sandbox.yaml, workspace.yaml and providers.yaml are shipped as profile keys.
+    assert not any(key.startswith("profiles__") and key.split("__")[-1] not in
+                   ("workspace.yaml", "providers.yaml", "sandbox.yaml") for key in cm["data"])
+
+
+@pytest.mark.ci_external
+@pytest.mark.parametrize("source, error", [
+    ("scripts/missing.sh", "does not exist"),
+    ("../providers.yaml", "inside the workspace directory"),
+    ("/etc/passwd", "inside the workspace directory"),
+])
+def test_setup_sources_outside_or_missing_fail_the_render(tmp_path, source, error):
+    copy = _toolbox_with_setup(tmp_path, {"before": [{"source": source}]})
+    result = helm_template(copy)
+    assert result.returncode != 0
+    assert error in result.stderr

@@ -82,6 +82,20 @@ def test_release_notes_do_not_advertise_dashboard_route():
                    for line in notes.splitlines())
 
 
+def test_install_notes_use_current_make_and_cli_commands():
+    saw_notes = (CHART / "templates/NOTES.txt").read_text()
+    assert "make saw-configure" in saw_notes
+    assert "make saw-tui" in saw_notes
+    assert "make saw-gui" in saw_notes
+    assert "make tui " not in saw_notes and "make gui " not in saw_notes
+
+    cli_notes = (ROOT / "image-builder-charts/helm/nemoclaw-cli-imagestream/templates/NOTES.txt").read_text()
+    assert "oc start-build" in cli_notes
+    assert "oc logs -f bc/" in cli_notes
+    assert "make build-cli" not in cli_notes
+    assert "make build-cli-follow" not in cli_notes
+
+
 def cloud_config(docs, name="saw-test"):
     user_data = docs[("Secret", f"{name}-cloudinit")]["stringData"]["userData"]
     assert user_data.startswith("#cloud-config\n")

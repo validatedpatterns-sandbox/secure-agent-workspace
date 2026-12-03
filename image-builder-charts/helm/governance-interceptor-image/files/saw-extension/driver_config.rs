@@ -100,25 +100,20 @@ fn valid_kubernetes_driver(config: &Value) -> bool {
     let gate = mounts.get(1).and_then(|m| m.get("name")).and_then(Value::as_str) == Some("saw-gate");
     let reserved = if gate { 3 } else { 1 };
     if volumes.len() < reserved || volumes.len() > reserved + 16 || mounts.len() < volumes.len() { return false; }
-    // The briefing harness reuses two approved PVCs. These are the only aliases
-    // allowed; base mounts still have a one-to-one ordered volume mapping.
+    // A harness bundle reuses the approved tool-gate PVC read-only at
+    // /sandbox/harness: the only alias allowed (the workspace volume is
+    // /sandbox itself, so the bundle's briefing directory needs no alias).
+    // Base mounts still have a one-to-one ordered volume mapping.
     let aliases = &mounts[volumes.len()..];
     if !aliases.is_empty() {
-        if !gate || aliases.len() != 2 { return false; }
-        for (mount, name, path, ro) in [
-            (&aliases[0], "saw-gate", "/sandbox/harness", true),
-            (&aliases[1], "saw-workspace", "/sandbox/briefing", false),
-        ] {
-            let Some(fields) = mount.as_object() else { return false; };
-            if fields.len() != 4 || fields.get("name").and_then(Value::as_str) != Some(name)
-                || fields.get("mount_path").and_then(Value::as_str) != Some(path)
-                || fields.get("read_only").and_then(Value::as_bool) != Some(ro) { return false; }
-            let Some(sub) = fields.get("sub_path").and_then(Value::as_str) else { return false; };
-            if ro {
-                let Some(digest) = sub.strip_prefix("harness-") else { return false; };
-                if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return false; }
-            } else if sub != "briefing" { return false; }
-        }
+        if !gate || aliases.len() != 1 { return false; }
+        let Some(fields) = aliases[0].as_object() else { return false; };
+        if fields.len() != 4 || fields.get("name").and_then(Value::as_str) != Some("saw-gate")
+            || fields.get("mount_path").and_then(Value::as_str) != Some("/sandbox/harness")
+            || fields.get("read_only").and_then(Value::as_bool) != Some(true) { return false; }
+        let Some(sub) = fields.get("sub_path").and_then(Value::as_str) else { return false; };
+        let Some(digest) = sub.strip_prefix("harness-") else { return false; };
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return false; }
     }
     let mut paths: Vec<String> = Vec::new();
     let mut claims: Vec<String> = Vec::new();
@@ -141,7 +136,9 @@ fn valid_kubernetes_driver(config: &Value) -> bool {
             || m.get("read_only").and_then(Value::as_bool) != Some(read_only) { return false; }
         let Some(path) = m.get("mount_path").and_then(Value::as_str) else { return false; };
         if index == 0 {
-            if path != "/sandbox/workspace" || read_only { return false; }
+            // The retained workspace is the sandbox's /sandbox (HOME), as the
+            // upstream Kubernetes driver mounts its own workspace volume.
+            if path != "/sandbox" || read_only { return false; }
         } else if gate && index == 1 {
             if m.get("sub_path").and_then(Value::as_str) != Some("bundle") || path != "/sandbox/.saw/trusted" || !read_only || !claim.starts_with("saw-gate-") { return false; }
         } else if gate && index == 2 {
@@ -150,7 +147,10 @@ fn valid_kubernetes_driver(config: &Value) -> bool {
             || path[1..].split("/").any(|p| p.is_empty() || p == "." || p == "..")
             || path.chars().any(|c| c.is_control()) { return false; }
         if paths.iter().any(|p| p == path || path.starts_with(&format!("{p}/")) || p.starts_with(&format!("{path}/"))) { return false; }
-        paths.push(path.to_string());
+        // The fixed tool-gate mounts nest inside the workspace at
+        // /sandbox/.saw; data mounts are only under /data. So the workspace
+        // root is not an overlap parent; every other pair must be disjoint.
+        if index != 0 { paths.push(path.to_string()); }
         claims.push(claim.to_string());
     }
     true
@@ -275,7 +275,7 @@ mod agent_driver_tests {
     fn k8s() -> Value {
         json!({"kubernetes":{
             "volumes":[{"name":"saw-workspace","persistent_volume_claim":{"claim_name":"alice-workspace","read_only":false}}],
-            "containers":{"agent":{"volume_mounts":[{"name":"saw-workspace","mount_path":"/sandbox/workspace","read_only":false}],"resources":{"requests":{"cpu":"250m","memory":"512Mi"}}}}
+            "containers":{"agent":{"volume_mounts":[{"name":"saw-workspace","mount_path":"/sandbox","read_only":false}],"resources":{"requests":{"cpu":"250m","memory":"512Mi"}}}}
         }})
     }
     #[test]
@@ -296,6 +296,25 @@ mod agent_driver_tests {
             let mut bad = config.clone();
             *bad.pointer_mut(pointer).unwrap() = value;
             assert!(!validate_driver_config(Some(&bad), &admin()).allowed);
+        }
+        // A harness bundle: the gate PVC again, read-only at /sandbox/harness.
+        let harness = json!({"name":"saw-gate","mount_path":"/sandbox/harness","read_only":true,
+                             "sub_path":format!("harness-{}", "a".repeat(64))});
+        let mut with_harness = config.clone();
+        with_harness["kubernetes"]["containers"]["agent"]["volume_mounts"].as_array_mut().unwrap().push(harness.clone());
+        assert!(validate_driver_config(Some(&with_harness), &admin()).allowed);
+        // The retired briefing alias, a writable or second alias, and a bad digest are refused.
+        for extra in [
+            json!({"name":"saw-workspace","mount_path":"/sandbox/briefing","read_only":false,"sub_path":"briefing"}),
+            json!({"name":"saw-gate","mount_path":"/sandbox/harness","read_only":false,"sub_path":format!("harness-{}", "a".repeat(64))}),
+            json!({"name":"saw-gate","mount_path":"/sandbox/harness","read_only":true,"sub_path":"harness-xyz"}),
+        ] {
+            let mut bad = config.clone();
+            bad["kubernetes"]["containers"]["agent"]["volume_mounts"].as_array_mut().unwrap().push(extra.clone());
+            assert!(!validate_driver_config(Some(&bad), &admin()).allowed, "accepted {extra}");
+            let mut twice = with_harness.clone();
+            twice["kubernetes"]["containers"]["agent"]["volume_mounts"].as_array_mut().unwrap().push(extra);
+            assert!(!validate_driver_config(Some(&twice), &admin()).allowed);
         }
         config["kubernetes"]["volumes"][1]["persistent_volume_claim"]["read_only"] = json!(false);
         config["kubernetes"]["containers"]["agent"]["volume_mounts"][1]["read_only"] = json!(false);
@@ -327,7 +346,9 @@ mod agent_driver_tests {
             ("/kubernetes/containers/agent", json!({"volume_mounts":[],"resources":{},"security_context":{"privileged":true}})),
             ("/kubernetes/containers", json!({"agent":{},"extra":{}})),
             ("/kubernetes/volumes", json!([])),
-            ("/kubernetes/containers/agent/volume_mounts/0/mount_path", json!("/sandbox")),
+            // The workspace is /sandbox itself; the old subdirectory is refused.
+            ("/kubernetes/containers/agent/volume_mounts/0/mount_path", json!("/sandbox/workspace")),
+            ("/kubernetes/containers/agent/volume_mounts/0/mount_path", json!("/")),
             ("/kubernetes/volumes/0/persistent_volume_claim/claim_name", json!("../secret")),
             ("/kubernetes/containers/agent/resources", json!({"requests":{"cpu":"0"}})),
             ("/kubernetes/containers/agent/resources", json!({"requests":{"gpu":"1"}})),

@@ -1,15 +1,12 @@
 """Provider helpers for configuring the agent.
 
-OpenShell owns provider security: profiles decide which endpoints a credential
-may reach, and the supervisor substitutes the real value only for those. This
-module tells the agent which environment variable holds its inference key,
-checks the site's custom inference URL, and names the endpoints each
-credentialed provider's profile must list (approved_endpoints), which the
-reconciler compares with the live profile; for a shipped profile it also
-compares every endpoint's path, protocol, access and rules
-(approved_endpoint_specs).
+OpenShell owns provider security: the gateway takes its provider profiles
+from the governance interceptor, and the supervisor substitutes a credential
+only for the endpoints of its profile. This module tells the agent which
+environment variable holds its inference key and checks the site's custom
+inference URL. It keeps no copy of the profiles to compare: adding a provider
+is a Git change to the governance profiles, not a new runtime image.
 """
-import json
 import re
 import ipaddress
 from functools import lru_cache
@@ -57,64 +54,3 @@ def inference_key_env(kind):
         raise ValueError("not an inference provider")
     slot, = _shipped(kind)["credentials"]
     return slot["env_vars"][0]
-
-
-# The profile YAML's access preset as the gateway returns it (NetworkAccessPreset).
-ACCESS = {"": "", "read-only": "NETWORK_ACCESS_PRESET_READ_ONLY",
-          "read-write": "NETWORK_ACCESS_PRESET_READ_WRITE", "full": "NETWORK_ACCESS_PRESET_FULL"}
-
-
-def _pruned(value):
-    """Drop default (empty) values, as protobuf JSON omits them."""
-    if isinstance(value, dict):
-        kept = {key: _pruned(item) for key, item in value.items()}
-        return {key: item for key, item in kept.items() if item not in (None, "", [], {}, 0, False)}
-    if isinstance(value, list):
-        return [_pruned(item) for item in value]
-    return value
-
-
-def endpoint_spec(endpoint, *, shipped):
-    """Everything that decides where and how a credential may be used on one
-    endpoint: host, ports, path, protocol, access preset and L7 rules. A
-    shipped profile is YAML; a live one is the gateway's NetworkEndpoint JSON."""
-    access = endpoint.get("access") or ""
-    if shipped:
-        if access not in ACCESS:
-            raise ValueError("unknown access preset in a shipped profile")
-        access = ACCESS[access]
-    elif access == "NETWORK_ACCESS_PRESET_UNSPECIFIED":
-        access = ""
-    ports = endpoint.get("ports") or [endpoint.get("port") or 443]
-    rules = lambda key: tuple(sorted(json.dumps(_pruned(rule), sort_keys=True)
-                                     for rule in endpoint.get(key) or []))
-    return (str(endpoint.get("host", "")).lower(), tuple(sorted(int(port) for port in ports)),
-            endpoint.get("path") or "", str(endpoint.get("protocol") or "").lower(), access,
-            rules("rules"), rules("deny_rules"))
-
-
-def approved_endpoint_specs(kind):
-    """The shipped governed profile's endpoints, one entry each (never merged
-    by host and port), or None for custom inference, whose profile is the
-    site's own and is checked by host only."""
-    if kind == "custom-inference":
-        return None
-    path = PROFILES / (kind + ".yaml")
-    if not re.fullmatch(r"[a-z0-9-]+", kind or "") or not path.is_file():
-        raise ValueError("no governed profile ships for this provider type")
-    return sorted(endpoint_spec(e, shipped=True) for e in _shipped(kind).get("endpoints", []))
-
-
-def approved_endpoints(kind, custom_url=None):
-    """The (host, port) pairs a credentialed provider's key may be sent to.
-
-    Stock providers: the governed profile shipped with this runtime (the same
-    files as the governance policy). Custom inference: only the site's
-    approved URL host, so one workspace's key never reaches another's server.
-    """
-    if kind == "custom-inference":
-        return {(custom_host(custom_url), 443)}
-    path = PROFILES / (kind + ".yaml")
-    if not re.fullmatch(r"[a-z0-9-]+", kind or "") or not path.is_file():
-        raise ValueError("no governed profile ships for this provider type")
-    return {(e["host"], int(e.get("port", 443))) for e in _shipped(kind).get("endpoints", [])}

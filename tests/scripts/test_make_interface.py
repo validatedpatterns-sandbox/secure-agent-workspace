@@ -88,6 +88,29 @@ def test_credential_isolation_offline_render():
     assert "credential mode direct" in result.stdout
 
 
+@pytest.mark.parametrize("namespace,fail_first", [("", False), ("custom", False), ("custom", True)])
+def test_governance_delete_release_order(tmp_path, namespace, fail_first):
+    expected_ns = namespace or "openshell-agents"
+    log = tmp_path / "uninstalls"
+    executable(tmp_path / "oc", """[[ "$*" == "get namespaces -o json" ]]
+echo '{"items":[{"metadata":{"name":"openshell-agents"}},{"metadata":{"name":"custom"}}]}'
+""")
+    executable(tmp_path / "helm", """case "$1" in
+  list) echo '[{"name":"governance-policy"},{"name":"governance-interceptor"}]' ;;
+  uninstall) echo "$*" >> "$CALLS"; [[ "$FAIL_FIRST" == 0 ]] ;;
+  *) exit 99 ;;
+esac
+""")
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}",
+               CALLS=str(log), FAIL_FIRST=str(int(fail_first)))
+    result = run_make("governance-delete", f"NS={namespace}", env=env)
+    assert (result.returncode != 0) == fail_first, result.stderr
+    expected = [f"uninstall governance-interceptor -n {expected_ns}"]
+    if not fail_first:
+        expected.append(f"uninstall governance-policy -n {expected_ns}")
+    assert log.read_text().splitlines() == expected
+
+
 def test_invalid_runtime_stops_before_build():
     result = run_make("gateway-build", "CONTAINER_RUNTIME=invalid")
     assert result.returncode != 0

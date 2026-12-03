@@ -254,8 +254,11 @@ published image blobs while any site references their digests.
 
 The AIPCC base image sets `WORKDIR /sandbox` with mode `0770` and
 ownership `1000:0`. Container workspaces run with the OpenShift namespace UID
-and group. They need search permission on this directory to start the sandbox
-entrypoint.
+and group. As in upstream OpenShell, the sandbox's `/sandbox` is its workspace
+volume, seeded once from the image's `/sandbox` by the stock runtime's
+`seed-workspace` running as that UID, so the image's `/sandbox` must be
+readable by it (`chmod -R o+rX /sandbox`). Images whose `/sandbox` is already
+world-readable, such as the OpenShell community `base` image, need no change.
 
 CI publishes the prepared image: `.github/workflows/build-openclaw-image.yml`
 builds `images/saw-openclaw/Containerfile` from a digest-pinned AIPCC base,
@@ -281,8 +284,8 @@ cat notebook-site.yaml
 ```
 
 Use `arm64` for ARM workers. The target reads the pinned notebook image from
-the BOM, builds on the selected architecture, adds only directory traversal
-(`chmod o+x /sandbox`), and restores the source image's declared non-root
+the BOM, builds on the selected architecture, adds only read access to /sandbox for the seed
+(`chmod -R o+rX /sandbox`), and restores the source image's declared non-root
 `USER`. It prints the digest from the completed Build and the ImageStream
 name used for scoped pull access. Each output supplies one architecture.
 

@@ -14,7 +14,7 @@ spec:
     dockerfile: |
       FROM {{ $i.from }}
       USER 0
-      RUN test -d /sandbox && chmod o+x /sandbox
+      RUN test -d /sandbox && chmod -R o+rX /sandbox
       USER {{ $i.imageUser }}
   {{- with $.Values.buildArchitecture }}
   nodeSelector: {kubernetes.io/arch: {{ . | quote }}}

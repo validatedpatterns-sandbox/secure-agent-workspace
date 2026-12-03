@@ -63,6 +63,10 @@ def sandbox_targets(user, registration, profile, *, model_lifecycle=False):
             # later change reaches OpenClaw on restart.
             if sb.get("modelSettingInputs"):
                 targets[key]["modelSettingInputs"] = sb["modelSettingInputs"]
+        if sb.get("type") not in ("openclaw", "nemoclaw"):
+            # A generic sandbox has no OpenClaw tool hook: it gets no gate
+            # binding (its boundary is its providers' network policy).
+            targets[key]["toolGate"] = False
     return targets
 
 

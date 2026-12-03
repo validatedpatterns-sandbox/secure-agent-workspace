@@ -91,11 +91,15 @@ def _claim(binding, workspace, mount_path, volume_name):
 
 def _storage(binding, workspace):
     mapping(binding, {"workspace", "mounts", "resources", "browser", "toolGate"}, {"workspace"}, "sandbox binding")
-    volume, mount, reference = _claim(binding["workspace"], workspace, "/sandbox/workspace", "saw-workspace")
+    # As upstream OpenShell does for its own workspace volume: the retained
+    # workspace is /sandbox itself (the sandbox's HOME), seeded once from the
+    # image's /sandbox by `openshell-sandbox seed-workspace` (saw-portal-container
+    # seed Job), so an image's home is writable for the namespace UID.
+    volume, mount, reference = _claim(binding["workspace"], workspace, "/sandbox", "saw-workspace")
     if reference["name"].startswith(("saw-gate-", "saw-audit-")):
         raise ContractError("reserved tool PVC cannot be used as a workspace")
     if binding["workspace"]["readOnly"]:
-        raise ContractError("/sandbox/workspace must be writable")
+        raise ContractError("/sandbox must be writable")
     volumes, mounts, refs = [volume], [mount], [reference]
     if "toolGate" in binding:
         gate = binding["toolGate"]
@@ -125,8 +129,8 @@ def _storage(binding, workspace):
         mapping(item, {"claimName", "uid", "readOnly", "mountPath"},
                 {"claimName", "uid", "readOnly", "mountPath"}, "mount")
         path = item["mountPath"]
-        # The driver reserves /sandbox itself. Mount the retained workspace below it. Additional data may
-        # only mount under /data, never over trusted/runtime/configuration trees.
+        # The retained workspace is /sandbox. Additional data may only mount
+        # under /data, never over trusted/runtime/configuration trees.
         if not isinstance(path, str) or not (path == "/data" or path.startswith("/data/")):
             raise ContractError("additional mounts must be at /data or below it")
         if str(PurePosixPath(path)) != path or ".." in PurePosixPath(path).parts or any(ord(c) < 32 for c in path):

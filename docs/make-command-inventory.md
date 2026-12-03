@@ -4,13 +4,13 @@ November 30 sync follow-up, reviewed December 3, 2026. This inventory covers the
 
 | Current interface | Verified count |
 |---|---:|
-| Commands listed in `make help` | 104 |
+| Commands listed in `make help` | 103 |
 | Compatibility names outside help | 4 |
 | Internal prerequisites outside help | 7 |
-| Distinct active project targets | **115** |
+| Distinct active project targets | **114** |
 | Previously deprecated aliases already removed | **27** |
 
-Of the 115 active targets, 110 are kept, four branded UI names forward to the canonical commands, and one target is deprecated. The deprecated target warns when run and remains listed in help. The private `.check-prereqs` rule was folded into `make prereqs-check`. The 27 retired aliases are listed below.
+Of the 114 active targets, 110 are kept and four branded UI names forward to the canonical commands. The private `.check-prereqs` rule was folded into `make prereqs-check`. The 27 retired aliases are listed below.
 
 **External use is unknown for every entry.** The evidence is limited to this checkout. A documented command, CI invocation or shared prerequisite establishes a repository use. Absence of a checked-in caller cannot establish that downstream runbooks, shell scripts or image pullers have migrated.
 
@@ -20,7 +20,7 @@ Of the 115 active targets, 110 are kept, four branded UI names forward to the ca
 |---|---|
 | OIDC helpers | **Keep the public commands and stop at the shared decoder for this cleanup.** Make and the Python CLI already read identity claims through the same standard-library module. The shell path also supports direct `refresh` and `token` actions, Keycloak namespace/realm discovery, and state-checked browser callbacks. Make logout attempts remote revocation and local gateway credential cleanup even if one fails. Replacing it with the Python login module would require explicit parity for those behaviors, cache format, CA trust and exit codes, plus a way to run from a checkout without installing the CLI. Keep the VM issuer-CA preflight separate from workstation login. [Claim reader](../cli/src/openshell_saw/token_claims.py) · [Shell OIDC actions](../scripts/oidc-login.sh) · [Python OIDC](../cli/src/openshell_saw/oidc.py) · [Logout contract tests](../tests/scripts/test_make_interface.py) |
 | SAW list and delete | **Keep both scripts and their separate CLI contracts.** Make list joins Helm releases and labelled VMs, including Pattern-only VMs. CLI list starts from Helm releases, includes legacy chart names and accepts a namespace filter. CLI delete confirms a Helm uninstall and keeps the namespace. Make VM delete schedules the named VM/disk for deletion, removes the release if present, then checks the namespace ownership label. Container/Kata delete checks the installation identity before uninstalling its release. Sharing lookup functions preserves these differences. A common destructive entry point would change the scope of deletion for existing callers. [Shared reads](../scripts/lib/saw-cluster.sh) · [Make list](../scripts/saw-list.sh) · [VM delete](../scripts/saw-delete.sh) · [Container delete](../scripts/container-workspace.py) · [CLI commands](../cli/src/openshell_saw/cli.py) · [CLI inventory](../cli/src/openshell_saw/helm.py) |
-| Docker compatibility disk | **Deprecated in this worktree.** Both Docker build spellings warn and still produce the separate amd64 `openshell-gateway-docker` disk. CI continues publishing its tags directly for existing consumers. For SAW VMs use `openshell-gateway` or build it with `make gateway-build-podman`. Both Podman architectures still publish by digest through the shared Docker Buildx action. Downstream compatibility users are unknown and no removal date has been set. [CI matrix](../.github/workflows/build-openshell-gateway.yml#L37) · [VM chart guard](../charts/openshell-saw/templates/virtualmachine.yaml#L3) · [Image guide](container-images.md) |
+| Docker compatibility disk | **Retired.** CI and Helm no longer build or publish it; `gateway-build` accepts Podman only. Docker Buildx remains the OCI packaging tool for the Podman disk. Existing published tags are not deleted. [CI matrix](../.github/workflows/build-openshell-gateway.yml#L37) · [VM chart guard](../charts/openshell-saw/templates/virtualmachine.yaml#L3) · [Image guide](container-images.md) |
 | Sandbox and notebook builds | **Keep both.** The sandbox build consumes a freshly built discovery digest. The notebook helper adapts a BOM-pinned image for OpenShift namespace UIDs and prints site values for container/Kata deployment. Substituting either output would break the other workflow. [Pattern E2E build list](../scripts/ci/pattern_e2e.py#L994) · [Notebook helper](../scripts/container-notebook-image.sh) · [Kata guide](kata-workspaces.md) |
 | TUI and GUI spellings | `make saw-tui` and `make saw-gui` own the recipes and check the SAW name and gateway CA. The four branded spellings forward to those targets. Existing sandbox, workspace and port overrides still apply. [TUI](../scripts/saw-tui.sh) · [GUI](../scripts/saw-gui.sh) · [Examples](bom-architecture.md#make-targets) |
 
@@ -60,9 +60,8 @@ Of the 115 active targets, 110 are kept, four branded UI names forward to the ca
 | `sandbox-build` | Keep | Builds discovery first, validates its digest and uses it to build the NemoClaw sandbox for the selected architecture. Pattern E2E invokes it. | [quickstart](../Makefile-quickstart#L161) · [guide](arm64.md) |
 | `container-notebook-image` | Keep | Adapts the pinned notebook image for namespace-assigned UIDs and emits digest-pinned site values. Neither the sandbox build nor the gateway disk supplies this output. | [quickstart](../Makefile-quickstart#L156) · [guide](container-images.md) |
 | `cli-build` | Keep | Builds the NemoClaw CLI image in the cluster. The sandbox build produces a different image and Pattern E2E calls both. | [quickstart](../Makefile-quickstart#L195) · [guide](arm64.md) |
-| `gateway-build` | Keep | Convenience selector with a validated `CONTAINER_RUNTIME` and Podman default. The Docker selector warns and builds the deprecated disk through the same recipe. | [quickstart](../Makefile-quickstart#L259) · [guide](architecture-alignment.md) |
+| `gateway-build` | Keep | Convenience selector that accepts `CONTAINER_RUNTIME=podman` only. | [quickstart](../Makefile-quickstart#L259) · [guide](architecture-alignment.md) |
 | `gateway-build-podman` | Keep | Selects Podman regardless of the runtime default. Pattern E2E uses this spelling and `GATEWAY_GPU=true` selects a separate GPU disk. | [quickstart](../Makefile-quickstart#L232) · [guide](arm64.md) |
-| `gateway-build-docker` | Deprecated | Still builds its own amd64 disk and golden objects. Both this spelling and `make gateway-build CONTAINER_RUNTIME=docker` warn. Use `make gateway-build-podman` for SAW VMs. | [quickstart](../Makefile-quickstart#L231) · [guide](container-images.md) |
 | `governance-interceptor-build` | Keep | Builds the selected interceptor release and supports an explicit publish destination. Its recipe recreates the ImageStream. | [quickstart](../Makefile-quickstart#L207) |
 | `governance-interceptor-build-local` | Keep | Forces an in-cluster tag even with publish settings in the environment and omits the ImageStream deletion. The ARM guide documents this fallback. | [quickstart](../Makefile-quickstart#L218) · [guide](arm64.md) |
 | `credential-proxy-build` | Keep | Starts a binary OpenShift build from the local proxy sources and reports the ImageStream digest. | [quickstart](../Makefile-quickstart#L271) · [guide](deployment-guide.md) |
@@ -193,7 +192,7 @@ These removals are already implemented. Replace the target token in existing `ma
 | `generate-keys` | `make ssh-key-generate` |
 | `build-nemoclaw` | `make sandbox-build` |
 | `build-nemoclaw-cli` | `make cli-build` |
-| `build-gateway-docker` | `make gateway-build-podman` for SAW VMs. Historical replacement `make gateway-build-docker` still builds the deprecated amd64 disk. |
+| `build-gateway-docker` | `make gateway-build-podman` |
 | `build-gateway-podman` | `make gateway-build-podman` |
 | `build-governance-interceptor` | `make governance-interceptor-build` |
 | `build-governance-interceptor-local` | `make governance-interceptor-build-local` |

@@ -15,7 +15,6 @@ those deployment overrides local when preparing changes for upstream.
 | Image | CI tags | Consumers |
 | --- | --- | --- |
 | `openshell-gateway` | `latest`, `sha-<commit>` | Podman VM disk, `make images-mirror`, golden image import |
-| `openshell-gateway-docker` | `latest`, `sha-<commit>` | **Deprecated** amd64 compatibility disk. Use `openshell-gateway` for SAW VMs |
 | `nemoclaw-cli` | `latest`, `sha-<commit>` | Installer BOM `spec.nemoclaw.cliImage` |
 | `nemoclaw-sandbox` | `latest`, `sha-<commit>` | Data-science default and CUDA profiles |
 | `governance-interceptor` | `latest`, `sha-<commit>`, OpenShell ref (currently `v0.1.10`) | Interceptor deployment and image builder |
@@ -27,9 +26,8 @@ those deployment overrides local when preparing changes for upstream.
 multi-architecture indexes (`linux/amd64`, `linux/arm64`): each architecture
 builds natively and pushes by digest, and the merge job joins the digests with
 `.github/actions/merge-image`. `make images-mirror` on an arm64 cluster gets
-the arm64 Podman disk ([arm64 guide](arm64.md)). The deprecated
-`openshell-gateway-docker` disk still publishes its amd64 tags directly for
-existing consumers. Both disks use the shared Docker Buildx publishing action.
+the arm64 Podman disk ([arm64 guide](arm64.md)). The Podman disk uses the
+shared Docker Buildx publishing action.
 SAW VMs on both architectures require Podman.
 
 The OpenShell 0.1.10 interceptor (with the SAW extension) is published and
@@ -115,8 +113,6 @@ and optional signing floor already supplied by the OpenShift recipe.
 ```sh
 # Exact selected tag; missing tags fail without falling back to latest.
 make images-mirror IMAGE_TAG=sha-<commit>
-# Existing consumers can still mirror the deprecated amd64 compatibility disk.
-make images-mirror MIRROR_IMAGES=openshell-gateway-docker
 # Inspect without registry credentials.
 skopeo inspect --no-creds docker://ghcr.io/validatedpatterns-sandbox/nemoclaw-cli:latest
 ```

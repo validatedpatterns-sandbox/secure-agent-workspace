@@ -279,10 +279,7 @@ images-mirror: ## Mirror prebuilt images from GHCR to the internal registry
 
 ##@ Pattern Lifecycle
 
-# Clean stale operator CRDs from a previous install that block reinstallation.
-# CNV leaves CRDs with broken conversion webhooks; RHBK CSV races the OperatorGroup.
-# Safe to run on a clean cluster (no-ops if nothing stale exists).
-clean-stale-operators: ## Inspect stale CNV CRDs after operator cleanup
+clean-stale-operators: ## List remaining virtualization CRDs after operator cleanup (read-only)
 	@$(SCRIPTS_DIR)/inspect-stale-operators.sh
 
 # Delete VMs, HyperConverged CR, and operator CRDs before uninstall so

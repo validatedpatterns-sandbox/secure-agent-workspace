@@ -2,13 +2,13 @@
 
 November 30 cleanup follow-up · reviewed December 3, 2026 · worktree based on `8a9f9e21`
 
-**All six planned script consolidations are implemented.** The directory now contains 89 files, down from 95. Keep 88. The remaining file, `ensure-golden-image.sh`, still supports recovery of an in-progress build and is a retirement candidate pending a downstream usage check.
+**All six planned script consolidations are implemented.** The directory now contains 88 tracked files, down from 94 at the cleanup baseline. Keep 87. The remaining file, `ensure-golden-image.sh`, still supports recovery of an in-progress build and is a retirement candidate pending a downstream usage check.
 
 | Coverage | Files |
 |---|---:|
 | Tracked files still present under `scripts/` | 88 |
-| New nonignored files under `scripts/` | 1 |
-| Shell / Python / YAML manifests / JSON schemas | 58 / 22 / 2 / 7 |
+| New nonignored files under `scripts/` | 0 |
+| Shell / Python / YAML manifests / JSON schemas | 57 / 22 / 2 / 7 |
 
 ## Merged scripts and replacements
 
@@ -29,7 +29,7 @@ The public Make commands keep their existing names. Direct callers of retired fi
 |---|---|
 | Golden-image recovery | Commit `340d3f89` removed the Make caller `ensure-images`. The current tree has no literal caller of `ensure-golden-image.sh`. The script can reuse a successful DataVolume, follow an in-progress build, defer import when CDI is absent, and wait for readiness. **Recommend removal after confirming whether those recovery behaviors are still needed.** For a published disk, use `make images-mirror`; for an intentional source rebuild, use `make gateway-build-podman`. The latter replaces golden objects. Keep the script if an operator still needs resume-and-wait semantics until that workflow has a tested replacement. [Recovery implementation](../scripts/ensure-golden-image.sh) · [Current build recipe](../Makefile-quickstart#L233) · [Disk source options](deployment-guide.md) |
 | Import from another registry | The same commit removed `make import-golden-image`. Today the direct script is still exercised by registry TLS tests. It creates a named CDI clone source and waits for it. The deployment guide supports using an existing DataSource. **Keep** the standalone import. Tests and supported output establish a distinct contract; production use of this particular script is unknown. [Import](../scripts/import-golden-image.sh) · [TLS test](../tests/scripts/test_registry_tls.py) · [Disk source options](deployment-guide.md) |
-| Manual diagnostics | **Keep** the RHDH before/after bootstrap probe and the two portal-container review tools. Their operators are the callers described in the guides. **Keep** `inspect-stale-operators.sh` as a read-only diagnostic even if its misleading Make spelling is retired. [Deployment guide](deployment-guide.md) · [Container installation guide](container-installation.md) · [Make inventory](make-command-inventory.md) |
+| Manual diagnostics | **Keep** the RHDH before/after bootstrap probe and the two portal-container review tools. Their operators are the callers described in the guides. [Deployment guide](deployment-guide.md) · [Container installation guide](container-installation.md) |
 | Schema files | The validator constructs a path from API group, kind and version. A filename search alone misses some consumers. Keep all seven files individually addressable for kubeconform and preserve the regeneration utility. [Lookup template](../scripts/ci/deployment_validation.py#L46) · [Schema sources](deployment-validation-ci.md#local-checks-and-schema-sources) |
 
 **Shared code and file reductions are counted separately.** The existing cleanup added `lib/saw-cluster.sh` and reused the CLI token-claims module. Those changes reduced duplicate operations without retiring script paths. Keep OIDC login, local gateway logout and VM trust checks separate because they act on different credentials or trust stores. Likewise, keep workspace listing separate from deletion. Sharing the inventory reads is sufficient; folding the read-only command into a deletion dispatcher would yield little reuse. The [Make inventory](make-command-inventory.md) lists the four branded UI names that forward to the two launchers. [Shared cluster reads](../scripts/lib/saw-cluster.sh) · [Token reader](../cli/src/openshell_saw/token_claims.py)
@@ -129,7 +129,6 @@ Paths are relative to `scripts/`. Each filename links to its implementation or s
 | [pattern-pre-uninstall.sh](../scripts/pattern-pre-uninstall.sh) | Keep | Matches pattern-managed namespaces and owned gateway VMs, schedules VM/disk deletion and waits for VMIs as applicable. Broader deletion by name would change its scope. | [pre-uninstall](../Makefile-quickstart#L294) · [pattern cleanup test](../tests/scripts/test_pattern_cleanup.py#L76) |
 | [pattern-operator-cleanup.sh](../scripts/pattern-operator-cleanup.sh) | Keep | Marks the CNV CRD before uninstall. Cleanup uses the served storage version, verifies ownership and checks remaining cluster users before deleting the orphan. | [uninstall](../Makefile-quickstart#L304) · [pattern cleanup test](../tests/scripts/test_pattern_cleanup.py#L96) |
 | [pattern-pipelines-cleanup.sh](../scripts/pattern-pipelines-cleanup.sh) | Keep | Marks the CSV belonging to the tracked Pipelines subscription. Cleanup verifies the marker and skips deletion while a Pipelines subscription remains. | [uninstall](../Makefile-quickstart#L304) · [pattern pipelines cleanup test](../tests/scripts/test_pattern_pipelines_cleanup.py#L90) |
-| [inspect-stale-operators.sh](../scripts/inspect-stale-operators.sh) | Keep | Read-only CRD-name filter. This is the supported replacement for the deprecated `clean-stale-operators` Make command. It does not prove that listed CRDs are unused. | [clean-stale-operators](../Makefile-quickstart#L285) |
 
 ### Acceptance tests, validation and CI
 

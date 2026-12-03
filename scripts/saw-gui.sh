@@ -55,6 +55,7 @@ cleanup_forward() {
   if kill -0 "${forward_pid}" 2>/dev/null; then
     kill "${forward_pid}"
   fi
+  wait "${forward_pid}" 2>/dev/null || true
 }
 trap cleanup_forward EXIT
 sleep 2

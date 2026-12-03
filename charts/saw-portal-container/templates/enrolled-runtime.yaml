@@ -62,9 +62,18 @@ subjects: [{kind: ServiceAccount, name: saw-gate-preparation, namespace: {{ $ns 
 {{- $model = required "public model selection missing" (index $site.requestedModels $target.modelInput) }}
 {{- $job = printf "%s-m%d" $job $publication }}
 {{- end }}
+{{- /* The model's optional settings travel with it, so a changed or cleared
+setting reaches OpenClaw on the restart; {} when none is set. */ -}}
+{{- $settings := dict }}
+{{- if and $model $target.modelSettingInputs }}
+{{- range $setting, $input := $target.modelSettingInputs }}
+{{- with index ($site.requestedModels | default dict) $input }}{{- $_ := set $settings $setting . }}{{- end }}
+{{- end }}
+{{- end }}
 {{- /* Job PodSpecs are immutable. A new artifact or bundle gets a new Job,
 while an unchanged sync keeps the completed publication. */ -}}
 {{- $publicationSpec := dict "version" 2 "image" $e.image "owner" $u "subject" $b.ownerSubject "target" $target "gate" $gate "model" $model "generation" $publication -}}
+{{- if and $model $target.modelSettingInputs }}{{- $_ := set $publicationSpec "settings" $settings }}{{- end }}
 {{- $job = printf "%s-%s" $job ($publicationSpec | toJson | sha256sum | trunc 10) }}
 ---
 apiVersion: batch/v1
@@ -84,7 +93,7 @@ spec:
       containers:
       - name: prep
         image: {{ $e.image | quote }}
-        command: [python3, -m, saw_kubernetes.prepare_gate, --owner, {{ $u | quote }}, --subject, {{ $b.ownerSubject | quote }}, --workspace, {{ $target.workspace }}, --sandbox, {{ $target.sandbox }}{{ with $gate.receiptKey }}, --receipt-key, {{ . | quote }}{{ end }}{{ if $target.ui }}, --browser-proof, /proof/relay-proof{{ end }}{{ if $gate.harness }}, --harness, {{ $gate.harness.name | quote }}, {{ $gate.harness.digest | quote }}{{ end }}{{ if $model }}, --model, {{ $model | quote }}, --model-generation, {{ $publication | quote }}{{ end }}]
+        command: [python3, -m, saw_kubernetes.prepare_gate, --owner, {{ $u | quote }}, --subject, {{ $b.ownerSubject | quote }}, --workspace, {{ $target.workspace }}, --sandbox, {{ $target.sandbox }}{{ with $gate.receiptKey }}, --receipt-key, {{ . | quote }}{{ end }}{{ if $target.ui }}, --browser-proof, /proof/relay-proof{{ end }}{{ if $gate.harness }}, --harness, {{ $gate.harness.name | quote }}, {{ $gate.harness.digest | quote }}{{ end }}{{ if $model }}, --model, {{ $model | quote }}, --model-generation, {{ $publication | quote }}{{ end }}{{ if and $model $target.modelSettingInputs }}, --model-settings, {{ $settings | toJson | quote }}{{ end }}]
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
         volumeMounts: [{name: gate, mountPath: /volume}{{ if $target.ui }}, {name: proof, mountPath: /proof, readOnly: true}{{ end }}{{ if $gate.harness }}, {name: bom, mountPath: /bom, readOnly: true}{{ end }}]
       volumes: [{name: gate, persistentVolumeClaim: {claimName: {{ $gate.trusted.claimName }}}}{{ if $target.ui }}, {name: proof, secret: {secretName: ui-{{ $target.relayID }}-browser-proof, items: [{key: relay-proof, path: relay-proof}]}}{{ end }}{{ if $gate.harness }}, {name: bom, configMap: {name: saw-bom-profiles}}{{ end }}]

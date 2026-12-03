@@ -153,7 +153,37 @@ stated (`openai`): the installer cannot infer it for a profile of your own.
   which OpenClaw sends as `reasoning_effort`; the endpoint may ignore it.
   `off` marks it `reasoning: false` instead (like `MODEL_REASONING=false`); an
   unquoted YAML `off` (read as `false`) also means off. A
-  chat's `/think` still overrides the default. VM workspaces only for now.
+  chat's `/think` still overrides the default.
+- `inference.reasoning: false` (like `MODEL_REASONING=false`) marks the model
+  not reasoning whatever the thinking level, so a level such as `high` stays
+  its default but no `reasoning_effort` is sent; `true` forces it on.
+- `inference.maxTokens` and `inference.contextWindow` (like
+  `MODEL_MAX_TOKENS` and `MODEL_CONTEXT_WINDOW`) set the model entry's output
+  and context limits.
+- Each of these four settings is a literal or an input. The bundled
+  custom-inference profile reads them from optional keys of the `inference`
+  Secret: `thinking`, `reasoning` (`true` or `false`), `max_tokens` and
+  `context_window`. A key that is absent or empty is not applied, so OpenClaw
+  keeps its own default; an invalid value fails the apply and names the
+  setting. A VM reads the Secret at boot, so restart it after changing one.
+  Removing a key later gives the model entry back the value it had before
+  SAW set it (or removes the field), so the setting returns to OpenClaw's
+  default; the replaced values are kept in
+  `/sandbox/.openclaw/saw-model-settings.json`.
+- Container workspaces apply the same settings. As with the model, the
+  runtime never reads the Secret: the portal copies the four values from the
+  request into the workspace's public `modelInputs` (`inference.thinking`,
+  `inference.reasoning`, `inference.max_tokens`, `inference.context_window`),
+  checking their form, and the runtime validates them again when it compiles
+  the pod. The OpenClaw config is rewritten at every container start, so a
+  cleared setting returns to OpenClaw's default. Without any settings the
+  pod's startup command is unchanged.
+- When the owner can change the model later (model lifecycle), the settings
+  are published with it: the gate preparation Job writes them into the
+  trusted `model.json` beside the selected model (`{}` when none is set), and
+  OpenClaw's startup reads them from there. Changing or clearing a setting
+  restarts the workspace with the new values; the values given at enrollment
+  are only used to validate the first compile.
 
 ### Keycloak compatibility
 

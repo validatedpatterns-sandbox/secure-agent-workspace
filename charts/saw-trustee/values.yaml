@@ -8,3 +8,35 @@ trustee:
   name: saw-trustee
   httpsSecretName: saw-trustee-https
   attestationTokenSecretName: saw-trustee-token
+  # Explicitly approved staging records only. This never grants guest access.
+  credentialBridge:
+    enabled: false
+    installationID: ""
+    registrations: {}
+    refreshInterval: 1m
+    schedule: '* * * * *'
+    image: registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
+    # Explicit cluster-specific API Service and endpoint IPs (/32 or /128).
+    # Required when enabled. The bridge uses the injected numeric API address;
+    # DNS, Vault, and all other egress are denied. See the bridge runbook.
+    egress:
+      apiServerEndpoints: []
+    # Red Hat ESO 1.3 denies provider egress by default. Permit only the
+    # pattern's Vault server; external Vault sites supply their own policy.
+    vaultEgress:
+      enabled: true
+      esoNamespace: external-secrets
+      controllerLabels: {app.kubernetes.io/name: external-secrets}
+      vaultNamespace: vault
+      vaultLabels: {app.kubernetes.io/name: vault, component: server}
+      port: 8200
+    vault:
+      server: https://vault.vault.svc:8200
+      mount: secret
+      authMount: hub
+      audience: vault
+      prefix: hub/saw-confidential
+      caProvider:
+        type: ConfigMap
+        name: openshift-service-ca.crt
+        key: service-ca.crt

@@ -1,26 +1,373 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["global", "trustee"],
+  "required": [
+    "global",
+    "trustee"
+  ],
   "properties": {
     "global": {
       "type": "object",
-      "required": ["confidential"],
+      "required": [
+        "confidential"
+      ],
       "properties": {
         "confidential": {
           "type": "object",
-          "required": ["enabled"],
-          "properties": {"enabled": {"type": "boolean"}}
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },
     "trustee": {
       "type": "object",
-      "required": ["name", "httpsSecretName", "attestationTokenSecretName"],
+      "required": [
+        "name",
+        "httpsSecretName",
+        "attestationTokenSecretName"
+      ],
       "properties": {
-        "name": {"type": "string", "maxLength": 40, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-        "httpsSecretName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
-        "attestationTokenSecretName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"}
+        "name": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+        },
+        "httpsSecretName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "attestationTokenSecretName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "credentialBridge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "installationID",
+            "registrations",
+            "refreshInterval",
+            "schedule",
+            "image",
+            "vault",
+            "vaultEgress",
+            "egress"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "installationID": {
+              "type": "string"
+            },
+            "registrations": {
+              "type": "object",
+              "maxProperties": 3,
+              "propertyNames": {
+                "pattern": "^([a-f0-9]{16,64}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "owner",
+                  "resources"
+                ],
+                "properties": {
+                  "owner": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "issuer",
+                      "subject"
+                    ],
+                    "properties": {
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https://[^\\s]+$",
+                        "maxLength": 512
+                      },
+                      "subject": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    }
+                  },
+                  "resources": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 3,
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 63,
+                      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "guestRole",
+                        "property"
+                      ],
+                      "properties": {
+                        "guestRole": {
+                          "enum": [
+                            "supervisor",
+                            "notebook"
+                          ]
+                        },
+                        "property": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 63,
+                          "pattern": "^[a-zA-Z0-9_-]+$"
+                        }
+                      }
+                    },
+                    "properties": {
+                      "inference": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "guestRole",
+                          "property"
+                        ],
+                        "properties": {
+                          "guestRole": {
+                            "const": "supervisor"
+                          },
+                          "property": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 63,
+                            "pattern": "^[a-zA-Z0-9_-]+$"
+                          }
+                        }
+                      },
+                      "browser-proof": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "guestRole",
+                          "property"
+                        ],
+                        "properties": {
+                          "guestRole": {
+                            "const": "notebook"
+                          },
+                          "property": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 63,
+                            "pattern": "^[a-zA-Z0-9_-]+$"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "refreshInterval": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*(s|m|h)$"
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image": {
+              "type": "string",
+              "pattern": "^.+@sha256:[a-f0-9]{64}$"
+            },
+            "vault": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "server",
+                "mount",
+                "authMount",
+                "audience",
+                "prefix",
+                "caProvider"
+              ],
+              "properties": {
+                "server": {
+                  "type": "string",
+                  "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]+)?$"
+                },
+                "mount": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 63,
+                  "pattern": "^[a-zA-Z0-9_-]+$"
+                },
+                "authMount": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 63,
+                  "pattern": "^[a-zA-Z0-9_-]+$"
+                },
+                "audience": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "prefix": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$"
+                },
+                "caProvider": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "type",
+                    "name",
+                    "key"
+                  ],
+                  "properties": {
+                    "type": {
+                      "const": "ConfigMap"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 253,
+                      "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                    },
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[a-zA-Z0-9_.-]+$"
+                    }
+                  }
+                }
+              }
+            },
+            "vaultEgress": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "enabled",
+                "esoNamespace",
+                "controllerLabels",
+                "vaultNamespace",
+                "vaultLabels",
+                "port"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "esoNamespace": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "controllerLabels": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "vaultNamespace": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "vaultLabels": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              }
+            },
+            "egress": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "apiServerEndpoints"
+              ],
+              "properties": {
+                "apiServerEndpoints": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "cidr",
+                      "port"
+                    ],
+                    "properties": {
+                      "cidr": {
+                        "type": "string",
+                        "pattern": "^(([0-9]{1,3}\\.){3}[0-9]{1,3}/32|[a-fA-F0-9:]+/128)$"
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "installationID": {
+                    "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+                  },
+                  "egress": {
+                    "properties": {
+                      "apiServerEndpoints": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     }
   }

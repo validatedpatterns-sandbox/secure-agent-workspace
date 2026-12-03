@@ -27,6 +27,8 @@ clusterGroup:
       name: saw-trustee
       namespace: trustee-operator-system
       path: charts/saw-trustee
+      extraValueFiles:
+        - /overrides/trustee-registrations.yaml
       overrides:
         # Explicitly forward the resolved parent value, including when supplied
         # as an installation parameter rather than committed to values-global.

@@ -714,6 +714,24 @@ echo '[{"name":"alice","namespace":"saw-alice","chart":"openshell-saw-1","status
         ["alice", "saw-alice", "deployed"], ["bob", "saw-bob", "Pattern"]]
 
 
+@pytest.mark.parametrize("script,phase", [
+    ("saw-delete.sh", "pre-delete"),
+    ("pattern-operator-cleanup.sh", "mark"),
+    ("pattern-pipelines-cleanup.sh", "mark"),
+])
+def test_teardown_phase_rejects_invalid_arguments_before_cluster_calls(tmp_path, script, phase):
+    marker = tmp_path / "called"
+    for tool in ("oc", "helm"):
+        executable(tmp_path / tool, 'touch "$MARKER"; exit 99')
+    env = dict(os.environ, OPENSHELL_SAW_NAME="alice", MARKER=str(marker),
+               PATH=f"{tmp_path}:{os.environ['PATH']}")
+    for args in (["typo"], [phase, "extra"]):
+        result = subprocess.run([ROOT / "scripts" / script, *args],
+                                env=env, capture_output=True, text=True)
+        assert result.returncode == 2, result.stderr
+        assert not marker.exists()
+
+
 @pytest.mark.parametrize("ownership", ["true", "false", "absent", "api-error"])
 @pytest.mark.parametrize("target", ["sandbox-pre-delete", "saw-delete"])
 def test_saw_delete_scopes_helm_and_namespace_cleanup(tmp_path, ownership, target):

@@ -78,3 +78,37 @@ def test_setup_inference_keeps_the_keyed_https_rule(source):
         "providerRef": "custom-inference", "protocol": "openai", "baseUrl": url, "model": "org/model"}))
     with pytest.raises(ContractError, match="custom inference endpoint is not approved"):
         compile_profile(*source)
+
+
+def test_the_shipped_opencode_profile_compiles(tmp_path, source):
+    # charts/saw-bom/profiles/opencode, with its script inlined as the saw-bom
+    # chart ships it.
+    import shutil
+    from pathlib import Path
+    import yaml
+    shipped = Path(__file__).resolve().parents[2] / "charts/saw-bom/profiles/opencode"
+    root = tmp_path / "opencode"
+    (root / "default").mkdir(parents=True)
+    for name in ("workspace.yaml", "providers.yaml", "sandbox.yaml"):
+        shutil.copy(shipped / "default" / name, root / "default" / name)
+    path = root / "default" / "sandbox.yaml"
+    doc = yaml.safe_load(path.read_text())
+    coder = doc["spec"]["sandboxes"][0]
+    run = (shipped / "default" / coder["setup"]["before"][0]["source"]).read_text()
+    coder["setup"]["before"] = [{"name": "configure-opencode.sh", "run": run}]
+    path.write_text(yaml.safe_dump(doc))
+    url = "https://models.example.test/v1"
+    config = dict(source[1], customInferenceURL=url,
+                  modelInputs={"inference.model": "org/model"},
+                  credentialBindings=[{"type": "custom-inference", "secret": "inference", "key": "api_key"}],
+                  bindings={"default/coder": source[1]["bindings"]["default/toolbox"]})
+    plan = compile_profile(root, config)
+    sb = plan["workspaces"][0]["sandboxes"][0]
+    assert sb["spec"]["template"]["image"] == coder["image"]
+    script = sb["spec"]["command"][2]
+    assert "saw setup: before configure-opencode.sh" in script
+    assert f"export SAW_INFERENCE_BASE_URL={url}" in script
+    assert "export SAW_INFERENCE_MODEL=org/model" in script
+    assert "export SAW_INFERENCE_KEY_ENV=CUSTOM_INFERENCE_API_KEY" in script
+    names = {p["metadata"]["name"] for p in plan["workspaces"][0]["providers"]}
+    assert names == {"custom-inference", "opencode"}

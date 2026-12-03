@@ -96,10 +96,32 @@ def bom(chart_bom):
 def profile_files(profile="data-science"):
     """Flatten a saw-bom profile exactly like templates/configmap-bom.yaml."""
     files = {}
-    for path in sorted((PROFILES / profile).rglob("*.yaml")):
+    for path in sorted((PROFILES / profile).glob("*/*.yaml")):
         rel = path.relative_to(PROFILES.parent)  # profiles/<profile>/<ws>/<file>
-        files[str(rel).replace("/", "__")] = path.read_text()
+        text = path.read_text()
+        if path.name == "sandbox.yaml" and "setup:" in text:
+            text = _inline_setup_sources(path.parent, text)
+        files[str(rel).replace("/", "__")] = text
     return files
+
+
+def _inline_setup_sources(workspace, text):
+    """As the chart does: a setup `source:` becomes `content` (files) or
+    `name` and `run` (scripts)."""
+    doc = yaml.safe_load(text)
+    for sandbox in doc["spec"]["sandboxes"]:
+        for phase, entries in (sandbox.get("setup") or {}).items():
+            for entry in entries:
+                source = entry.pop("source", None)
+                if source is None:
+                    continue
+                body = (workspace / source).read_text()
+                if phase == "files":
+                    entry["content"] = body
+                else:
+                    entry.setdefault("name", source.rsplit("/", 1)[-1])
+                    entry["run"] = body
+    return yaml.safe_dump(doc)
 
 
 @pytest.fixture

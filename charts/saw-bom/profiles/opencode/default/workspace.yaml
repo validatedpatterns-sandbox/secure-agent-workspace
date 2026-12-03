@@ -1,0 +1,7 @@
+apiVersion: saw.redhat.com/v1alpha1
+kind: Workspace
+metadata:
+  name: default
+  description: Coding agent (opencode) on the OpenShell community base image, backed by a custom OpenAI-compatible endpoint
+spec:
+  enabled: true

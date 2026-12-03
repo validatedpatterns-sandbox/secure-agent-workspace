@@ -187,6 +187,33 @@ files and scripts kept in its profile's workspace directory:
 - The image must let the sandbox's user write `$HOME`. Container and Kata
   workspaces run the sandbox as the namespace's UID, not the image's user.
 
+### Example: the `opencode` profile
+
+`charts/saw-bom/profiles/opencode/default` runs opencode the way upstream
+OpenShell does (`openshell sandbox create -- opencode`): a `generic` sandbox
+on the OpenShell community base image
+(`ghcr.io/nvidia/openshell-community/sandboxes/base`, pinned by digest),
+which already has opencode, git, gh, node and uv. Nothing is built for SAW.
+
+- Providers: `custom-inference` (the model) and `opencode`, a keyless,
+  read-only shipped profile (`charts/governance-policy/profiles/opencode.yaml`)
+  for the hosts opencode itself needs: `registry.npmjs.org` (its
+  `@ai-sdk/openai-compatible` provider package, fetched on first use) and
+  `opencode.ai`, as in the base image's own policy. The opencode binaries are
+  also listed in the `custom-inference` profile, so opencode can reach the
+  model.
+- Setup: `scripts/configure-opencode.sh` (a `before` script) writes
+  `~/.config/opencode/opencode.json` with a `saw` provider for
+  `SAW_INFERENCE_BASE_URL` and `SAW_INFERENCE_MODEL`, and the key as
+  `{env:CUSTOM_INFERENCE_API_KEY}`: the placeholder, never the key.
+- Use: `openshell sandbox connect coder`, then `opencode` (or
+  `opencode run "..."`). From outside the cluster, a container workspace
+  needs the opt-in gateway route
+  ([External CLI access](container-installation.md#external-cli-access-opt-in-gateway-route)).
+- In a container or Kata workspace, `/sandbox` is the workspace volume, seeded
+  from the image's `/sandbox` on first start (as upstream), so the image's
+  `.venv`, `.uv` and dotfiles are there and writable.
+
 ## Inference (OpenShell 0.1.x: no inference routes)
 
 ```

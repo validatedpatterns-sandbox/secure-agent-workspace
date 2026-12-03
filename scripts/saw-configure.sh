@@ -28,13 +28,23 @@ if oc get virtualmachine "${name}" -n "${namespace}" >/dev/null 2>&1; then
     OUT_FILE="${config_dir}/mtls/ca.crt" "${script_dir}/extract-gateway-ca.sh"
 else
   # Container or Kata workspace: the gateway CA is published next to its
-  # reconciler (saw-ctl-<registration>). Its Route exists only where the site
-  # turned it on (stack.gateway.values.route.enabled).
-  ca_ns="$(oc get configmap -A --field-selector "metadata.name=${name}-gateway-ca" \
-    -o jsonpath='{.items[0].metadata.namespace}')"
-  [[ -n "${ca_ns}" ]] || { echo "Error: no ${name}-gateway-ca ConfigMap; is the workspace enrolled?" >&2; exit 1; }
+  # reconciler, in saw-ctl-<registration>; the registration is the workspace
+  # namespace's own label (never a cluster-wide search by name). Its Route
+  # exists only where the site turned it on (stack.gateway.values.route.enabled).
+  registration="$(oc get namespace "${namespace}" \
+    -o jsonpath='{.metadata.labels.saw\.redhat\.com/registration}' 2>/dev/null || true)"
+  if [[ ! "${registration}" =~ ^[0-9a-f]{16}$ ]]; then
+    echo "Error: ${namespace} has no saw.redhat.com/registration label; is the workspace enrolled?" >&2
+    exit 1
+  fi
+  ca_ns="saw-ctl-${registration}"
   mkdir -p "${config_dir}/mtls"
-  oc get configmap "${name}-gateway-ca" -n "${ca_ns}" -o jsonpath='{.data.ca\.crt}' > "${config_dir}/mtls/ca.crt.tmp"
+  if ! oc get configmap "${name}-gateway-ca" -n "${ca_ns}" -o jsonpath='{.data.ca\.crt}' \
+      > "${config_dir}/mtls/ca.crt.tmp" 2>/dev/null; then
+    rm -f "${config_dir}/mtls/ca.crt.tmp"
+    echo "Error: no ${name}-gateway-ca ConfigMap in ${ca_ns}; is the workspace enrolled?" >&2
+    exit 1
+  fi
   [[ -s "${config_dir}/mtls/ca.crt.tmp" ]] || { echo "Error: the gateway CA is empty." >&2; exit 1; }
   mv "${config_dir}/mtls/ca.crt.tmp" "${config_dir}/mtls/ca.crt"
 fi

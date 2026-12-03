@@ -308,6 +308,29 @@ def test_setup_sources_are_inlined_from_the_workspace_directory(tmp_path, ab):
 
 
 @pytest.mark.ci_external
+def test_a_yaml_setup_source_is_inlined_not_shipped_as_a_profile_document(tmp_path, ab):
+    # Only <workspace>/{workspace,providers,sandbox}.yaml are profile
+    # documents; a YAML file kept for setup must not become one (the parser
+    # would refuse the whole BOM).
+    template = "model: x\nnested:\n  a: 1\n"
+    copy = _toolbox_with_setup(tmp_path, {
+        "files": [{"path": ".config/tool/config.yaml", "source": "files/config.yaml"}],
+    }, files=[("files/config.yaml", template), ("files/nested/sandbox.yaml", "not: a profile\n")])
+    result = helm_template(copy)
+    assert result.returncode == 0, result.stderr
+    [cm] = [d for d in yaml.safe_load_all(result.stdout) if d]
+    profile_keys = {k for k in cm["data"] if k.startswith("profiles__data-science__")}
+    assert profile_keys == {f"profiles__data-science__{ws}__{doc}.yaml"
+                            for ws in ("default", "cuda-dev")
+                            for doc in ("workspace", "providers", "sandbox")}
+    sandbox = yaml.safe_load(cm["data"]["profiles__data-science__default__sandbox.yaml"])
+    setup = next(s for s in sandbox["spec"]["sandboxes"] if s["name"] == "toolbox")["setup"]
+    assert setup["files"] == [{"path": ".config/tool/config.yaml", "content": template}]
+    documents = {k: v for k, v in cm["data"].items() if k.startswith("profiles__")}
+    ab.parse_profiles(documents, strict=True)  # the whole BOM still parses
+
+
+@pytest.mark.ci_external
 @pytest.mark.parametrize("source, error", [
     ("scripts/missing.sh", "does not exist"),
     ("../providers.yaml", "inside the workspace directory"),

@@ -1,5 +1,6 @@
 {{- if .Values.enabled }}
 {{- $receipts := .Values.receipts }}
+{{- $gated := ne (toString .Values.toolGate) "false" }}
 {{- $rn := required "runtimeNamespace required" .Values.runtimeNamespace }}
 {{- $tn := "" }}
 {{- if $receipts }}
@@ -15,6 +16,9 @@
        own ReadWriteOnce volume: no history, exchange, forwarder or writer. */}}
 {{- $claims := dict "audit" $rn "gate" $rn "workspace" $rn }}
 {{- if $receipts }}{{- $claims = dict "history" $tn "exchange" $rn "gate" $rn "workspace" $rn }}{{- end }}
+{{- /* A generic sandbox (toolGate: false) has no tool gate: it mounts only its
+       workspace volume, so no gate or audit claim, writer or forwarder. */}}
+{{- if not $gated }}{{- $claims = dict "workspace" $rn }}{{- end }}
 {{- range $name, $ns := $claims }}
 ---
 apiVersion: v1
@@ -38,7 +42,7 @@ spec:
   accessModes: [{{ if or (eq $name "exchange") (and (eq $name "gate") $.Values.shareGateForModelSelection) }}ReadWriteMany{{ else }}ReadWriteOnce{{ end }}]
   resources: {requests: {storage: 1Gi}}
 {{- end }}
-{{- if $receipts }}
+{{- if and $receipts $gated }}
 ---
 apiVersion: v1
 kind: Service

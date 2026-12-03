@@ -166,6 +166,7 @@ the identical resolved values instead of its own chart defaults. */}}
 {{- if and $site.lifecycleVersion $slot.modelInput }}{{- $_ := set $v "shareGateForModelSelection" true }}{{- end }}
 {{- $_ := set $v.identity "workspace" $slot.workspace }}{{- $_ := set $v.identity "sandbox" $slot.sandbox }}
 {{- $_ := set $v "receipts" $receipts }}
+{{- if eq (toString $slot.toolGate) "false" }}{{- $_ := set $v "toolGate" false }}{{- end }}
 {{- $values = toJson $v }}
 {{- end }}
 {{- if regexMatch "@[A-Z_]+@" $values }}{{ fail "unknown site value placeholder" }}{{ end }}

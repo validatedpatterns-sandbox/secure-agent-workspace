@@ -73,18 +73,54 @@ def test_configure_without_oidc_does_not_pass_literal_none(tmp_path):
     assert '--oidc-issuer' not in calls and '--oidc-client-id' not in calls
 
 
-def _container_oc(bindir, route_host):
+def _container_oc(bindir, route_host, registration='0123456789abcdef', published=True):
     oc = bindir / 'oc'
     oc.write_text(f'''#!/bin/sh
 case "$*" in
   "get virtualmachine"*) exit 1 ;;
   "get route"*) [ -n "{route_host}" ] && printf "{route_host}" || exit 1 ;;
-  "get configmap -A"*) printf saw-ctl-0123456789abcdef ;;
-  "get configmap test-gateway-ca -n saw-ctl-0123456789abcdef"*) printf container-ca ;;
+  "get namespace saw-test"*) printf "{registration}" ;;
+  "get configmap -A"*) printf saw-ctl-ffffffffffffffff ;;
+  "get configmap test-gateway-ca -n saw-ctl-0123456789abcdef"*)
+    [ "{published}" = True ] && printf container-ca || {{ echo NotFound >&2; exit 1; }} ;;
+  "get configmap test-gateway-ca -n "*) printf planted-ca ;;
   *) exit 2 ;;
 esac
 ''')
     oc.chmod(0o755)
+
+
+def _configure_container(tmp_path, **oc):
+    home, bindir = tmp_path / 'home', tmp_path / 'bin'
+    bindir.mkdir()
+    _container_oc(bindir, 'test-gateway-saw-test.apps.cluster.example.com', **oc)
+    (bindir / 'openshell').write_text('#!/bin/sh\nexit 0\n')
+    (bindir / 'openshell').chmod(0o755)
+    env = dict(os.environ, HOME=str(home), PATH=f'{bindir}:{os.environ["PATH"]}',
+               OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none')
+    result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
+                            cwd=ROOT, env=env, capture_output=True, text=True)
+    return result, home / '.config/openshell/gateways/test/mtls/ca.crt'
+
+
+def test_configure_takes_the_ca_only_from_the_workspace_registration(tmp_path):
+    # Another namespace's ConfigMap with the same name is never read: the CA
+    # namespace is saw-ctl-<the workspace namespace's registration label>.
+    result, ca = _configure_container(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert ca.read_text() == 'container-ca'
+
+
+@pytest.mark.parametrize("oc, message", [
+    ({"registration": ""}, "has no saw.redhat.com/registration label"),
+    ({"registration": "../kube-system"}, "has no saw.redhat.com/registration label"),
+    ({"published": False}, "no test-gateway-ca ConfigMap in saw-ctl-0123456789abcdef"),
+])
+def test_configure_explains_a_missing_registration_or_ca(tmp_path, oc, message):
+    result, ca = _configure_container(tmp_path, **oc)
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert not ca.exists()
 
 
 def test_configure_a_container_workspace_reads_its_published_ca(tmp_path):

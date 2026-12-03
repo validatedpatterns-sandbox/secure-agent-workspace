@@ -4,7 +4,16 @@
 {{- $webSearch := ne (toString .Values.webSearch.enabled) "false" }}
 {{- $imageOverrides := .Values.imageOverrides | default dict }}
 {{- range $profile := .Values.profiles }}
-{{- $files := $.Files.Glob (printf "profiles/%s/**/*.yaml" $profile) }}
+{{- /* Profile documents only: profiles/<profile>/<workspace>/{workspace,
+     providers,sandbox}.yaml. Anything else under a workspace directory (a
+     setup source such as files/config.yaml) is inlined by its sandbox, never
+     shipped as a document. */ -}}
+{{- $files := dict }}
+{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/*.yaml" $profile) }}
+{{- if has (base $path) (list "workspace.yaml" "providers.yaml" "sandbox.yaml") }}
+{{- $_ := set $files $path true }}
+{{- end }}
+{{- end }}
 {{- /* Provider names are scoped to the workspace directory, not the profile. */ -}}
 {{- $disabled := dict }}
 {{- if not $webSearch }}
@@ -107,7 +116,7 @@
 {{- $wanted := dict }}
 {{- if .Values.harnessEnabled }}
 {{- range $profile := .Values.profiles }}
-{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/**/sandbox.yaml" $profile) }}
+{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/sandbox.yaml" $profile) }}
 {{- range $sb := ((($.Files.Get $path | fromYaml).spec).sandboxes | default list) }}
 {{- if and $sb.harnessRef (not $sb.harnessRef.image) }}
 {{- $_ := set $wanted ($sb.harnessRef.name | default "") true }}
@@ -172,7 +181,7 @@
 {{- $imageRefs := false }}
 {{- if .Values.harnessEnabled }}
 {{- range $profile := $.Values.profiles }}
-{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/**/sandbox.yaml" $profile) }}
+{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/sandbox.yaml" $profile) }}
 {{- range $sb := ((($.Files.Get $path | fromYaml).spec).sandboxes | default list) }}
 {{- if and $sb.harnessRef $sb.harnessRef.image }}
 {{- $imageRefs = true }}

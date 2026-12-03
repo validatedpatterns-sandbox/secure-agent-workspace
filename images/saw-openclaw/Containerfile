@@ -9,7 +9,7 @@ COPY package.json package-lock.json /opt/openclaw/
 RUN cd /opt/openclaw && npm ci --omit=dev --strict-allow-scripts \
     && npm cache clean --force \
     && test "$(node -p 'require("./node_modules/openclaw/package.json").version')" = "${OPENCLAW_VERSION}" \
-    && test -d /sandbox && chmod -R o+rX /sandbox \
+    && test -d /sandbox && chmod o+x /sandbox \
     && rm -rf /sandbox/.npm /sandbox/.openclaw/state/node-compile-cache
 LABEL io.openshell.harness.version="${OPENCLAW_VERSION}" \
       org.opencontainers.image.version="${OPENCLAW_VERSION}" \

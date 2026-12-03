@@ -71,14 +71,6 @@ spec:
         'batch.kubernetes.io/job-name' in variables.podLabels &&
         variables.podLabels['batch.kubernetes.io/job-name'] == variables.owners[0].name &&
         variables.owners[0].name.matches('^(saw-gate-preparation|gate-[a-f0-9]{16})-')
-    - name: seeding
-      expression: >-
-        object.spec.serviceAccountName == 'saw-workspace-seed' && variables.owners.size() == 1 &&
-        variables.owners[0].apiVersion == 'batch/v1' && variables.owners[0].kind == 'Job' &&
-        has(variables.owners[0].controller) && variables.owners[0].controller &&
-        'batch.kubernetes.io/job-name' in variables.podLabels &&
-        variables.podLabels['batch.kubernetes.io/job-name'] == variables.owners[0].name &&
-        variables.owners[0].name.matches('^seed-[a-z0-9-]+-[a-f0-9]{10}$')
     - name: forwarder
       expression: >-
         object.spec.serviceAccountName == 'default' && variables.owners.size() == 1 &&
@@ -88,42 +80,10 @@ spec:
         variables.owners[0].name == variables.podLabels['saw-audit-forward'] + '-forward-' + variables.podLabels['pod-template-hash']
   validations:
     - expression: >-
-        (variables.gatewayClaim && !variables.runtimePod && !variables.preparation && !variables.forwarder && !variables.seeding) ||
-        (variables.runtimePod && !variables.gatewayClaim && !variables.preparation && !variables.forwarder && !variables.seeding) ||
-        ((variables.preparation || variables.forwarder || variables.seeding) && !variables.gatewayClaim && variables.role == '')
-      message: Only the registered gateway, sandbox, preparation and workspace seed Jobs and audit forwarder Pods are allowed.
-    - expression: >-
-        request.operation != 'CREATE' || !variables.seeding ||
-        request.userInfo.username in ['system:serviceaccount:kube-system:job-controller','system:kube-controller-manager']
-      message: Only the Job controller may create workspace seed Pods.
-    - expression: >-
-        !variables.seeding ||
-        (has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
-         (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0) &&
-         has(object.spec.initContainers) && object.spec.initContainers.size() == 1 &&
-         object.spec.initContainers[0].name == 'runtime' &&
-         object.spec.initContainers[0].image == {{ .Values.runtimeImage | toJson }} &&
-         object.spec.initContainers[0].command == ['/openshell-sandbox','copy-self','/.openshell/runtime/openshell-sandbox'] &&
-         object.spec.initContainers[0].volumeMounts.all(m, m.name == 'runtime' && m.mountPath == '/.openshell/runtime' && !has(m.subPath)) &&
-         object.spec.containers.size() == 1 && object.spec.containers[0].name == 'seed' &&
-         object.spec.containers[0].command == ['/.openshell/runtime/openshell-sandbox','seed-workspace'] &&
-         object.spec.containers[0].volumeMounts.all(m, !has(m.subPath) && !has(m.subPathExpr) &&
-           ((m.name == 'workspace' && m.mountPath == '/mnt/openshell-workspace') ||
-            (m.name == 'runtime' && m.mountPath == '/.openshell/runtime' && m.readOnly))) &&
-         object.spec.initContainers.all(c, !has(c.args) && !has(c.env) && !has(c.envFrom) && !has(c.lifecycle) && !has(c.volumeDevices)) &&
-         object.spec.containers.all(c, !has(c.args) && !has(c.env) && !has(c.envFrom) && !has(c.lifecycle) && !has(c.volumeDevices)) &&
-         object.spec.volumes.all(v, (v.name == 'runtime' && has(v.emptyDir)) ||
-           (v.name == 'workspace' && has(v.persistentVolumeClaim) && !v.persistentVolumeClaim.?readOnly.orValue(false))))
-      message: The workspace seed runs only the stock runtime's seed-workspace, as upstream OpenShell does.
-    - expression: >-
-        !variables.seeding || false
-        {{- range $slot := .Values.slots }}
-        || (variables.owners[0].name.startsWith({{ printf "seed-%s-" $slot.base | toJson }}) &&
-        object.spec.containers[0].image == {{ $slot.image | toJson }} &&
-        object.spec.volumes.exists(v, v.name == 'workspace' &&
-          v.persistentVolumeClaim.claimName == {{ printf "workspace-%s" $slot.base | toJson }}))
-        {{- end }}
-      message: A workspace seed must use its registered slot's image and workspace volume.
+        (variables.gatewayClaim && !variables.runtimePod && !variables.preparation && !variables.forwarder) ||
+        (variables.runtimePod && !variables.gatewayClaim && !variables.preparation && !variables.forwarder) ||
+        ((variables.preparation || variables.forwarder) && !variables.gatewayClaim && variables.role == '')
+      message: Only the registered gateway, sandbox, preparation Job and audit forwarder Pods are allowed.
     - expression: >-
         request.operation != 'CREATE' || !variables.preparation ||
         request.userInfo.username in ['system:serviceaccount:kube-system:job-controller','system:kube-controller-manager']
@@ -266,7 +226,7 @@ spec:
           (m.name == 'data-{{ $i }}' && m.mountPath == {{ $m.mountPath | toJson }} &&
            !has(m.subPath) && m.?readOnly.orValue(false) == {{ $m.readOnly }}) ||
           {{ end -}}
-          (m.name == 'saw-workspace' && m.mountPath == '/sandbox' && !has(m.subPath)) ||
+          (m.name == 'saw-workspace' && ((m.mountPath == '/sandbox/workspace' && !has(m.subPath)) || (m.mountPath == '/sandbox/briefing' && m.subPath == 'briefing'))) ||
           (m.name == 'saw-audit' && m.subPath == 'log' && m.mountPath == '/sandbox/.saw/audit') ||
           (m.name == 'openshell-runtime' && m.mountPath == '/.openshell/runtime' && m.readOnly) ||
           (m.name == 'openshell-runtime-state' && m.mountPath == '/.openshell/state') ||

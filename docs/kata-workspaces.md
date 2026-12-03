@@ -389,7 +389,7 @@ those three ConfigMaps.
 
 1. On a disposable registration, record each workload Pod UID and the UID and
    bound PV name of each PVC. Write a different marker file under
-   `/sandbox` (the workspace volume) in each slot and record its SHA-256. Sign in as the owner,
+   `/sandbox/workspace` in each slot and record its SHA-256. Sign in as the owner,
    request a distinct reply from each slot and keep the value for comparison.
 2. For a static registration, commit `desiredState: Stopped` and increment
    `intentGeneration`. Wait for the controller to report that generation as

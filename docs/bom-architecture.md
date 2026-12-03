@@ -184,8 +184,14 @@ files and scripts kept in its profile's workspace directory:
   sandbox and carries `/sandbox` over. In a container or Kata workspace the
   script is part of the compiled plan, so a change needs a new generation
   (see [Re-enrollment](container-installation.md#re-enrollment-after-a-compiled-plan-change)).
-- The image must let the sandbox's user write `$HOME`. Container and Kata
-  workspaces run the sandbox as the namespace's UID, not the image's user.
+- `$HOME` is where files go and scripts run. On a VM it is `/sandbox`. In a
+  container or Kata workspace the sandbox runs as the namespace's UID, which
+  cannot write the image's `/sandbox`, and OpenShell reserves `/sandbox` for
+  its own workspace volume; so a generic sandbox's `HOME` there is its
+  retained workspace volume, `/sandbox/workspace` (the setup script exports
+  it, and `openshell sandbox connect` sessions get it from the sandbox's
+  environment). Tools that follow `HOME` or the XDG directories keep their
+  configuration there.
 
 ### Example: the `opencode` profile
 
@@ -210,9 +216,11 @@ which already has opencode, git, gh, node and uv. Nothing is built for SAW.
   `opencode run "..."`). From outside the cluster, a container workspace
   needs the opt-in gateway route
   ([External CLI access](container-installation.md#external-cli-access-opt-in-gateway-route)).
-- In a container or Kata workspace, `/sandbox` is the workspace volume, seeded
-  from the image's `/sandbox` on first start (as upstream), so the image's
-  `.venv`, `.uv` and dotfiles are there and writable.
+- In a container or Kata workspace, opencode's configuration and cache live in
+  the retained workspace volume (`HOME=/sandbox/workspace`). The image's own
+  `/sandbox` (its `.venv`, `.uv` and dotfiles) stays readable but not
+  writable: install Python packages with `uv pip install --target` or a venv
+  under `$HOME`.
 
 ## Inference (OpenShell 0.1.x: no inference routes)
 

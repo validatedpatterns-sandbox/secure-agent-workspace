@@ -802,37 +802,3 @@ def test_a_gateway_route_host_must_be_a_dns_name():
                             input=json.dumps(src["helm"].get("valuesObject") or yaml.safe_load(src["helm"]["values"])),
                             text=True,capture_output=True)
     assert result.returncode != 0 and "is not a DNS name" in result.stderr
-
-
-def test_the_workspace_volume_is_seeded_like_upstream_openshell():
-    """The workspace PVC is the sandbox's /sandbox. A Job seeds it once from
-    the image with the stock runtime's seed-workspace, as the upstream driver's
-    init container does for its own workspace volume."""
-    resources = pull_grant_render("ghcr.io/example/saw-kubernetes-runtime@sha256:" + "b" * 64)
-    seed, = [r for r in resources if r["kind"] == "Job" and r["metadata"]["name"].startswith(f"seed-{U}-")]
-    spec = seed["spec"]["template"]["spec"]
-    assert spec["serviceAccountName"] == "saw-workspace-seed" and spec["automountServiceAccountToken"] is False
-    init, = spec["initContainers"]
-    defaults = yaml.safe_load((ROOT/"charts/saw-portal-container/values.yaml").read_text())["driverDefaults"]
-    assert init["image"] == defaults["runtimeImage"]
-    assert init["command"] == ["/openshell-sandbox", "copy-self", "/.openshell/runtime/openshell-sandbox"]
-    container, = spec["containers"]
-    expected = (SITE.get("targets", {}).get("default/notebook", {}).get("image")
-                or SITE["stack"]["gateway"]["values"]["kubernetes"]["workload"]["image"])
-    assert container["image"] == expected
-    assert container["command"] == ["/.openshell/runtime/openshell-sandbox", "seed-workspace"]
-    assert {"name": "workspace", "mountPath": "/mnt/openshell-workspace"} in container["volumeMounts"]
-    assert {"name": "workspace", "persistentVolumeClaim": {"claimName": "workspace-" + U}} in spec["volumes"]
-    assert seed["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
-    assert any(r["kind"] == "ServiceAccount" and r["metadata"]["name"] == "saw-workspace-seed" for r in resources)
-
-
-def test_the_admission_policy_admits_only_the_registered_seed():
-    top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:copy.deepcopy(SITE)}})
-    portal, = [a for a in top if a["kind"]=="Application" and a["spec"]["source"]["path"]=="charts/saw-portal-container"]
-    apps = [r for r in child(portal) if r["kind"]=="Application"]
-    policy, = [a for a in apps if a["metadata"]["name"].endswith("-policy")]
-    vap, = [r for r in child(policy) if r["kind"] == "ValidatingAdmissionPolicy"]
-    text = json.dumps(vap)
-    assert "saw-workspace-seed" in text and "seed-workspace" in text
-    assert f"seed-{U}-" in text and f"workspace-{U}" in text

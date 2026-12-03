@@ -141,3 +141,22 @@ def test_sandboxes_without_setup_keep_their_command_and_no_label(ab, fake_env, c
     assert not any(arg.startswith(ab.SETUP_LABEL_KEY) for arg in create)
     make_applier(ab, config, creds).apply(profiles)
     assert len(_creates(fake_env, "toolbox")) == 1
+
+
+
+def test_setup_script_home_overrides_the_supervisor_home(ab, tmp_path):
+    # Container and Kata: the supervisor sets HOME=/sandbox (the image's, not
+    # writable); files and scripts go to the retained workspace volume.
+    image_home, workspace, tmp = tmp_path / "image", tmp_path / "workspace", tmp_path / "tmp"
+    for d in (image_home, workspace, tmp):
+        d.mkdir()
+    setup = {"files": [{"path": "a/b.txt", "content": "x"}],
+             "before": [{"name": "home.sh", "run": "#!/bin/sh\necho \"$HOME\" > \"$HOME/seen\"\n"}]}
+    script = ab.setup_script(setup, {}, main="true", home=str(workspace))
+    result = subprocess.run(["sh", "-c", script], capture_output=True, text=True,
+                            env={"HOME": str(image_home), "TMPDIR": str(tmp), "PATH": os.environ["PATH"]})
+    assert result.returncode == 0, result.stderr
+    assert (workspace / "a/b.txt").read_text() == "x"
+    assert (workspace / "seen").read_text().strip() == str(workspace)
+    assert not any(image_home.iterdir())
+    assert "export HOME" not in ab.setup_script(setup, {}, main="true")

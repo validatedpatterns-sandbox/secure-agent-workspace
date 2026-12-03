@@ -55,13 +55,15 @@ def test_compiler_is_deterministic_and_uses_stock_driver_envelope(source):
     assert sb["spec"]["command"] == ["sh", "-c", "sleep infinity"]
     # A generic image's own TMPDIR may not be writable by the namespace UID;
     # the boundary binary creates its Landlock probe there before the command.
-    assert sb["spec"]["template"]["environment"] == {"TMPDIR": "/tmp"}
+    # A generic sandbox's home is its retained workspace volume: the image's
+    # /sandbox is not the namespace UID's, and OpenShell reserves /sandbox.
+    assert sb["spec"]["template"]["environment"] == {"TMPDIR": "/tmp", "HOME": "/sandbox/workspace"}
     driver = sb["spec"]["template"]["driver_config"]["kubernetes"]
     assert driver["volumes"][0]["name"] == "saw-workspace"
     assert driver["volumes"][0]["persistent_volume_claim"] == {
         "claim_name": "workspace-toolbox", "read_only": False}
     assert driver["containers"]["agent"]["volume_mounts"] == [
-        {"name": "saw-workspace", "mount_path": "/sandbox", "read_only": False}]
+        {"name": "saw-workspace", "mount_path": "/sandbox/workspace", "read_only": False}]
     assert first["claims"] == [{"name": "workspace-toolbox", "uid": "pvc-uid", "workspace": "default"}]
 
 

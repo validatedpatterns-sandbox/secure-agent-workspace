@@ -22,6 +22,8 @@ def test_generic_setup_becomes_the_sandbox_command(source):
     assert "saw setup: before configure.sh" in script and "exec sleep infinity" in script
     assert "export SAW_SANDBOX=toolbox" in script and "export SAW_WORKSPACE=default" in script
     assert "SAW_INFERENCE" not in script
+    # Files and scripts land in the retained workspace volume, the sandbox's home.
+    assert script.index("export HOME=/sandbox/workspace") < script.index("saw setup: before")
 
 
 def test_without_setup_the_command_is_unchanged(source):

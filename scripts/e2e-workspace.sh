@@ -146,7 +146,7 @@ else
   before="$(oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "wc -l < ${AUDIT} 2>/dev/null || echo missing" | tr -d ' ')"
   run_turn() {
     limit oc exec -n "${NS}" "${WORKLOAD}" -c agent -- bash -c "${TURN}" turn \
-      /sandbox/.openclaw/openclaw.json /sandbox "${NONCE}"
+      /sandbox/workspace/.openclaw/openclaw.json /sandbox/workspace "${NONCE}"
   }
 fi
 

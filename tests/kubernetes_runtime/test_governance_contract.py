@@ -13,7 +13,7 @@ from .profile_fixtures import ROOT, briefing_inputs
 
 def _opencode_driver():
     """The shipped opencode profile (a generic sandbox), compiled as the
-    runtime compiles it: the workspace volume at /sandbox and nothing else."""
+    runtime compiles it: only the workspace volume."""
     import yaml
     root = ROOT / "charts/saw-bom/profiles/opencode/default"
     files = {f"profiles__opencode__default__{name}": (root / name).read_text()
@@ -30,7 +30,6 @@ def _opencode_driver():
                   credentialBindings=[{"type": "custom-inference", "secret": "inference", "key": "api_key"}],
                   bindings={"default/coder": {"workspace": {
                       "claimName": "workspace-coder", "uid": "pvc-uid", "readOnly": False}}})
-    config.pop("browser", None)
     return compile_profile_files(files, config)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"]
 
 
@@ -47,9 +46,7 @@ def test_compiler_harness_output_and_tampering_against_rust_guard(tmp_path):
                            "mountPath":f"/data/{i}"} for i in range(additional)]
         driver = compile_profile_files(files, config)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"]
         assert len(driver["kubernetes"]["volumes"]) == 3 + additional
-        # The workspace (/sandbox), gate and audit, the harness alias, then data.
-        assert len(driver["kubernetes"]["containers"]["agent"]["volume_mounts"]) == 4 + additional
-        assert driver["kubernetes"]["containers"]["agent"]["volume_mounts"][0]["mount_path"] == "/sandbox"
+        assert len(driver["kubernetes"]["containers"]["agent"]["volume_mounts"]) == 5 + additional
         valid.append(driver)
     # The default gate without receipts (localAudit) must pass the same guard.
     local = copy.deepcopy(config)
@@ -57,32 +54,27 @@ def test_compiler_harness_output_and_tampering_against_rust_guard(tmp_path):
     del gate["receiptKey"]
     gate["localAudit"] = True
     valid.append(compile_profile_files(files, local)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"])
-    # A generic sandbox: only the workspace volume, at /sandbox.
-    generic = _opencode_driver()
-    assert generic["kubernetes"]["containers"]["agent"]["volume_mounts"] == [
-        {"name": "saw-workspace", "mount_path": "/sandbox", "read_only": False}]
-    valid.append(generic)
+    # A generic sandbox (the opencode profile): only the workspace volume.
+    valid.append(_opencode_driver())
     invalid = []
     for index, field, value in [
         (3,"name","saw-workspace"), (3,"read_only",False), (3,"mount_path","/etc"),
         (3,"sub_path","bundle"), (3,"sub_path","harness-../outside"),
         (3,"sub_path","harness-"+"g"*64), (3,"sub_path","harness-"+"a"*63),
-        (3,"extra",True), (0,"mount_path","/sandbox/workspace"), (0,"read_only",True),
+        (3,"extra",True), (4,"name","saw-audit"), (4,"sub_path","other"),
+        (4,"read_only",True), (4,"mount_path","/sandbox/harness"),
     ]:
         driver = copy.deepcopy(valid[0])
         driver["kubernetes"]["containers"]["agent"]["volume_mounts"][index][field] = value
         invalid.append(driver)
-    # A second harness alias, or the retired /sandbox/briefing alias.
-    for extra in ("harness", "briefing"):
+    for count in (1, 3):
         driver = copy.deepcopy(valid[0])
         mounts = driver["kubernetes"]["containers"]["agent"]["volume_mounts"]
-        mounts.append(copy.deepcopy(mounts[3]) if extra == "harness" else
-                      {"name": "saw-workspace", "mount_path": "/sandbox/briefing",
-                       "read_only": False, "sub_path": "briefing"})
+        if count == 1:
+            mounts.pop()
+        else:
+            mounts.append(copy.deepcopy(mounts[-1]))
         invalid.append(driver)
-    generic = copy.deepcopy(valid[-1])
-    generic["kubernetes"]["containers"]["agent"]["volume_mounts"][0]["mount_path"] = "/sandbox/workspace"
-    invalid.append(generic)
     extension = ROOT/"image-builder-charts/helm/governance-interceptor-image/files/saw-extension/driver_config.rs"
     (tmp_path/"src").mkdir()
     (tmp_path/"Cargo.toml").write_text('[package]\nname="compiler-guard-contract"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nserde_json="1"\n')

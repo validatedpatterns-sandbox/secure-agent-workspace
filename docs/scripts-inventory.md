@@ -2,13 +2,13 @@
 
 November 30 cleanup follow-up · reviewed December 3, 2026 · worktree based on `8a9f9e21`
 
-**All six planned script consolidations are implemented.** The directory now contains 87 tracked files, down from 94 at the cleanup baseline. All 87 current files are retained.
+The directory contains 85 files, down from 94 at the cleanup baseline. Eight shell or Python entry points were consolidated into existing commands.
 
 | Coverage | Files |
 |---|---:|
-| Tracked files still present under `scripts/` | 87 |
+| Tracked files still present under `scripts/` | 85 |
 | New nonignored files under `scripts/` | 0 |
-| Shell / Python / YAML manifests / JSON schemas | 56 / 22 / 2 / 7 |
+| Shell / Python / YAML manifests / JSON schemas | 54 / 22 / 2 / 7 |
 
 ## Merged scripts and replacements
 
@@ -17,6 +17,8 @@ The public Make commands keep their existing names. Direct callers of retired fi
 | Former path under `scripts/` | Replacement | Behavior |
 |---|---|---|
 | `openshell-saw-gui.sh` | `saw-gui.sh` | Accepts the previous gateway, sandbox, workspace, SSH user and port settings, and owns the browser forward. |
+| `quickstart-delete.sh` | `make quickstart-delete` | Removes Keycloak first, then image-build releases in `BUILD_NS`, stopping at the first failure. |
+| `openshell-saw-logout.sh` | `scripts/oidc-login.sh gateway-logout` or `make logout` for both actions | The direct action clears local gateway credentials only. `OPENSHELL_SAW_NAME` can scope cleanup to a single gateway. |
 | `governance-delete.sh` | `make governance-delete` | Uninstalls the interceptor before the policy and stops on the first error. |
 | `sandbox-pre-delete.sh` | `saw-delete.sh pre-delete` or `make sandbox-pre-delete` | Schedules deletion of the named VM and disk. The full `make saw-delete` runs this phase before release and namespace cleanup. Container and Kata deletion still use their own handler. |
 | `pattern-cnv-mark.sh` | `pattern-operator-cleanup.sh mark` | Marks the operator-owned HyperConverged CRD before framework uninstall. The no-argument command retains its post-uninstall checks. |
@@ -32,7 +34,7 @@ The public Make commands keep their existing names. Direct callers of retired fi
 | Manual diagnostics | **Keep** the RHDH before/after bootstrap probe and the two portal-container review tools. Their operators are the callers described in the guides. [Deployment guide](deployment-guide.md) · [Container installation guide](container-installation.md) |
 | Schema files | The validator constructs a path from API group, kind and version. A filename search alone misses some consumers. Keep all seven files individually addressable for kubeconform and preserve the regeneration utility. [Lookup template](../scripts/ci/deployment_validation.py#L46) · [Schema sources](deployment-validation-ci.md#local-checks-and-schema-sources) |
 
-**Shared code and file reductions are counted separately.** The existing cleanup added `lib/saw-cluster.sh` and reused the CLI token-claims module. Those changes reduced duplicate operations without retiring script paths. Keep OIDC login, local gateway logout and VM trust checks separate because they act on different credentials or trust stores. Likewise, keep workspace listing separate from deletion. Sharing the inventory reads is sufficient; folding the read-only command into a deletion dispatcher would yield little reuse. Use `make saw-tui` and `make saw-gui` for both NemoClaw and OpenClaw. [Retired UI aliases](make-command-inventory.md#retired-aliases). [Shared cluster reads](../scripts/lib/saw-cluster.sh) · [Token reader](../cli/src/openshell_saw/token_claims.py)
+**Shared code and file reductions are counted separately.** The existing cleanup added `lib/saw-cluster.sh` and reused the CLI token-claims module. Those changes reduced duplicate operations without retiring script paths. OIDC issuer logout and local gateway cleanup can be run independently through `oidc-login.sh`. The VM trust check has a separate entry point because it checks the guest trust store. Likewise, keep workspace listing separate from deletion. Sharing the inventory reads is sufficient; folding the read-only command into a deletion dispatcher would yield little reuse. Use `make saw-tui` and `make saw-gui` for both NemoClaw and OpenClaw. [Retired UI aliases](make-command-inventory.md#retired-targets). [Shared cluster reads](../scripts/lib/saw-cluster.sh) · [Token reader](../cli/src/openshell_saw/token_claims.py)
 
 ## File-by-file decisions
 
@@ -59,13 +61,12 @@ Paths are relative to `scripts/`. Each filename links to its implementation or s
 | [lib/saw-cluster.sh](../scripts/lib/saw-cluster.sh) | Keep | New, sourced helper for gateway VM inventory, namespace metadata and Helm release presence. Shares reads across list, restart and deletion without sharing mutation policy. | [helm-uninstall-if-present.sh](../scripts/helm-uninstall-if-present.sh#L3) |
 | [saw-delete.sh](../scripts/saw-delete.sh) | Keep | Owns VM pre-delete and final cleanup. The pre-delete action schedules the VM and its root disk for deletion. The default action uninstalls the release and checks namespace ownership. | [saw-delete](../Makefile-quickstart#L627) · [make interface test](../tests/scripts/test_make_interface.py#L35) |
 | [helm-uninstall-if-present.sh](../scripts/helm-uninstall-if-present.sh) | Keep | Uninstalls a named Helm release idempotently. Shared by SAW, governance and quickstart teardown, with absent namespace or release treated as success. | [governance-delete target](../Makefile-quickstart) |
-| [quickstart-delete.sh](../scripts/quickstart-delete.sh) | Keep | Removes quickstart Keycloak and selected image-building releases in order. Per-user SAW deletion remains a separate operation. | [quickstart-delete](../Makefile-quickstart#L640) |
 
 ### Identity, gateway access and UI
 
 | File | Decision | Rationale and compatibility | Evidence |
 |---|---|---|---|
-| [oidc-login.sh](../scripts/oidc-login.sh) | Keep | Implements provisioning login, whoami, refresh, token output and issuer logout. Preserve browser state checks, device flow, CA trust and direct actions after factoring out token decoding. | [login](../Makefile-quickstart#L374) · [keycloak host test](../tests/scripts/test_keycloak_host.py#L60) |
+| [oidc-login.sh](../scripts/oidc-login.sh) | Keep | Implements provisioning login, whoami, refresh, token output, issuer logout and local gateway cleanup. The combined logout attempts both actions even if one fails. | [login](../Makefile-quickstart#L374) · [keycloak host test](../tests/scripts/test_keycloak_host.py#L60) |
 | [check-oidc-ca.sh](../scripts/check-oidc-ca.sh) | Keep | Checks whether workspace VMs will trust the issuer and reports deployment-specific CA instructions and exit codes. Workstation login does not establish guest trust. | [check-oidc-ca](../Makefile-quickstart#L147) · [check oidc ca test](../tests/scripts/test_check_oidc_ca.py#L1) |
 | [issuer-tls.sh](../scripts/issuer-tls.sh) | Keep | Adapts the shared Python trust logic for curl, including HTTPS restrictions, CA options and temporary-file cleanup. Keycloak and OIDC scripts source it. | [deploy-keycloak.sh](../scripts/deploy-keycloak.sh#L11) · [openshell 01 test](../tests/installer/test_openshell_01.py#L438) |
 | [deploy-keycloak.sh](../scripts/deploy-keycloak.sh) | Keep | Handles operator availability, an existing Keycloak installation, realm import consent and fresh deployment. Its choices precede ordinary account administration. | [keycloak-deploy](../Makefile-quickstart#L315) · [fake kc env test](../tests/scripts/fake_kc_env#L2) |
@@ -76,7 +77,6 @@ Paths are relative to `scripts/`. Each filename links to its implementation or s
 | [keycloak-redirects.py](../scripts/keycloak-redirects.py) | Keep | Lists, registers and reconciles dashboard-client redirect URIs from workspace routes. Bulk reconciliation must also handle deleted workspaces. | [keycloak-register](../Makefile-quickstart#L360) · [openshell keycloak chart test](../tests/charts/test_openshell_keycloak_chart.py#L227) |
 | [extract-gateway-ca.sh](../scripts/extract-gateway-ca.sh) | Keep | Reads the selected gateway VM’s CA into the local CLI configuration. Both interactive configuration and E2E call it. | [pattern_e2e.py](../scripts/ci/pattern_e2e.py#L1451) · [gateway login token test](../tests/scripts/test_gateway_login_token.py#L22) |
 | [saw-configure.sh](../scripts/saw-configure.sh) | Keep | Registers and selects one gateway with the extracted CA and optional issuer. Provisioning login uses a different credential context. | [saw-configure](../Makefile-quickstart#L409) · [gateway login token test](../tests/scripts/test_gateway_login_token.py#L20) |
-| [openshell-saw-logout.sh](../scripts/openshell-saw-logout.sh) | Keep | Clears locally registered gateway credentials for one or all gateways. Make calls it even when issuer logout fails. Preserve that independent failure and retry boundary. | [logout](../Makefile-quickstart#L381) · [make interface test](../tests/scripts/test_make_interface.py#L402) |
 | [openshell-saw-vm-ssh.sh](../scripts/openshell-saw-vm-ssh.sh) | Keep | Provides guest access and optional single-command execution used by CA extraction, restart, status and documented troubleshooting. | [saw-status](../Makefile-quickstart#L421) · [fake oc test](../tests/scripts/fake_oc#L2) |
 | [openshell-saw-restart.sh](../scripts/openshell-saw-restart.sh) | Keep | Powers off the named guest and observes the replacement VMI under the Always run strategy. The pending-restart driver reuses this operation. | [saw-restart](../Makefile-quickstart#L447) · [make interface test](../tests/scripts/test_make_interface.py#L777) |
 | [saw-restart-pending.sh](../scripts/saw-restart-pending.sh) | Keep | Filters gateway VMs by RestartRequired, previews affected names and requires confirmation before invoking per-VM restart. | [saw-restart-pending](../Makefile-quickstart#L451) · [make interface test](../tests/scripts/test_make_interface.py#L775) |
@@ -162,6 +162,6 @@ Paths are relative to `scripts/`. Each filename links to its implementation or s
 
 ## Coverage and evidence
 
-The inventory covers every tracked or new nonignored file still present under `scripts/`. The cleanup baseline had 94 tracked files. Six script paths were consolidated into existing entry points; the separate `inspect-stale-operators.sh` and `ensure-golden-image.sh` retirements removed two more paths. Adding the shared `lib/saw-cluster.sh` helper leaves 87 current paths, each listed once.
+The inventory covers every tracked or new nonignored file still present under `scripts/`. The cleanup baseline had 94 tracked files. Eight script paths were consolidated into existing entry points; the separate `inspect-stale-operators.sh` and `ensure-golden-image.sh` retirements removed two more paths. Adding the shared `lib/saw-cluster.sh` helper leaves 85 current paths, each listed once.
 
 Evidence includes Make recipes, shell and Python imports, workflows, tests, documentation and schema lookup. Commit `340d3f89` removed the former Make callers of both golden-image tools. External use of their direct paths is unknown.

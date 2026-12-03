@@ -97,8 +97,8 @@ def custom_inference_url(endpoint):
     """The workspace's own OpenAI-compatible base URL: HTTPS, a DNS name, port 443, ending /v1.
 
     Which host may receive the API key is not decided here: the custom-inference
-    governance profile names it, and the runtime controller refuses a workspace
-    whose URL host is not that profile's only endpoint (ProviderProfileMismatch).
+    governance profile names it, and the gateway injects the key only for that
+    profile's endpoints. The runtime applies this same URL rule again.
     """
     if not isinstance(endpoint, str) or not CUSTOM_INFERENCE_URL.fullmatch(endpoint):
         raise WorkspaceError("custom inference needs an HTTPS base URL ending in /v1")

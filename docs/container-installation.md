@@ -307,14 +307,24 @@ a unique registration and keep it stable for the installation. Omit
 `installationID` to use the derived value; set it only to keep an existing one.
 Never reuse an old registration to adopt retained storage or credentials.
 
-Enrollment also pins the initial compiled plan. A runtime/compiler change that
-changes that plan cannot be authorized merely by changing an image digest,
-source revision or intent generation. An in-place operator reapproval/migration
-workflow is not implemented. Use the documented deletion and a new registration
-for such a change; runtime/workspace storage is removed, while the separate
-audit history remains retained. Do not remove the plan check or edit the
-immutable enrollment publication. Ordinary supported public-model updates use
-the existing model-input lifecycle and do not require a new registration.
+### Re-enrollment after a compiled-plan change
+
+An enrollment pins the initial compiled plan. A runtime/compiler change that
+changes the plan—including a runtime image upgrade or a change to
+`allowHostExecutedAutomations`—cannot be authorized merely by changing an image
+digest, source revision or intent generation. For plan-pinned enrollments, the
+controller reports `CompiledPlanMismatch` before boundary verification or
+reconciliation; it does not update the existing workspace. An in-place
+operator reapproval/migration workflow is not implemented. Re-enroll with a new
+generation and registration through the [static or portal enrollment
+flow](#pattern-and-rhdh-enablement), and copy credentials to the new
+registration's Vault path first. With
+`pruneOnRemove` (the default), removing the old registration deletes its
+namespaces and runtime/workspace storage; the separate audit history remains
+retained. Do not reuse the old registration to adopt retained storage or
+credentials, remove the plan check, or edit the immutable enrollment
+publication. Ordinary supported public-model updates use the existing
+model-input lifecycle and do not require a new registration.
 
 For an internal-registry runtime image, `automaticEnrollment.buildNamespace`
 identifies its build namespace. The enrollment and preparation pull grants are

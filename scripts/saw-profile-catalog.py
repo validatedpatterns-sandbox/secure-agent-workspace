@@ -582,6 +582,10 @@ def main(argv=None):
     extra = [p for p in sorted(INSTALLER_PROFILES.glob("*.yaml")) if p not in mirror]
     lifecycle = TEMPLATE_OUTPUT.with_name("set-workspace-state.yaml")
     policy_outputs = [
+        (ROOT / "charts/saw-users/files/preflight.py",
+         (ROOT / "charts/saw-portal-container/files/preflight.py").read_text()),
+        (ROOT / "charts/openshell-rhdh/files/preflight.py",
+         (ROOT / "charts/saw-portal-container/files/preflight.py").read_text()),
         (ROOT / "charts/openshell-rhdh/files/saw_keycloak_admin.py",
          (ROOT / "charts/openshell-keycloak/files/saw_keycloak_admin.py").read_text()),
         (ROOT / "charts/saw-workspace-relay/files/saw_ui_limit.py",

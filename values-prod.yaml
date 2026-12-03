@@ -10,6 +10,8 @@ ocpExternalSecrets:
 
 clusterGroup:
   name: prod
+  sharedValueFiles:
+    - '/overrides/values-{{ ternary "confidential" "confidential-disabled" $.Values.global.confidential.enabled }}.yaml'
   namespaces:
     external-secrets:
     external-secrets-operator:
@@ -79,6 +81,8 @@ clusterGroup:
       namespace: redhat-ods-operator
       channel: fast
     sandboxed-containers:
+      # Required platform operator for Kata users; keep installed even when
+      # confidential.enabled is false. Runtime activation remains opt-in.
       name: sandboxed-containers-operator
       namespace: openshift-sandboxed-containers-operator
       channel: stable

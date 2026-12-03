@@ -104,6 +104,11 @@ More detail: [deployment guide](docs/deployment-guide.md),
   endpoint.
 - Kata workspaces also need OpenShift sandboxed containers
   ([Kata guide](docs/kata-workspaces.md)).
+  The pattern installs its operator; Kata registration requires its installed
+  CSV to be `Succeeded`, in addition to runtime and worker readiness.
+- Optional Red Hat build of Trustee installation is controlled by
+  `global.confidential.enabled` ([Trustee setup](docs/trustee.md)). It defaults
+  to false and does not activate confidential workspaces by itself.
 
 ## Installation
 

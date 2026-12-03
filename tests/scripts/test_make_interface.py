@@ -430,8 +430,6 @@ def test_both_prereq_modes_require_uv_before_cluster_calls(tmp_path):
 
 
 def test_logout_clears_gateway_when_oidc_revocation_fails(tmp_path):
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
     bindir = tmp_path / "bin"
     bindir.mkdir()
     creds = tmp_path / "credentials"
@@ -439,9 +437,11 @@ def test_logout_clears_gateway_when_oidc_revocation_fails(tmp_path):
     for name in ("alice", "bob"):
         (creds / name).write_text("stored credential")
     log = tmp_path / "logout.log"
-    executable(scripts / "oidc-login.sh", 'echo oidc >> "$LOGOUT_LOG"\nexit 7\n')
-    (scripts / "openshell-saw-logout.sh").symlink_to(
-        ROOT / "scripts/openshell-saw-logout.sh")
+    token_dir = tmp_path / "oidc"
+    token_dir.mkdir()
+    token = token_dir / "token.json"
+    token.write_text('{"issuer_url":"https://login.example.test","refresh_token":"fake"}')
+    executable(bindir / "curl", 'echo oidc >> "$LOGOUT_LOG"\nexit 7\n')
     executable(bindir / "openshell", '''
 if [[ "$*" == 'gateway list -o json' ]]; then
   printf '%s\\n' '[{"name":"alice"},{"name":"bob"}]'
@@ -454,10 +454,12 @@ else
 fi
 ''')
     env = dict(os.environ, LOGOUT_LOG=str(log), CREDENTIALS_DIR=str(creds),
+               OIDC_TOKEN_DIR=str(token_dir), OIDC_CA_BUNDLE="",
                OPENSHELL_SAW_NAME="", PATH=f"{bindir}:{os.environ['PATH']}")
-    result = run_make("logout", f"SCRIPTS_DIR={scripts}", env=env)
+    result = run_make("logout", env=env)
     assert result.returncode != 0
     assert log.read_text().splitlines() == ["oidc", "gateway:alice", "gateway:bob"]
+    assert not token.exists()
     assert list(creds.iterdir()) == []
     assert "revocations or local cleanup" in result.stderr
 
@@ -480,7 +482,7 @@ fi
 ''')
     env = dict(os.environ, CREDENTIALS_DIR=str(creds), OPENSHELL_SAW_NAME="alice",
                PATH=f"{bindir}:{os.environ['PATH']}")
-    result = subprocess.run(["bash", str(ROOT / "scripts/openshell-saw-logout.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/oidc-login.sh"), "gateway-logout"],
                             cwd=ROOT, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert sorted(path.name for path in creds.iterdir()) == ["bob"]

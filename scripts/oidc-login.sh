@@ -390,6 +390,43 @@ do_logout() {
   fi
 }
 
+do_gateway_logout() {
+  command -v openshell >/dev/null 2>&1 || die "openshell CLI is required to clear gateway credentials."
+
+  local registrations names name failed=0
+  registrations="$(openshell gateway list -o json)"
+  names="$(jq -r --arg selected "${OPENSHELL_SAW_NAME:-}" '
+    if type != "array" then error("expected a gateway list") else
+      [.[] | select($selected == "" or .name == $selected) |
+        .name | select(type == "string" and length > 0)] | .[]
+    end' <<<"${registrations}")"
+  while IFS= read -r name; do
+    [[ -n "${name}" ]] || continue
+    if openshell gateway logout "${name}"; then
+      echo "Cleared local gateway credentials for ${name}."
+    else
+      echo "Error: could not clear local gateway credentials for ${name}." >&2
+      failed=1
+    fi
+  done <<<"${names}"
+  (( failed == 0 )) || return 1
+  echo "Local gateway credential cleanup complete."
+}
+
+do_logout_all() {
+  local rc=0 gateway_rc
+  # Separate processes preserve errexit in each action and allow both attempts.
+  "$0" logout || rc=$?
+  "$0" gateway-logout || {
+    gateway_rc=$?
+    if (( rc == 0 )); then rc="${gateway_rc}"; fi
+  }
+  if (( rc != 0 )); then
+    echo "Error: logout could not confirm all remote revocations or local cleanup." >&2
+  fi
+  return "${rc}"
+}
+
 do_token() {
   get_valid_token
 }
@@ -398,10 +435,12 @@ do_token() {
 
 ACTION="${1:-login}"
 case "${ACTION}" in
-  login)   do_login ;;
-  whoami)  do_whoami ;;
-  logout)  do_logout ;;
-  refresh) do_refresh ;;
-  token)   do_token ;;
-  *)       die "Unknown action: ${ACTION}. Use: login, whoami, logout, refresh, token" ;;
+  login)          do_login ;;
+  whoami)         do_whoami ;;
+  logout)         do_logout ;;
+  gateway-logout) do_gateway_logout ;;
+  logout-all)     do_logout_all ;;
+  refresh)        do_refresh ;;
+  token)          do_token ;;
+  *)              die "Unknown action: ${ACTION}. Use: login, whoami, logout, gateway-logout, logout-all, refresh, token" ;;
 esac

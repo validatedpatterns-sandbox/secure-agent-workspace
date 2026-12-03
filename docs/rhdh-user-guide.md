@@ -305,7 +305,7 @@ export OPENSHELL_SAW_NAME=carol
 make saw-configure
 openshell gateway login carol          # sign in as carol in the browser
 openshell sandbox list
-make openclaw-tui SANDBOX_NAME=notebook
+make saw-tui SANDBOX_NAME=notebook
 ```
 
 The TUI talks to the same OpenClaw gateway with the gateway password; it
@@ -392,6 +392,6 @@ The catalog entry disappears at the next refresh.
 | 11 | Catalog | `saw-carol` "Ready: …" with UI links |
 | 12 | notebook UI as carol | OpenClaw connects, no token |
 | 13 | notebook UI as bob | 403 |
-| 14 | `openclaw-tui` | connects |
+| 14 | `saw-tui` | connects |
 | 15 | Request as alice | refused |
 | 16 | Delete | namespace, apps, registry entry and keys gone |

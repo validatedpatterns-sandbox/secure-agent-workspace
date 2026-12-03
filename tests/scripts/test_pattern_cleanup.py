@@ -204,7 +204,7 @@ def test_cnv_mark_preserves_ownership_before_namespace_removal(tmp_path):
     env, log = fake_oc(tmp_path, [], [], {})
     (tmp_path / "fixtures" / "namespace.json").write_text(json.dumps(namespace))
     (tmp_path / "fixtures" / "crd.json").write_text(json.dumps(crd))
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-cnv-mark.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "mark"],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert "annotate crd hyperconvergeds.hco.kubevirt.io " in log.read_text()
@@ -214,7 +214,7 @@ def test_cnv_mark_keeps_crd_for_unowned_namespace(tmp_path):
     namespace = {"metadata": {"annotations": {}}}
     env, log = fake_oc(tmp_path, [], [], {})
     (tmp_path / "fixtures" / "namespace.json").write_text(json.dumps(namespace))
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-cnv-mark.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "mark"],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert not log.exists()

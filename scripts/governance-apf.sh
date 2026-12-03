@@ -9,7 +9,7 @@
 # 3. release governance-interceptor: the APF chart, with the values the pattern's
 #    Argo CD Application uses (rendered from the same chart, so they match)
 #
-# SAWs then need GOVERNANCE_ENGINE=apf on make openshell-saw-create.
+# SAWs then need GOVERNANCE_ENGINE=apf on make saw-create.
 set -euo pipefail
 
 NS="${NS:-openshell-agents}"
@@ -69,4 +69,4 @@ helm upgrade --install governance-interceptor "oci://${REPO}/${CHART_NAME}" --ve
 
 oc -n "${NS}" rollout status deployment/governance-interceptor --timeout=180s
 echo "APF is serving governance-interceptor.${NS}.svc:18081."
-echo "Create SAWs with GOVERNANCE_ENGINE=apf; restart existing ones (make openshell-saw-restart) after recreating them with it."
+echo "Create SAWs with GOVERNANCE_ENGINE=apf; restart existing ones (make saw-restart) after recreating them with it."

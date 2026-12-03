@@ -10,9 +10,10 @@
 # VMs and, with CONFIRM=yes, restarts them. Users' running sandboxes stop with
 # the VM.
 set -euo pipefail
+source "$(dirname "$0")/lib/saw-cluster.sh"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-vms="$(oc get vm -A -l openshell.pattern/role=gateway -o json)"
+vms="$(saw_gateway_vms)"
 vmis="$(oc get vmi -A -l openshell.pattern/role=gateway -o json)"
 # The VMI list goes in through a file, not argv: with tens of VMs it exceeds
 # the per-argument limit (Argument list too long).

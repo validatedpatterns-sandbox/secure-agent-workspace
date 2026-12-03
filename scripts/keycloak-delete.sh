@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/lib/saw-cluster.sh"
 
 namespace="${KEYCLOAK_NS:-saw-keycloak}"
-namespaces="$(oc get namespaces -o json)"
-if ! jq -e --arg ns "${namespace}" '.items | any(.metadata.name == $ns)' \
-    <<<"${namespaces}" >/dev/null; then
+metadata="$(namespace_metadata "${namespace}")"
+if [[ "${metadata}" == null ]]; then
   echo "Namespace ${namespace} is already absent."
   exit 0
 fi
 
-releases="$(helm list -n "${namespace}" -o json)"
-if jq -e '. | any(.name == "openshell-keycloak")' \
-    <<<"${releases}" >/dev/null; then
+present="$(release_present openshell-keycloak "${namespace}")"
+if [[ "${present}" == true ]]; then
   values="$(helm get values openshell-keycloak -n "${namespace}" -a -o json)"
   existing="$(jq -r '.keycloak.existing // empty' <<<"${values}")"
   helm uninstall openshell-keycloak -n "${namespace}"

@@ -17,7 +17,7 @@ spec.loader.exec_module(install)
 @pytest.fixture(autouse=True)
 def standalone_container_mode(monkeypatch):
     # The documented container invocation sets this explicitly. The outer
-    # make test-installer invocation can export its own VM default.
+    # make test invocation can export its own VM default.
     monkeypatch.setenv("DEPLOYMENT_MODE", "container")
 
 

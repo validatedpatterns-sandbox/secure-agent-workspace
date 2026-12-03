@@ -1,11 +1,11 @@
-"""custom-inference: one profile for every workspace, each key to its own server.
+"""Provider profiles are the governance interceptor's, as for VM workspaces.
 
-The gateway takes provider profiles from the governance interceptor, which
-vends them from Git (the pattern's and the deployment's own in
+Every gateway takes its provider profiles from the one governance interceptor,
+which vends them from Git (the pattern's and the deployment's own in
 overrides/governance-profiles) and refuses providers that do not use one; the
-supervisor enforces them. The runtime keeps no copy, so a new provider needs no
-new runtime image. Only custom-inference is checked here: its shared profile may
-name only this workspace's customInferenceURL host on 443.
+supervisor sends a key only to its profile's endpoints. The reconciler keeps no
+copy of the profiles and does not second-guess them, so a new or changed
+provider needs no new runtime image.
 """
 import pytest
 
@@ -14,70 +14,63 @@ from .profile_fixtures import fixture_inputs
 from .test_runtime import FakeGateway
 
 ENFORCE = "NETWORK_ENFORCEMENT_MODE_ENFORCE"
-SITE_URL = "https://models.fixture.test/v1"
-PLATFORM = "interceptor/governance"
 
 
 def endpoint(host, port=443, **extra):
     return {"host": host, "port": port, "protocol": "rest", "enforcement": ENFORCE, **extra}
 
 
-def check(endpoints, url=SITE_URL):
-    Reconciler._verify_custom_inference({"customInferenceURL": url}, {"endpoints": endpoints})
-
-
-def test_custom_inference_host_must_be_the_site_url_host():
-    check([endpoint("models.fixture.test")])
-    with pytest.raises(ContractError, match="endpoints differ") as error:
-        check([endpoint("api.inference.example.com")])
-    assert error.value.safe_reason == "ProviderProfileMismatch"
-    # One shared profile cannot list several tenants' hosts either.
-    with pytest.raises(ContractError, match="endpoints differ"):
-        check([endpoint("models.fixture.test"), endpoint("api.inference.example.com")])
-
-
-def test_custom_inference_keeps_its_port():
-    with pytest.raises(ContractError, match="endpoints differ"):
-        check([endpoint("models.fixture.test", ports=[443, 8443])])
-
-
 class ProfileGateway(FakeGateway):
-    def __init__(self, endpoints, source=PLATFORM):
+    def __init__(self, profile):
         super().__init__()
-        self.endpoints, self.source = endpoints, source
+        self.profile = profile
 
     def call(self, method, request):
         if method == "GetProviderProfile" and request["id"] == "custom-inference":
             self.calls.append((method, request))
-            return {"profile": {"id": "custom-inference", "source": self.source, "endpoints": self.endpoints,
-                                "credentials": [{"env_vars": ["CUSTOM_INFERENCE_API_KEY"]}]}}
+            return {"profile": self.profile}
         return super().call(method, request)
 
 
-def test_mismatched_profile_stops_the_reconciler_before_create_provider(tmp_path):
+def reconcile_until_create(gateway, tmp_path):
     files, config = fixture_inputs()
     plan = compile_profile_files(files, config)
-    gateway = ProfileGateway([endpoint("api.inference.example.com")])
-    reconciler = Reconciler(gateway, tmp_path / "state", lambda _: None,
-                            read_credential=lambda secret, key: ("value", "1"))
-    with pytest.raises(ContractError) as error:
-        reconciler.reconcile(plan, generation=1)
-    assert error.value.safe_reason == "ProviderProfileMismatch"
-    assert not [m for m, _ in gateway.calls if m == "CreateProvider"]
-
-
-def test_matching_profile_lets_the_reconciler_create_the_provider(tmp_path):
-    files, config = fixture_inputs()
-    plan = compile_profile_files(files, config)
-    gateway = ProfileGateway([endpoint("models.fixture.test")])
     reconciler = Reconciler(gateway, tmp_path / "state", lambda _: None,
                             read_credential=lambda secret, key: ("value", "1"))
     created = lambda: [m for m, _ in gateway.calls if m == "CreateProvider"]
     for _ in range(4):   # workspace and membership come first
         try:
             reconciler.reconcile(plan, generation=1)
-        except ContractError:
-            pass   # the bare fake returns no provider revision; the create is what counts
+        except ContractError as error:
+            if error.safe_reason == "ProviderProfileMismatch":
+                raise
+            # the bare fake returns no provider revision; the create is what counts
         if created():
             break
-    assert created()
+    return created()
+
+
+@pytest.mark.parametrize("endpoints", [
+    [endpoint("models.fixture.test")],
+    # Whatever the interceptor serves is used as is: no copy to compare with.
+    [endpoint("other.example", rules=[{"allow": {"method": "POST", "path": "/v1/**"}}]),
+     endpoint("models.fixture.test")],
+])
+def test_the_served_profile_is_trusted_as_is(tmp_path, endpoints):
+    gateway = ProfileGateway({"id": "custom-inference", "source": "interceptor/governance",
+                              "endpoints": endpoints,
+                              "credentials": [{"env_vars": ["CUSTOM_INFERENCE_API_KEY"]}]})
+    assert reconcile_until_create(gateway, tmp_path)
+
+
+@pytest.mark.parametrize("profile", [
+    {"id": "something-else", "credentials": [{"env_vars": ["CUSTOM_INFERENCE_API_KEY"]}]},
+    {"id": "custom-inference", "credentials": []},
+    {"id": "custom-inference", "credentials": [{"env_vars": ["A"]}, {"env_vars": ["B"]}]},
+    {"id": "custom-inference", "credentials": [{"name": "key"}]},
+])
+def test_a_credentialed_profile_still_declares_one_credential_env_var(tmp_path, profile):
+    """The agent reads its key from that env var's placeholder."""
+    with pytest.raises(ContractError) as error:
+        reconcile_until_create(ProfileGateway(profile), tmp_path)
+    assert error.value.safe_reason == "ProviderProfileMismatch"

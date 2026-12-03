@@ -7,10 +7,12 @@ No API calls, secret reads or mutations happen during compilation.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import uuid
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
 
 from .core import shared
 from . import harness
@@ -198,6 +200,25 @@ def _openclaw_startup(kind, info, host_automations=False):
             .replace("@SAW_PROVIDER_ID@", provider_id))
 
 
+# A keyed custom inference endpoint: HTTPS on port 443, a DNS name, ending /v1
+# (the same rule as projection's custom_inference_url). The governance profile
+# names the host the key may reach but cannot require TLS, so the runtime
+# refuses anything that would send the key in cleartext.
+KEYED_CUSTOM_URL = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
+
+
+def keyed_custom_url(endpoint):
+    if not isinstance(endpoint, str) or not KEYED_CUSTOM_URL.fullmatch(endpoint):
+        raise ContractError("custom inference endpoint is not approved: a keyed endpoint "
+                            "needs an HTTPS base URL on port 443 ending in /v1")
+    try:
+        ipaddress.ip_address(urlsplit(endpoint).hostname)
+    except ValueError:
+        return endpoint
+    raise ContractError("custom inference endpoint is not approved: a keyed endpoint "
+                        "needs a DNS name, not an IP address")
+
+
 def _compatible_inference(workspace, sandbox, config):
     """Resolve the shared BOM against explicit credential and public-input bindings."""
     provider = shared.select_inference_provider(
@@ -210,12 +231,9 @@ def _compatible_inference(workspace, sandbox, config):
     endpoint = (config.get("customInferenceURL") if custom else
                 shared.NATIVE_BASE_URLS.get(provider.type) or shared.PROTOCOL_NATIVE_BASE_URLS[protocol])
     if custom:
-        try:
-            # The same base-URL check the VM installer applies; where the key
-            # may go is the governance profile's decision.
-            shared.check_base_url(endpoint)
-        except (ValueError, TypeError) as exc:
-            raise ContractError("custom inference endpoint is not approved") from exc
+        # Custom inference is keyed in container mode (compile refuses a
+        # keyless one), so the key's endpoint must be HTTPS:443.
+        keyed_custom_url(endpoint)
     inputs = config.get("modelInputs", {})
     credentials = {(b["secret"], b["key"]) for b in config.get("credentialBindings", [])}
     def read_model(secret, key):

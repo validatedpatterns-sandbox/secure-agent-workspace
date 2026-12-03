@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/lib/saw-cluster.sh"
 
 releases="$(helm list -A -o json)"
-vms="$(oc get vm -A -l openshell.pattern/role=gateway -o json)"
+vms="$(saw_gateway_vms)"
 rows="$(jq -nr --argjson releases "${releases}" --argjson vms "${vms}" '
   ($releases | map(select(.chart | startswith("openshell-saw")))) as $helm |
   ($vms.items | map({name: .metadata.name, namespace: .metadata.namespace,

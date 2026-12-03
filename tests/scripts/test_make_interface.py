@@ -32,7 +32,7 @@ def test_container_make_dispatch_never_calls_vm_operations(tmp_path, target, act
     marker = tmp_path / "called"
     (scripts / "container-workspace.py").write_text(
         'import os,sys\nfrom pathlib import Path\nPath(os.environ["MARKER"]).write_text(sys.argv[1])\n')
-    for filename in ("sandbox-pre-delete.sh", "openshell-saw-create.sh", "saw-delete.sh"):
+    for filename in ("openshell-saw-create.sh", "saw-delete.sh"):
         executable(scripts / filename, "exit 99\n")
     # saw-create checks the cluster first; the real saw-init.sh needs one.
     executable(scripts / "saw-init.sh", 'touch "$MARKER.init"\n')
@@ -703,6 +703,59 @@ PENDING_VMS = """{"items": [
 ]}"""
 
 
+def test_saw_list_includes_manual_and_pattern_vms(tmp_path):
+    env = fake_cluster(tmp_path, PENDING_VMS)
+    executable(tmp_path / "bin/helm", """[[ "$*" == 'list -A -o json' ]]
+echo '[{"name":"alice","namespace":"saw-alice","chart":"openshell-saw-1","status":"deployed","updated":"today"}]'
+""")
+    result = run_make("saw-list", env=env)
+    assert result.returncode == 0, result.stderr
+    assert [line.split()[:3] for line in result.stdout.splitlines()[1:]] == [
+        ["alice", "saw-alice", "deployed"], ["bob", "saw-bob", "Pattern"]]
+
+
+@pytest.mark.parametrize("ownership", ["true", "false", "absent", "api-error"])
+@pytest.mark.parametrize("target", ["sandbox-pre-delete", "saw-delete"])
+def test_saw_delete_scopes_helm_and_namespace_cleanup(tmp_path, ownership, target):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "calls"
+    executable(bindir / "oc", """echo "oc $*" >> "$CALLS"
+case "$*" in
+  'get namespaces -o json')
+    case "$OWNERSHIP" in
+      absent) echo '{"items":[]}' ;;
+      api-error) exit 17 ;;
+      *) printf '{"items":[{"metadata":{"name":"saw-alice","labels":{"openshell.pattern/saw":"%s"}}}]}' "$OWNERSHIP" ;;
+    esac ;;
+  'api-resources -o name') printf 'virtualmachines.kubevirt.io\\ndatavolumes.cdi.kubevirt.io\\n' ;;
+  'delete '*) ;;
+  *) exit 99 ;;
+esac
+""")
+    executable(bindir / "helm", """echo "helm $*" >> "$CALLS"
+case "$*" in
+  'list -n saw-alice -o json') echo '[{"name":"alice"}]' ;;
+  'uninstall alice -n saw-alice') ;;
+  *) exit 99 ;;
+esac
+""")
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OWNERSHIP=ownership, CALLS=str(log))
+    result = run_make(target, "OPENSHELL_SAW_NAME=alice", "DEPLOYMENT_MODE=vm", env=env)
+    assert (result.returncode == 0) == (ownership != "api-error"), result.stderr
+    mutations = [line for line in log.read_text().splitlines()
+                 if line.startswith(("oc delete ", "helm uninstall "))]
+    expected = []
+    if ownership in ("true", "false"):
+        expected = ["oc delete vm alice -n saw-alice --wait=false --ignore-not-found=true",
+                    "oc delete dv alice-root -n saw-alice --wait=false --ignore-not-found=true"]
+        if target == "saw-delete":
+            expected.append("helm uninstall alice -n saw-alice")
+    if ownership == "true" and target == "saw-delete":
+        expected.append("oc delete namespace saw-alice --wait=false")
+    assert mutations == expected
+
+
 def test_saw_restart_pending_lists_without_confirm(tmp_path):
     """Switching the governance engine changes each VM's gateway.toml, but
     KubeVirt only marks running VMs RestartRequired (PR #52 review)."""
@@ -719,6 +772,7 @@ def test_saw_restart_pending_restarts_only_pending_vms(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     shutil.copy2(ROOT / "scripts/saw-restart-pending.sh", scripts)
+    (scripts / "lib").symlink_to(ROOT / "scripts/lib", target_is_directory=True)
     executable(scripts / "openshell-saw-restart.sh",
                'printf "%s %s\\n" "$SAW_NS" "$VM_NAME" >> "$RESTARTED"\n')
     env["RESTARTED"] = str(tmp_path / "restarted")

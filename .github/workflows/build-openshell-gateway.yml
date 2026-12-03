@@ -36,7 +36,7 @@ jobs:
       matrix:
         container_runtime: [docker, podman]
         platform: [linux/amd64, linux/arm64]
-        # Docker is the legacy VM runtime; ARM clusters use the Podman disk.
+        # Continue publishing the deprecated amd64 disk for existing consumers.
         exclude:
           - container_runtime: docker
             platform: linux/arm64
@@ -291,7 +291,7 @@ jobs:
 
           chmod +x /tmp/openshell-files/openshell-gateway-user-setup.sh
 
-      - name: Customize guest image (docker runtime)
+      - name: Customize guest image (deprecated amd64 Docker disk)
         if: matrix.container_runtime == 'docker'
         env:
           LIBGUESTFS_BACKEND: direct
@@ -458,6 +458,7 @@ jobs:
           image_name: ${{ matrix.container_runtime == 'docker' && 'openshell-gateway-docker' || 'openshell-gateway' }}
           context: .
           dockerfile: image-builder-charts/helm/openshell-gateway-image/Dockerfile
+          build_args: ${{ matrix.container_runtime == 'docker' && 'DISK_DESCRIPTION=Deprecated amd64 compatibility disk. Use openshell-gateway (Podman) for SAW VMs.' || '' }}
           platform: ${{ matrix.container_runtime == 'podman' && matrix.platform || '' }}
           cache_scope: openshell-gateway-${{ matrix.container_runtime }}
           registry_token: ${{ secrets.GITHUB_TOKEN }}

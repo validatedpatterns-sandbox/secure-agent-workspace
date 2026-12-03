@@ -36,6 +36,9 @@ oc adm policy add-scc-to-user nonroot -z image-mirror -n "${BUILD_NS}"
 
 for IMAGE in "${images[@]}"; do
   export IMAGE BUILD_NS IMAGE_REPO VERSION
+  if [[ "${IMAGE}" == openshell-gateway-docker ]]; then
+    echo "Warning: openshell-gateway-docker is deprecated. Mirror openshell-gateway for SAW VMs." >&2
+  fi
   echo "Mirroring ${IMAGE}:${VERSION}..."
   oc delete job "mirror-${IMAGE}" -n "${BUILD_NS}" --ignore-not-found=true
   # Only substitute template vars; leave runtime shell vars (e.g. ${TOKEN}) intact

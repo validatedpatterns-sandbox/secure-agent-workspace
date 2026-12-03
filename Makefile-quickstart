@@ -26,8 +26,7 @@ export DEPLOYMENT_MODE SAW_USERS_VALUES_FILE SAW_INSTALL_NAMESPACE
 OPENSHELL_SAW_NAME ?=
 SANDBOX_IMAGE  ?=
 CONTAINER_RUNTIME ?= podman
-IMAGE_NAME      = $(if $(filter docker,$(CONTAINER_RUNTIME)),openshell-gateway-docker,openshell-gateway)
-GATEWAY_GPU ?= false
+export GATEWAY_GPU ?= false
 GATEWAY_PODMAN_IMAGE = $(if $(filter true,$(GATEWAY_GPU)),openshell-gateway-gpu,openshell-gateway)
 GOVERNANCE_ENABLED ?= true
 # interceptor (OpenShell governance interceptor) or apf (docs/apf.md)
@@ -223,59 +222,39 @@ governance-interceptor-build-local: ## Build the governance interceptor image in
 	oc start-build governance-interceptor -n $(BUILD_NS) --follow --wait
 
 # --- Gateway VM image ---
+override build_runtime = $(patsubst gateway-build-%,%,$@)
+override gateway_image = $(if $(filter docker,$(build_runtime)),openshell-gateway-docker,$(GATEWAY_PODMAN_IMAGE))
 
-gateway-build-docker: .check-image-repo ## Build the Docker gateway image in-cluster (IMAGE_REPO opts into pushing)
-	@echo "Building Docker gateway image (openshell-gateway-docker)..."
+gateway-build-docker: ## Deprecated amd64 compatibility disk. Use gateway-build-podman for SAW VMs
+gateway-build-podman: ## Build the Podman gateway image (GATEWAY_GPU=true makes a separate image)
+gateway-build-docker gateway-build-podman: .check-image-repo
+	@if [ "$(build_runtime)" = podman ] && [ "$$GATEWAY_GPU" != true ] && [ "$$GATEWAY_GPU" != false ]; then echo "Error: GATEWAY_GPU must be true or false." >&2; exit 1; fi
+	$(if $(filter docker,$(build_runtime)),$(warning gateway-build-docker and the amd64 openshell-gateway-docker disk are deprecated. Use 'make gateway-build-podman' for SAW VMs.))
+	@echo "Building $(build_runtime) gateway image ($(gateway_image))..."
 	@oc create namespace "$(BUILD_NS)" --dry-run=client -o yaml | oc apply -f -
-	@oc delete pvc openshell-gateway-docker-golden -n "$(BUILD_NS)" --ignore-not-found=true
-	@oc delete builds -l buildconfig=openshell-gateway-docker -n "$(BUILD_NS)" --ignore-not-found=true
-	@oc delete is openshell-gateway-docker -n "$(BUILD_NS)" --ignore-not-found=true
+	@oc delete pvc $(gateway_image)-golden -n "$(BUILD_NS)" --ignore-not-found=true
+	@oc delete builds -l buildconfig=$(gateway_image) -n "$(BUILD_NS)" --ignore-not-found=true
+	@oc delete is $(gateway_image) -n "$(BUILD_NS)" --ignore-not-found=true
 	@resources=$$(oc api-resources --api-group=cdi.kubevirt.io -o name) || exit $$?; \
 	GOLDEN_FLAG=""; \
 	if printf '%s\n' "$$resources" | grep -q '^datavolumes.cdi.kubevirt.io$$'; then \
-		oc delete dv openshell-gateway-docker-golden -n "$(BUILD_NS)" --ignore-not-found=true || exit $$?; \
+		oc delete dv $(gateway_image)-golden -n "$(BUILD_NS)" --ignore-not-found=true || exit $$?; \
 	else \
 		GOLDEN_FLAG="--set goldenImage.enabled=false"; \
 	fi; \
 	if printf '%s\n' "$$resources" | grep -q '^datasources.cdi.kubevirt.io$$'; then \
-		oc delete datasource openshell-gateway-docker -n "$(BUILD_NS)" --ignore-not-found=true || exit $$?; \
+		oc delete datasource $(gateway_image) -n "$(BUILD_NS)" --ignore-not-found=true || exit $$?; \
 	fi; \
-	helm upgrade --install openshell-gateway-docker-image $(HELM_DIR)openshell-gateway-image \
+	helm upgrade --install $(gateway_image)-image $(HELM_DIR)openshell-gateway-image \
 		--namespace $(BUILD_NS) --create-namespace $$GOLDEN_FLAG \
-		--set containerRuntime=docker
-	oc start-build openshell-gateway-docker -n $(BUILD_NS) --follow --wait
+		--set containerRuntime=$(build_runtime) $(if $(filter podman,$(build_runtime)),--set gpu.enabled="$$GATEWAY_GPU")
+	oc start-build $(gateway_image) -n $(BUILD_NS) --follow --wait
 	@if [ -n "$$PUSH_IMAGE_REPO" ]; then \
-		$(SCRIPTS_DIR)/push-image.sh $(BUILD_NS) openshell-gateway-docker "$$PUSH_IMAGE_REPO" $(IMAGE_TAG); \
+		$(SCRIPTS_DIR)/push-image.sh $(BUILD_NS) $(gateway_image) "$$PUSH_IMAGE_REPO" $(IMAGE_TAG); \
 	else echo "Image kept in $(BUILD_NS); set IMAGE_REPO to your own namespace to push."; fi
 
-gateway-build-podman: .check-image-repo ## Build the Podman gateway image (GATEWAY_GPU=true makes a separate image)
-	@if [ "$(GATEWAY_GPU)" != true ] && [ "$(GATEWAY_GPU)" != false ]; then echo "Error: GATEWAY_GPU must be true or false." >&2; exit 1; fi
-	@echo "Building Podman gateway image ($(GATEWAY_PODMAN_IMAGE))..."
-	@oc create namespace "$(BUILD_NS)" --dry-run=client -o yaml | oc apply -f -
-	@oc delete pvc $(GATEWAY_PODMAN_IMAGE)-golden -n "$(BUILD_NS)" --ignore-not-found=true
-	@oc delete builds -l buildconfig=$(GATEWAY_PODMAN_IMAGE) -n "$(BUILD_NS)" --ignore-not-found=true
-	@oc delete is $(GATEWAY_PODMAN_IMAGE) -n "$(BUILD_NS)" --ignore-not-found=true
-	@resources=$$(oc api-resources --api-group=cdi.kubevirt.io -o name) || exit $$?; \
-	GOLDEN_FLAG=""; \
-	if printf '%s\n' "$$resources" | grep -q '^datavolumes.cdi.kubevirt.io$$'; then \
-		oc delete dv $(GATEWAY_PODMAN_IMAGE)-golden -n "$(BUILD_NS)" --ignore-not-found=true || exit $$?; \
-	else \
-		GOLDEN_FLAG="--set goldenImage.enabled=false"; \
-	fi; \
-	if printf '%s\n' "$$resources" | grep -q '^datasources.cdi.kubevirt.io$$'; then \
-		oc delete datasource $(GATEWAY_PODMAN_IMAGE) -n "$(BUILD_NS)" --ignore-not-found=true || exit $$?; \
-	fi; \
-	helm upgrade --install $(GATEWAY_PODMAN_IMAGE)-image $(HELM_DIR)openshell-gateway-image \
-		--namespace $(BUILD_NS) --create-namespace $$GOLDEN_FLAG \
-		--set containerRuntime=podman --set gpu.enabled=$(GATEWAY_GPU)
-	oc start-build $(GATEWAY_PODMAN_IMAGE) -n $(BUILD_NS) --follow --wait
-	@if [ -n "$$PUSH_IMAGE_REPO" ]; then \
-		$(SCRIPTS_DIR)/push-image.sh $(BUILD_NS) $(GATEWAY_PODMAN_IMAGE) "$$PUSH_IMAGE_REPO" $(IMAGE_TAG); \
-	else echo "Image kept in $(BUILD_NS); set IMAGE_REPO to your own namespace to push."; fi
-
-
-gateway-build: ## Build the gateway with CONTAINER_RUNTIME=podman or docker
-	@case "$$CONTAINER_RUNTIME" in podman|docker) ;; *) echo "Error: CONTAINER_RUNTIME must be podman or docker." >&2; exit 1;; esac
+gateway-build: ## Build the Podman SAW VM disk (CONTAINER_RUNTIME=docker builds the deprecated compatibility disk)
+	@case "$$CONTAINER_RUNTIME" in podman|docker) ;; *) echo "Error: CONTAINER_RUNTIME must be podman or docker (deprecated amd64 compatibility disk)." >&2; exit 1;; esac
 	@$(MAKE) "gateway-build-$$CONTAINER_RUNTIME"
 
 credential-proxy-pin: ## Pin charts/openshell-saw to the published credential proxy image (COMMIT=<sha> optional)

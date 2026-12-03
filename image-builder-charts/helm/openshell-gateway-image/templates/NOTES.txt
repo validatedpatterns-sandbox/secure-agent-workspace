@@ -1,1 +1,4 @@
 openshell-gateway-image deployed in {{ .Release.Namespace }}.
+{{- if eq .Values.containerRuntime "docker" }}
+Warning: openshell-gateway-docker is a deprecated amd64 compatibility disk. Use openshell-gateway (Podman) for SAW VMs.
+{{- end }}

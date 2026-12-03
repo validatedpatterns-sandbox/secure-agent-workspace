@@ -57,7 +57,7 @@ def test_nothing_found(tmp_path):
 
 
 def test_every_caller_uses_the_helper():
-    for path in ("Makefile-quickstart", "scripts/oidc-login.sh", "scripts/openshell-saw-create.sh"):
+    for path in ("scripts/keycloak-check.sh", "scripts/oidc-login.sh", "scripts/openshell-saw-create.sh"):
         text = (ROOT / path).read_text()
         assert "keycloak-host.sh" in text, path
         assert "status.externalURL" not in text, path

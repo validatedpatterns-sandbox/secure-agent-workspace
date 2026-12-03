@@ -876,6 +876,8 @@ are documented in [Container images](container-images.md).
 passwords. If a GUI port is in use, choose another `GUI_PORT`; the command
 will not stop the other process.
 
+Use `make keycloak-check` to verify Keycloak in place of the retired `make keycloak-issuer`.
+
 ## Uninstall and reinstall
 
 For a clean reinstall, retire workspaces while the portal, Keycloak and Argo

@@ -267,6 +267,8 @@ def compile_profile_files(files, config, gateway_profiles=None):
         # Parser errors may contain input snippets. The controller publishes
         # status; do not accidentally turn that into a profile/secret echo.
         raise ContractError("profile documents fail shared SAW schema or semantic validation") from None
+    # approvedCredentialFreeProviders is no longer written or used, but stays
+    # accepted: enrollments published before it was removed still carry it.
     mapping(config, {"ownerID", "namespace", "namespaceUID", "ownerSubject", "mode",
                      "workloadRuntimeClass", "workloadRuntimeClassUID", "workloadRuntimeClassDigest", "bindings",
                      "approvedCredentialFreeProviders", "gatewayVersion", "retiredSandboxes", "modelInputs", "credentialBindings", "customInferenceURL"},

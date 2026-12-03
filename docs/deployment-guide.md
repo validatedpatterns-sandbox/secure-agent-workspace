@@ -849,6 +849,10 @@ Use `make gateway-build-podman` to select it explicitly. The former
 `make gateway-build CONTAINER_RUNTIME=docker` now warn and still build the
 **deprecated** amd64 `openshell-gateway-docker` disk for existing consumers.
 The SAW VM chart requires Podman.
+
+`make clean-stale-operators` lists remaining virtualization CRDs. During
+uninstall, the pattern's cleanup scripts handle operator removal.
+
 `make pattern-uninstall` calls the standard `uninstall` target. The old
 `ssh-secret` target is gone. The chart creates a public key Secret for each
 SAW, and `saw-vm-ssh` updates it when needed.

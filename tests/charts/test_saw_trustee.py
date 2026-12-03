@@ -62,13 +62,14 @@ def test_global_selects_an_existing_scoped_overlay(tmp_path, enabled):
     result, docs = render("-f", str(ROOT / "values-global.yaml"), "-f", str(path),
                           "--set", "global.confidential.enabled=" + enabled)
     assert result.returncode == 0, result.stderr
-    assert len(docs) == (2 if enabled == "true" else 0)
+    assert len(docs) == (9 if enabled == "true" else 0)
 
 
 def test_enabled_config_requires_https_and_denies_every_resource():
     result, docs = render("--set", "global.confidential.enabled=true")
     assert result.returncode == 0, result.stderr
-    policy, config = docs
+    policy = next(x for x in docs if x["kind"] == "NetworkPolicy" and x["metadata"]["name"].endswith("-bootstrap-deny"))
+    config = next(x for x in docs if x["kind"] == "TrusteeConfig")
     assert policy["kind"] == "NetworkPolicy"
     assert policy["spec"] == {"podSelector": {"matchLabels": {"app": "kbs"}},
                               "policyTypes": ["Ingress"], "ingress": []}
@@ -79,8 +80,8 @@ def test_enabled_config_requires_https_and_denies_every_resource():
     assert config["spec"]["httpsSpec"]["tlsSecretName"] == "saw-trustee-https"
     assert config["spec"]["attestationTokenVerificationSpec"]["tlsSecretName"] == "saw-trustee-token"
     assert all("Prune=false" in obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
-               for obj in docs)
-    assert not any(obj["kind"] in {"Secret", "ConfigMap", "KataConfig", "RuntimeClass", "Route"} for obj in docs)
+               for obj in (policy, config))
+    assert not any(obj["kind"] in {"Secret", "KataConfig", "RuntimeClass", "Route"} for obj in docs)
 
 
 @pytest.mark.parametrize("override", ["trustee.httpsSecretName=", "trustee.attestationTokenSecretName=",
@@ -166,7 +167,8 @@ def test_provider_egress_only_allows_the_eso_controller_to_the_vault_server():
             "ports": [{"protocol": "TCP", "port": 8200}]}]}
     result, external = bridge_render("--set", "trustee.credentialBridge.vaultEgress.enabled=false")
     assert result.returncode == 0, result.stderr
-    assert not any(x["metadata"]["name"].endswith("-vault-egress") for x in external)
+    policy = next(x for x in external if x["metadata"]["name"].endswith("-vault-egress"))
+    assert policy["spec"]["egress"] == []
 
 
 @pytest.mark.parametrize("credential", ["", "synthetic-value", "unicode-ערך"])
@@ -227,3 +229,52 @@ def test_owner_change_cannot_alias_an_existing_vault_path_or_kbs_resource(tmp_pa
 def test_unsafe_bridge_configuration_is_rejected(override):
     result, _ = bridge_render("--set", override)
     assert result.returncode != 0
+
+
+@pytest.mark.parametrize("with_previous_values", [False, True])
+def test_disabled_bridge_suspends_cron_revokes_permissions_and_closes_egress(with_previous_values):
+    result, docs = (bridge_render if with_previous_values else render)(
+        "--set", "global.confidential.enabled=true", "--set", "trustee.credentialBridge.enabled=false")
+    assert result.returncode == 0, result.stderr
+    cron = next(x for x in docs if x["kind"] == "CronJob")
+    assert cron["spec"]["suspend"] is True
+    assert next(x for x in docs if x["kind"] == "Role")["rules"] == []
+    config = json.loads(next(x for x in docs if x["kind"] == "ConfigMap")["data"]["config.json"])
+    assert config["enabled"] is False and config["resources"] == []
+    policies = [x for x in docs if x["kind"] == "NetworkPolicy" and not x["metadata"]["name"].endswith("-bootstrap-deny")]
+    assert len(policies) == 2 and all(x["spec"]["egress"] == [] for x in policies)
+    assert not any(x["kind"] in {"ExternalSecret", "SecretStore"} for x in docs)
+
+
+def test_bridge_egress_allows_only_explicit_api_ip_and_port_pairs():
+    result, docs = bridge_render()
+    assert result.returncode == 0, result.stderr
+    policy = next(x for x in docs if x["kind"] == "NetworkPolicy" and x["metadata"]["name"] == "saw-trustee-bridge")
+    assert set(policy["spec"]["policyTypes"]) == {"Ingress", "Egress"}
+    assert policy["spec"]["ingress"] == []
+    assert policy["spec"]["egress"] == [
+        {"to": [{"ipBlock": {"cidr": "172.30.0.1/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
+        {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}], "ports": [{"protocol": "TCP", "port": 6443}]}]
+    role = next(x for x in docs if x["kind"] == "Role")
+    assert any("secretstores" in rule["resources"] and rule["verbs"] == ["get"] for rule in role["rules"])
+
+
+@pytest.mark.parametrize("endpoints", [[], [{"cidr": "0.0.0.0/0", "port": 443}],
+                                       [{"cidr": "::/0", "port": 443}]])
+def test_enabled_bridge_requires_narrow_api_allowlist(tmp_path, endpoints):
+    values = yaml.safe_load((ROOT / "tests/fixtures/trustee-bridge-values.yaml").read_text())
+    values["trustee"]["credentialBridge"]["egress"]["apiServerEndpoints"] = endpoints
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump(values))
+    result, _ = render("-f", str(path))
+    assert result.returncode != 0
+
+
+def test_total_resource_limit_applies_across_registrations(tmp_path):
+    values = yaml.safe_load((ROOT / "tests/fixtures/trustee-bridge-values.yaml").read_text())
+    values["trustee"]["credentialBridge"]["registrations"]["b8cb6cbd0eb62f31"]["resources"]["extra"] = {
+        "guestRole": "supervisor", "property": "key"}
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump(values))
+    result, _ = render("-f", str(path))
+    assert result.returncode != 0 and "at most 3" in result.stderr

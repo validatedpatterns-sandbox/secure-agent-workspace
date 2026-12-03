@@ -46,7 +46,9 @@ revocation. This option alone does not turn existing local Kata, Container,
 or VM workspaces into confidential workspaces.
 
 The optional [registration credential bridge](trustee-credential-bridge.md)
-adds scoped Vault KV v2 staging and operator-managed reloads. It is configured
+adds scoped Vault KV v2 staging and operator-managed reloads. Confidential mode
+also renders suspended bridge controls with no bridge permissions or egress
+until that component is separately enabled. It is configured
 separately in `overrides/trustee-registrations.yaml` and defaults to disabled;
 it keeps bootstrap guest ingress closed and does not approve attestation.
 

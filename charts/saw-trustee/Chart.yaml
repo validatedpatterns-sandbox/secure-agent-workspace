@@ -2,4 +2,4 @@ apiVersion: v2
 name: saw-trustee
 description: Optional Trustee with Restricted bootstrap and registration-specific Vault credential staging
 type: application
-version: 0.2.0
+version: 0.2.1

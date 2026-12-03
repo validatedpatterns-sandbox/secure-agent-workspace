@@ -16,6 +16,11 @@ trustee:
     refreshInterval: 1m
     schedule: '* * * * *'
     image: registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
+    # Explicit cluster-specific API Service and endpoint IPs (/32 or /128).
+    # Required when enabled. The bridge uses the injected numeric API address;
+    # DNS, Vault, and all other egress are denied. See the bridge runbook.
+    egress:
+      apiServerEndpoints: []
     # Red Hat ESO 1.3 denies provider egress by default. Permit only the
     # pattern's Vault server; external Vault sites supply their own policy.
     vaultEgress:

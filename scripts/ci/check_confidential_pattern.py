@@ -90,7 +90,10 @@ def check(chart, directory):
             # Render the actual generated child's inputs, including the parent's
             # explicit parameter. This catches a value dropped across app levels.
             child = render_child(source)
-            assert {x["kind"] for x in child} == {"NetworkPolicy", "TrusteeConfig"}
+            assert {x["kind"] for x in child} == {
+                "NetworkPolicy", "TrusteeConfig", "ConfigMap", "ServiceAccount", "Role", "RoleBinding", "CronJob"}
+            assert next(x for x in child if x["kind"] == "CronJob")["spec"]["suspend"] is True
+            assert next(x for x in child if x["kind"] == "Role")["rules"] == []
             # Substitute the administrator's per-application registration file
             # with the checked-in canary fixture, then resolve the actual child
             # values again in both Argo source modes.

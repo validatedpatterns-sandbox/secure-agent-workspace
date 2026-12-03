@@ -10,5 +10,6 @@
 {{- $resources = append $resources (dict "name" $name "registrationID" $registration "owner" $record.owner "guestRole" $resource.guestRole "purpose" $purpose "vaultPath" $path "vaultProperty" $resource.property "sourceDigest" $sourceDigest "kbsResource" (printf "default/%s/value" $name)) -}}
 {{- end -}}
 {{- end -}}
+{{- if gt (len $resources) 3 }}{{ fail "credentialBridge supports at most 3 staged resources per installation" }}{{ end -}}
 {{- $resources | toJson -}}
 {{- end -}}

@@ -18,7 +18,7 @@
 #
 # Prerequisites:
 #   - oc logged in to the cluster
-#   - Bootc image already built (make gateway-build)
+#   - Bootc image already built (make gateway-build-podman)
 #   - RHBK operator installed
 #   - OpenShift Virtualization operator installed
 #   - SSH keypair at ~/.ssh/id_ed25519

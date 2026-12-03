@@ -31,5 +31,29 @@ spec:
           title: Model
         # Self-hosted models can take longer than the agent's default.
         timeoutSeconds: "300"
+        # Optional model settings, read from the same `inference` Secret
+        # (values-secret.yaml). A key that is absent or empty is not applied:
+        # OpenClaw keeps its own default for that setting.
+        # The model's default thinking level (off, minimal, low, medium or high;
+        # a chat's /think overrides it).
+        thinking:
+          secretKeyRef: {name: inference, key: thinking}
+          required: false
+          title: Default thinking level
+        # false for a model that is not a reasoning model (MODEL_REASONING=false):
+        # no reasoning_effort is sent, whatever the thinking level.
+        reasoning:
+          secretKeyRef: {name: inference, key: reasoning}
+          required: false
+          title: Reasoning model (true or false)
+        # MODEL_MAX_TOKENS / MODEL_CONTEXT_WINDOW for the model's entry.
+        maxTokens:
+          secretKeyRef: {name: inference, key: max_tokens}
+          required: false
+          title: Maximum output tokens
+        contextWindow:
+          secretKeyRef: {name: inference, key: context_window}
+          required: false
+          title: Context window (tokens)
       ui:
         route: true

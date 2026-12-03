@@ -32,13 +32,14 @@ def verify(directory, files, model_selector=False, browser=False):
             raise ValueError("existing gate differs from the requested policy or owner")
 
 
-def publish(root, identity, receipt_key=None, *, model=None, generation=None, browser=False, harness_rules=()):
+def publish(root, identity, receipt_key=None, *, model=None, generation=None, browser=False, harness_rules=(),
+            model_settings=None):
     assets = Path(shared.__file__).parent
     files, _, digest, _ = shared.tool_gate_bundle(assets, identity, receipt_key, harness_rules)
     target = root / "bundle"
     publish_tree(root, target, files, model_selector=model is not None, browser=browser, replace=True)
     if model is not None:
-        publish_model(root, target, model, generation)
+        publish_model(root, target, model, generation, model_settings)
     return digest
 
 
@@ -108,11 +109,35 @@ def publish_harness(root, bom, name, expected_digest):
     return bundle
 
 
-def publish_model(root, target, model, generation):
-    """Fence concurrent or replayed GitOps Jobs on the per-sandbox gate volume."""
+def model_settings(raw):
+    """The owner's model settings (text from the inference Secret's public
+    fields) as typed values, checked with the same rules as compilation."""
+    if not isinstance(raw, dict) or not set(raw) <= set(shared.MODEL_SETTING_KEYS):
+        raise ValueError("invalid model settings")
+    settings = {}
+    for key, text in raw.items():
+        if not isinstance(text, str):
+            raise ValueError("invalid model settings")
+        if not text.strip():
+            continue
+        try:
+            settings[key] = shared.parse_model_setting(key, text, key)
+        except shared.InstallerError:
+            raise ValueError("invalid model setting " + key) from None
+    return settings
+
+
+def publish_model(root, target, model, generation, settings=None):
+    """Fence concurrent or replayed GitOps Jobs on the per-sandbox gate volume.
+
+    `settings` (a profile that reads model settings) is published with the
+    model, as {} when none is set, so the startup never falls back to the
+    values compiled at enrollment."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}", model) or type(generation) is not int or generation < 1:
         raise ValueError("invalid model selection")
     selected = {"generation":generation, "model":model}
+    if settings is not None:
+        selected["settings"] = model_settings(settings)
     path = target / "model.json"
     with (root / ".model-lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -121,9 +146,12 @@ def publish_model(root, target, model, generation):
             if previous["generation"] > generation:
                 return  # A newer publication already won.
             if previous["generation"] == generation:
-                if previous != selected:
+                # A publication from before settings were published may gain them.
+                upgrade = "settings" not in previous and previous == {k: v for k, v in selected.items() if k != "settings"}
+                if previous != selected and not upgrade:
                     raise ValueError("conflicting model at the same generation")
-                return
+                if not upgrade:
+                    return
         with tempfile.NamedTemporaryFile(dir=root, mode="w", delete=False) as tmp:
             try:
                 json.dump(selected, tmp)
@@ -162,6 +190,7 @@ if __name__ == "__main__":
     parser.add_argument("--browser-proof")
     parser.add_argument("--model")
     parser.add_argument("--model-generation",type=int)
+    parser.add_argument("--model-settings", type=json.loads)
     receipt = parser.add_mutually_exclusive_group()
     receipt.add_argument("--receipt-key")
     receipt.add_argument("--writer-service")
@@ -176,7 +205,8 @@ if __name__ == "__main__":
     if args.harness:
         from .harness import tool_rules
         rules = tool_rules(publish_harness(Path("/volume"), Path("/bom"), *args.harness))
-    result = publish(Path("/volume"), shared.tool_gate_identity(args.owner, args.subject, args.workspace, args.sandbox), args.receipt_key, model=args.model, generation=args.model_generation, browser=bool(args.browser_proof), harness_rules=rules)
+    result = publish(Path("/volume"), shared.tool_gate_identity(args.owner, args.subject, args.workspace, args.sandbox), args.receipt_key, model=args.model, generation=args.model_generation, browser=bool(args.browser_proof), harness_rules=rules,
+                     model_settings=args.model_settings)
     if args.browser_proof:
         publish_browser_proof(Path("/volume/bundle"), Path(args.browser_proof).read_bytes())
     print(result)

@@ -137,13 +137,17 @@ def secret_ref(src):
 
 def sandbox_fields(sandbox, providers=None):
     """(secret, field) for each input a sandbox reads from a Secret, as the
-    installer does: its `inference:` settings (baseUrl: a URL field; model and
-    timeoutSeconds: text). `env:` entries are literals fixed by the profile
+    installer does: its `inference:` settings (baseUrl: a URL field; model,
+    timeoutSeconds and the model settings: text). `env:` entries are literals fixed by the profile
     (a Secret value belongs on a provider) and are not asked for."""
     inference = sandbox.get("inference") or {}
     for key, kind, title in (("baseUrl", "url", "Endpoint base URL"),
                              ("model", "text", "Model"),
-                             ("timeoutSeconds", "text", "Request timeout (seconds)")):
+                             ("timeoutSeconds", "text", "Request timeout (seconds)"),
+                             ("thinking", "text", "Default thinking level"),
+                             ("reasoning", "text", "Reasoning model (true or false)"),
+                             ("maxTokens", "text", "Maximum output tokens"),
+                             ("contextWindow", "text", "Context window (tokens)")):
         src = inference.get(key)
         if secret_ref(src):
             yield secret_ref(src)[0], input_field(src, kind, f"{title} ({sandbox['name']})")
@@ -195,6 +199,13 @@ def catalog():
                     sandboxes[-1]["endpointInput"] = ".".join(endpoint_ref)
                 if model_ref:
                     sandboxes[-1]["modelInput"] = ".".join(model_ref)
+                # Optional model settings read from the same Secret: public,
+                # like the model, so a container runtime gets them as inputs.
+                settings = {key: ".".join(secret_ref(sb["inference"][key]))
+                            for key in ("thinking", "reasoning", "maxTokens", "contextWindow")
+                            if secret_ref((sb.get("inference") or {}).get(key))}
+                if settings:
+                    sandboxes[-1]["modelSettingInputs"] = settings
             workspaces.append({"name": name, "description": description, "enabled": enabled,
                                "sandboxes": sandboxes})
             if not enabled:

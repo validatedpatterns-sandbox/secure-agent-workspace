@@ -701,11 +701,13 @@ esac
         assert not any("imageDigest" in line for line in calls)
 
 
-def fake_cluster(tmp_path, vms):
+def fake_cluster(tmp_path, vms, vmis='{"items": []}'):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (tmp_path / "vms.json").write_text(vms)
-    executable(bin_dir / "oc", f'cat "{tmp_path}/vms.json"\n')
+    (tmp_path / "vmis.json").write_text(vmis)
+    executable(bin_dir / "oc", f'case " $* " in *" vmi "*) cat "{tmp_path}/vmis.json";; '
+                               f'*) cat "{tmp_path}/vms.json";; esac\n')
     executable(bin_dir / "virtctl", f'echo "$*" >> "{tmp_path}/restarted"\n')
     return dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
 
@@ -741,6 +743,39 @@ def test_saw_restart_pending_restarts_only_pending_vms(tmp_path):
     result = run_make("saw-restart-pending", "CONFIRM=yes", f"SCRIPTS_DIR={scripts}", env=env)
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "restarted").read_text() == "saw-alice alice\n"
+
+
+CHECKSUM_VMS = """{"items": [
+  {"metadata": {"name": "alice", "namespace": "saw-alice"},
+   "spec": {"template": {"metadata": {"annotations": {
+     "openshell.pattern/installer-checksum": "new", "openshell.pattern/cloudinit-checksum": "c1"}}}},
+   "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+  {"metadata": {"name": "bob", "namespace": "saw-bob"},
+   "spec": {"template": {"metadata": {"annotations": {
+     "openshell.pattern/installer-checksum": "same", "openshell.pattern/cloudinit-checksum": "c1"}}}},
+   "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+  {"metadata": {"name": "carol", "namespace": "saw-carol"},
+   "spec": {"template": {"metadata": {"annotations": {
+     "openshell.pattern/installer-checksum": "new"}}}},
+   "status": {"conditions": []}}
+]}"""
+
+CHECKSUM_VMIS = """{"items": [
+  {"metadata": {"name": "alice", "namespace": "saw-alice", "annotations": {
+     "openshell.pattern/installer-checksum": "old", "openshell.pattern/cloudinit-checksum": "c1"}}},
+  {"metadata": {"name": "bob", "namespace": "saw-bob", "annotations": {
+     "openshell.pattern/installer-checksum": "same", "openshell.pattern/cloudinit-checksum": "c1"}}}
+]}"""
+
+
+def test_saw_restart_pending_finds_checksum_drift_without_condition(tmp_path):
+    """KubeVirt 1.8 does not set RestartRequired when only the template's
+    checksum annotations change; a stopped VM (carol) has nothing to restart."""
+    env = fake_cluster(tmp_path, CHECKSUM_VMS, CHECKSUM_VMIS)
+    result = run_make("saw-restart-pending", env=env)
+    assert result.returncode == 0, result.stderr
+    assert "alice" in result.stdout
+    assert "bob" not in result.stdout and "carol" not in result.stdout
 
 
 def test_saw_restart_pending_with_nothing_pending(tmp_path):

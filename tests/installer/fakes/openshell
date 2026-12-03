@@ -551,6 +551,14 @@ elif op == "sandbox exec":
     if script.startswith("if [ -f /sandbox/.openclaw/saw-models.json ]"):
         print(sb.get("files", {}).get(".openclaw/saw-models.json", "[]"))
         sys.exit(0)
+    if script.startswith("if [ -f /sandbox/.openclaw/saw-model-settings.json ]"):
+        print(sb.get("files", {}).get(".openclaw/saw-model-settings.json", "{}"))
+        sys.exit(0)
+    settings_record = re.fullmatch(r"printf '%s\\n' (.*) > /sandbox/.openclaw/saw-model-settings.json", script)
+    if settings_record:
+        sb.setdefault("files", {})[".openclaw/saw-model-settings.json"] = shlex.split(settings_record.group(1))[0]
+        save()
+        sys.exit(0)
     if 'const file = "/sandbox/.openclaw/openclaw.json"' in script:
         cfg = sb.setdefault("openclawConfig", {})
         paths = cfg.get("plugins.load.paths") or []

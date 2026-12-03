@@ -71,3 +71,48 @@ def test_configure_without_oidc_does_not_pass_literal_none(tmp_path):
     calls = log.read_text()
     assert 'gateway add https://gateway.example.test --name test' in calls
     assert '--oidc-issuer' not in calls and '--oidc-client-id' not in calls
+
+
+def _container_oc(bindir, route_host):
+    oc = bindir / 'oc'
+    oc.write_text(f'''#!/bin/sh
+case "$*" in
+  "get virtualmachine"*) exit 1 ;;
+  "get route"*) [ -n "{route_host}" ] && printf "{route_host}" || exit 1 ;;
+  "get configmap -A"*) printf saw-ctl-0123456789abcdef ;;
+  "get configmap test-gateway-ca -n saw-ctl-0123456789abcdef"*) printf container-ca ;;
+  *) exit 2 ;;
+esac
+''')
+    oc.chmod(0o755)
+
+
+def test_configure_a_container_workspace_reads_its_published_ca(tmp_path):
+    home, bindir = tmp_path / 'home', tmp_path / 'bin'
+    bindir.mkdir()
+    _container_oc(bindir, 'test-gateway-saw-test.apps.cluster.example.com')
+    log = tmp_path / 'openshell-args'
+    cli = bindir / 'openshell'
+    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CLI_LOG"\n')
+    cli.chmod(0o755)
+    env = dict(os.environ, HOME=str(home), PATH=f'{bindir}:{os.environ["PATH"]}',
+               CLI_LOG=str(log), OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none')
+    result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
+                            cwd=ROOT, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert (home / '.config/openshell/gateways/test/mtls/ca.crt').read_text() == 'container-ca'
+    assert 'gateway add https://test-gateway-saw-test.apps.cluster.example.com --name test' in log.read_text()
+
+
+def test_configure_a_container_workspace_without_a_route_says_how_to_enable_it(tmp_path):
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    _container_oc(bindir, '')
+    (bindir / 'openshell').write_text('#!/bin/sh\nexit 0\n')
+    (bindir / 'openshell').chmod(0o755)
+    env = dict(os.environ, HOME=str(tmp_path / 'home'), PATH=f'{bindir}:{os.environ["PATH"]}',
+               OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none')
+    result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
+                            cwd=ROOT, env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert 'stack.gateway.values.route.enabled' in result.stderr

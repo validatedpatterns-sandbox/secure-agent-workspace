@@ -7,14 +7,15 @@ No API calls, secret reads or mutations happen during compilation.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import uuid
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
 
 from .core import shared
 from . import harness
-from . import provider as governed
 
 SOURCE_REVISION = "305c8b3d7bbdb97a6f2f7264c3ad43b0087c307f"
 OWNER = "saw.redhat.com/runtime-owner"
@@ -228,7 +229,10 @@ HOST_AUTOMATIONS_OFF_LINE = "export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1\n"
 
 
 def _openclaw_startup(kind, info, host_automations=False, published_settings=False):
-    key_env = governed.inference_key_env(kind)
+    # The env var the agent reads its key's placeholder from: the same table the
+    # VM installer uses (custom-inference is the deployment's own profile).
+    key_env = ("CUSTOM_INFERENCE_API_KEY" if kind == "custom-inference"
+               else shared.PROVIDER_CRED_MAP[kind])
     endpoint = info.get("baseUrl") or shared.NATIVE_BASE_URLS[kind]
     provider_id = shared.openclaw_managed_provider_id(kind)
     timeout = info.get("timeoutSeconds", 0)
@@ -263,6 +267,25 @@ def _openclaw_startup(kind, info, host_automations=False, published_settings=Fal
             .replace("@SAW_PROVIDER_ID@", provider_id))
 
 
+# A keyed custom inference endpoint: HTTPS on port 443, a DNS name, ending /v1
+# (the same rule as projection's custom_inference_url). The governance profile
+# names the host the key may reach but cannot require TLS, so the runtime
+# refuses anything that would send the key in cleartext.
+KEYED_CUSTOM_URL = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
+
+
+def keyed_custom_url(endpoint):
+    if not isinstance(endpoint, str) or not KEYED_CUSTOM_URL.fullmatch(endpoint):
+        raise ContractError("custom inference endpoint is not approved: a keyed endpoint "
+                            "needs an HTTPS base URL on port 443 ending in /v1")
+    try:
+        ipaddress.ip_address(urlsplit(endpoint).hostname)
+    except ValueError:
+        return endpoint
+    raise ContractError("custom inference endpoint is not approved: a keyed endpoint "
+                        "needs a DNS name, not an IP address")
+
+
 def _compatible_inference(workspace, sandbox, config):
     """Resolve the shared BOM against explicit credential and public-input bindings."""
     provider = shared.select_inference_provider(
@@ -275,10 +298,9 @@ def _compatible_inference(workspace, sandbox, config):
     endpoint = (config.get("customInferenceURL") if custom else
                 shared.NATIVE_BASE_URLS.get(provider.type) or shared.PROTOCOL_NATIVE_BASE_URLS[protocol])
     if custom:
-        try:
-            governed.custom_host(endpoint)
-        except (ValueError, TypeError) as exc:
-            raise ContractError("custom inference endpoint is not approved") from exc
+        # Custom inference is keyed in container mode (compile refuses a
+        # keyless one), so the key's endpoint must be HTTPS:443.
+        keyed_custom_url(endpoint)
     inputs = config.get("modelInputs", {})
     credentials = {(b["secret"], b["key"]) for b in config.get("credentialBindings", [])}
     # The optional model settings (thinking, reasoning, maxTokens,
@@ -341,11 +363,13 @@ def compile_profile_files(files, config, gateway_profiles=None):
         # Parser errors may contain input snippets. The controller publishes
         # status; do not accidentally turn that into a profile/secret echo.
         raise ContractError("profile documents fail shared SAW schema or semantic validation") from None
+    # approvedCredentialFreeProviders is no longer written or used, but stays
+    # accepted: enrollments published before it was removed still carry it.
     mapping(config, {"ownerID", "namespace", "namespaceUID", "ownerSubject", "mode",
                      "workloadRuntimeClass", "workloadRuntimeClassUID", "workloadRuntimeClassDigest", "bindings",
                      "approvedCredentialFreeProviders", "gatewayVersion", "retiredSandboxes", "modelInputs", "credentialBindings", "customInferenceURL"},
             {"ownerID", "namespace", "namespaceUID", "ownerSubject", "mode", "bindings",
-             "approvedCredentialFreeProviders", "gatewayVersion"}, "administrator configuration")
+             "gatewayVersion"}, "administrator configuration")
     try:
         owner = str(uuid.UUID(config["ownerID"]))
         if uuid.UUID(owner).int == 0:
@@ -376,9 +400,6 @@ def compile_profile_files(files, config, gateway_profiles=None):
         runtime_ref["sha256"] = sha
     else:
         raise ContractError("this adapter only accepts container or kata")
-    approved = config["approvedCredentialFreeProviders"]
-    if not isinstance(approved, list) or any(not isinstance(p, str) for p in approved):
-        raise ContractError("approvedCredentialFreeProviders must be a list")
     bindings = config["bindings"]
     if not isinstance(bindings, dict):
         raise ContractError("bindings must be an object")
@@ -401,8 +422,6 @@ def compile_profile_files(files, config, gateway_profiles=None):
             if provider.credential_free:
                 if provider.type == "custom-inference":
                     raise ContractError("custom inference requires a bound credential")
-                if provider.type not in approved:
-                    raise ContractError("credential-free provider requires administrator approval")
             else:
                 ref = {"secret": provider.credential_secret, "key": provider.credential_secret_key,
                        "type": provider.type}
@@ -551,10 +570,11 @@ exec openclaw gateway""")
                 raise ContractError(str(exc)) from exc
             spec = {"template": {"image": sandbox.image, "driver_config": {"kubernetes": driver}},
                     "providers": sorted(references), "command": command, "tty": False}
-            if sandbox.type in ("openclaw", "nemoclaw"):
-                # The boundary binary runs before the main command and inherits
-                # image TMPDIR. OpenShift assigns a distinct UID per namespace.
-                spec["template"]["environment"] = {"TMPDIR": "/tmp"}
+            # The boundary binary runs before the main command and inherits the
+            # image's TMPDIR (where it creates its Landlock probe). OpenShift
+            # assigns a distinct UID per namespace, which cannot write an
+            # image's own TMPDIR, so every sandbox type gets /tmp.
+            spec["template"]["environment"] = {"TMPDIR": "/tmp"}
             sandboxes.append({"name": sandbox.name, "spec": spec, "annotations": {REVISION: digest(spec)},
                               "labels": {MANAGED: "kubernetes-runtime", OWNER: owner}})
         workspaces.append({"name": ws_name, "providers": sorted(providers, key=lambda p: p["metadata"]["name"]),

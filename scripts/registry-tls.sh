@@ -3,7 +3,7 @@
 saw_registry_tls_init() {
   local registry="$1" ca explicit="${REGISTRY_CA_BUNDLE:-}"
   REGISTRY_TLS_DIR="$(mktemp -d)" || return
-  trap 'rm -f -- "${REGISTRY_TLS_DIR}/ca.pem" "${REGISTRY_TLS_DIR}/service-ca.pem" "${REGISTRY_TLS_DIR}/mirror.log"; rmdir -- "${REGISTRY_TLS_DIR}"' EXIT
+  trap 'rm -f -- "${REGISTRY_TLS_DIR}/ca.pem" "${REGISTRY_TLS_DIR}/service-ca.pem" "${REGISTRY_TLS_DIR}/mirror.log" "${REGISTRY_TLS_DIR}/auth.json"; rmdir -- "${REGISTRY_TLS_DIR}"' EXIT
 
   if [[ -z "${explicit}" && "${registry}" == image-registry.openshift-image-registry.svc:5000 ]]; then
     oc get cm openshift-service-ca.crt -n openshift-image-registry \

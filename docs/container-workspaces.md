@@ -149,11 +149,15 @@ Policies protect different boundaries:
   interceptor) decide where each credential may be used, and the supervisor
   enforces it. The agent Pod never receives a credential, only a placeholder.
   Supervisors may reach public HTTPS (`network.publicHTTPS`). Before creating a
-  credentialed provider, the runtime controller requires the live profile's
-  endpoints to be exactly the approved set, all in enforce mode: the governed
-  profile shipped with the runtime image, or for `custom-inference` only the
-  workspace's `customInferenceURL` host on 443. Otherwise it stops with
-  `ProviderProfileMismatch`.
+  credentialed provider, nothing is compared with a copy in the runtime
+  image or checked again: the gateway takes its profiles from the governance interceptor (the
+  pattern's governed profiles and the deployment's own in
+  `overrides/governance-profiles`, the same ones VM workspaces use), the
+  interceptor refuses providers that do not use a vended profile, and the
+  supervisor enforces it. One governance interceptor serves every gateway,
+  VM and container alike, and the controller trusts it as the VM installer
+  does. Adding or changing a provider is a Git change; it needs no new
+  runtime image.
 - **Tool-action policy** uses the same `tool-actions.yaml`, decision engine and
   OpenClaw hook as VM mode. The Kubernetes adapter changes storage and audit
   transport, not the decision rules.

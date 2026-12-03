@@ -131,7 +131,7 @@ def once(x):
             slot["browser"]={"ownerLogin":u,"origin":"https://"+host+".apps."+x["domain"]}
         slots[key]=slot
     bindings=dict(ownerID=ident,namespace=ns,namespaceUID=nsobj["uid"],ownerSubject=sub,mode=mode,
-       gatewayVersion=x["gatewayVersion"],approvedCredentialFreeProviders=[],bindings=slots)
+       gatewayVersion=x["gatewayVersion"],bindings=slots)
     if runtime:
         bindings.update(workloadRuntimeClass=runtime["name"],workloadRuntimeClassUID=runtime["uid"],
                         workloadRuntimeClassDigest=runtime["sha256"])

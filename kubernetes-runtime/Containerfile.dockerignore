@@ -17,8 +17,6 @@
 !charts/openshell-saw/files/installer/tool-actions.yaml
 !charts/openshell-saw/files/installer/tool-gate.mjs
 !charts/openshell-saw/files/installer/tool-gate-plugin.mjs
-!charts/openshell-saw/files/provider-profiles/
-!charts/openshell-saw/files/provider-profiles/*.yaml
 !charts/saw-users/
 !charts/saw-users/files/
 !charts/saw-users/files/workspace.py

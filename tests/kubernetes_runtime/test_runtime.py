@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from saw_kubernetes import ContractError, Reconciler, RpcError, compile_profile, compile_profile_files
-from saw_kubernetes.adapters import GrpcGateway, KubernetesResourceVerifier, OcReader
+from saw_kubernetes.adapters import GrpcGateway, KubernetesResourceVerifier
 from saw_kubernetes.compiler import MANAGED, OWNER, canonical, digest
 from saw_kubernetes.reconcile import Busy, StateStore
 
@@ -30,7 +30,7 @@ def source(tmp_path):
         (ws / name).write_text(yaml.safe_dump(content))
     config = {"ownerID": "b032b2e4-2cd5-47a7-8ef8-ac73e15700b1", "namespace": "saw-alice",
               "namespaceUID": "namespace-uid", "ownerSubject": "alice-sub", "mode": "container",
-              "gatewayVersion": "0.1.2-rhaiv.6", "approvedCredentialFreeProviders": ["tools"],
+              "gatewayVersion": "0.1.2-rhaiv.6",
               "bindings": {"default/toolbox": {"workspace": {
                   "claimName": "workspace-toolbox", "uid": "pvc-uid", "readOnly": False}}}}
     return root, config
@@ -53,6 +53,9 @@ def test_compiler_is_deterministic_and_uses_stock_driver_envelope(source):
     assert first == compile_profile(root, json.loads(json.dumps(config, sort_keys=True)))
     sb = first["workspaces"][0]["sandboxes"][0]
     assert sb["spec"]["command"] == ["sh", "-c", "sleep infinity"]
+    # A generic image's own TMPDIR may not be writable by the namespace UID;
+    # the boundary binary creates its Landlock probe there before the command.
+    assert sb["spec"]["template"]["environment"] == {"TMPDIR": "/tmp"}
     driver = sb["spec"]["template"]["driver_config"]["kubernetes"]
     assert driver["volumes"][0]["name"] == "saw-workspace"
     assert driver["volumes"][0]["persistent_volume_claim"] == {
@@ -156,6 +159,37 @@ def test_governed_credential_free_provider_compiles(source):
     plan = compile_profile(*source)
     assert plan["workspaces"][0]["providers"][0]["type"] == "tools"
     assert "credentials" not in canonical(plan)
+
+
+
+def test_keyless_provider_needs_no_site_approval_list(source):
+    """As on VMs: the interceptor's profile decides, not a per-site list. An
+    enrollment written before the list was dropped (always empty) still
+    compiles."""
+    mutate(source, "providers.yaml", lambda d: d["spec"]["providers"].append(
+        {"name": "tools", "type": "tools", "credentialFree": True}))
+    sandbox(source, lambda sb: sb.update(providers=["tools"]))
+    root, config = source
+    assert "approvedCredentialFreeProviders" not in config
+    assert compile_profile(root, config)["workspaces"][0]["providers"][0]["type"] == "tools"
+    assert compile_profile(root, {**config, "approvedCredentialFreeProviders": []})
+
+
+def test_keyless_profile_is_used_as_the_interceptor_serves_it(source, tmp_path):
+    mutate(source, "providers.yaml", lambda d: d["spec"]["providers"].append(
+        {"name": "tools", "type": "tools", "credentialFree": True}))
+    sandbox(source, lambda sb: sb.update(providers=["tools"]))
+    plan = compile_profile(*source)
+    gateway = FakeGateway()
+    original = gateway.call
+    gateway.call = lambda method, body: ({"profile": {"id": "tools", "endpoints": [{"host": "pypi.org"}]}}
+                                         if method == "GetProviderProfile" else original(method, body))
+    reconciler = Reconciler(gateway, tmp_path / "state", lambda p: None)
+    for _ in range(4):
+        reconciler.reconcile(plan, generation=1)
+        if any(m == "CreateProvider" for m, _ in gateway.calls):
+            break
+    assert any(m == "CreateProvider" for m, _ in gateway.calls)
 
 
 @pytest.mark.parametrize("path", ["/", "/etc", "/sandbox/harness", "/data/../etc", "/data//files", "/data/", "/data/\x00"])
@@ -478,11 +512,6 @@ def test_replaced_unapproved_or_gc_owned_claim_refused(resources, mutation):
     mutation(pvc)
     with pytest.raises(ContractError):
         verifier(plan)
-
-
-def test_oc_reader_does_not_allow_secret_or_arbitrary_resource_access():
-    with pytest.raises(ContractError, match="allowlist"):
-        OcReader()("secret", "inference")
 
 
 def test_provider_preflight_occurs_before_mutation(source, tmp_path):

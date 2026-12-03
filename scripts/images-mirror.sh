@@ -35,7 +35,11 @@ if [[ -z "${registry}" ]]; then
 fi
 source "${script_dir}/registry-tls.sh"
 saw_registry_tls_init "${registry}"
-oc registry login --registry="${registry}" >/dev/null
+# A private auth file: the default one lives under $XDG_RUNTIME_DIR (or
+# /run/containers), which the pattern's utility container cannot create.
+# The source is public, so only the internal registry needs a login.
+auth="${REGISTRY_TLS_DIR}/auth.json"
+oc registry login --registry="${registry}" --registry-config="${auth}" >/dev/null
 
 log="${REGISTRY_TLS_DIR}/mirror.log"
 for image in ${images}; do
@@ -45,7 +49,7 @@ for image in ${images}; do
   fi
   if ! oc image mirror "${repo}/${image}:${version}" \
     "${registry}/${build_ns}/${image}:${version}" \
-    "${REGISTRY_TLS_OPTS[@]}" --keep-manifest-list=true >"${log}" 2>&1; then
+    "${REGISTRY_TLS_OPTS[@]}" --registry-config="${auth}" --keep-manifest-list=true >"${log}" 2>&1; then
     cat "${log}" >&2
     echo "Error: image mirror failed for ${repo}/${image}:${version}. Check the tag and registry access." >&2
     exit 1

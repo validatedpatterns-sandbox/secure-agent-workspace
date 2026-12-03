@@ -529,7 +529,8 @@ governance-deploy: ## Deploy the policy and interceptor in NS
 	@$(SCRIPTS_DIR)/governance-deploy.sh
 
 governance-delete: ## Remove the quickstart policy and interceptor releases
-	@$(SCRIPTS_DIR)/governance-delete.sh
+	@$(SCRIPTS_DIR)/helm-uninstall-if-present.sh governance-interceptor "$${NS:-openshell-agents}"
+	@$(SCRIPTS_DIR)/helm-uninstall-if-present.sh governance-policy "$${NS:-openshell-agents}"
 
 governance-profile-list: ## List local profiles, or one gateway's profiles when named
 	@NS="$(SAW_NS)" SAW_NAME="$(OPENSHELL_SAW_NAME)" $(SCRIPTS_DIR)/governance-profile.sh list

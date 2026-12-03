@@ -207,6 +207,51 @@ def test_a_null_secret_providers_entry_does_not_crash_the_projection():
     assert "customInferenceURL" not in result["containerSites"]["alice"]
 
 
+def _opencode_owner(**lifecycle):
+    owner, _ = inputs()
+    owner.update(profiles=["opencode"], customInferenceURL="https://api.inference.example/v1")
+    for key in ("lifecycleVersion", "initialModelInputs", "modelInputs", "desiredState", "restartGeneration"):
+        owner.pop(key)
+    owner.update(lifecycle)
+    return owner
+
+
+def test_model_lifecycle_is_only_for_gated_sandboxes():
+    # coder (generic) reads inference.model but has no tool gate: its model
+    # is part of its compiled setup command, fixed for the registration.
+    assert CATALOG["opencode"]["workspaces"][0]["sandboxes"][0]["modelInput"] == "inference.model"
+    assert not workspace.model_lifecycle_supported(CATALOG["opencode"])
+    assert workspace.model_lifecycle_supported(CATALOG["custom-inference"])
+    targets = workspace.sandbox_targets("bob", "a"*16, CATALOG["opencode"], model_lifecycle=True)
+    assert targets["default/coder"]["toolGate"] is False
+    assert "modelInput" not in targets["default/coder"]
+
+
+def test_a_generic_sandbox_model_is_fixed_at_registration():
+    owner = _opencode_owner(lifecycleVersion=1, initialModelInputs={"inference.model": "org/model"},
+                            modelInputs={"inference.model": "org/model"}, desiredState="Running",
+                            restartGeneration=0)
+    with pytest.raises(workspace.WorkspaceError, match="takes its model at registration"):
+        workspace.project_workspace(owner, {}, auto_site(owner), CATALOG, lambda _: {})
+    # Receipts do not change that: there is no gate to publish a new model.
+    site = auto_site(owner)
+    site["auditReceipts"] = True
+    with pytest.raises(workspace.WorkspaceError, match="takes its model at registration"):
+        workspace.project_workspace(owner, {}, site, CATALOG, lambda _: {})
+
+
+def test_a_fixed_model_generic_sandbox_projects_without_a_gate_or_receipts():
+    owner = _opencode_owner(modelInputs={"inference.model": "org/model"})
+    site = auto_site(owner)
+    site["auditReceipts"] = False
+    result = workspace.project_workspace(owner, {}, site, CATALOG, lambda _: {})
+    projected = result["containerSites"]["alice"]
+    assert projected["targets"]["default/coder"]["toolGate"] is False
+    assert "modelInput" not in projected["targets"]["default/coder"]
+    assert projected["modelInputs"] == {"inference.model": "org/model"}
+    assert "lifecycleVersion" not in projected
+
+
 def test_only_an_endpoint_profile_takes_a_custom_inference_url():
     owner, _ = inputs()
     owner["customInferenceURL"] = "https://api.inference.example/v1"

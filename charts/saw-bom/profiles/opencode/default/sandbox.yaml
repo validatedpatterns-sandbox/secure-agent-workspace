@@ -10,7 +10,9 @@ spec:
       enabled: true
       # The OpenShell community base image (NVIDIA/OpenShell-Community,
       # sandboxes/base): opencode, codex, claude, git, gh, node 22 and uv.
-      # Its /sandbox seeds the workspace volume. Multi-arch index.
+      # Multi-arch index. Its own /sandbox stays the image's; in a container
+      # or Kata workspace the sandbox's HOME is the retained volume,
+      # /sandbox/workspace.
       image: ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e
       providers:
         - custom-inference

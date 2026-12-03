@@ -27,6 +27,30 @@ def api(path, patch=None):
         headers=request_headers((S/"token").read_text().strip(), patch is not None),data=json.dumps(patch).encode() if patch is not None else None)
     with client.open(req,timeout=9) as response:return json.load(response)
 
+def build_slot(key, target, x, u, pvc, harnesses, receipt):
+    """One sandbox's storage, gate and browser binding. Only a gated slot
+    mounts (and so requires) the gate and audit claims; a generic slot
+    (toolGate: false) binds its workspace volume alone."""
+    base=target["base"]
+    slot={"workspace":pvc("workspace-"+base,False),"resources":x["resources"]}
+    if target.get("toolGate", True):
+        gate={"ownerLogin":u,"trusted":pvc("saw-gate-"+base,True),"audit":pvc("saw-audit-"+base,False)}
+        if x.get("auditReceipts"):
+            # Fail-closed: each approved tool action waits for the writer's signed receipt.
+            gate["receiptKey"]=receipt(base)
+        else:
+            gate["localAudit"]=True  # best-effort log on the sandbox's own audit volume
+        slot["toolGate"]=gate
+        if x.get("lifecycleVersion") == 1 and target.get("modelInput"):
+            slot["toolGate"]["modelSelector"] = True
+        if key in harnesses:
+            slot["toolGate"]["harness"] = harnesses[key]
+    elif key in harnesses or target["ui"] or target.get("modelInput"):
+        raise ValueError("a harness, UI or model selection needs the tool gate")
+    if target["ui"]:
+        host="-".join((u,target["workspace"],target["sandbox"],"ui"))
+        slot["browser"]={"ownerLogin":u,"origin":"https://"+host+".apps."+x["domain"]}
+    return slot
 def once(x):
     u,r,sub,ident=x["user"],x["registration"],x["subject"],x["installation"]
     ns,t,hist="saw-"+u,"saw-ctl-"+r,"saw-history-"+r
@@ -112,28 +136,9 @@ def once(x):
         harnesses = {ws.name+"/"+sb.name: binding_for(sb, bundles)
                      for _, ws in shared.enabled_workspaces(shared.parse_profiles(documents))
                      for sb in ws.sandboxes if sb.enabled and sb.harness_ref}
-    slots={}
-    for key, target in x["targets"].items():
-        base=target["base"]
-        gate={"ownerLogin":u,"trusted":pvc("saw-gate-"+base,True),"audit":pvc("saw-audit-"+base,False)}
-        if x.get("auditReceipts"):
-            # Fail-closed: each approved tool action waits for the writer's signed receipt.
-            gate["receiptKey"]=receipt_key(base,hist,"/writer-ca/service-ca.crt")
-        else:
-            gate["localAudit"]=True  # best-effort log on the sandbox's own audit volume
-        slot={"workspace":pvc("workspace-"+base,False),"resources":x["resources"]}
-        if target.get("toolGate", True):
-            slot["toolGate"]=gate
-            if x.get("lifecycleVersion") == 1 and target.get("modelInput"):
-                slot["toolGate"]["modelSelector"] = True
-            if key in harnesses:
-                slot["toolGate"]["harness"] = harnesses[key]
-        elif key in harnesses or target["ui"] or target.get("modelInput"):
-            raise ValueError("a harness, UI or model selection needs the tool gate")
-        if target["ui"]:
-            host="-".join((u,target["workspace"],target["sandbox"],"ui"))
-            slot["browser"]={"ownerLogin":u,"origin":"https://"+host+".apps."+x["domain"]}
-        slots[key]=slot
+    slots={key: build_slot(key, target, x, u, pvc, harnesses,
+                           lambda base: receipt_key(base,hist,"/writer-ca/service-ca.crt"))
+           for key, target in x["targets"].items()}
     bindings=dict(ownerID=ident,namespace=ns,namespaceUID=nsobj["uid"],ownerSubject=sub,mode=mode,
        gatewayVersion=x["gatewayVersion"],bindings=slots)
     if runtime:

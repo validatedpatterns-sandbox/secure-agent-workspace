@@ -35,8 +35,9 @@ Once the installer reports "apply: Done", connect:
 
   TUI / GUI:
 
-    make tui SANDBOX_NAME={{ .Values.sandboxName }}
-    make gui SANDBOX_NAME={{ .Values.sandboxName }}
+    OPENSHELL_SAW_NAME={{ include "openshell-sandbox.fullname" . }} SAW_NS={{ .Release.Namespace }} make saw-configure
+    OPENSHELL_SAW_NAME={{ include "openshell-sandbox.fullname" . }} SANDBOX_NAME={{ .Values.sandboxName }} make saw-tui
+    OPENSHELL_SAW_NAME={{ include "openshell-sandbox.fullname" . }} SANDBOX_NAME={{ .Values.sandboxName }} make saw-gui
 
 To tear down:
 

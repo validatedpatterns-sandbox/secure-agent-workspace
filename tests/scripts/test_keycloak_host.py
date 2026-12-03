@@ -21,7 +21,7 @@ def host(tmp_path, kc, ns="keycloak"):
 
 
 @pytest.mark.parametrize("kc", [
-    {"externalURL": "https://kc.apps.example.com"},             # make keycloak (status set)
+    {"externalURL": "https://kc.apps.example.com"},             # make keycloak-deploy (status set)
     {"externalURL": "https://kc.apps.example.com/"},
     {"hostname": "kc.apps.example.com"},                          # RHBK: spec.hostname only
     {"hostname": "https://kc.apps.example.com"},

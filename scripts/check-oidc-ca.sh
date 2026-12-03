@@ -34,7 +34,7 @@ in_cluster() {
   echo "     Validated pattern (./pattern.sh make install): nothing to do. The"
   echo "     saw-ingress-ca imperative job puts the cluster's ingress CA in Vault and"
   echo "     every workspace trusts it (saw-users defaults.clusterCaSecret)."
-  echo "     Quickstart (make openshell-saw-create), or with clusterCaSecret turned off:"
+  echo "     Quickstart (make saw-create), or with clusterCaSecret turned off:"
   echo "     set oidc.caBundle, below."
 }
 
@@ -48,7 +48,7 @@ snippet() {
   echo "          caBundle: |"
   sed 's/^/            /' "$1"
   echo
-  echo "  Quickstart (make openshell-saw-create) instead: helm upgrade <name> charts/openshell-saw \\"
+  echo "  Quickstart (make saw-create) instead: helm upgrade <name> charts/openshell-saw \\"
   echo "    -n <namespace> --reuse-values --set-file oidc.caBundle=$1"
   echo "  See docs/deployment-guide.md, \"The issuer's certificate\"."
 }

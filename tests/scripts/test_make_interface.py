@@ -70,14 +70,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
     ).split()
     for target in targets:
         assert len(re.findall(rf"^  {target}\s", plain, re.MULTILINE)) == 1
-    for old, new in (
-        ("openshell-saw-create", "saw-create"),
-        ("generate-keys", "ssh-key-generate"),
-        ("copy-images", "images-mirror"),
-        ("keycloak", "keycloak-deploy"),
-        ("governance-create-profile", "governance-profile-create"),
-    ):
-        assert re.search(rf"^  {old}\s+use {new}$", plain, re.MULTILINE)
+    assert "Deprecated aliases" not in plain
 
 
 def test_name_validation_stops_before_cluster_work():
@@ -131,28 +124,17 @@ esac
     assert ("--set goldenImage.enabled=false" in calls) == (not cdi)
 
 
-def test_alias_warns_and_forwards_to_canonical_target(tmp_path):
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    marker = tmp_path / "called"
-    executable(scripts / "generate-keys.sh", 'printf called > "$MARKER"\n')
-    env = dict(os.environ, MARKER=str(marker))
-    result = run_make("generate-keys", f"SCRIPTS_DIR={scripts}", env=env)
-    assert result.returncode == 0, result.stderr
-    assert "deprecated. Use ssh-key-generate" in result.stderr
-    assert marker.read_text() == "called"
-
-
-def test_saw_list_alias_warns_and_forwards(tmp_path):
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    marker = tmp_path / "called"
-    executable(scripts / "saw-list.sh", 'printf listed > "$MARKER"\n')
-    result = run_make("openshell-saw-list", f"SCRIPTS_DIR={scripts}",
-                      env=dict(os.environ, MARKER=str(marker)))
-    assert result.returncode == 0, result.stderr
-    assert "deprecated. Use saw-list" in result.stderr
-    assert marker.read_text() == "listed"
+def test_removed_make_targets_and_their_documented_replacements():
+    guide = (ROOT / "docs/deployment-guide.md").read_text()
+    table = guide.split("| Previous target | Current target |", 1)[1].split("\n\n", 1)[0]
+    pairs = re.findall(r"\| `([\w-]+)` \| `([\w-]+)` \|", table)
+    assert len(pairs) == 27
+    help_text = re.sub(r"\x1b\[[0-9;]*m", "", run_make("help").stdout)
+    for old, current in pairs:
+        assert not re.search(rf"^  {old}\s", help_text, re.MULTILINE)
+        assert re.search(rf"^  {current}\s", help_text, re.MULTILINE)
+        result = run_make("-n", old, env=dict(os.environ, LC_ALL="C"))
+        assert result.returncode != 0 and "No rule to make target" in result.stderr
 
 
 def test_profile_path_with_spaces_is_one_argument(tmp_path):
@@ -493,7 +475,7 @@ esac
     assert ":latest" not in log.read_text()
     assert "image mirror failed for ghcr.io/validatedpatterns-sandbox/openshell-gateway:sha-missing" in result.stderr
     log.unlink()
-    result = run_make("copy-images", "IMAGE_TAG=sha-missing", env=dict(env, FAIL_MIRROR="1"))
+    result = run_make("images-mirror", "IMAGE_TAG=sha-missing", env=dict(env, FAIL_MIRROR="1"))
     assert result.returncode != 0
     assert len(log.read_text().splitlines()) == 1
     assert ":latest" not in log.read_text()
@@ -530,7 +512,7 @@ exit "${DOCKER_STATUS:-0}"
 
 
 @pytest.mark.parametrize("target", ["sandbox-build", "cli-build", "gateway-build-podman",
-                                    "gateway-build-docker", "gateway-build", "build-nemoclaw",
+                                    "gateway-build-docker", "gateway-build",
                                     "governance-interceptor-build"])
 @pytest.mark.parametrize("repo", [None, "ghcr.io/validatedpatterns-sandbox", "ghcr.io/VALIDATEDPATTERNS-SANDBOX/", "ghcr.io/example"])
 def test_manual_builds_keep_images_local_unless_safe_destination_is_explicit(tmp_path, target, repo):
@@ -557,7 +539,7 @@ esac
     env.pop("IMAGE_REPO", None)
     env.pop("PUSH_IMAGE_REPO", None)
     args = [target, f"SCRIPTS_DIR={scripts}"]
-    if target in ("sandbox-build", "build-nemoclaw"):
+    if target == "sandbox-build":
         args.append("BUILD_ARCH=amd64")
     if repo is not None:
         args.append(f"IMAGE_REPO={repo}")

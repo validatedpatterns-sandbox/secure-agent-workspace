@@ -394,7 +394,6 @@ keycloak_hash="$(secret_hash openshell-keycloak-user-passwords "${KEYCLOAK_NS:-s
 inference_hash="$(secret_hash inference "${namespace}")"
 run manual.saw-configure make saw-configure
 run manual.vm-ssh make saw-vm-ssh CMD=true
-run manual.alias make openshell-saw-list
 
 confirm 'manual.saw-logs: make saw-logs FOLLOW=false'
 confirm 'manual.saw-ssh: make saw-ssh and exit the shell'

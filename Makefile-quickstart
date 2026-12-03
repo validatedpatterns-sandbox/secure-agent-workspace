@@ -752,67 +752,6 @@ test-tool-gate: ## Tool-action gate tests (needs node on PATH)
 	@$(SCRIPTS_DIR)/check-oidc-ca.sh; rc=$$?; [ $$rc -lt 2 ] || \
 		echo "Warning: set oidc.caBundle (above) before make saw-create."
 
-# Deprecated aliases are listed by the help recipe after canonical targets.
-ALIAS_HELP := check-prereqs:prereqs-check generate-keys:ssh-key-generate \
-    build-nemoclaw:sandbox-build build-nemoclaw-cli:cli-build \
-    build-gateway-docker:gateway-build-docker build-gateway-podman:gateway-build-podman \
-    build-governance-interceptor:governance-interceptor-build \
-    build-governance-interceptor-local:governance-interceptor-build-local \
-    copy-images:images-mirror keycloak:keycloak-deploy \
-    delete-keycloak:keycloak-delete delete-all:quickstart-delete \
-    openshell-saw-create:saw-create openshell-saw-configure-gateway:saw-configure \
-    openshell-saw-list:saw-list openshell-saw-logs:saw-logs \
-    openshell-saw-status:saw-status openshell-saw-vm-ssh:saw-vm-ssh \
-    openshell-saw-restart:saw-restart openshell-saw-ssh:saw-ssh \
-    openshell-saw-tui:saw-tui openshell-saw-gui:saw-gui \
-    openshell-saw-delete:saw-delete governance-list-profiles:governance-profile-list \
-    governance-add-profile:governance-profile-add \
-    governance-remove-profile:governance-profile-remove \
-    governance-create-profile:governance-profile-create
-.PHONY: check-prereqs generate-keys build-nemoclaw build-nemoclaw-cli \
-        build-gateway-docker build-gateway-podman build-governance-interceptor \
-        build-governance-interceptor-local copy-images keycloak delete-keycloak \
-        delete-all openshell-saw-create openshell-saw-configure-gateway \
-        openshell-saw-list openshell-saw-logs openshell-saw-status \
-        openshell-saw-vm-ssh openshell-saw-restart openshell-saw-ssh \
-        openshell-saw-tui openshell-saw-gui openshell-saw-delete \
-        governance-list-profiles governance-add-profile governance-remove-profile \
-        governance-create-profile
-
-define deprecated_alias
-$(1): ## Deprecated: use $(2)
-	@echo "Warning: $(1) is deprecated. Use $(2)." >&2
-	@$(MAKE) $(2)
-endef
-
-$(eval $(call deprecated_alias,check-prereqs,prereqs-check))
-$(eval $(call deprecated_alias,generate-keys,ssh-key-generate))
-$(eval $(call deprecated_alias,build-nemoclaw,sandbox-build))
-$(eval $(call deprecated_alias,build-nemoclaw-cli,cli-build))
-$(eval $(call deprecated_alias,build-gateway-docker,gateway-build-docker))
-$(eval $(call deprecated_alias,build-gateway-podman,gateway-build-podman))
-$(eval $(call deprecated_alias,build-governance-interceptor,governance-interceptor-build))
-$(eval $(call deprecated_alias,build-governance-interceptor-local,governance-interceptor-build-local))
-$(eval $(call deprecated_alias,copy-images,images-mirror))
-$(eval $(call deprecated_alias,keycloak,keycloak-deploy))
-$(eval $(call deprecated_alias,delete-keycloak,keycloak-delete))
-$(eval $(call deprecated_alias,delete-all,quickstart-delete))
-$(eval $(call deprecated_alias,openshell-saw-create,saw-create))
-$(eval $(call deprecated_alias,openshell-saw-configure-gateway,saw-configure))
-$(eval $(call deprecated_alias,openshell-saw-list,saw-list))
-$(eval $(call deprecated_alias,openshell-saw-logs,saw-logs))
-$(eval $(call deprecated_alias,openshell-saw-status,saw-status))
-$(eval $(call deprecated_alias,openshell-saw-vm-ssh,saw-vm-ssh))
-$(eval $(call deprecated_alias,openshell-saw-restart,saw-restart))
-$(eval $(call deprecated_alias,openshell-saw-ssh,saw-ssh))
-$(eval $(call deprecated_alias,openshell-saw-tui,saw-tui))
-$(eval $(call deprecated_alias,openshell-saw-gui,saw-gui))
-$(eval $(call deprecated_alias,openshell-saw-delete,saw-delete))
-$(eval $(call deprecated_alias,governance-list-profiles,governance-profile-list))
-$(eval $(call deprecated_alias,governance-add-profile,governance-profile-add))
-$(eval $(call deprecated_alias,governance-remove-profile,governance-profile-remove))
-$(eval $(call deprecated_alias,governance-create-profile,governance-profile-create))
-
 .PHONY: .check-image-repo
 .check-image-repo:
 	@$(SCRIPTS_DIR)/check-build-repo.sh "$$PUSH_IMAGE_REPO"

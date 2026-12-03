@@ -217,7 +217,7 @@ def test_summary_lists_enabled_sandbox_ui_routes(run):
                               SANDBOX_UI_VALUES=ui, FAKE_APPS_DOMAIN="apps.example.test")
     assert result.returncode == 0, result.stderr
     assert "make sandbox-ui" in result.stdout
-    assert "make openclaw-gui" in result.stdout
+    assert "make saw-gui" in result.stdout
 
 
 def test_custom_endpoint_and_profile(run):

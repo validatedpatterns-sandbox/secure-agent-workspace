@@ -75,6 +75,23 @@ def test_help_lists_public_targets_once_without_make_warnings():
     assert re.search(r"^  gateway-build\s+.*CONTAINER_RUNTIME=docker.*deprecated", plain, re.MULTILINE)
 
 
+@pytest.mark.parametrize("name", ["saw", "nemoclaw", "openclaw"])
+@pytest.mark.parametrize("ui", ["tui", "gui"])
+def test_ui_targets_use_the_same_checked_entrypoint(tmp_path, name, ui):
+    (tmp_path / "check-saw-name.sh").symlink_to(ROOT / "scripts/check-saw-name.sh")
+    executable(tmp_path / f"saw-{ui}.sh", 'echo "$SANDBOX_NAME $WORKSPACE $GUI_PORT"')
+    args = [f"{name}-{ui}", f"SCRIPTS_DIR={tmp_path}", f"HOME={tmp_path}",
+            "OPENSHELL_SAW_NAME=alice", "SANDBOX_NAME=notebook", "WORKSPACE=research", "GUI_PORT=18790"]
+    missing = run_make(*args)
+    assert missing.returncode != 0 and "Gateway CA certificate not found" in missing.stdout
+    ca = tmp_path / ".config/openshell/gateways/alice/mtls/ca.crt"
+    ca.parent.mkdir(parents=True)
+    ca.touch()
+    result = run_make(*args)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "notebook research 18790"
+
+
 def test_name_validation_stops_before_cluster_work():
     for name in ("", "UPPER", "a" * 20, "bad.name", "-bad"):
         result = run_make("saw-delete", f"OPENSHELL_SAW_NAME={name}")

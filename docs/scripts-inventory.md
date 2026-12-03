@@ -36,7 +36,7 @@ The public Make commands keep their existing names. Direct callers of retired fi
 
 ## File-by-file decisions
 
-Paths are relative to `scripts/`. Each filename links to its implementation or schema. The evidence column links to a caller, test or runbook where available. External invocations are unknown throughout. “Keep” retains the current path. The single “Remove” recommendation is conditional on confirming downstream recovery use.
+Paths are relative to `scripts/`. Each filename links to its implementation or schema. The evidence column links to a caller, test or runbook where available. External invocations are unknown throughout.
 
 ### Provisioning, storage and workspace lifecycle
 

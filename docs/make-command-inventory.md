@@ -26,7 +26,7 @@ Of the 114 active targets, 110 are kept and four branded UI names forward to the
 
 ## Active commands and internal rules
 
-**Keep** identifies a supported command or internal rule. **Forwarder** identifies a compatibility name that delegates to a canonical target. **Deprecated** identifies a command that still runs and warns on invocation. [Root Makefile](../Makefile) · [Framework targets](../Makefile-common) · [SAW targets](../Makefile-quickstart)
+**Keep** identifies a supported command or internal rule. **Forwarder** identifies a compatibility name that delegates to a canonical target. [Root Makefile](../Makefile) · [Framework targets](../Makefile-common) · [SAW targets](../Makefile-quickstart)
 
 ### Pattern framework and cluster preparation
 
@@ -216,11 +216,13 @@ These removals are already implemented. Replace the target token in existing `ma
 | `governance-remove-profile` | `make governance-profile-remove` |
 | `governance-create-profile` | `make governance-profile-create` |
 
+The cleanup also removed `gateway-build-docker` and `clean-stale-operators`. Use `make gateway-build-podman` to build a gateway disk. The standalone stale-operator diagnostic was retired with its target.
+
 ## Coverage check
 
 Checked the working tree against `make -s help` and `make -rRnp help`. The latter prints GNU Make’s resolved database without running deployment recipes. Counted distinct explicit names in `Makefile`, `Makefile-common` and `Makefile-quickstart`, splitting the multi-target gateway rule and combining prerequisites from repeated definitions. The database also lists the three Makefile names and the special entries `.DEFAULT`, `.SUFFIXES` and `.PHONY`. These six entries are excluded.
 
-- **105 listed + 4 compatibility names + 7 internal = 116 active.** Two listed targets are deprecated. Six internal rules start with `.check-`; the seventh is `prepare-gitops`.
+- **103 listed + 4 compatibility names + 7 internal = 114 active.** Six internal rules start with `.check-`; the seventh is `prepare-gitops`.
 - **12 framework targets** come from `Makefile-common`. The root extends `pattern-install` and `operator-deploy` and defines `prepare-gitops`. Each logical target appears once above.
-- **113 phony + 3 ordinary explicit targets = 116.** The ordinary targets are `catalog`, `catalog-check` and `git-hooks`. Counting only `.PHONY` would miss all three.
+- **111 phony + 3 ordinary explicit targets = 114.** The ordinary targets are `catalog`, `catalog-check` and `git-hooks`.
 - **27 historical forwarding definitions** were read from `git show 8a9f9e21:Makefile-quickstart`. Every old name is absent from the current project rules and every replacement appears in help. The Make interface tests also check that invoking each removed name fails. [Contract test](../tests/scripts/test_make_interface.py#L162)

@@ -56,7 +56,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
     assert not result.stderr
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
     targets = (
-        "pattern-install pattern-uninstall uninstall pre-uninstall lint test test-deployment "
+        "pattern-install uninstall pre-uninstall lint test test-deployment "
         "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build "
         "gateway-build-podman images-mirror keycloak-deploy "
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "
@@ -484,6 +484,24 @@ fi
                             cwd=ROOT, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert sorted(path.name for path in creds.iterdir()) == ["bob"]
+
+
+@pytest.mark.parametrize("failure", ["", "keycloak", "openshell-gateway-docker-image"])
+def test_quickstart_delete_stops_after_the_first_failure(tmp_path, failure):
+    log = tmp_path / "calls"
+    executable(tmp_path / "keycloak-delete.sh", 'echo keycloak >> "$CALLS"\n[[ "$FAIL_AT" != keycloak ]]\n')
+    executable(tmp_path / "helm-uninstall-if-present.sh",
+               'echo "$1 $2" >> "$CALLS"\n[[ "$FAIL_AT" != "$1" ]]\n')
+    env = dict(os.environ, CALLS=str(log), FAIL_AT=failure)
+    result = run_make("quickstart-delete", f"SCRIPTS_DIR={tmp_path}", "BUILD_NS=build-test", env=env)
+    expected = ["keycloak", "openshell-gateway-image build-test", "openshell-gateway-docker-image build-test",
+                "nemoclaw-imagestream build-test", "nemoclaw-cli-imagestream build-test",
+                "governance-interceptor-image build-test"]
+    if failure:
+        stop = next(index for index, call in enumerate(expected) if call.split()[0] == failure)
+        expected = expected[:stop + 1]
+    assert (result.returncode == 0) == (not failure), result.stderr
+    assert log.read_text().splitlines() == expected
 
 
 @pytest.mark.parametrize("tag", ["latest", "sha-review"])
@@ -1018,7 +1036,7 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
 @pytest.mark.parametrize("target", [
     "keycloak-issuer", "credential-proxy-image", "gateway-build",
     "nemoclaw-tui", "openclaw-tui", "nemoclaw-gui", "openclaw-gui",
-    "test-installer", "test-tool-gate",
+    "clean-stale-operators", "pattern-uninstall", "test-installer", "test-tool-gate",
 ])
 def test_retired_target_was_removed(target):
     result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))

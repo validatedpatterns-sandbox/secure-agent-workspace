@@ -105,7 +105,7 @@ if [[ "${namespace_present}" == true ]]; then
     remaining="$(oc get namespace openshift-cnv -o name --ignore-not-found)"
     if [[ -n "${remaining}" ]]; then
       echo "CNV teardown incomplete: openshift-cnv still exists; its HyperConverged CRD is retained." >&2
-      echo "After the namespace terminates, rerun make pattern-uninstall before reinstalling." >&2
+      echo "After the namespace terminates, rerun make uninstall before reinstalling." >&2
       exit 1
     fi
   fi

@@ -116,7 +116,7 @@ endif
         gateway-build gateway-build-podman credential-proxy-build \
         credential-proxy-pin credential-proxy-pin-check images-mirror \
         governance-interceptor-build governance-interceptor-build-local \
-        keycloak-deploy keycloak-delete keycloak-check keycloak-issuer \
+        keycloak-deploy keycloak-delete keycloak-check \
         keycloak-register keycloak-redirects keycloak-redirects-sync \
         keycloak-passwords keycloak-harden keycloak-session-max keycloak-add-users keycloak-add-user keycloak-password keycloak-reset-password keycloak-user-info saw-init \
         login whoami logout saw-create saw-configure saw-list saw-logs saw-status \
@@ -374,10 +374,6 @@ keycloak-redirects-sync: ## Register every workspace's web UI redirect URIs, and
 
 keycloak-check: ## Check the Keycloak in KEYCLOAK_NS is configured for OpenShell (realm, CLI client, roles)
 	@$(SCRIPTS_DIR)/keycloak-check.sh
-
-keycloak-issuer: ## Print the Keycloak OIDC issuer URL
-	@host=$$($(SCRIPTS_DIR)/keycloak-host.sh "$(KEYCLOAK_NS)") || exit 1; \
-		echo "https://$${host}/realms/$(KEYCLOAK_REALM)"
 
 login: ## Authenticate with the OIDC provider
 	@NS="$(KEYCLOAK_NS)" \
@@ -662,13 +658,10 @@ status: ## Show status of all OpenShell resources (every SAW namespace + $(NS))
 # --- Local Python tests (no cluster needed) ---
 TEST_PATHS ?= tests/installer tests/charts tests/scripts tests/portal tests/credential_proxy tests/kubernetes_runtime cli/tests
 PYTEST_ARGS ?=
-.PHONY: test-installer test-tool-gate test-credential-proxy credential-proxy-image test-credential-isolation
+.PHONY: test-installer test-tool-gate test-credential-proxy test-credential-isolation
 GO ?= go
 test-credential-proxy: ## Race-enabled credential proxy tests
 	cd credential-proxy && $(GO) vet ./... && $(GO) test -race ./...
-
-credential-proxy-image: ## Build the credential proxy image locally
-	podman build --platform linux/$(BUILD_ARCH) -f credential-proxy/Containerfile -t $(IMAGE_REPO)/saw-credential-proxy:$(IMAGE_TAG) credential-proxy
 
 test-credential-isolation: ## Verify credential isolation on a live SAW
 	SAW_NS=$(SAW_NS) VM_NAME=$(or $(VM_NAME),$(OPENSHELL_SAW_NAME)) tests/test-credential-isolation.sh

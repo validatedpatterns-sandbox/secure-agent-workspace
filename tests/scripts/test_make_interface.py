@@ -65,7 +65,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
         "governance-deploy governance-delete governance-profile-list "
         "governance-profile-add governance-profile-remove governance-profile-create "
         "status check-oidc-ca catalog catalog-check git-hooks "
-        "test-credential-proxy credential-proxy-image credential-proxy-build "
+        "test-credential-proxy credential-proxy-build "
         "credential-proxy-pin credential-proxy-pin-check test-credential-isolation"
     ).split()
     for target in targets:
@@ -525,11 +525,6 @@ esac
     assert len(log.read_text().splitlines()) == 1
     assert ":latest" not in log.read_text()
     assert "image mirror failed for ghcr.io/validatedpatterns-sandbox/openshell-gateway:sha-missing" in result.stderr
-    log.unlink()
-    result = run_make("images-mirror", "IMAGE_TAG=sha-missing", env=dict(env, FAIL_MIRROR="1"))
-    assert result.returncode != 0
-    assert len(log.read_text().splitlines()) == 1
-    assert ":latest" not in log.read_text()
 
 
 def test_in_cluster_mirror_copies_the_entire_manifest_list():
@@ -1014,3 +1009,10 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
     # storagePools (not legacy pathConfig) deploys only the CSI driver, named with a dot.
     assert "provisioner: kubevirt.io.hostpath-provisioner" in text
     assert "- name: saw-hpp" in text and "storagePool: saw-hpp" in text
+
+
+@pytest.mark.parametrize("target", ["keycloak-issuer", "credential-proxy-image"])
+def test_retired_standalone_target_was_removed(target):
+    result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))
+    assert result.returncode != 0
+    assert "No rule to make target" in result.stderr

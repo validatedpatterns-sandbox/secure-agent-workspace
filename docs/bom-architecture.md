@@ -137,7 +137,55 @@ charts/saw-bom/profiles/
 |------|-------|----------|---------|------------|
 | nemoclaw | nemoclaw-sandbox:latest | NemoClaw-managed agent with inference | OpenClaw via sandbox exec | NemoClaw supervisor |
 | openclaw | ghcr.io/validatedpatterns-sandbox/saw-openclaw (OpenClaw 2026.11.8) | Standalone OpenClaw agent | OpenClaw via sandbox exec | CSB entrypoint (wrapped) |
-| generic | base | Plain sandbox for tools/scripts | None | OpenShell supervisor |
+| generic | base | Plain sandbox for tools/scripts; optional [setup](#setup-files-and-scripts-generic-sandboxes) | None | OpenShell supervisor |
+
+## Setup files and scripts (generic sandboxes)
+
+A generic sandbox can configure the tools in its image when it starts, with
+files and scripts kept in its profile's workspace directory:
+
+```yaml
+# charts/saw-bom/profiles/<profile>/<workspace>/sandbox.yaml
+- name: coder
+  type: generic
+  image: <an image with the agent installed>
+  providers: [custom-inference]
+  inference:                       # optional: handed to the scripts below
+    providerRef: custom-inference
+    protocol: openai
+    baseUrl: {secretKeyRef: {name: inference, key: url}}
+    model: {secretKeyRef: {name: inference, key: model}}
+  setup:
+    files:                         # written under $HOME before the scripts
+      - {path: .config/tool/defaults.json, source: files/defaults.json, mode: "0644"}
+    before:                        # each start, in order; a failure stops the sandbox
+      - {source: scripts/configure.sh}
+    after:                         # then in the background (log: $TMPDIR/saw-setup/after.log)
+      - {name: hello.sh, run: "echo ready"}
+```
+
+- `source:` is a path inside the workspace directory (`scripts/...`,
+  `files/...`). The saw-bom chart inlines it as `content` (files) or `run`
+  (scripts, named after the file unless `name` is set); a missing file or a
+  path outside the directory fails the render. `run:` and `content:` can also
+  be written inline.
+- The scripts run as the sandbox's own user, under its policy, with the
+  providers' placeholder credentials only. They receive non-secret values:
+  `SAW_WORKSPACE`, `SAW_SANDBOX`, and with `inference:` also
+  `SAW_INFERENCE_PROTOCOL`, `SAW_INFERENCE_BASE_URL`, `SAW_INFERENCE_MODEL`
+  and `SAW_INFERENCE_KEY_ENV` (the name of the variable that holds the
+  credential placeholder, for example `CUSTOM_INFERENCE_API_KEY`).
+- Limits: generic sandboxes only; file paths relative to `$HOME`, without
+  `..` and outside `.saw/`; at most 16 entries per list and 64 KiB in total.
+  Binaries belong in the image: a script reaches only the hosts the
+  sandbox's providers allow.
+- Both backends run the same script as the sandbox's start command
+  (`setup_script` in the shared core). On a VM a setup change recreates the
+  sandbox and carries `/sandbox` over. In a container or Kata workspace the
+  script is part of the compiled plan, so a change needs a new generation
+  (see [Re-enrollment](container-installation.md#re-enrollment-after-a-compiled-plan-change)).
+- The image must let the sandbox's user write `$HOME`. Container and Kata
+  workspaces run the sandbox as the namespace's UID, not the image's user.
 
 ## Inference (OpenShell 0.1.x: no inference routes)
 

@@ -59,6 +59,10 @@ def sandbox_targets(user, registration, profile, *, model_lifecycle=False):
                             subjectMap="saw-portal-relay-subject" if single else "saw-portal-relay-"+suffix)
         if model_lifecycle and sb.get("modelInput"):
             targets[key]["modelInput"] = sb["modelInput"]
+            # The gate Job publishes these settings with the model, so a
+            # later change reaches OpenClaw on restart.
+            if sb.get("modelSettingInputs"):
+                targets[key]["modelSettingInputs"] = sb["modelSettingInputs"]
     return targets
 
 

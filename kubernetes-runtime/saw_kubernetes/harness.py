@@ -62,8 +62,9 @@ def configure(command, driver, bundle, workspace, sandbox, catalog):
     mounts = driver["containers"]["agent"]["volume_mounts"]
     mounts.append({"name": "saw-gate", "mount_path": shared.HARNESS_MOUNT, "read_only": True,
                    "sub_path": "harness-" + bundle.digest.removeprefix("sha256:")})
-    # The bundle's skill and writer agree on /sandbox/briefing: inside the
-    # retained workspace, which is /sandbox.
+    # The bundle's skill and writer agree on /sandbox/briefing. Retain that subtree with its workspace.
+    mounts.append({"name": "saw-workspace", "mount_path": "/sandbox/briefing",
+                   "read_only": False, "sub_path": "briefing"})
     start = Path(__file__).with_name("harness_preflight.js").read_text()
     start = start.replace("HARNESS_SPEC", json.dumps(spec, ensure_ascii=True))
     anchor = "const target = process.env.OPENCLAW_CONFIG_PATH;"

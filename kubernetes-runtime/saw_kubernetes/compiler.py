@@ -91,15 +91,11 @@ def _claim(binding, workspace, mount_path, volume_name):
 
 def _storage(binding, workspace):
     mapping(binding, {"workspace", "mounts", "resources", "browser", "toolGate"}, {"workspace"}, "sandbox binding")
-    # As upstream OpenShell does for its own workspace volume: the retained
-    # workspace is /sandbox itself (the sandbox's HOME), seeded once from the
-    # image's /sandbox by `openshell-sandbox seed-workspace` (saw-portal-container
-    # seed Job), so an image's home is writable for the namespace UID.
-    volume, mount, reference = _claim(binding["workspace"], workspace, "/sandbox", "saw-workspace")
+    volume, mount, reference = _claim(binding["workspace"], workspace, "/sandbox/workspace", "saw-workspace")
     if reference["name"].startswith(("saw-gate-", "saw-audit-")):
         raise ContractError("reserved tool PVC cannot be used as a workspace")
     if binding["workspace"]["readOnly"]:
-        raise ContractError("/sandbox must be writable")
+        raise ContractError("/sandbox/workspace must be writable")
     volumes, mounts, refs = [volume], [mount], [reference]
     if "toolGate" in binding:
         gate = binding["toolGate"]
@@ -129,8 +125,8 @@ def _storage(binding, workspace):
         mapping(item, {"claimName", "uid", "readOnly", "mountPath"},
                 {"claimName", "uid", "readOnly", "mountPath"}, "mount")
         path = item["mountPath"]
-        # The retained workspace is /sandbox. Additional data may only mount
-        # under /data, never over trusted/runtime/configuration trees.
+        # The driver reserves /sandbox itself. Mount the retained workspace below it. Additional data may
+        # only mount under /data, never over trusted/runtime/configuration trees.
         if not isinstance(path, str) or not (path == "/data" or path.startswith("/data/")):
             raise ContractError("additional mounts must be at /data or below it")
         if str(PurePosixPath(path)) != path or ".." in PurePosixPath(path).parts or any(ord(c) < 32 for c in path):
@@ -275,6 +271,9 @@ def _openclaw_startup(kind, info, host_automations=False, published_settings=Fal
 # (the same rule as projection's custom_inference_url). The governance profile
 # names the host the key may reach but cannot require TLS, so the runtime
 # refuses anything that would send the key in cleartext.
+# The home of a generic sandbox: its retained workspace volume.
+GENERIC_HOME = "/sandbox/workspace"
+
 # Matches CUSTOM_INFERENCE_URL in the workspace projection (saw-users): DNS
 # labels of letters, digits and inner hyphens, at most 63 characters.
 _DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -475,7 +474,7 @@ def compile_profile_files(files, config, gateway_profiles=None):
                         SAW_INFERENCE_MODEL=info["model"],
                         SAW_INFERENCE_KEY_ENV=("CUSTOM_INFERENCE_API_KEY" if kind == "custom-inference"
                                                else shared.PROVIDER_CRED_MAP.get(kind, "")))
-                command = ["sh", "-c", shared.setup_script(sandbox.setup, setup_env)]
+                command = ["sh", "-c", shared.setup_script(sandbox.setup, setup_env, home=GENERIC_HOME)]
             if sandbox.type in ("openclaw", "nemoclaw"):
                 inference_provider, info = _compatible_inference(workspace, sandbox, config)
                 if not any(p["metadata"]["name"] == inference_provider.name and p.get("credentialRef")
@@ -604,6 +603,14 @@ exec openclaw gateway""")
             # assigns a distinct UID per namespace, which cannot write an
             # image's own TMPDIR, so every sandbox type gets /tmp.
             spec["template"]["environment"] = {"TMPDIR": "/tmp"}
+            if sandbox.type == "generic":
+                # The image's /sandbox belongs to the image's user, not the
+                # namespace UID, and OpenShell reserves /sandbox for its own
+                # workspace volume. A generic sandbox's home is therefore the
+                # retained workspace volume: interactive and exec sessions take
+                # HOME from this environment; the setup script exports it too
+                # (the supervisor sets HOME=/sandbox for the main command).
+                spec["template"]["environment"]["HOME"] = GENERIC_HOME
             sandboxes.append({"name": sandbox.name, "spec": spec, "annotations": {REVISION: digest(spec)},
                               "labels": {MANAGED: "kubernetes-runtime", OWNER: owner}})
         workspaces.append({"name": ws_name, "providers": sorted(providers, key=lambda p: p["metadata"]["name"]),

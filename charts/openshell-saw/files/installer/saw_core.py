@@ -813,11 +813,13 @@ def setup_digest(setup):
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
-def setup_script(setup, env, main=SETUP_MAIN):
+def setup_script(setup, env, main=SETUP_MAIN, home=None):
     """The POSIX sh command a generic sandbox runs: write the setup files and
     scripts under $HOME, run the before scripts (a failure stops the sandbox),
     start the after scripts in the background, then exec the main command.
-    `env` holds only non-secret SAW_* values; credentials stay on providers."""
+    `env` holds only non-secret SAW_* values; credentials stay on providers.
+    `home`: the writable home to use instead of the one the supervisor sets
+    (container and Kata sandboxes: their retained workspace volume)."""
     q = shlex.quote
     def write(target, text, mode):
         data = base64.b64encode(text.encode()).decode()
@@ -827,6 +829,8 @@ def setup_script(setup, env, main=SETUP_MAIN):
     # Scripts and the after log go to TMPDIR (writable for every sandbox UID);
     # files go under $HOME, which the image must let the sandbox user write.
     lines = ["set -eu", 'saw_setup="${TMPDIR:-/tmp}/saw-setup"', 'mkdir -p "$saw_setup"']
+    if home:
+        lines.append(f"export HOME={q(home)}")
     for name in SETUP_ENV:
         if env.get(name):
             lines.append(f"export {name}={q(str(env[name]))}")

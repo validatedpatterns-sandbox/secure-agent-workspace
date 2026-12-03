@@ -77,6 +77,6 @@ def test_container_notebook_builder_preserves_image_user_and_contents(trigger):
                    capture_output=True, text=True, check=True)
     build = next(d["spec"] for d in yaml.safe_load_all(out.stdout) if d and d["kind"] == "BuildConfig")
     assert build["source"]["dockerfile"].splitlines() == [
-        "FROM "+image, "USER 0", "RUN test -d /sandbox && chmod -R o+rX /sandbox", "USER sandbox:sandbox"]
+        "FROM "+image, "USER 0", "RUN test -d /sandbox && chmod o+x /sandbox", "USER sandbox:sandbox"]
     assert build["triggers"] == ([{"type": "ConfigChange"}] if trigger else [])
     assert build.get("nodeSelector") == (None if trigger else {"kubernetes.io/arch": "amd64"})

@@ -75,17 +75,11 @@ reconciler reuses the request ID and accepts the stock gateway's durable receipt
 only for the unchanged resource revision. It never infers credential ownership
 from a redacted read. See [recovery and qualification](provider-driver-qualification.md).
 
-The workspace PVC is the sandbox's `/sandbox`, its HOME, as in upstream
-OpenShell. Before the sandbox starts, a seed Job copies the image's `/sandbox`
-into it once with the stock runtime's `openshell-sandbox seed-workspace` (the
-same command and `.openshell-initialized` marker the upstream Kubernetes driver
-uses), running as the namespace UID, so any image's home is writable. The
-admission policy admits only that Job's exact shape for each registered slot.
-
-The briefing harness mounts the digest-named harness from the read-only gate
-PVC at `/sandbox/harness`; its `briefing` output stays in the workspace volume.
-Governance admits only these exact mounts in addition to the base ones; it
-does not allow arbitrary additional mounts, subpaths or volume sources.
+The briefing harness mounts two subdirectories from existing approved PVCs:
+the digest-named harness on the read-only gate PVC at `/sandbox/harness`, and
+`briefing` on the writable workspace PVC at `/sandbox/briefing`. Governance
+admits only these exact aliases in addition to the base mounts; it does not
+allow arbitrary additional mounts, subpaths or volume sources.
 
 ## Configuration and policy distribution
 

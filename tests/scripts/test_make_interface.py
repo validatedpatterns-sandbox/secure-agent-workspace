@@ -286,7 +286,7 @@ def test_default_python_suite_includes_offline_kubernetes_runtime():
     # the environment and recursive MAKEFLAGS. Inspect the fresh default here.
     env = {key: value for key, value in os.environ.items()
            if key not in {"MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "TEST_PATHS", "PYTEST_ARGS"}}
-    result = run_make("--dry-run", "test-installer", "PYTHON=python3", env=env)
+    result = run_make("--dry-run", "test", "PYTHON=python3", env=env)
     assert result.returncode == 0, result.stderr
     assert "tests/kubernetes_runtime" in result.stdout
     assert "test-stock-protobuf.py" not in result.stdout  # optional explicit SDK environment
@@ -1018,6 +1018,7 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
 @pytest.mark.parametrize("target", [
     "keycloak-issuer", "credential-proxy-image", "gateway-build",
     "nemoclaw-tui", "openclaw-tui", "nemoclaw-gui", "openclaw-gui",
+    "test-installer", "test-tool-gate",
 ])
 def test_retired_target_was_removed(target):
     result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))

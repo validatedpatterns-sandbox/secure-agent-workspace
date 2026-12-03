@@ -520,7 +520,15 @@ governance-apf: ## Quickstart: run APF as the governance interceptor (GHCR_USER=
 
 ##@ Validation
 
-test: test-installer ## Run local installer, chart, script, portal, and CLI tests
+test: ## Run the complete local Python test suite with uv
+	@if [ -n "$(PYTHON)" ]; then \
+		PYTHONPATH=cli/src$${PYTHONPATH:+:$$PYTHONPATH} $(PYTHON) -m pytest \
+		-q -p no:cacheprovider $(PYTEST_ARGS) $(TEST_PATHS); \
+	else \
+		PYTHONPATH=cli/src$${PYTHONPATH:+:$$PYTHONPATH} \
+		uv run --locked pytest -q -p no:cacheprovider \
+			$(PYTEST_ARGS) $(TEST_PATHS); \
+	fi
 
 # The RHDH form and the profile catalogs are generated from
 # charts/saw-bom/profiles (scripts/saw-profile-catalog.py).
@@ -612,9 +620,9 @@ lint-static: ## Lint charts and shell syntax without running pytest
 
 lint-interface: ## Test the public Make interface
 	@if [ "$${CI:-}" = true ]; then \
-		$(MAKE) test-installer PYTHON="$(or $(PYTHON),python)" TEST_PATHS=tests/scripts/test_make_interface.py; \
+		$(MAKE) test PYTHON="$(or $(PYTHON),python)" TEST_PATHS=tests/scripts/test_make_interface.py; \
 	else \
-		$(MAKE) test-installer TEST_PATHS=tests/scripts/test_make_interface.py; \
+		$(MAKE) test TEST_PATHS=tests/scripts/test_make_interface.py; \
 	fi
 
 test-harness-e2e: .check-saw-name ## Verify one SAW's harness bundle on the cluster
@@ -650,32 +658,13 @@ status: ## Show status of all OpenShell resources (every SAW namespace + $(NS))
 # --- Local Python tests (no cluster needed) ---
 TEST_PATHS ?= tests/installer tests/charts tests/scripts tests/portal tests/credential_proxy tests/kubernetes_runtime cli/tests
 PYTEST_ARGS ?=
-.PHONY: test-installer test-tool-gate test-credential-proxy test-credential-isolation
+.PHONY: test-credential-proxy test-credential-isolation
 GO ?= go
 test-credential-proxy: ## Race-enabled credential proxy tests
 	cd credential-proxy && $(GO) vet ./... && $(GO) test -race ./...
 
 test-credential-isolation: ## Verify credential isolation on a live SAW
 	SAW_NS=$(SAW_NS) VM_NAME=$(or $(VM_NAME),$(OPENSHELL_SAW_NAME)) tests/test-credential-isolation.sh
-
-test-installer: ## Run the complete local Python test suite with uv
-	@if [ -n "$(PYTHON)" ]; then \
-		PYTHONPATH=cli/src$${PYTHONPATH:+:$$PYTHONPATH} $(PYTHON) -m pytest \
-		-q -p no:cacheprovider $(PYTEST_ARGS) $(TEST_PATHS); \
-	else \
-		PYTHONPATH=cli/src$${PYTHONPATH:+:$$PYTHONPATH} \
-		uv run --locked pytest -q -p no:cacheprovider \
-			$(PYTEST_ARGS) $(TEST_PATHS); \
-	fi
-
-test-tool-gate: ## Tool-action gate tests (needs node on PATH)
-	@py="$(PYTHON)"; [ -n "$$py" ] || py=python3; \
-	"$$py" -c "import pytest, yaml" 2>/dev/null || { \
-		echo "Missing test dependencies for $$py. Install them with:"; \
-		echo "  $$py -m pip install -r tests/requirements.txt"; exit 1; }; \
-	command -v node >/dev/null || { echo "node is required for make test-tool-gate"; exit 1; }; \
-	PYTHONPATH=cli/src$${PYTHONPATH:+:$$PYTHONPATH} "$$py" -m pytest -q -p no:cacheprovider \
-		tests/installer/test_tool_gate.py
 
 ##@ Internal Checks
 

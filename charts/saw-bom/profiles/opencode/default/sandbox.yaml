@@ -3,8 +3,8 @@ kind: Sandboxes
 metadata: {}
 spec:
   sandboxes:
-    # A generic sandbox: no gateway UI and no tool gate. The owner connects
-    # with `openshell sandbox connect coder` and runs `opencode`.
+    # A generic sandbox: no gateway UI and no tool gate. The owner runs
+    # `openshell sandbox exec coder --tty -- bash`, then `opencode`.
     - name: coder
       type: generic
       enabled: true

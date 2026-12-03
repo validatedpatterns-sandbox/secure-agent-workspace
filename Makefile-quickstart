@@ -331,7 +331,7 @@ keycloak-add-users: ## Create missing Keycloak users and store passwords in a Se
 	@$(SCRIPTS_DIR)/keycloak-users.sh add-users "$(USERS_FILE)"
 
 keycloak-add-user: ## Create one Keycloak user with a generated password, kept in a Secret (KC_USER=alice); for a user who creates their workspace in the portal
-	@if [ -z "$(KC_USER)" ]; then echo "Set KC_USER=<name>."; exit 1; fi
+	@if [ -z "$(KC_USER)" ]; then echo "Error: KC_USER is required. Pass KC_USER=alice." >&2; exit 1; fi
 	@printf 'users:\n  - name: %s\n' "$(KC_USER)" | $(KC_USERS_ENV) $(SCRIPTS_DIR)/keycloak-users.sh add-users -
 
 keycloak-password: ## Copy a user's password to the clipboard / name its Secret (KC_USER=alice; SHOW=1 prints it)
@@ -355,9 +355,7 @@ keycloak-reset-password: ## Reset one user's password in a Secret (KC_USER=alice
 REDIRECT_WAIT ?= 600
 KC_REDIRECTS_ENV = KEYCLOAK_NS=$(KEYCLOAK_NS) KEYCLOAK_REALM=$(KEYCLOAK_REALM) KEYCLOAK_NAME=$(KEYCLOAK_NAME) WAIT=$(REDIRECT_WAIT)
 
-keycloak-register: ## Register a user's Keycloak account and web UI redirects (KC_USER=alice)
-	@if [ -z "$(KC_USER)" ]; then echo "Error: KC_USER is required. Pass KC_USER=alice." >&2; exit 1; fi
-	@printf 'users:\n  - name: %s\n' "$(KC_USER)" | $(KC_USERS_ENV) $(SCRIPTS_DIR)/keycloak-users.sh add-users -
+keycloak-register: keycloak-add-user ## Register a user's Keycloak account and web UI redirects (KC_USER=alice)
 	@$(KC_REDIRECTS_ENV) uv run --locked $(SCRIPTS_DIR)/keycloak-redirects.py register "$(KC_USER)"
 
 keycloak-redirects: ## List the dashboard client's redirect URIs, and the web UI routes that have none yet
@@ -377,12 +375,7 @@ whoami: ## Show current OIDC identity and token status
 	@$(SCRIPTS_DIR)/oidc-login.sh whoami
 
 logout: ## Revoke OIDC token and clear sandbox credentials
-	@rc=0; $(SCRIPTS_DIR)/oidc-login.sh logout || rc=$$?; \
-		$(SCRIPTS_DIR)/openshell-saw-logout.sh || { gateway_rc=$$?; \
-			if [ $$rc -eq 0 ]; then rc=$$gateway_rc; fi; }; \
-		if [ $$rc -ne 0 ]; then \
-			echo "Error: logout could not confirm all remote revocations or local cleanup." >&2; \
-		fi; exit $$rc
+	@$(SCRIPTS_DIR)/oidc-login.sh logout-all
 
 keycloak-delete: ## Uninstall Keycloak and its database
 	@$(SCRIPTS_DIR)/keycloak-delete.sh

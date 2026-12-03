@@ -826,6 +826,7 @@ case "$*" in
 esac
 """)
     env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OWNERSHIP=ownership, CALLS=str(log))
+    env.pop("SAW_NS", None)  # Let the nested Make derive the namespace from alice.
     result = run_make(target, "OPENSHELL_SAW_NAME=alice", "DEPLOYMENT_MODE=vm", env=env)
     assert (result.returncode == 0) == (ownership != "api-error"), result.stderr
     mutations = [line for line in log.read_text().splitlines()

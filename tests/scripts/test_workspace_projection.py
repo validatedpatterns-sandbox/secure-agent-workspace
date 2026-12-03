@@ -239,3 +239,16 @@ def test_kata_requires_reviewed_placement_and_reuses_the_same_targets():
     owner["values"]["deployment"]["mode"] = "container"
     with pytest.raises(workspace.WorkspaceError, match="Kata approval"):
         workspace.project_workspace(owner, {}, site, CATALOG)
+
+
+def test_generic_sandboxes_enroll_without_a_tool_gate():
+    # A generic sandbox has no OpenClaw tool hook; agent sandboxes keep theirs.
+    profile = copy.deepcopy(CATALOG["data-science"])
+    for ws in profile["workspaces"]:
+        for sb in ws["sandboxes"]:
+            sb["enabled"] = sb["type"] in ("openclaw", "generic")
+    targets = workspace.sandbox_targets("alice", "a" * 16, profile)
+    by_type = {sb["type"]: f'{ws["name"]}/{sb["name"]}' for ws in profile["workspaces"]
+               for sb in ws["sandboxes"] if sb["enabled"]}
+    assert targets[by_type["generic"]]["toolGate"] is False
+    assert "toolGate" not in targets[by_type["openclaw"]]

@@ -121,11 +121,15 @@ def once(x):
             gate["receiptKey"]=receipt_key(base,hist,"/writer-ca/service-ca.crt")
         else:
             gate["localAudit"]=True  # best-effort log on the sandbox's own audit volume
-        slot={"workspace":pvc("workspace-"+base,False),"toolGate":gate,"resources":x["resources"]}
-        if x.get("lifecycleVersion") == 1 and target.get("modelInput"):
-            slot["toolGate"]["modelSelector"] = True
-        if key in harnesses:
-            slot["toolGate"]["harness"] = harnesses[key]
+        slot={"workspace":pvc("workspace-"+base,False),"resources":x["resources"]}
+        if target.get("toolGate", True):
+            slot["toolGate"]=gate
+            if x.get("lifecycleVersion") == 1 and target.get("modelInput"):
+                slot["toolGate"]["modelSelector"] = True
+            if key in harnesses:
+                slot["toolGate"]["harness"] = harnesses[key]
+        elif key in harnesses or target["ui"] or target.get("modelInput"):
+            raise ValueError("a harness, UI or model selection needs the tool gate")
         if target["ui"]:
             host="-".join((u,target["workspace"],target["sandbox"],"ui"))
             slot["browser"]={"ownerLogin":u,"origin":"https://"+host+".apps."+x["domain"]}

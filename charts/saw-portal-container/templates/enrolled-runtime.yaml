@@ -34,6 +34,11 @@ apiVersion: v1
 kind: ServiceAccount
 metadata: {name: saw-gate-preparation, namespace: {{ $ns }}}
 automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: saw-workspace-seed, namespace: {{ $ns }}}
+automountServiceAccountToken: false
 {{- with include "portal.pullNamespace" $e }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -49,8 +54,47 @@ subjects: [{kind: ServiceAccount, name: saw-gate-preparation, namespace: {{ $ns 
 {{- end }}
 {{- range $key,$target := $targets }}
 {{- $slot := index $b.bindings $key }}
+{{- if ne $slot.workspace.claimName (printf "workspace-%s" $target.base) }}{{ fail "invalid storage binding" }}{{- end }}
+{{- /* The workspace volume is the sandbox's /sandbox (its HOME). As upstream
+OpenShell's Kubernetes driver does for its own workspace volume, seed it once
+from the image's /sandbox with the stock runtime's `seed-workspace` (it copies
+nothing when the volume already carries .openshell-initialized). The image's
+/sandbox must be readable by the namespace UID. */ -}}
+{{- $runtimeImage := dig "gateway" "values" "kubernetes" "workload" "runtimeImage" "" $site.stack | default $.Values.driverDefaults.runtimeImage }}
+{{- $seedImage := $target.image | default (dig "gateway" "values" "kubernetes" "workload" "image" "" $site.stack) }}
+{{- $seedSpec := dict "image" (required "the workspace seed needs the sandbox image" $seedImage) "runtime" $runtimeImage "claim" $slot.workspace.claimName }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: {{ printf "seed-%s-%s" $target.base ($seedSpec | toJson | sha256sum | trunc 10) }}, namespace: {{ $ns }}, annotations: {argocd.argoproj.io/sync-wave: '2'}}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 1800
+  template:
+    spec:
+      serviceAccountName: saw-workspace-seed
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+      - name: runtime
+        image: {{ $runtimeImage | quote }}
+        command: [/openshell-sandbox, copy-self, /.openshell/runtime/openshell-sandbox]
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: runtime, mountPath: /.openshell/runtime}]
+      containers:
+      - name: seed
+        image: {{ $seedImage | quote }}
+        command: [/.openshell/runtime/openshell-sandbox, seed-workspace]
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: workspace, mountPath: /mnt/openshell-workspace}, {name: runtime, mountPath: /.openshell/runtime, readOnly: true}]
+      volumes: [{name: runtime, emptyDir: {}}, {name: workspace, persistentVolumeClaim: {claimName: {{ $slot.workspace.claimName }}}}]
+{{- /* Generic sandboxes (toolGate: false in the target) have no gate to prepare. */ -}}
+{{- if eq (toString $target.toolGate) "false" }}
+{{- if or $slot.toolGate $target.ui }}{{ fail "a generic sandbox slot takes no tool gate or UI" }}{{- end }}
+{{- else }}
 {{- $gate := $slot.toolGate }}
-{{- if or (ne $slot.workspace.claimName (printf "workspace-%s" $target.base)) (ne $gate.trusted.claimName (printf "saw-gate-%s" $target.base)) (ne $gate.audit.claimName (printf "saw-audit-%s" $target.base)) (ne $gate.ownerLogin $u) (not (or $gate.receiptKey $gate.localAudit)) }}{{ fail "invalid storage binding" }}{{- end }}
+{{- if or (not $gate) (ne $gate.trusted.claimName (printf "saw-gate-%s" $target.base)) (ne $gate.audit.claimName (printf "saw-audit-%s" $target.base)) (ne $gate.ownerLogin $u) (not (or $gate.receiptKey $gate.localAudit)) }}{{ fail "invalid storage binding" }}{{- end }}
 {{- if and $target.ui (or (ne $slot.browser.ownerLogin $u) (ne $slot.browser.origin (printf "https://%s-%s-%s-ui.apps.%s" $u $target.workspace $target.sandbox $.Values.global.clusterDomain))) }}{{ fail "invalid owner UI binding" }}{{- end }}
 {{- $job := ternary "saw-gate-preparation" (printf "gate-%s" $target.relayID) (eq (len $targets) 1) }}
 {{- if $gate.harness }}
@@ -97,6 +141,7 @@ spec:
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
         volumeMounts: [{name: gate, mountPath: /volume}{{ if $target.ui }}, {name: proof, mountPath: /proof, readOnly: true}{{ end }}{{ if $gate.harness }}, {name: bom, mountPath: /bom, readOnly: true}{{ end }}]
       volumes: [{name: gate, persistentVolumeClaim: {claimName: {{ $gate.trusted.claimName }}}}{{ if $target.ui }}, {name: proof, secret: {secretName: ui-{{ $target.relayID }}-browser-proof, items: [{key: relay-proof, path: relay-proof}]}}{{ end }}{{ if $gate.harness }}, {name: bom, configMap: {name: saw-bom-profiles}}{{ end }}]
+{{- end }}
 {{- end }}
 {{- $credentialSecrets := list }}
 {{- range ($site.credentialBindings | default list) }}{{- $credentialSecrets = append $credentialSecrets .secret }}{{- end }}

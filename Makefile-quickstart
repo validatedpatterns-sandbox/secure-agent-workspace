@@ -124,7 +124,6 @@ endif
         sandbox-pre-delete quickstart-delete status test test-deployment test-dependencies test-pattern-e2e test-pattern-e2e-install test-pattern-e2e-live test-pattern-e2e-cleanup test-harness-e2e e2e-workspace lint \
         governance-profile-list governance-profile-add governance-profile-remove \
         governance-profile-create governance-deploy governance-delete governance-demo portal-vault-setup sandbox-ui \
-        nemoclaw-tui openclaw-tui nemoclaw-gui openclaw-gui \
         pre-uninstall uninstall pattern-uninstall \
         apf-keys apf-bundle apf-bundle-check governance-apf \
         .check-saw-name .check-ssh-key .check-gateway-ca
@@ -467,10 +466,6 @@ saw-tui: .check-saw-name .check-gateway-ca ## Launch the terminal UI for the sel
 
 saw-gui: .check-saw-name .check-gateway-ca ## Open the web UI for the selected sandbox and workspace
 	@$(SCRIPTS_DIR)/saw-gui.sh
-
-# Compatibility names for existing runbooks.
-nemoclaw-tui openclaw-tui: saw-tui
-nemoclaw-gui openclaw-gui: saw-gui
 
 sandbox-ui: .check-saw-name ## List the sandbox web UI routes without credentials
 	@$(SCRIPTS_DIR)/sandbox-ui.sh

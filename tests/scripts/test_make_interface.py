@@ -74,12 +74,12 @@ def test_help_lists_public_targets_once_without_make_warnings():
     assert "gateway-build-docker" not in plain
 
 
-@pytest.mark.parametrize("name", ["saw", "nemoclaw", "openclaw"])
-@pytest.mark.parametrize("ui", ["tui", "gui"])
-def test_ui_targets_use_the_same_checked_entrypoint(tmp_path, name, ui):
+@pytest.mark.parametrize("target", ["saw-tui", "saw-gui"])
+def test_ui_targets_check_gateway_ca_before_launch(tmp_path, target):
     (tmp_path / "check-saw-name.sh").symlink_to(ROOT / "scripts/check-saw-name.sh")
-    executable(tmp_path / f"saw-{ui}.sh", 'echo "$SANDBOX_NAME $WORKSPACE $GUI_PORT"')
-    args = [f"{name}-{ui}", f"SCRIPTS_DIR={tmp_path}", f"HOME={tmp_path}",
+    executable(tmp_path / f"{target}.sh",
+               'echo "$SANDBOX_NAME $WORKSPACE $GUI_PORT"')
+    args = [target, f"SCRIPTS_DIR={tmp_path}", f"HOME={tmp_path}",
             "OPENSHELL_SAW_NAME=alice", "SANDBOX_NAME=notebook", "WORKSPACE=research", "GUI_PORT=18790"]
     missing = run_make(*args)
     assert missing.returncode != 0 and "Gateway CA certificate not found" in missing.stdout
@@ -1011,8 +1011,11 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
     assert "- name: saw-hpp" in text and "storagePool: saw-hpp" in text
 
 
-@pytest.mark.parametrize("target", ["keycloak-issuer", "credential-proxy-image"])
-def test_retired_standalone_target_was_removed(target):
+@pytest.mark.parametrize("target", [
+    "keycloak-issuer", "credential-proxy-image",
+    "nemoclaw-tui", "openclaw-tui", "nemoclaw-gui", "openclaw-gui",
+])
+def test_retired_target_was_removed(target):
     result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))
     assert result.returncode != 0
     assert "No rule to make target" in result.stderr

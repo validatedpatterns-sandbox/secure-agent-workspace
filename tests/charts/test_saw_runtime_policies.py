@@ -169,6 +169,21 @@ def test_supervisor_accepts_stock_gateway_names_only():
     assert "AWS_SECRET_ACCESS_KEY" not in rule
 
 
+def workload_rule():
+    validations = render()["ValidatingAdmissionPolicy"]["spec"]["validations"]
+    rule, = [" ".join(item["expression"].split()) for item in validations
+             if item["message"] == "Workloads must use the stock runtime bootstrap."]
+    return rule
+
+
+def test_workload_may_carry_only_the_generic_home():
+    # A generic sandbox's HOME is its retained workspace volume (the
+    # compiler's GENERIC_HOME); no other HOME is admitted.
+    rule = workload_rule()
+    assert "'TMPDIR','HOME'," in rule
+    assert "e.name != 'HOME' || e.value == '/sandbox/workspace'" in rule
+
+
 def supervisor_rule(*args):
     validations = render(*args)["ValidatingAdmissionPolicy"]["spec"]["validations"]
     rule, = [" ".join(item["expression"].split()) for item in validations

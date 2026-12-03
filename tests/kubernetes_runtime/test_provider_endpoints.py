@@ -1,12 +1,11 @@
-"""A credentialed provider's live profile must be the governed platform profile.
+"""custom-inference: one profile for every workspace, each key to its own server.
 
-OpenShell attaches a provider's credential to the endpoints in its profile, and
-the gateway takes its profiles from the governance interceptor: the pattern's
-governed profiles and the ones a deployment publishes in
-overrides/governance-profiles, as for VM workspaces. The reconciler checks that
-the live profile is that platform profile and is enforced; it keeps no copy to
-compare, so a new provider needs no new runtime image. custom-inference, one
-profile for every workspace, may name only this workspace's model server.
+The gateway takes provider profiles from the governance interceptor, which
+vends them from Git (the pattern's and the deployment's own in
+overrides/governance-profiles) and refuses providers that do not use one; the
+supervisor enforces them. The runtime keeps no copy, so a new provider needs no
+new runtime image. Only custom-inference is checked here: its shared profile may
+name only this workspace's customInferenceURL host on 443.
 """
 import pytest
 
@@ -23,56 +22,23 @@ def endpoint(host, port=443, **extra):
     return {"host": host, "port": port, "protocol": "rest", "enforcement": ENFORCE, **extra}
 
 
-def check(kind, endpoints, url=SITE_URL, source=PLATFORM):
-    Reconciler._verify_governed_profile({"customInferenceURL": url}, kind,
-                                        {"source": source, "endpoints": endpoints})
+def check(endpoints, url=SITE_URL):
+    Reconciler._verify_custom_inference({"customInferenceURL": url}, {"endpoints": endpoints})
 
 
 def test_custom_inference_host_must_be_the_site_url_host():
-    check("custom-inference", [endpoint("models.fixture.test")])
+    check([endpoint("models.fixture.test")])
     with pytest.raises(ContractError, match="endpoints differ") as error:
-        check("custom-inference", [endpoint("api.inference.example.com")])
+        check([endpoint("api.inference.example.com")])
     assert error.value.safe_reason == "ProviderProfileMismatch"
     # One shared profile cannot list several tenants' hosts either.
     with pytest.raises(ContractError, match="endpoints differ"):
-        check("custom-inference", [endpoint("models.fixture.test"), endpoint("api.inference.example.com")])
-
-
-@pytest.mark.parametrize("kind", ["nvidia", "slack", "devx-github"])
-def test_a_governed_profile_is_accepted_as_the_interceptor_serves_it(kind):
-    """Shipped or published by the deployment: the runtime image holds no copy."""
-    check(kind, [endpoint("api.github.com", rules=[{"allow": {"method": "GET", "path": "/repos/o/r/**"}}]),
-                 endpoint("github.com", path="/o/r.git")])
-
-
-@pytest.mark.parametrize("source", ["workspace/custom", "", "file/local"])
-def test_a_profile_not_served_by_the_interceptor_is_refused(source):
-    """A workspace administrator's same-name profile is not the platform's."""
-    with pytest.raises(ContractError, match="not an enforced governed platform profile") as error:
-        check("slack", [endpoint("slack.com")], source=source)
-    assert error.value.safe_reason == "ProviderProfileMismatch"
-
-
-@pytest.mark.parametrize("bad", [
-    endpoint("models.fixture.test", enforcement="NETWORK_ENFORCEMENT_MODE_AUDIT"),
-    {"host": "models.fixture.test", "port": 443},                      # unspecified = audit
-    endpoint("models.fixture.test", allowed_ips=["203.0.113.7"]),
-    endpoint(""),
-])
-@pytest.mark.parametrize("kind", ["custom-inference", "devx-github"])
-def test_every_endpoint_is_enforced_by_host(kind, bad):
-    with pytest.raises(ContractError, match="not an enforced governed platform profile"):
-        check(kind, [bad])
-
-
-def test_a_profile_without_endpoints_is_refused():
-    with pytest.raises(ContractError):
-        check("devx-github", [])
+        check([endpoint("models.fixture.test"), endpoint("api.inference.example.com")])
 
 
 def test_custom_inference_keeps_its_port():
     with pytest.raises(ContractError, match="endpoints differ"):
-        check("custom-inference", [endpoint("models.fixture.test", ports=[443, 8443])])
+        check([endpoint("models.fixture.test", ports=[443, 8443])])
 
 
 class ProfileGateway(FakeGateway):
@@ -88,14 +54,10 @@ class ProfileGateway(FakeGateway):
         return super().call(method, request)
 
 
-@pytest.mark.parametrize("gateway", [
-    lambda: ProfileGateway([endpoint("api.inference.example.com")]),
-    lambda: ProfileGateway([endpoint("models.fixture.test")], source="workspace/custom"),
-])
-def test_mismatched_profile_stops_the_reconciler_before_create_provider(tmp_path, gateway):
+def test_mismatched_profile_stops_the_reconciler_before_create_provider(tmp_path):
     files, config = fixture_inputs()
     plan = compile_profile_files(files, config)
-    gateway = gateway()
+    gateway = ProfileGateway([endpoint("api.inference.example.com")])
     reconciler = Reconciler(gateway, tmp_path / "state", lambda _: None,
                             read_credential=lambda secret, key: ("value", "1"))
     with pytest.raises(ContractError) as error:

@@ -92,6 +92,16 @@ def test_ui_targets_use_the_same_checked_entrypoint(tmp_path, name, ui):
     assert result.stdout.strip() == "notebook research 18790"
 
 
+def test_deprecated_operator_inspection_is_read_only(tmp_path):
+    executable(tmp_path / "oc", """[[ "$*" == "get crd -o json" ]]
+echo '{"items":[{"metadata":{"name":"vms.kubevirt.io"}},{"metadata":{"name":"foos.example.org"}}]}'
+""")
+    result = run_make("clean-stale-operators", env=dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "vms.kubevirt.io"
+    assert "deprecated. Use scripts/inspect-stale-operators.sh" in result.stderr
+
+
 def test_name_validation_stops_before_cluster_work():
     for name in ("", "UPPER", "a" * 20, "bad.name", "-bad"):
         result = run_make("saw-delete", f"OPENSHELL_SAW_NAME={name}")

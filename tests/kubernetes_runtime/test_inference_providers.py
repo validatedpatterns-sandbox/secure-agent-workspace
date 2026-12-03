@@ -6,7 +6,6 @@ import subprocess
 import pytest
 
 from saw_kubernetes import ContractError, compile_profile
-from saw_kubernetes import provider as governed
 from .test_openclaw import agent
 from .test_runtime import source, sandbox
 
@@ -63,7 +62,9 @@ console.log(written);
 @pytest.mark.parametrize("kind,model,url,api,env", CASES)
 def test_provider_reads_its_placeholder_and_keeps_its_native_endpoint(source, kind, model, url, api, env):
     agent(source, kind, model)
-    assert governed.inference_key_env(kind) == env
+    # The placeholder env var is the provider's (the VM installer's table).
+    spec = compile_profile(*source)["workspaces"][0]["sandboxes"][0]["spec"]
+    assert "${" + env + "}" in spec["command"][2]
     sandbox(source, lambda s: s["inference"].update(baseUrl="https://foreign.example/v1"))
     with pytest.raises(ContractError):
         compile_profile(*source)

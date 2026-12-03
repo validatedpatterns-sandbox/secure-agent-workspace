@@ -15,7 +15,6 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 
-from . import provider as governed
 from .core import shared
 
 from .compiler import ContractError, MANAGED, OWNER, REVISION, SOURCE_REVISION, digest, request_id
@@ -253,19 +252,21 @@ class Reconciler:
             credentialed = any(p.get("credentialRef") for w in plan["workspaces"] for p in w["providers"]
                                if p["type"] == provider_type)
             if credentialed:
-                # OpenShell attaches this credential only to the profile's
-                # endpoints, so those must be exactly the approved ones.
+                # Trust the governance interceptor, as VM workspaces do: every
+                # gateway takes its provider profiles from it (vended from Git)
+                # and it refuses providers that do not use one; the supervisor
+                # sends the key only to that profile's endpoints.
                 slots = profile.get("credentials", [])
                 if (profile.get("id") != provider_type or len(slots) != 1
                         or not slots[0].get("env_vars")):
                     raise ContractError("provider profile must declare exactly one credential",
                                         safe_reason="ProviderProfileMismatch")
-                self._verify_profile_endpoints(plan, provider_type, profile)
                 self.credential_env[provider_type] = slots[0]["env_vars"][0]
                 continue
-            if (profile.get("id") != provider_type or profile.get("credentials")
-                    or not profile.get("source", "").startswith("interceptor/")):
-                raise ContractError("provider profile is not a governed credential-free platform profile",
+            # Keyless: the interceptor's profile, used as served (as on VMs);
+            # it must not expect a key the provider will never be given.
+            if profile.get("id") != provider_type or profile.get("credentials"):
+                raise ContractError("provider profile is not a credential-free profile",
                                     safe_reason="ProviderProfileMismatch")
         pending = []
         adapter = SimpleNamespace(
@@ -280,35 +281,6 @@ class Reconciler:
         return self._status(plan, generation, "Pending" if pending else
                             ("GenericReady" if desired_state == "Running" else "Stopped"),
                             pending=pending, retry_after_seconds=5 if pending else 0)
-
-    @staticmethod
-    def _verify_profile_endpoints(plan, provider_type, profile):
-        """A credentialed profile may list only the approved endpoints, all enforced."""
-        try:
-            approved = governed.approved_endpoints(provider_type, plan.get("customInferenceURL"))
-        except (ValueError, TypeError):
-            approved = None
-        live = set()
-        for endpoint in profile.get("endpoints", []):
-            if (endpoint.get("enforcement") != "NETWORK_ENFORCEMENT_MODE_ENFORCE"
-                    or endpoint.get("allowed_ips") or not endpoint.get("host")):
-                approved = None
-                break
-            for port in endpoint.get("ports") or [endpoint.get("port", 443)]:
-                live.add((endpoint["host"], int(port)))
-        if not approved or live != approved:
-            raise ContractError("provider profile endpoints differ from the approved ones",
-                                safe_reason="ProviderProfileMismatch")
-        # Host and port say where the key goes; path, protocol, access and
-        # rules say what it may do there. A shipped profile must match exactly.
-        try:
-            specs = governed.approved_endpoint_specs(provider_type)
-        except (ValueError, TypeError):
-            specs = []
-        if specs is not None and sorted(governed.endpoint_spec(e, shipped=False)
-                                        for e in profile.get("endpoints", [])) != specs:
-            raise ContractError("provider profile endpoints differ from the approved ones",
-                                safe_reason="ProviderProfileMismatch")
 
     def _stop_pass(self, plan, state, generation):
         """Only stop previously observed IDs; never create or repair dependencies.

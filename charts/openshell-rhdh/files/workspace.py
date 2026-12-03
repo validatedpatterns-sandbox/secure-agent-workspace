@@ -126,8 +126,8 @@ def custom_inference_url(endpoint):
     """The workspace's own OpenAI-compatible base URL: HTTPS, a DNS name, port 443, ending /v1.
 
     Which host may receive the API key is not decided here: the custom-inference
-    governance profile names it, and the runtime controller refuses a workspace
-    whose URL host is not that profile's only endpoint (ProviderProfileMismatch).
+    governance profile names it, and the gateway injects the key only for that
+    profile's endpoints. The runtime applies this same URL rule again.
     """
     if not isinstance(endpoint, str) or not CUSTOM_INFERENCE_URL.fullmatch(endpoint):
         raise WorkspaceError("custom inference needs an HTTPS base URL ending in /v1")
@@ -336,12 +336,17 @@ def _project_workspace(workspace, defaults, site, catalog, read=None):
     # A profile with an endpoint input (custom-inference) uses the owner's own
     # URL: the portal form value, or customInferenceURL in a static entry. The
     # custom-inference governance profile approves its host at run time.
-    if any(sb.get("endpointInput") for _, sb in enabled_catalog_sandboxes(catalog[selected])):
+    # A custom-inference provider needs the URL even when no sandbox reads it
+    # as an endpoint input (a generic sandbox): its Secret carries the URL
+    # and the runtime plan records it.
+    if any(sb.get("endpointInput") for _, sb in enabled_catalog_sandboxes(catalog[selected])) or any(
+            "custom-inference" in entry.get("providers", [entry.get("provider")])
+            for entry in catalog[selected].get("secrets", {}).values()):
         if not ws.get("customInferenceURL"):
             raise WorkspaceError(f"{ws['name']}: set customInferenceURL (the inference server's base URL)")
         site["customInferenceURL"] = custom_inference_url(ws["customInferenceURL"])
     elif ws.get("customInferenceURL"):
-        raise WorkspaceError("only a profile with an endpoint input takes customInferenceURL")
+        raise WorkspaceError("only a profile with an endpoint input or a custom-inference provider takes customInferenceURL")
     if managed:
         site.update(lifecycleVersion=1, modelInputs=ws["initialModelInputs"],
                     requestedModels=ws.get("modelInputs", {}), desiredState=ws["desiredState"],

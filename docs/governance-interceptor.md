@@ -228,7 +228,8 @@ Residual risk: the supervisor and the gateway run as the sandbox user, so an age
 
 The gate tests live in `charts/openshell-saw/files/installer/tool-gate.test.mjs`
 and `tests/installer/test_tool_gate.py`. They run in `make test` and CI.
-`make test-tool-gate` runs the Node unit tests alone. See the
+`make test TEST_PATHS=tests/installer/test_tool_gate.py` runs the focused
+tool-action gate tests and requires Node. See the
 [testing guide](testing.md) for required tools and CI coverage.
 
 ## Audit Trail

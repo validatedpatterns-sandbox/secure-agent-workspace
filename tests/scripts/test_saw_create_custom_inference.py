@@ -423,6 +423,23 @@ def test_tag_only_proxy_image_fails_before_cluster_work(run):
     assert commands == ""
 
 
+@pytest.mark.parametrize("supplied_subject", ["", "different"])
+def test_cached_owner_subject_is_used_or_checked(run, tmp_path, supplied_subject):
+    directory = tmp_path / "oidc"
+    directory.mkdir()
+    payload = base64.urlsafe_b64encode(b'{"preferred_username":"alice","sub":"alice-id"}').rstrip(b"=")
+    (directory / "token.json").write_text(json.dumps({"access_token": f"h.{payload.decode()}.s"}))
+    result, commands, _ = run.invoke(PROVIDER="build", MODEL="m", OWNER_SUBJECT=supplied_subject,
+                                     OIDC_ISSUER="https://id.example/realm")
+    if supplied_subject:
+        assert result.returncode != 0
+        assert "OWNER_SUBJECT does not match" in result.stderr
+        assert "helm upgrade" not in commands
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "accessControl.ownerSubject=alice-id" in _saw_helm(commands)
+
+
 def test_missing_login_token_fails_before_cluster_write(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()

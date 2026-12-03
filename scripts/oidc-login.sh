@@ -228,7 +228,7 @@ save_token() {
   chmod 600 "${OIDC_TOKEN_FILE}"
 
   local username
-  username="$(decode_jwt_claim "preferred_username" 2>/dev/null || decode_jwt_claim "sub" 2>/dev/null || echo "unknown")"
+  username="$(decode_jwt_payload 2>/dev/null | jq -er '.preferred_username // .sub // "unknown"' || echo "unknown")"
   local expires_in
   expires_in="$(echo "${response}" | jq -r '.expires_in // 0')"
   echo ""
@@ -292,21 +292,7 @@ get_valid_token() {
 # --- JWT decode ---
 
 decode_jwt_payload() {
-  [[ -f "${OIDC_TOKEN_FILE}" ]] || die "No token file found."
-  local token
-  token="$(jq -r '.access_token // empty' "${OIDC_TOKEN_FILE}")"
-  [[ -n "${token}" ]] || die "No access token in token file."
-  local payload
-  payload="$(echo "${token}" | cut -d. -f2)"
-  local pad=$((4 - ${#payload} % 4))
-  if (( pad < 4 )); then
-    payload="${payload}$(printf '=%.0s' $(seq 1 $pad))"
-  fi
-  echo "${payload}" | tr '_-' '/+' | base64 -d 2>/dev/null
-}
-
-decode_jwt_claim() {
-  decode_jwt_payload | jq -r ".${1} // empty"
+  python3 "${SCRIPT_DIR}/../cli/src/openshell_saw/token_claims.py" "${OIDC_TOKEN_DIR}"
 }
 
 # --- Actions ---

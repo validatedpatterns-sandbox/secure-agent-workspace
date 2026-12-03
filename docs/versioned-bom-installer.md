@@ -229,8 +229,7 @@ writes that file: empty (the chart default) bakes nothing, so `config.json`
 alone decides the mode, same as before the floor existed. **Set
 `signing.floor: enforce` when building a production image** — otherwise
 the floor described above is not actually in place and a namespace editor
-can still set `signing.mode: off`. `make gateway-build-podman` and
-`make gateway-build-docker` do not set it; they run
+can still set `signing.mode: off`. `make gateway-build-podman` runs
 `helm upgrade --install openshell-gateway-image ...` without it, so add
 `--set signing.floor=enforce` to that command (or edit the Makefile) for a
 production build.

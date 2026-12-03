@@ -23,7 +23,7 @@ Each sandbox provides an OpenShell gateway with OIDC authentication, governance 
                          |  |  Gateway :17670  |  |
                          |  |  Dashboard :8080 |  |
                          |  |  Agent :18789    |  |
-                         |  |  Docker sandboxes|  |
+                         |  |  Podman sandboxes|  |
                          |  +--------+---------+  |
                          |           |             |
                          |  +--------v---------+  |
@@ -67,14 +67,14 @@ qualification requirements.
 
 The `openshell-gateway-image` BuildConfig creates a Fedora 44 qcow2 image with:
 
-- Podman by default (`containerRuntime: podman`), or Docker CE with `containerRuntime: docker`; plus Node.js, Python3, cloud-init, openssh, qemu-guest-agent. See [Container runtime support](container-runtime.md).
-- `cloud-user` with sudo access (and the `docker` group only in the Docker variant)
+- Rootless Podman (`containerRuntime: podman`), Node.js, Python3, cloud-init, openssh and qemu-guest-agent. See [Container runtime support](container-runtime.md).
+- `cloud-user` with sudo access
 - Systemd user service for the OpenShell gateway (`openshell-gateway.service`)
 - First-boot setup service (`openshell-gateway-setup.service`) that starts the container runtime and enables the gateway; `saw-gateway-pki` generates gateway PKI in tmpfs through its systemd `ExecStartPre` drop-in
 
 The image is pushed to an internal ImageStream (`openshell-gateway:latest`). CDI imports it into each VM disk by default. A DataSource can be used for cloning instead.
 
-Build trigger: `make gateway-build-docker` (Docker variant) or `make gateway-build-podman` (Podman variant), or automatically via ArgoCD.
+Run `make gateway-build-podman` to build the SAW VM disk in-cluster, or let Argo CD trigger the build.
 
 ### Phase 2: Keycloak + OIDC
 
@@ -499,7 +499,7 @@ Keycloak user management, redirect registration, and sandbox UI values.
 ```bash
 make ssh-key-generate           # Create SSH keypair
 make images-mirror               # Mirror the prebuilt golden image
-make gateway-build               # Or build with CONTAINER_RUNTIME=podman|docker
+make gateway-build               # Or build the Podman gateway disk in-cluster
 make keycloak-deploy             # Deploy Keycloak (if not via Argo CD)
 make governance-deploy           # Deploy governance policy and interceptor
 ```
@@ -808,7 +808,10 @@ the Helm-only `cleanupOnDelete=false` firewall caveat.
 
 ## Make target reference
 
-These aliases have been removed. Run `make help` for the current command list.
+These aliases have been removed. The table lists their historical replacements.
+For SAW VMs use `gateway-build-podman`. The `gateway-build-docker` replacement
+is itself deprecated and still builds the amd64 compatibility disk. Run
+`make help` for the current command list.
 
 | Previous target | Current target |
 |---|---|
@@ -840,8 +843,12 @@ These aliases have been removed. Run `make help` for the current command list.
 | `governance-remove-profile` | `governance-profile-remove` |
 | `governance-create-profile` | `governance-profile-create` |
 
-`make gateway-build` selects Podman by default. Set
-`CONTAINER_RUNTIME=docker` for Docker. Other values fail before a build starts.
+`make gateway-build` defaults to the supported Podman disk, `openshell-gateway`.
+Use `make gateway-build-podman` to select it explicitly. The former
+`build-gateway-docker` alias led to `make gateway-build-docker`. That target and
+`make gateway-build CONTAINER_RUNTIME=docker` now warn and still build the
+**deprecated** amd64 `openshell-gateway-docker` disk for existing consumers.
+The SAW VM chart requires Podman.
 `make pattern-uninstall` calls the standard `uninstall` target. The old
 `ssh-secret` target is gone. The chart creates a public key Secret for each
 SAW, and `saw-vm-ssh` updates it when needed.
@@ -858,13 +865,13 @@ CI namespace is refused. For `saw-create`, set `PROVIDER`, `MODEL`, and
 `IMAGE_TAG=latest` selects the CI-built gateway disk used by `images-mirror`;
 `IMAGE_TAG=sha-<commit>` selects a particular CI build. The chart's in-VM BOM
 separately pins OpenShell `0.1.10-rhaiv.0` by digest. See
-[the deployment guide](docs/deployment-guide.md#golden-image-tag).
+[Golden image tag](#golden-image-tag).
 
 If a prerequisite fails, inspect the reported CLI or operator and run
 `make prereqs-check` again. That check does not change the cluster.
 `make images-mirror` enables the registry route and stops on access errors.
 CI image names, tags, public pull checks, and retained upstream Quay dependencies
-are documented in [Container images](docs/container-images.md).
+are documented in [Container images](container-images.md).
 `make ssh-key-generate` and `make keycloak-deploy` keep existing keys and
 passwords. If a GUI port is in use, choose another `GUI_PORT`; the command
 will not stop the other process.

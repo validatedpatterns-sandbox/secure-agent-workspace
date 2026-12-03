@@ -338,7 +338,7 @@ pattern-uninstall: uninstall ## Uninstall the Validated Pattern
 # Clean up one sandbox's VM and DataVolume before saw-delete. This target
 # handles only OPENSHELL_SAW_NAME; pattern uninstall has its own cleanup.
 sandbox-pre-delete: .check-saw-name .check-deployment-mode ## Schedule deletion of a sandbox's VM and disk
-	@if [ "$(DEPLOYMENT_MODE)" = vm ]; then $(SCRIPTS_DIR)/sandbox-pre-delete.sh; fi
+	@if [ "$(DEPLOYMENT_MODE)" = vm ]; then $(SCRIPTS_DIR)/saw-delete.sh pre-delete; fi
 
 # --- Keycloak / OIDC ---
 
@@ -646,7 +646,7 @@ lint-static: ## Lint charts and shell syntax without running pytest
 			helm lint "$$chart" || exit; \
 		fi; \
 		done
-	@for script in scripts/*.sh tests/*.sh charts/openshell-saw/files/*.sh \
+	@for script in scripts/*.sh scripts/lib/*.sh tests/*.sh charts/openshell-saw/files/*.sh \
 		charts/openshell-saw/files/installer/*.sh charts/openshell-saw/files/guest/*.sh; do \
 		test -f "$$script" || continue; \
 		bash -n "$$script" || exit; \

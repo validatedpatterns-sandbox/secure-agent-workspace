@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/lib/saw-cluster.sh"
 
 release="${1:?release name is required}"
 namespace="${2:?namespace is required}"
-namespaces="$(oc get namespaces -o json)"
-if ! jq -e --arg ns "${namespace}" '.items | any(.metadata.name == $ns)' \
-  <<<"${namespaces}" >/dev/null; then
+metadata="$(namespace_metadata "${namespace}")"
+if [[ "${metadata}" == null ]]; then
   echo "Namespace ${namespace} is already absent."
   exit 0
 fi
-releases="$(helm list -n "${namespace}" -o json)"
-if jq -e --arg release "${release}" '. | any(.name == $release)' \
-  <<<"${releases}" >/dev/null; then
+present="$(release_present "${release}" "${namespace}")"
+if [[ "${present}" == true ]]; then
   helm uninstall "${release}" -n "${namespace}"
 else
   echo "Helm release ${release} is already absent from ${namespace}."

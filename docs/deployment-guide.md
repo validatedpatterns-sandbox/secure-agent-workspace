@@ -848,9 +848,8 @@ It builds the Podman disk, `openshell-gateway`, and rejects any
 
 Operator removal happens during pattern uninstall.
 
-`make pattern-uninstall` calls the standard `uninstall` target. The old
-`ssh-secret` target is gone. The chart creates a public key Secret for each
-SAW, and `saw-vm-ssh` updates it when needed.
+The chart creates a public key Secret for each SAW, and `saw-vm-ssh` updates
+it when needed.
 
 `saw-create`, `saw-delete`, `saw-status`, `saw-logs`, `saw-configure`, and
 user access targets require `OPENSHELL_SAW_NAME`. `saw-list`, `status`, and
@@ -892,7 +891,7 @@ leave a workspace running. Container audit history is retained separately.
 make saw-delete            # one quickstart workspace
 make keycloak-delete       # quickstart Keycloak and PostgreSQL
 make quickstart-delete     # quickstart Keycloak and image releases
-./pattern.sh make pattern-uninstall
+./pattern.sh make uninstall
 ```
 
 A full SAW uninstall first drains the Pattern-owned `openshell-rhdh` and
@@ -901,9 +900,9 @@ overrides on the Pattern and waits for Argo to mark each child for pruning.
 It terminates any active sync and waits for foreground deletion before
 the framework removes operators and webhooks. The VM cleanup runs after this
 drain so a reconciling SAW Application cannot recreate a VM during teardown.
-If the drain fails, correct
-the reported problem and rerun `pattern-uninstall`. Those two overrides
-persist on the Pattern until uninstall completes.
+If the drain fails, correct the reported problem and rerun
+`./pattern.sh make uninstall`. Those two overrides persist on the Pattern
+until uninstall completes.
 
 To qualify a fresh RHDH-enabled installation, run the first check on the
 clean cluster and the second after installing with the configured site inputs:
@@ -961,7 +960,7 @@ A reinstall also depends on OpenShift Virtualization cleanup. Uninstall waits
 up to one hour for the Pattern-owned `openshift-cnv` namespace to disappear
 before checking whether its marked HyperConverged CRD is unused. A timeout
 returns an error. Check namespace termination, then rerun
-`./pattern.sh make pattern-uninstall` before installing again. A retained
+`./pattern.sh make uninstall` before installing again. A retained
 CRD can point OLM at a conversion webhook that no longer exists.
 
 When switching from an OperatorHub Quickstart to a clean Pattern test, confirm

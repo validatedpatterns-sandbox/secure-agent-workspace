@@ -124,7 +124,7 @@ endif
         sandbox-pre-delete quickstart-delete status test test-deployment test-dependencies test-pattern-e2e test-pattern-e2e-install test-pattern-e2e-live test-pattern-e2e-cleanup test-harness-e2e e2e-workspace lint \
         governance-profile-list governance-profile-add governance-profile-remove \
         governance-profile-create governance-deploy governance-delete governance-demo portal-vault-setup sandbox-ui \
-        pre-uninstall uninstall pattern-uninstall \
+        pre-uninstall uninstall \
         apf-keys apf-bundle apf-bundle-check governance-apf \
         .check-saw-name .check-ssh-key .check-gateway-ca
 
@@ -300,8 +300,6 @@ uninstall: pre-uninstall ## Uninstall the pattern, then clean operator state
 	@echo "Cleaning OLM state for openshift-cnv to prevent stale InstallPlan on reinstall..."
 	@$(SCRIPTS_DIR)/pattern-operator-cleanup.sh
 	@$(SCRIPTS_DIR)/pattern-pipelines-cleanup.sh
-
-pattern-uninstall: uninstall ## Uninstall the Validated Pattern
 
 # Clean up one sandbox's VM and DataVolume before saw-delete. This target
 # handles only OPENSHELL_SAW_NAME; pattern uninstall has its own cleanup.
@@ -645,8 +643,13 @@ saw-delete: sandbox-pre-delete ## Uninstall one sandbox and its owned namespace
 .check-vm-deployment: .check-deployment-mode
 	@test "$(DEPLOYMENT_MODE)" = vm || { echo "This command operates on VMs. For container lifecycle and logs, see docs/container-installation.md." >&2; exit 1; }
 
-quickstart-delete: ## Remove quickstart Keycloak and image releases
-	@$(SCRIPTS_DIR)/quickstart-delete.sh
+quickstart-delete: keycloak-delete ## Remove quickstart Keycloak and image releases
+	@set -e; \
+	for release in openshell-gateway-image openshell-gateway-docker-image \
+		nemoclaw-imagestream nemoclaw-cli-imagestream governance-interceptor-image; do \
+		$(SCRIPTS_DIR)/helm-uninstall-if-present.sh "$$release" "$${BUILD_NS:-openshell-agents}"; \
+	done
+	@echo "SAW releases remain. Delete each SAW with make saw-delete."
 
 ##@ Status
 

@@ -1235,12 +1235,16 @@ def test_guest_status_uses_user_namespace_despite_outer_make_value(runner, monke
 
 
 def test_cleanup_removes_only_run_created_pattern_infrastructure(runner, monkeypatch):
+    runner.install_attempted = True
     runner.baseline_namespaces = {"vp-gitops"}
     namespaces = {"vp-gitops", "patterns-operator"}
     deleted = []
+    uninstall_calls = []
     updates = []
 
     def fake_call(args, **_kwargs):
+        if args[:2] == ["./pattern.sh", "make"]:
+            uninstall_calls.append(args[2:])
         if args[:3] == ["oc", "delete", "namespace"]:
             deleted.append(args[3])
             namespaces.remove(args[3])
@@ -1266,6 +1270,7 @@ def test_cleanup_removes_only_run_created_pattern_infrastructure(runner, monkeyp
     monkeypatch.setattr(runner, "update_lock_data", lambda data: updates.append(data))
     monkeypatch.setattr(runner, "release_lock", lambda: None)
     runner.cleanup()
+    assert uninstall_calls == [["uninstall"], ["uninstall"]]
     assert deleted == ["patterns-operator"]
     assert runner.report["cleanup_verified"] is True
     assert updates == [

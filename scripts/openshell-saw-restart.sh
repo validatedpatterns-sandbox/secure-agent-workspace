@@ -21,7 +21,11 @@ if [[ -z "${old_uid}" || "${phase}" != Running ]]; then
   exit 1
 fi
 
-if "${SCRIPT_DIR}/openshell-saw-vm-ssh.sh" 'sudo systemctl poweroff'; then
+# --no-block queues the poweroff and returns at once, so the command exits 0
+# before sshd stops. A blocking poweroff races the shutdown: the tunnel drops
+# first, and virtctl reports that as exit status 1, the same as a failed
+# command, so the restart could not tell the two apart.
+if "${SCRIPT_DIR}/openshell-saw-vm-ssh.sh" 'sudo systemctl poweroff --no-block'; then
   echo "Guest poweroff requested."
 else
   ssh_rc=$?

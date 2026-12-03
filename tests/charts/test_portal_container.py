@@ -715,3 +715,45 @@ def test_the_pattern_installs_the_collector():
     for signal in ("logs", "traces"):   # OCSF events and relayed agent traces
         assert pipelines[signal]["receivers"] == ["otlp"] and pipelines[signal]["exporters"] == ["debug"]
     assert collector["spec"]["config"]["receivers"]["otlp"]["protocols"] == {"grpc": {"endpoint": "0.0.0.0:4317"}}
+
+
+SETTING_INPUTS = {"thinking": "inference.thinking", "maxTokens": "inference.max_tokens"}
+
+
+def gate_publication(requested, restart):
+    """The gate Job for a lifecycle workspace whose profile reads model settings."""
+    site = copy.deepcopy(SITE)
+    site["targets"]["default/notebook"].update(modelInput="inference.model", modelSettingInputs=SETTING_INPUTS)
+    site.update(lifecycleVersion=1, restartGeneration=restart, requestedModels=requested)
+    site["enrollment"] = dict(
+        registration=REG, image="ghcr.io/example/saw-kubernetes-runtime@sha256:" + "b" * 64, revision="1" * 40,
+        approved={}, intent={"profileRef": {"name": "saw-bom-profiles"}, "bindings": {
+            "ownerID": user()["installationID"], "ownerSubject": SITE["subject"],
+            "namespace": "saw-" + U, "namespaceUID": "fixture-uid", "mode": "container",
+            "bindings": {"default/notebook": {
+                "workspace": {"claimName": "workspace-" + U},
+                "toolGate": {"trusted": {"claimName": "saw-gate-" + U},
+                             "audit": {"claimName": "saw-audit-" + U},
+                             "ownerLogin": U, "receiptKey": "fixture-public-key", "modelSelector": True},
+                "browser": {"ownerLogin": U, "origin": "https://alice-default-notebook-ui.apps.cluster.example.com"}}}}})
+    resources = render("saw-portal-container", U, "saw-" + U, dict(
+        site=site, owner=U, ownerSubject=SITE["subject"], registration=REG,
+        installationID=user()["installationID"], intentGeneration=1,
+        vaultPrefix=user()["vaultPrefix"], **{"global": GLOBAL}))
+    job, = [r for r in resources if r["kind"] == "Job" and r["metadata"]["name"].startswith("saw-gate-preparation")]
+    command = job["spec"]["template"]["spec"]["containers"][0]["command"]
+    settings = json.loads(command[command.index("--model-settings") + 1])
+    return job["metadata"]["name"], command[command.index("--model") + 1], settings
+
+
+def test_gate_job_publishes_changed_and_cleared_model_settings():
+    """create -> update -> clear: each restart's Job carries the current settings."""
+    created = gate_publication({"inference.model": "org/model", "inference.thinking": "high",
+                                "inference.max_tokens": "32768"}, 0)
+    assert created[1:] == ("org/model", {"thinking": "high", "maxTokens": "32768"})
+    updated = gate_publication({"inference.model": "org/model", "inference.thinking": "high",
+                                "inference.max_tokens": "16384"}, 2)
+    assert updated[1:] == ("org/model", {"thinking": "high", "maxTokens": "16384"})
+    cleared = gate_publication({"inference.model": "org/model"}, 3)
+    assert cleared[1:] == ("org/model", {})
+    assert len({created[0], updated[0], cleared[0]}) == 3, "each publication is a new Job"

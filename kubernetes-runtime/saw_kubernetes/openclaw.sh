@@ -15,11 +15,12 @@ const config = {
             auth: {mode: 'token', token: crypto.randomBytes(32).toString('hex')}},
   models: {providers: {@SAW_PROVIDER_KEY@: {baseUrl: @SAW_BASE_URL@,
     @SAW_TIMEOUT@api: '@SAW_API@', apiKey: '${@SAW_KEY_ENV@}',
-    models: [{id: model, name: model}]}}},
+    models: [@SAW_MODEL_ENTRY@]}}},
   agents: {defaults: {model: {primary: '@SAW_PROVIDER_ID@/' + model},
     workspace: '/sandbox/workspace/project'}},
   tools: {deny: ['*']}
 };
+@SAW_MODEL_DEFAULTS@
 @SAW_BROWSER_CONFIG@
 const target = process.env.OPENCLAW_CONFIG_PATH;
 // Remove previously managed harness/gate capabilities when absent from this

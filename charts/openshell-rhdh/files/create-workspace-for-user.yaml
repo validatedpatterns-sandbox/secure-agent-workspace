@@ -60,6 +60,10 @@ spec:
             inference__url: {title: 'inference: Endpoint base URL (OpenAI-compatible, ending in /v1)',
               type: string, pattern: '^https?://'}
             inference__model: {title: 'inference: Model', type: string}
+            inference__thinking: {title: 'inference: Default thinking level', type: string}
+            inference__reasoning: {title: 'inference: Reasoning model (true or false)', type: string}
+            inference__max_tokens: {title: 'inference: Maximum output tokens', type: string}
+            inference__context_window: {title: 'inference: Context window (tokens)', type: string}
           required: [inference__api_key, inference__url, inference__model]
           allOf:
           - if:
@@ -116,11 +120,13 @@ spec:
         stringData: {action: create, token: '${{ secrets.backstageToken }}', profile: '${{ parameters.profile
             }}', deploymentMode: '${{ parameters.deploymentMode }}', forUser: '${{ parameters.forUser
             }}', inference.api_key: '${{ secrets.inference__api_key }}', inference.url: '${{ parameters.inference__url
-            }}', inference.model: '${{ parameters.inference__model }}', web-search.api_key: '${{ secrets.web_search__api_key
-            }}', inference.cuda_model: '${{ parameters.inference__cuda_model }}', gmail.client_id: '${{
-            secrets.gmail__client_id }}', gmail.client_secret: '${{ secrets.gmail__client_secret }}',
-          gmail.refresh_token: '${{ secrets.gmail__refresh_token }}', slack.bot_token: '${{ secrets.slack__bot_token
-            }}'}
+            }}', inference.model: '${{ parameters.inference__model }}', inference.thinking: '${{ parameters.inference__thinking
+            }}', inference.reasoning: '${{ parameters.inference__reasoning }}', inference.max_tokens: '${{
+            parameters.inference__max_tokens }}', inference.context_window: '${{ parameters.inference__context_window
+            }}', web-search.api_key: '${{ secrets.web_search__api_key }}', inference.cuda_model: '${{
+            parameters.inference__cuda_model }}', gmail.client_id: '${{ secrets.gmail__client_id }}',
+          gmail.client_secret: '${{ secrets.gmail__client_secret }}', gmail.refresh_token: '${{ secrets.gmail__refresh_token
+            }}', slack.bot_token: '${{ secrets.slack__bot_token }}'}
   - id: run
     name: Start the pipeline
     action: http:backstage:request

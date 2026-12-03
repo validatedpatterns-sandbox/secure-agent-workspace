@@ -1,0 +1,8 @@
+# Administrator-owned staging records. No credential values belong here.
+# Enabling this bridge does not approve attestation or permit guest ingress.
+# See docs/trustee-credential-bridge.md before adding immutable registration IDs.
+trustee:
+  credentialBridge:
+    enabled: false
+    installationID: ""
+    registrations: {}

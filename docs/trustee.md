@@ -45,6 +45,13 @@ policy, attested guest credential retrieval, and qualification of rotation and
 revocation. This option alone does not turn existing local Kata, Container,
 or VM workspaces into confidential workspaces.
 
+The optional [registration credential bridge](trustee-credential-bridge.md)
+adds scoped Vault KV v2 staging and operator-managed reloads. Confidential mode
+also renders suspended bridge controls with no bridge permissions or egress
+until that component is separately enabled. It is configured
+separately in `overrides/trustee-registrations.yaml` and defaults to disabled;
+it keeps bootstrap guest ingress closed and does not approve attestation.
+
 ## Prerequisites and ownership
 
 Use an OpenShift/operator combination supported by the vendor. On the
@@ -63,8 +70,9 @@ operated Trustee service requires an explicit external-service integration.
 Before enabling on an existing installation, inspect Subscriptions and
 TrusteeConfig/KbsConfig objects. Adopt compatible ownership deliberately;
 do not create a second operator or KBS instance in the same namespace.
-This chart manages the bootstrap NetworkPolicy and TrusteeConfig. The operator
-manages its generated resource/attestation policies, configuration, and deployment.
+This chart manages the bootstrap NetworkPolicy and TrusteeConfig, plus the
+optional staging resources described in the credential bridge guide. The
+operator manages its generated policies, configuration, and deployment.
 In the tested vendor build, it initializes its own generated ConfigMaps even
 when a same-named map was pre-created. Do not race that initialization with
 chart-owned policy content. The Restricted profile is the starting appraisal

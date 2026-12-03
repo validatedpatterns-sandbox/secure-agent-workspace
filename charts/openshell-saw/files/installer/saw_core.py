@@ -200,9 +200,11 @@ class Sandbox:
     # (the agent, and argv, can read these): those stay on providers.
     env: dict = field(default_factory=dict)
     # `inference:` -- how the agent reaches its model: {providerRef, protocol,
-    # baseUrl?, model, models?, timeoutSeconds?, thinking?}. models maps optional native
+    # baseUrl?, model, models?, timeoutSeconds?, thinking?, reasoning?, maxTokens?,
+    # contextWindow?}. models maps optional native
     # provider names to additional chat model inputs. baseUrl/model/timeoutSeconds
-    # is a literal or an input ({secretKeyRef: {name, key}, default?,
+    # and the model settings (thinking, reasoning, maxTokens, contextWindow)
+    # are each a literal or an input ({secretKeyRef: {name, key}, default?,
     # required?, title?}); inference_values is it resolved. The installer onboards the
     # agent from it (by protocol, so any profile-backed provider type works).
     inference: dict = field(default_factory=dict)
@@ -430,9 +432,12 @@ def validate_profile_document(doc, kind, where="profile"):
             if "protocol" in inference and not isinstance(inference["protocol"], str):
                 raise InstallerError(f"{where}: inference.protocol must be a string")
             inference = _thinking_off(inference)
-            if "thinking" in inference and inference["thinking"] not in THINKING_LEVELS:
-                raise InstallerError(f"{where}: inference.thinking must be one of "
-                                     + ", ".join(THINKING_LEVELS))
+            for field_name in MODEL_SETTING_KEYS:
+                if isinstance(inference.get(field_name), dict):
+                    _profile_input(inference[field_name], (str,), where)
+                elif field_name in inference and model_setting_problem(field_name, inference[field_name]):
+                    raise InstallerError(f"{where}: inference.{field_name} "
+                                         + model_setting_problem(field_name, inference[field_name]))
             for field_name in ("model", "baseUrl", "timeoutSeconds"):
                 kinds = (str, int) if field_name == "timeoutSeconds" else (str,)
                 if field_name in inference:
@@ -745,7 +750,51 @@ def _thinking_off(inference):
     return inference
 
 
-INFERENCE_KEYS = {"providerRef", "protocol", "baseUrl", "model", "models", "timeoutSeconds", "thinking"}
+INFERENCE_KEYS = {"providerRef", "protocol", "baseUrl", "model", "models", "timeoutSeconds", "thinking",
+                  "reasoning", "maxTokens", "contextWindow"}
+# The custom model's output and context limits, written to its OpenClaw model
+# entry (like NemoClaw's MODEL_MAX_TOKENS and MODEL_CONTEXT_WINDOW).
+MODEL_LIMIT_KEYS = ("maxTokens", "contextWindow")
+# OpenClaw model settings a profile may give as a literal or as an input
+# (usually optional: {secretKeyRef, required: false}); an input that resolves
+# to "" leaves the setting unapplied.
+MODEL_SETTING_KEYS = ("thinking", "reasoning") + MODEL_LIMIT_KEYS
+
+
+def _positive_int(value):
+    """An int (or digit string) above zero; YAML booleans are not ints here."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        return value.isdigit() and int(value) > 0
+    return isinstance(value, int) and value > 0
+
+def model_setting_problem(key, value):
+    """What is wrong with a literal model setting ("" when fine)."""
+    if key == "thinking":
+        return "" if value in THINKING_LEVELS else "must be one of " + ", ".join(THINKING_LEVELS)
+    if key == "reasoning":
+        return "" if isinstance(value, bool) else "must be true or false"
+    return "" if _positive_int(value) else "must be a positive integer"
+
+
+def parse_model_setting(key, text, what):
+    """A model setting read from a Secret (text) as its typed value."""
+    text = text.strip()
+    if key == "reasoning":
+        if text.lower() not in ("true", "false"):
+            raise InstallerError(f"{what} must be true or false")
+        return text.lower() == "true"
+    if key == "thinking":
+        value = text.lower()
+    else:
+        value = int(text) if text.isdigit() else text
+    problem = model_setting_problem(key, value)
+    if problem:
+        raise InstallerError(f"{what} {problem}")
+    return value
+
+
 # OpenClaw thinking levels a profile may make the model's default. A level
 # other than off also marks the model as a reasoning model that accepts
 # these efforts, which OpenClaw only assumes for its own known models.
@@ -977,8 +1026,19 @@ def resolve_inference(ws, sb, read_value, validate_endpoint, forbidden=()):
     if timeout and (not str(timeout).isdigit() or int(timeout) < 0):
         raise InstallerError(f"{where}: inference timeoutSeconds must be a non-negative integer")
     out["timeoutSeconds"] = int(timeout) if timeout else 0
-    if spec.get("thinking"):
-        out["thinking"] = spec["thinking"]
+    for key in MODEL_SETTING_KEYS:
+        if key not in spec:
+            continue
+        src = spec[key]
+        if isinstance(src, dict):
+            text = resolve_bom_input(src, read_value, f"{where}: inference {key}", forbidden)
+            if text:
+                out[key] = parse_model_setting(key, text, f"{where}: inference {key}")
+        elif key == "thinking":
+            if src:
+                out[key] = src
+        else:
+            out[key] = int(src) if key in MODEL_LIMIT_KEYS else src
     if "models" in spec:
         out["models"] = {}
         for name, src in spec["models"].items():
@@ -1038,11 +1098,17 @@ def sandbox_inference_problems(sb, provider_types, declared_provider_types=None)
     for key in ("baseUrl", "model"):
         if key in spec:
             out += [f"inference {key} {p}" for p in input_problems(spec[key])]
-    if "thinking" in spec:
-        if spec["thinking"] not in THINKING_LEVELS:
-            out.append(f"inference thinking must be one of {', '.join(THINKING_LEVELS)}")
+    for key in MODEL_SETTING_KEYS:
+        if key not in spec:
+            continue
+        src = spec[key]
+        problems = ([f"inference {key} {p}" for p in input_problems(src)] if isinstance(src, dict)
+                    else [f"inference {key} {model_setting_problem(key, src)}"]
+                    if model_setting_problem(key, src) else [])
+        if problems:
+            out += problems
         elif sb.type != "openclaw":
-            out.append("inference thinking is supported only for openclaw sandboxes")
+            out.append(f"inference {key} is supported only for openclaw sandboxes")
     models = spec.get("models", {})
     if not isinstance(models, dict):
         out.append("inference models must be a mapping of provider names to model inputs")
@@ -1094,7 +1160,7 @@ __all__ = (
     'SANDBOX_TYPES', 'BASE_URL_CONFIG_KEYS', 'InstallerError', 'Provider', 'Sandbox', 'Workspace',
     'Profile', 'HarnessBundle', 'read_profile_files', '_yaml', 'parse_profiles', 'enabled_workspaces',
     'validate_profiles', 'ENV_NAME_RE', 'CREDENTIAL_NAME_RE', 'ENV_VALUE_LIMIT', 'SANDBOX_ENV_KEYS',
-    'INPUT_KEYS', 'secret_ref', 'secret_ref_problems', 'INFERENCE_KEYS', 'GATEWAY_SUPERVISOR', 'HOST_AUTOMATIONS_OFF', 'gateway_supervisor_script', 'INFERENCE_PROTOCOLS', 'THINKING_LEVELS', 'REASONING_EFFORTS',
+    'INPUT_KEYS', 'secret_ref', 'secret_ref_problems', 'INFERENCE_KEYS', 'MODEL_LIMIT_KEYS', 'MODEL_SETTING_KEYS', 'GATEWAY_SUPERVISOR', 'HOST_AUTOMATIONS_OFF', 'gateway_supervisor_script', 'INFERENCE_PROTOCOLS', 'THINKING_LEVELS', 'REASONING_EFFORTS',
     'PROVIDER_PROTOCOLS', 'check_env_value', 'sandbox_env_problems', 'input_problems',
     'check_base_url', 'resolve_bom_input', 'resolve_inference', 'inference_protocol', 'sandbox_inference_problems', 'harness_from_plan', 'profiles_from_plan',
     'validate_profile_document', 'apply_workspace_sequence', 'select_inference_provider',

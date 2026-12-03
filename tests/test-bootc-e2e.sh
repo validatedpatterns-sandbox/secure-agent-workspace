@@ -18,7 +18,7 @@
 #
 # Prerequisites:
 #   - oc logged in to the cluster
-#   - Bootc image already built (make build-gateway-image)
+#   - Bootc image already built (make gateway-build)
 #   - RHBK operator installed
 #   - OpenShift Virtualization operator installed
 #   - SSH keypair at ~/.ssh/id_ed25519

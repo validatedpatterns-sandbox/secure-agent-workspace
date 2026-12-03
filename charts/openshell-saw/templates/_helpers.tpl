@@ -160,7 +160,7 @@ source.dataSource, which must exist). No Job: KubeVirt and CDI do it all.
 The registry image the root disk is imported from: source.registryURL, else
 the golden image in the internal registry,
 <source.dataSourceNamespace>/<golden name>:latest (built by
-openshell-gateway-image, or mirrored by make copy-images).
+openshell-gateway-image, or mirrored by make images-mirror).
 */}}
 {{- define "openshell-sandbox.diskImageURL" -}}
 {{- .Values.source.registryURL | default .Values.source.goldenImageURL | default (printf "docker://%s/%s/%s:latest" .Values.source.internalRegistry (include "openshell-sandbox.goldenNamespace" .) (include "openshell-sandbox.dataSourceName" .)) -}}
@@ -185,7 +185,7 @@ openshell-gateway
 {{/*
 Secret with the operator SSH public key(s) for KubeVirt accessCredentials:
 sshPublicKeySecret if set, else the chart-created <name>-ssh-pubkey (empty
-until `make openshell-saw-vm-ssh` adds a key).
+until `make saw-vm-ssh` adds a key).
 */}}
 {{- define "openshell-sandbox.sshKeySecretName" -}}
 {{- .Values.sshPublicKeySecret | default (printf "%s-ssh-pubkey" (include "openshell-sandbox.fullname" .)) -}}

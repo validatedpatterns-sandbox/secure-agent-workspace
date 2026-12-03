@@ -1064,7 +1064,7 @@ AGENT_CREDS = {"propagationMethod": {"qemuGuestAgent": {"users": ["cloud-user"]}
 
 @pytest.mark.ci_external
 def test_empty_ssh_key_secret_by_default(default_docs):
-    """No key at deploy time: `make openshell-saw-vm-ssh` adds one on demand.
+    """No key at deploy time: `make saw-vm-ssh` adds one on demand.
     The chart must not own `data`, or upgrades would wipe keys added later."""
     secret = default_docs[("Secret", "saw-test-ssh-pubkey")]
     assert "data" not in secret and "stringData" not in secret

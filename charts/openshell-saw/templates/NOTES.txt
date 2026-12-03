@@ -31,7 +31,7 @@ Once the installer reports "apply: Done", connect:
   Shell on the VM (debugging). Adds your public key to the
   {{ include "openshell-sandbox.sshKeySecretName" . }} Secret; KubeVirt pushes it into the running VM:
 
-    make openshell-saw-vm-ssh OPENSHELL_SAW_NAME={{ include "openshell-sandbox.fullname" . }} SAW_NS={{ .Release.Namespace }}
+    make saw-vm-ssh OPENSHELL_SAW_NAME={{ include "openshell-sandbox.fullname" . }} SAW_NS={{ .Release.Namespace }}
 
   TUI / GUI:
 

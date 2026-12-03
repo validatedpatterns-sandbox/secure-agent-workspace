@@ -61,7 +61,7 @@ rejected by the container compiler; qualify one selected provider per sandbox.
 First run the offline contracts:
 
 ```sh
-make test-installer TEST_PATHS=tests/kubernetes_runtime
+make test TEST_PATHS=tests/kubernetes_runtime
 ```
 
 Node is required to execute the generated OpenClaw configuration. The Rust

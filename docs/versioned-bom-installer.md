@@ -182,8 +182,8 @@ flag on requires recreating the VM. See [Live inputs](#live-inputs).
 ## Testing
 
 ```bash
-make test-installer        # complete pytest suite, including tool-gate checks
-make test-tool-gate        # focused tool-action gate checks; needs Node
+make test
+make test TEST_PATHS=tests/installer/test_tool_gate.py  # Focused checks, requires Node
 make test-credential-proxy # Go vet and race tests
 SAW_NS=saw-<user> VM_NAME=<user> make test-credential-isolation
 ```

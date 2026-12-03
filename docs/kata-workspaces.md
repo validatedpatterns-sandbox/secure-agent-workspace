@@ -59,7 +59,20 @@ The pattern installs the Red Hat OpenShift sandboxed containers Operator in
 `openshift-sandboxed-containers-operator` (`values-prod.yaml`: a Namespace, an
 OperatorGroup scoped to it, and a Subscription from `redhat-operators` on the
 `stable` channel). The operator alone changes no node. Check that the
-Subscription has an installed CSV and that the CSV is `Succeeded`.
+Subscription has an installed CSV and that the CSV is `Succeeded`:
+
+```bash
+make kata-operator-check
+```
+
+The GitOps projector, enrollment Job, and RHDH registration preflight verify
+the Subscription's package and installed CSV through read-only, namespace-scoped
+permissions. A leftover Kata CRD or RuntimeClass does not qualify an absent or
+failed operator. This check runs after the pattern installs its operators;
+`make saw-init` can still prepare a fresh cluster before they exist. The
+operator is installed regardless of the optional Trustee setting. Installing
+the operator does not activate the worker runtime; the KataConfig remains
+opt-in. For the separate Trustee installation, see [Trustee setup](trustee.md).
 
 The `saw-kata` application (`charts/saw-kata`) creates the KataConfig below
 when enabled, selecting plain workers only (never control-plane nodes, even

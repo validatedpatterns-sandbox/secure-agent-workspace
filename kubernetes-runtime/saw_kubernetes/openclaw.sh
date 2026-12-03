@@ -39,4 +39,9 @@ fs.renameSync(tmp, batch);
 JS
 openclaw config set --batch-file "$OPENCLAW_CONFIG_PATH.saw-managed"
 rm -f "$OPENCLAW_CONFIG_PATH.saw-managed"
+# Host-executed automations (command/script payloads, condition triggers,
+# on-exit schedules, gateway-hosted streams) would run as this gateway,
+# outside the tool gate. OpenClaw reads the switch only here, at launch; the
+# agent cannot change the environment of this container's main process.
+export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1
 exec openclaw gateway run --bind loopback --port 18789

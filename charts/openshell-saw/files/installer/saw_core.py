@@ -213,6 +213,12 @@ class Sandbox:
     # Independent of the gateway VM's vm.gpu.enabled (KubeVirt hostDevices).
     # Off unless the BOM sandbox sets gpu.enabled. See docs/gpu-passthrough.md.
     gpu_enabled: bool = False
+    # `allowHostExecutedAutomations:` -- off by default: the OpenClaw gateway
+    # starts with OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1. Only for trusted
+    # deployments that need command, script, on-exit, condition-trigger or
+    # gateway-hosted stream automations (they run as the gateway, outside the
+    # tool gate). See docs/governance-interceptor.md.
+    host_automations: bool = False
     gpu_count: int = 1
 
     @property
@@ -302,7 +308,7 @@ PROFILE_PROVIDER_FIELDS = {
 }
 PROFILE_SANDBOX_FIELDS = {
     "name", "type", "enabled", "agent", "image", "providers", "model", "harnessRef", "env", "inference",
-    "harnessRequired", "ui", "gpu",
+    "harnessRequired", "ui", "gpu", "allowHostExecutedAutomations",
 }
 
 
@@ -370,7 +376,8 @@ def validate_profile_document(doc, kind, where="profile"):
     required = {"name", "type"} if kind == "Providers" else {"name"}
     for entry in entries:
         _profile_mapping(entry, allowed, required, where)
-        booleans = {"enabled", "credentialFree"} if kind == "Providers" else {"enabled", "harnessRequired"}
+        booleans = ({"enabled", "credentialFree"} if kind == "Providers"
+                    else {"enabled", "harnessRequired", "allowHostExecutedAutomations"})
         objects = {"refresh", "credentials"} if kind == "Providers" else {"harnessRef", "env", "inference", "ui"}
         for field_name, value in entry.items():
             if field_name in booleans:
@@ -400,6 +407,10 @@ def validate_profile_document(doc, kind, where="profile"):
                     if any(not isinstance(value, str) for value in credential.values()):
                         raise InstallerError(f"{where}: credential references must be strings")
         else:
+            if entry.get("allowHostExecutedAutomations") and \
+                    entry.get("type", "generic") not in ("openclaw", "nemoclaw"):
+                raise InstallerError(f"{where}: allowHostExecutedAutomations is only for "
+                                     "openclaw and nemoclaw sandboxes")
             if "ui" in entry:
                 ui = _profile_mapping(entry["ui"], {"route"}, set(), where)
                 if "route" in ui and type(ui["route"]) is not bool:
@@ -521,7 +532,9 @@ def parse_profiles(files, *, strict=False, document_check=None):
                         ui=dict(s.get("ui") or {}),
                         env=s.get("env") if s.get("env") is not None else {},
                         inference=_thinking_off(s.get("inference") if s.get("inference") is not None else {}),
-                        gpu_enabled=gpu_enabled, gpu_count=gpu_count))
+                        gpu_enabled=gpu_enabled, gpu_count=gpu_count,
+                        # Only a real `true` opts in; anything else keeps them off.
+                        host_automations=s.get("allowHostExecutedAutomations") is True))
             profile.workspaces.append(ws)
         profiles.append(profile)
     return profiles
@@ -1147,7 +1160,7 @@ __all__ = (
     'SANDBOX_TYPES', 'BASE_URL_CONFIG_KEYS', 'InstallerError', 'Provider', 'Sandbox', 'Workspace',
     'Profile', 'HarnessBundle', 'read_profile_files', '_yaml', 'parse_profiles', 'enabled_workspaces',
     'validate_profiles', 'ENV_NAME_RE', 'CREDENTIAL_NAME_RE', 'ENV_VALUE_LIMIT', 'SANDBOX_ENV_KEYS',
-    'INPUT_KEYS', 'secret_ref', 'secret_ref_problems', 'INFERENCE_KEYS', 'MODEL_LIMIT_KEYS', 'MODEL_SETTING_KEYS', 'INFERENCE_PROTOCOLS', 'THINKING_LEVELS', 'REASONING_EFFORTS',
+    'INPUT_KEYS', 'secret_ref', 'secret_ref_problems', 'INFERENCE_KEYS', 'MODEL_LIMIT_KEYS', 'MODEL_SETTING_KEYS', 'GATEWAY_SUPERVISOR', 'HOST_AUTOMATIONS_OFF', 'gateway_supervisor_script', 'INFERENCE_PROTOCOLS', 'THINKING_LEVELS', 'REASONING_EFFORTS',
     'PROVIDER_PROTOCOLS', 'check_env_value', 'sandbox_env_problems', 'input_problems',
     'check_base_url', 'resolve_bom_input', 'resolve_inference', 'inference_protocol', 'sandbox_inference_problems', 'harness_from_plan', 'profiles_from_plan',
     'validate_profile_document', 'apply_workspace_sequence', 'select_inference_provider',
@@ -1202,7 +1215,44 @@ def tool_gate_identity(owner, subject, workspace, sandbox):
             "sandbox": sandbox, "workspace": workspace}
 
 
-def tool_gate_bundle(here, identity, receipt_key=None, harness_rules=()):
+# The OpenClaw gateway's keep-alive supervisor. It lives in the read-only
+# gate volume (GATE_MOUNT), not the sandbox's writable state, so the agent
+# cannot edit how its own gateway starts (found in testing: an agent rewrote
+# a state-dir copy to drop the launch environment).
+GATEWAY_SUPERVISOR = "saw-gateway-supervise.sh"
+# OpenClaw reads this only at gateway start; config cannot change it. It
+# refuses host-executed automations (command/script payloads, condition
+# triggers, on-exit schedules, gateway-hosted streams), saved and manual runs
+# included. Scheduled agent turns still run.
+HOST_AUTOMATIONS_OFF = "OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1"
+
+
+def gateway_supervisor_script(host_automations=False):
+    """The supervisor: relaunch the control-UI gateway (:18789) if it exits.
+    Output goes to a file so a broken PID 1 stderr pipe can never take the
+    gateway down; a disposable tail mirrors it to PID 1."""
+    lines = [
+        "#!/bin/sh",
+        "# SAW: keep the OpenClaw control-UI gateway (:18789) alive; relaunch it",
+        "# if it exits. Installed read-only by the SAW installer; do not edit.",
+        "# Host-executed automations are enabled by this sandbox's profile."
+        if host_automations else f"export {HOST_AUTOMATIONS_OFF}",
+        "log=${OPENCLAW_HOME:-/sandbox}/.openclaw/state/openclaw-gateway.log",
+        'mkdir -p "${OPENCLAW_HOME:-/sandbox}/.openclaw/state" 2>/dev/null || true',
+        ': >> "$log" 2>/dev/null || true',
+        'cleanup() { kill "$mpid" 2>/dev/null; exit 0; }',
+        "trap cleanup INT TERM",
+        '( tail -n 0 -f "$log" >> /proc/1/fd/2 2>/dev/null ) & mpid=$!',
+        "while :; do",
+        '  openclaw gateway run --allow-unconfigured --bind lan --port 18789 >> "$log" 2>&1',
+        '  echo "saw: openclaw-gateway exited ($?); relaunching in 2s" >> "$log"',
+        "  sleep 2",
+        "done",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def tool_gate_bundle(here, identity, receipt_key=None, harness_rules=(), supervisor=None):
     """Build the identical policy, identity and OpenClaw extension for both runtimes.
 
     `harness_rules` are the enrolled harness's own tool rules
@@ -1244,6 +1294,8 @@ def tool_gate_bundle(here, identity, receipt_key=None, harness_rules=()):
         "plugin/index.js": (plugin, False),
         "plugin/tool-gate.mjs": ((here / "tool-gate.mjs").read_bytes(), False),
     }
+    if supervisor is not None:
+        tree[GATEWAY_SUPERVISOR] = (supervisor.encode(), False)
     digest = tree_digest({key: data for key, (data, _) in tree.items()})
     source = f"gate:{digest}"
     return tree, source, digest, policy_hash

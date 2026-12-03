@@ -80,6 +80,12 @@ def test_gitops_kata_preflight_checks_live_runtime(projector):
         "targets": {"default/notebook": {}}}
     crd = {"status": {"conditions": [{"type": "Established", "status": "True"}]}}
     observed = {
+        projector.preflight.OSC_SUBSCRIPTIONS_PATH: {"items": [{
+            "metadata": {"namespace": projector.preflight.OSC_NAMESPACE},
+            "spec": {"name": "sandboxed-containers-operator"}, "status": {"installedCSV": "osc.v1"}}]},
+        projector.preflight.OSC_CSVS_PATH: {"items": [{
+            "metadata": {"name": "osc.v1", "namespace": projector.preflight.OSC_NAMESPACE},
+            "status": {"phase": "Succeeded"}}]},
         "/apis/config.openshift.io/v1/clusterversions/version": {"status": {
             "conditions": [{"type": "Available", "status": "True"}],
             "desired": {"version": "4.22.22"}}},
@@ -100,6 +106,10 @@ def test_gitops_kata_preflight_checks_live_runtime(projector):
         observed["/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + name] = crd
     read = lambda path: observed.get(path, {})
     projector.verify_gitops_preflight(owner, site, "kata", read)
+    saved = observed.pop(projector.preflight.OSC_CSVS_PATH)
+    with pytest.raises(projector.preflight.PreflightError, match="SandboxedContainersUnavailable"):
+        projector.verify_gitops_preflight(owner, site, "kata", read)
+    observed[projector.preflight.OSC_CSVS_PATH] = saved
     runtime["handler"] = "runc"
     with pytest.raises(projector.preflight.PreflightError, match="RuntimeClassHandlerMismatch"):
         projector.verify_gitops_preflight(owner, site, "kata", read)

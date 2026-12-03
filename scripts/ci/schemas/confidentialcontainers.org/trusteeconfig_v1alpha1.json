@@ -1,0 +1,134 @@
+{
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "properties": {
+        "attestationTokenVerificationSpec": {
+          "properties": {
+            "tlsSecretName": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "httpsSpec": {
+          "properties": {
+            "tlsSecretName": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ibmSE": {
+          "properties": {
+            "pvName": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pvName"
+          ],
+          "type": "object"
+        },
+        "kbsServiceType": {
+          "type": "string"
+        },
+        "profileType": {
+          "type": "string"
+        },
+        "tlsConfig": {
+          "properties": {
+            "ciphers": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "groups": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "maxVersion": {
+              "pattern": "^1\\.[0-3]$",
+              "type": "string"
+            },
+            "minVersion": {
+              "pattern": "^1\\.[0-3]$",
+              "type": "string"
+            },
+            "profile": {
+              "enum": [
+                "old",
+                "intermediate",
+                "modern",
+                "custom"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "minVersion must not be greater than maxVersion",
+              "rule": "!has(self.minVersion) || !has(self.maxVersion) || self.minVersion <= self.maxVersion"
+            },
+            {
+              "message": "minVersion, maxVersion, ciphers and groups may only be set when profile is custom",
+              "rule": "self.profile == 'custom' || (!has(self.minVersion) && !has(self.maxVersion) && !has(self.ciphers) && !has(self.groups))"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "status": {
+      "properties": {
+        "isReady": {
+          "type": "boolean"
+        },
+        "kbsConfigRef": {
+          "properties": {
+            "apiVersion": {
+              "type": "string"
+            },
+            "fieldPath": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "type": "string"
+            },
+            "resourceVersion": {
+              "type": "string"
+            },
+            "uid": {
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-kubernetes-map-type": "atomic"
+        },
+        "statusDescription": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

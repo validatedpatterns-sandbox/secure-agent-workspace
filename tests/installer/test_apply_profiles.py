@@ -449,7 +449,7 @@ def test_the_gateway_waits_until_the_sandbox_accepts_exec(ab, fake_env, config, 
     calls = fake_env.openshell_calls()[before:]
     probes = [c for c in calls if c[:2] == ["sandbox", "exec"] and c[-1] == "true"]
     assert len(probes) >= 5
-    run = [i for i, c in enumerate(calls) if c[:2] == ["sandbox", "exec"] and 'cat > "$SUP"' in c[-1]]
+    run = [i for i, c in enumerate(calls) if c[:2] == ["sandbox", "exec"] and 'SUP=/sandbox/.saw/trusted/' in c[-1]]
     assert run and run[-1] > calls.index(probes[-1])
     assert fake_env.openshell_state()["notReadyExecs"] == 0
 
@@ -805,7 +805,7 @@ def test_workspace_confinement_failure_stops_apply(
     calls = [c for c in fake_env.openshell_calls()
              if c[:2] == ["sandbox", "exec"] and name in c]
     assert not any("openclaw plugins enable saw-tool-gate" in c[-1] for c in calls)
-    assert not any('cat > "$SUP"' in c[-1] for c in calls)
+    assert not any('SUP=/sandbox/.saw/trusted/' in c[-1] for c in calls)
 
 
 @pytest.mark.parametrize("target", ["default/notebook", "cuda-dev/cuda-sandbox"])
@@ -1002,7 +1002,7 @@ def test_confinement_repair_resumes_existing_agent_without_usable_provider(
     assert target not in json.loads(retry.confinement_stops_path.read_text())
     calls = fake_env.openshell_calls()[before:]
     assert not any("openclaw onboard" in c[-1] for c in calls)
-    assert any('cat > "$SUP"' in c[-1] for c in calls)
+    assert any('SUP=/sandbox/.saw/trusted/' in c[-1] for c in calls)
 
 
 def test_no_provider_does_not_start_an_unonboarded_agent(
@@ -1011,7 +1011,7 @@ def test_no_provider_does_not_start_an_unonboarded_agent(
         applier = applier_with_shipped_profiles(ab, config, creds)
         monkeypatch.setattr(applier, "find_provider", lambda *args: None)
         applier.apply(profiles)
-    assert not any('cat > "$SUP"' in c[-1] for c in fake_env.openshell_calls())
+    assert not any('SUP=/sandbox/.saw/trusted/' in c[-1] for c in fake_env.openshell_calls())
 
 
 def test_unreadable_confinement_stop_state_fails_closed(ab, fake_env, config, creds):
@@ -1035,7 +1035,7 @@ def test_failed_providerless_resume_keeps_confinement_hold(
     monkeypatch.setattr(retry, "find_provider", lambda *args: None)
     original_cli = retry.cli
     marker = ("# SAW: check saved OpenClaw supervisor" if failed_step == "saved-supervisor"
-              else 'cat > "$SUP"')
+              else 'SUP=/sandbox/.saw/trusted/')
     def fail_resume(*args, **kwargs):
         if args[:2] == ("sandbox", "exec") and "notebook" in args and marker in args[-1]:
             raise ab.InstallerError("resume transport failed")

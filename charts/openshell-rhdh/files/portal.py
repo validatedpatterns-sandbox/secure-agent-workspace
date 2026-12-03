@@ -988,6 +988,9 @@ def check_workspace_preflight(k8s, user, site, mode, profile, catalog):
             configs = k8s.call("GET", "/apis/kataconfiguration.openshift.io/v1/kataconfigs").get("items", [])
             nodes = k8s.call("GET", "/api/v1/nodes").get("items", [])
             kata_crd = "kataconfigs.kataconfiguration.openshift.io"
+            api_readiness["sandboxedOperator"] = _preflight.sandboxed_operator_ready(
+                k8s.call("GET", _preflight.OSC_SUBSCRIPTIONS_PATH).get("items"),
+                k8s.call("GET", _preflight.OSC_CSVS_PATH).get("items"))
             api_readiness[kata_crd] = _preflight.crd_established(k8s.call(
                 "GET", "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + kata_crd,
                 ok404=True))

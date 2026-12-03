@@ -127,11 +127,14 @@ endif
         nemoclaw-tui openclaw-tui nemoclaw-gui openclaw-gui \
         clean-stale-operators pre-uninstall uninstall pattern-uninstall \
         apf-keys apf-bundle apf-bundle-check governance-apf \
-        .check-saw-name .check-ssh-key .check-gateway-ca .check-prereqs
+        .check-saw-name .check-ssh-key .check-gateway-ca
 
 ##@ Setup and Images
 
-prereqs-check: .check-prereqs ## Check tools and cluster capacity before Pattern install
+prereqs-check: ## Check tools and cluster capacity before Pattern install
+	@$(SCRIPTS_DIR)/prereqs-check.sh
+	@$(SCRIPTS_DIR)/check-oidc-ca.sh; rc=$$?; [ $$rc -lt 2 ] || \
+		echo "Warning: set oidc.caBundle (above) before make saw-create."
 
 quickstart-prereqs-check: ## Check tools, capacity, CNV, and RHBK before quickstart
 	@PREREQS_MODE=quickstart $(SCRIPTS_DIR)/prereqs-check.sh
@@ -715,11 +718,6 @@ test-tool-gate: ## Tool-action gate tests (needs node on PATH)
 		echo "Run 'make saw-configure OPENSHELL_SAW_NAME=$(OPENSHELL_SAW_NAME)' first."; \
 		exit 1; \
 	}
-
-.check-prereqs:
-	@$(SCRIPTS_DIR)/prereqs-check.sh
-	@$(SCRIPTS_DIR)/check-oidc-ca.sh; rc=$$?; [ $$rc -lt 2 ] || \
-		echo "Warning: set oidc.caBundle (above) before make saw-create."
 
 .PHONY: .check-image-repo
 .check-image-repo:

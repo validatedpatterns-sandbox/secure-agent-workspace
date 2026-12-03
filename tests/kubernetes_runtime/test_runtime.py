@@ -53,6 +53,9 @@ def test_compiler_is_deterministic_and_uses_stock_driver_envelope(source):
     assert first == compile_profile(root, json.loads(json.dumps(config, sort_keys=True)))
     sb = first["workspaces"][0]["sandboxes"][0]
     assert sb["spec"]["command"] == ["sh", "-c", "sleep infinity"]
+    # A generic image's own TMPDIR may not be writable by the namespace UID;
+    # the boundary binary creates its Landlock probe there before the command.
+    assert sb["spec"]["template"]["environment"] == {"TMPDIR": "/tmp"}
     driver = sb["spec"]["template"]["driver_config"]["kubernetes"]
     assert driver["volumes"][0]["name"] == "saw-workspace"
     assert driver["volumes"][0]["persistent_volume_claim"] == {

@@ -465,10 +465,11 @@ exec openclaw gateway""")
                 raise ContractError(str(exc)) from exc
             spec = {"template": {"image": sandbox.image, "driver_config": {"kubernetes": driver}},
                     "providers": sorted(references), "command": command, "tty": False}
-            if sandbox.type in ("openclaw", "nemoclaw"):
-                # The boundary binary runs before the main command and inherits
-                # image TMPDIR. OpenShift assigns a distinct UID per namespace.
-                spec["template"]["environment"] = {"TMPDIR": "/tmp"}
+            # The boundary binary runs before the main command and inherits the
+            # image's TMPDIR (where it creates its Landlock probe). OpenShift
+            # assigns a distinct UID per namespace, which cannot write an
+            # image's own TMPDIR, so every sandbox type gets /tmp.
+            spec["template"]["environment"] = {"TMPDIR": "/tmp"}
             sandboxes.append({"name": sandbox.name, "spec": spec, "annotations": {REVISION: digest(spec)},
                               "labels": {MANAGED: "kubernetes-runtime", OWNER: owner}})
         workspaces.append({"name": ws_name, "providers": sorted(providers, key=lambda p: p["metadata"]["name"]),

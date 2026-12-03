@@ -19,6 +19,9 @@ URL = "https://vllm.models.svc.cluster.local/v1"
 MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ROOT = Path(__file__).resolve().parents[2]
 EXTRA_PROFILE = ROOT / "overrides/governance-profiles/custom-inference.yaml"
+# The optional model settings, as the inference Secret carries them.
+MODEL_SETTINGS = {"thinking": "high", "reasoning": "false", "max_tokens": "32768",
+                  "context_window": "128000"}
 DEFAULT_CATALOG = {"web-search": ["api.tavily.com", "api.search.brave.com", "registry.npmjs.org"],
                    "brave": ["api.search.brave.com"], "nvidia": ["integrate.api.nvidia.com"]}
 
@@ -36,7 +39,7 @@ def governed_catalog(fake_env):
 def custom_secrets(secrets_dir):
     inference = secrets_dir / "inference"
     for key, value in {"provider": "custom-inference",
-                       "url": URL + "/", "model": MODEL}.items():
+                       "url": URL + "/", "model": MODEL, **MODEL_SETTINGS}.items():
         (inference / key).write_text(value + "\n")
     return secrets_dir
 
@@ -64,7 +67,9 @@ def test_profile_is_valid_and_reads_url_and_model_from_the_secret(ab, profiles, 
     # ...the endpoint and model are the sandbox's (the URL normalised).
     sb = notebook(profiles)
     assert sb.inference_values == {"providerRef": "custom-inference", "protocol": "openai",
-                                   "baseUrl": URL, "model": MODEL, "timeoutSeconds": 300}
+                                   "baseUrl": URL, "model": MODEL, "timeoutSeconds": 300,
+                                   "thinking": "high", "reasoning": False,
+                                   "maxTokens": 32768, "contextWindow": 128000}
     assert (ab.sandbox_endpoint(sb, custom), ab.sandbox_model(sb, custom)) == (URL, MODEL)
 
 
@@ -391,6 +396,8 @@ def test_a_thinking_level_marks_the_model_as_reasoning_and_sets_its_default(
     """OpenClaw offers only default/off for a custom model unless its entry
     says reasoning: true and lists the efforts; the level is then the model's
     default (a chat's /think still overrides it)."""
+    for key in ("reasoning", "maxTokens", "contextWindow"):
+        notebook(profiles).inference.pop(key, None)
     notebook(profiles).inference["thinking"] = "medium"
     creds = resolve(ab, profiles, custom_secrets)
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
@@ -422,6 +429,87 @@ def test_a_thinking_level_marks_the_model_as_reasoning_and_sets_its_default(
         "agents.defaults.models"][model_id] == {}
 
 
+def test_reasoning_false_keeps_the_thinking_default_and_sets_the_token_limits(
+        ab, fake_env, config, profiles, custom_secrets, governed_catalog):
+    """MODEL_REASONING=false with a thinking level: the level stays the
+    model's default but no reasoning_effort is sent; maxTokens and
+    contextWindow land on the model's entry."""
+    creds = resolve(ab, profiles, custom_secrets)
+    ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
+    state = fake_env.openshell_state()
+    sb = state["sandboxes"]["default/notebook"]
+    sb["openclawConfig"]["models.providers.custom-inference.models"] = [
+        {"id": MODEL, "name": MODEL, "contextWindow": 200000, "reasoning": True,
+         "compat": {"supportedReasoningEfforts": ["low", "medium", "high"]}}]
+    fake_env.set_openshell_state(state)
+    ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
+    cfg = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    assert cfg["models.providers.custom-inference.models"] == [
+        {"id": MODEL, "name": MODEL, "contextWindow": 128000, "maxTokens": 32768, "reasoning": False}]
+    assert cfg["agents.defaults.models"][f"custom-inference/{MODEL}"] == {"params": {"thinking": "high"}}
+
+
+def test_cleared_settings_restore_the_model_entry(
+        ab, fake_env, config, custom_secrets, governed_catalog):
+    """Set, clear, reapply: a setting removed from the Secret gives the model
+    entry its original value back (or removes a field it did not have), and
+    a later apply leaves it alone. OpenClaw's onboarding keeps existing model
+    metadata, so the installer has to undo its own overrides."""
+    original = {"id": MODEL, "name": MODEL, "contextWindow": 200000, "reasoning": True,
+                "compat": {"supportedReasoningEfforts": ["low", "medium", "high"]}}
+
+    def apply():
+        profiles = ab.parse_profiles(profile_files("custom-inference"))
+        ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
+        return fake_env.openshell_state()["sandboxes"]["default/notebook"]
+
+    apply()
+    state = fake_env.openshell_state()
+    state["sandboxes"]["default/notebook"]["openclawConfig"][
+        "models.providers.custom-inference.models"] = [dict(original), {"id": "other"}]
+    fake_env.set_openshell_state(state)
+    sb = apply()
+    assert sb["openclawConfig"]["models.providers.custom-inference.models"][0] == {
+        "id": MODEL, "name": MODEL, "contextWindow": 128000, "maxTokens": 32768, "reasoning": False}
+
+    for key in ("thinking", "reasoning", "max_tokens", "context_window"):
+        (custom_secrets / "inference" / key).unlink()
+    sb = apply()
+    cfg = sb["openclawConfig"]
+    assert cfg["models.providers.custom-inference.models"] == [original, {"id": "other"}]
+    assert cfg["agents.defaults.models"][f"custom-inference/{MODEL}"] == {}
+    assert json.loads(sb["files"][".openclaw/saw-model-settings.json"]) == {}
+    assert apply()["openclawConfig"]["models.providers.custom-inference.models"] == [original, {"id": "other"}]
+
+
+def test_clearing_one_setting_keeps_the_others(ab, fake_env, config, custom_secrets, governed_catalog):
+    """Only the removed setting is restored; a field the model entry did not
+    have before is removed rather than left at the old override."""
+    def apply():
+        profiles = ab.parse_profiles(profile_files("custom-inference"))
+        ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
+        return fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+
+    apply()
+    state = fake_env.openshell_state()
+    state["sandboxes"]["default/notebook"]["openclawConfig"][
+        "models.providers.custom-inference.models"] = [{"id": MODEL, "name": MODEL}]
+    fake_env.set_openshell_state(state)
+    assert apply()["models.providers.custom-inference.models"] == [
+        {"id": MODEL, "name": MODEL, "contextWindow": 128000, "maxTokens": 32768, "reasoning": False}]
+    (custom_secrets / "inference" / "max_tokens").unlink()
+    assert apply()["models.providers.custom-inference.models"] == [
+        {"id": MODEL, "name": MODEL, "contextWindow": 128000, "reasoning": False}]
+
+
+@pytest.mark.parametrize("key,value", [("reasoning", "no"), ("maxTokens", 0),
+                                       ("contextWindow", "big"), ("maxTokens", True)])
+def test_bad_reasoning_or_token_limits_are_refused(ab, profiles, key, value):
+    sb = notebook(profiles)
+    sb.inference[key] = value
+    assert ab.sandbox_inference_problems(sb, {"custom-inference": "custom-inference"})
+
+
 @pytest.mark.parametrize("level", ["max", "Medium", 1])
 def test_an_unknown_thinking_level_is_refused(ab, profiles, level):
     sb = notebook(profiles)
@@ -433,5 +521,39 @@ def test_an_unquoted_yaml_off_means_off(ab):
     """YAML 1.1 reads `thinking: off` as false; it still means off."""
     files = profile_files("custom-inference")
     key = next(k for k in files if k.endswith("__sandbox.yaml"))
-    files[key] = files[key].replace('timeoutSeconds: "300"', 'timeoutSeconds: "300"\n        thinking: off')
+    doc = yaml.safe_load(files[key])
+    doc["spec"]["sandboxes"][0]["inference"]["thinking"] = "off"
+    files[key] = yaml.safe_dump(doc).replace("thinking: 'off'", "thinking: off")
     assert notebook(ab.parse_profiles(files)).inference["thinking"] == "off"
+
+
+def test_model_settings_left_out_of_the_secret_are_not_applied(ab, profiles, custom_secrets):
+    """The settings are optional Secret inputs: an absent or empty key leaves
+    the setting out, so OpenClaw keeps its own default."""
+    (custom_secrets / "inference" / "thinking").unlink()
+    (custom_secrets / "inference" / "max_tokens").write_text("\n")
+    resolve(ab, profiles, custom_secrets)
+    values = notebook(profiles).inference_values
+    assert "thinking" not in values and "maxTokens" not in values
+    assert (values["reasoning"], values["contextWindow"]) == (False, 128000)
+    for key in ("reasoning", "context_window"):
+        (custom_secrets / "inference" / key).unlink()
+    profiles2 = ab.parse_profiles(profile_files("custom-inference"))
+    resolve(ab, profiles2, custom_secrets)
+    assert not set(ab.MODEL_SETTING_KEYS) & set(notebook(profiles2).inference_values)
+
+
+@pytest.mark.parametrize("key,value", [("thinking", "max"), ("reasoning", "no"),
+                                       ("max_tokens", "0"), ("context_window", "big")])
+def test_bad_model_settings_in_the_secret_are_refused(ab, profiles, custom_secrets, key, value):
+    (custom_secrets / "inference" / key).write_text(value + "\n")
+    with pytest.raises(ab.InstallerError, match="inference"):
+        resolve(ab, profiles, custom_secrets)
+
+
+def test_the_secret_settings_are_optional_form_fields(ab, profiles):
+    """Shipped as inputs, not literals: valid, and not required."""
+    spec = notebook(profiles).inference
+    for key in ab.MODEL_SETTING_KEYS:
+        assert spec[key]["required"] is False
+    assert not ab.sandbox_inference_problems(notebook(profiles), {"custom-inference": "custom-inference"})

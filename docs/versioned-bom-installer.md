@@ -164,7 +164,9 @@ in projected Secrets mounted into the credential proxy.
 1. Change `bom:` in the chart values (versions + digests; tags are refused
    at render time and by the installer).
 2. Sync/upgrade the chart. The installer ConfigMap is part of the VM template
-   checksum, so KubeVirt marks the VM `RestartRequired`.
+   checksum, so the template no longer matches the running VM. KubeVirt does
+   not restart it, and may not mark it `RestartRequired`;
+   `make saw-restart-pending` lists it either way.
 3. `virtctl restart <vm>` (or `make saw-restart`). On boot,
    `saw-install` installs only the changed components.
 

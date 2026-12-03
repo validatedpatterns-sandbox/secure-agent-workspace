@@ -50,8 +50,8 @@ make saw-create OPENSHELL_SAW_NAME=my-saw
 ```
 
 To build the supported disk in-cluster, run `make gateway-build-podman`.
-`make gateway-build` also selects Podman by default. Kubernetes container and
-Kata workspaces use their own images and run as pods without this gateway disk.
+Kubernetes container and Kata workspaces use their own images and run as pods
+without this gateway disk.
 [Container workspaces](container-workspaces.md) · [Kata workspaces](kata-workspaces.md)
 
 Docker Buildx packages and publishes the Podman disk as an OCI image. The

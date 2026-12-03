@@ -57,7 +57,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
     targets = (
         "pattern-install pattern-uninstall uninstall pre-uninstall lint test test-deployment "
-        "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build gateway-build "
+        "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build "
         "gateway-build-podman images-mirror keycloak-deploy "
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "
         "saw-create saw-configure saw-list saw-logs saw-status saw-restart saw-restart-pending "
@@ -129,19 +129,24 @@ esac
     assert log.read_text().splitlines() == expected
 
 
-def test_invalid_runtime_stops_before_build():
+def test_invalid_runtime_stops_before_build(tmp_path):
+    for command in ("oc", "helm"):
+        executable(tmp_path / command, 'touch "$CALLS"\n')
+    calls = tmp_path / "calls"
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", CALLS=str(calls))
     for runtime in ("invalid", "docker"):
-        result = run_make("gateway-build", f"CONTAINER_RUNTIME={runtime}")
+        result = run_make("gateway-build-podman", f"CONTAINER_RUNTIME={runtime}", "PUSH_IMAGE_REPO=", env=env)
         assert result.returncode != 0
         assert "CONTAINER_RUNTIME=podman only" in result.stderr
+        assert not calls.exists()
 
 
 @pytest.mark.parametrize("cdi", [True, False])
-@pytest.mark.parametrize("target,options,image", [
-    ("gateway-build-podman", ["GATEWAY_GPU=true"], "openshell-gateway-gpu"),
-    ("gateway-build", ["CONTAINER_RUNTIME=podman"], "openshell-gateway"),
+@pytest.mark.parametrize("gpu,image", [
+    ("true", "openshell-gateway-gpu"),
+    ("false", "openshell-gateway"),
 ])
-def test_gateway_build_only_changes_its_own_golden_objects(tmp_path, cdi, target, options, image):
+def test_gateway_build_only_changes_its_own_golden_objects(tmp_path, cdi, gpu, image):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "calls"
@@ -158,7 +163,7 @@ esac
                HAS_CDI=str(cdi).lower())
     env.pop("IMAGE_REPO", None)
     env.pop("PUSH_IMAGE_REPO", None)
-    result = run_make(target, *options, env=env)
+    result = run_make("gateway-build-podman", f"GATEWAY_GPU={gpu}", "CONTAINER_RUNTIME=podman", env=env)
     assert result.returncode == 0, result.stderr
     assert "deprecated" not in result.stderr
     calls = log.read_text()
@@ -558,7 +563,6 @@ exit "${DOCKER_STATUS:-0}"
 
 
 @pytest.mark.parametrize("target", ["sandbox-build", "cli-build", "gateway-build-podman",
-                                    "gateway-build",
                                     "governance-interceptor-build"])
 @pytest.mark.parametrize("repo", [None, "ghcr.io/validatedpatterns-sandbox", "ghcr.io/VALIDATEDPATTERNS-SANDBOX/", "ghcr.io/example"])
 def test_manual_builds_keep_images_local_unless_safe_destination_is_explicit(tmp_path, target, repo):
@@ -1012,7 +1016,7 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
 
 
 @pytest.mark.parametrize("target", [
-    "keycloak-issuer", "credential-proxy-image",
+    "keycloak-issuer", "credential-proxy-image", "gateway-build",
     "nemoclaw-tui", "openclaw-tui", "nemoclaw-gui", "openclaw-gui",
 ])
 def test_retired_target_was_removed(target):

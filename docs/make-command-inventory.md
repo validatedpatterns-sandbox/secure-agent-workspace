@@ -4,13 +4,13 @@ November 30 sync follow-up, reviewed December 3, 2026. This inventory covers the
 
 | Current interface | Verified count |
 |---|---:|
-| Commands listed in `make help` | 105 |
+| Commands listed in `make help` | 104 |
 | Compatibility names outside help | 4 |
 | Internal prerequisites outside help | 7 |
-| Distinct active project targets | **116** |
+| Distinct active project targets | **115** |
 | Previously deprecated aliases already removed | **27** |
 
-Of the 116 active targets, 110 are kept, four branded UI names forward to the canonical commands, and two targets are deprecated. Both deprecated targets warn when run and remain listed in help. The private `.check-prereqs` rule was folded into `make prereqs-check`. The 27 retired aliases are listed below.
+Of the 115 active targets, 110 are kept, four branded UI names forward to the canonical commands, and one target is deprecated. The deprecated target warns when run and remains listed in help. The private `.check-prereqs` rule was folded into `make prereqs-check`. The 27 retired aliases are listed below.
 
 **External use is unknown for every entry.** The evidence is limited to this checkout. A documented command, CI invocation or shared prerequisite establishes a repository use. Absence of a checked-in caller cannot establish that downstream runbooks, shell scripts or image pullers have migrated.
 
@@ -20,7 +20,6 @@ Of the 116 active targets, 110 are kept, four branded UI names forward to the ca
 |---|---|
 | OIDC helpers | **Keep the public commands and stop at the shared decoder for this cleanup.** Make and the Python CLI already read identity claims through the same standard-library module. The shell path also supports direct `refresh` and `token` actions, Keycloak namespace/realm discovery, and state-checked browser callbacks. Make logout attempts remote revocation and local gateway credential cleanup even if one fails. Replacing it with the Python login module would require explicit parity for those behaviors, cache format, CA trust and exit codes, plus a way to run from a checkout without installing the CLI. Keep the VM issuer-CA preflight separate from workstation login. [Claim reader](../cli/src/openshell_saw/token_claims.py) · [Shell OIDC actions](../scripts/oidc-login.sh) · [Python OIDC](../cli/src/openshell_saw/oidc.py) · [Logout contract tests](../tests/scripts/test_make_interface.py) |
 | SAW list and delete | **Keep both scripts and their separate CLI contracts.** Make list joins Helm releases and labelled VMs, including Pattern-only VMs. CLI list starts from Helm releases, includes legacy chart names and accepts a namespace filter. CLI delete confirms a Helm uninstall and keeps the namespace. Make VM delete schedules the named VM/disk for deletion, removes the release if present, then checks the namespace ownership label. Container/Kata delete checks the installation identity before uninstalling its release. Sharing lookup functions preserves these differences. A common destructive entry point would change the scope of deletion for existing callers. [Shared reads](../scripts/lib/saw-cluster.sh) · [Make list](../scripts/saw-list.sh) · [VM delete](../scripts/saw-delete.sh) · [Container delete](../scripts/container-workspace.py) · [CLI commands](../cli/src/openshell_saw/cli.py) · [CLI inventory](../cli/src/openshell_saw/helm.py) |
-| Stale operators | `make clean-stale-operators` now warns and still runs the read-only CRD inspection. Use `scripts/inspect-stale-operators.sh` directly. [Diagnostic](../scripts/inspect-stale-operators.sh) · [Deployment guide](deployment-guide.md#make-target-reference) |
 | Docker compatibility disk | **Deprecated in this worktree.** Both Docker build spellings warn and still produce the separate amd64 `openshell-gateway-docker` disk. CI continues publishing its tags directly for existing consumers. For SAW VMs use `openshell-gateway` or build it with `make gateway-build-podman`. Both Podman architectures still publish by digest through the shared Docker Buildx action. Downstream compatibility users are unknown and no removal date has been set. [CI matrix](../.github/workflows/build-openshell-gateway.yml#L37) · [VM chart guard](../charts/openshell-saw/templates/virtualmachine.yaml#L3) · [Image guide](container-images.md) |
 | Sandbox and notebook builds | **Keep both.** The sandbox build consumes a freshly built discovery digest. The notebook helper adapts a BOM-pinned image for OpenShift namespace UIDs and prints site values for container/Kata deployment. Substituting either output would break the other workflow. [Pattern E2E build list](../scripts/ci/pattern_e2e.py#L994) · [Notebook helper](../scripts/container-notebook-image.sh) · [Kata guide](kata-workspaces.md) |
 | TUI and GUI spellings | `make saw-tui` and `make saw-gui` own the recipes and check the SAW name and gateway CA. The four branded spellings forward to those targets. Existing sandbox, workspace and port overrides still apply. [TUI](../scripts/saw-tui.sh) · [GUI](../scripts/saw-gui.sh) · [Examples](bom-architecture.md#make-targets) |
@@ -78,7 +77,6 @@ Of the 116 active targets, 110 are kept, four branded UI names forward to the ca
 
 | Make target | Decision | Rationale and migration impact | Evidence |
 |---|---|---|---|
-| `clean-stale-operators` | Deprecated | Warns on stderr and runs the read-only CRD diagnostic. Use `scripts/inspect-stale-operators.sh`. | [quickstart](../Makefile-quickstart#L285) · [guide](deployment-guide.md) |
 | `pre-uninstall` | Keep | Runs each operator cleanup script with `mark` to record ownership, drains GitOps writers and prepares resources before the framework uninstall. Order matters. | [quickstart](../Makefile-quickstart#L294) |
 | `uninstall` | Keep | Coordinates pre-uninstall, framework removal or missing-Pattern handling, then OLM cleanup. This owns the actual pattern teardown. | [quickstart](../Makefile-quickstart#L304) · [runner](../scripts/test-deployment.sh#L178) |
 | `pattern-uninstall` | Keep | Documented Pattern lifecycle spelling. Already delegates to `uninstall` and costs no separate implementation. | [quickstart](../Makefile-quickstart#L316) · [README](../README.md) |

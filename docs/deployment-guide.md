@@ -809,9 +809,8 @@ the Helm-only `cleanupOnDelete=false` firewall caveat.
 ## Make target reference
 
 These aliases have been removed. The table lists their historical replacements.
-For SAW VMs use `gateway-build-podman`. The `gateway-build-docker` replacement
-is itself deprecated and still builds the amd64 compatibility disk. Run
-`make help` for the current command list.
+For SAW VMs use `gateway-build-podman`. Run `make help` for the current command
+list.
 
 | Previous target | Current target |
 |---|---|
@@ -820,7 +819,7 @@ is itself deprecated and still builds the amd64 compatibility disk. Run
 | `build-nemoclaw` | `sandbox-build` |
 | `build-nemoclaw-cli` | `cli-build` |
 | `build-gateway-podman` | `gateway-build-podman` |
-| `build-gateway-docker` | `gateway-build-docker` |
+| `build-gateway-docker` | `gateway-build-podman` |
 | `build-governance-interceptor` | `governance-interceptor-build` |
 | `build-governance-interceptor-local` | `governance-interceptor-build-local` |
 | `copy-images` | `images-mirror` |
@@ -845,10 +844,8 @@ is itself deprecated and still builds the amd64 compatibility disk. Run
 
 `make gateway-build` defaults to the supported Podman disk, `openshell-gateway`.
 Use `make gateway-build-podman` to select it explicitly. The former
-`build-gateway-docker` alias led to `make gateway-build-docker`. That target and
-`make gateway-build CONTAINER_RUNTIME=docker` now warn and still build the
-**deprecated** amd64 `openshell-gateway-docker` disk for existing consumers.
-The SAW VM chart requires Podman.
+`build-gateway-docker` alias now maps to `make gateway-build-podman`; Docker
+compatibility disk builds have been retired. The SAW VM chart requires Podman.
 
 Operator removal happens during pattern uninstall.
 

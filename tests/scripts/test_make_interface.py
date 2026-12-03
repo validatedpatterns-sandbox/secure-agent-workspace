@@ -58,7 +58,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
     targets = (
         "pattern-install pattern-uninstall uninstall pre-uninstall lint test test-deployment "
         "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build gateway-build "
-        "gateway-build-podman gateway-build-docker images-mirror keycloak-deploy "
+        "gateway-build-podman images-mirror keycloak-deploy "
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "
         "saw-create saw-configure saw-list saw-logs saw-status saw-restart saw-restart-pending "
         "saw-vm-ssh saw-ssh saw-tui saw-gui saw-delete quickstart-delete "
@@ -71,8 +71,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
     for target in targets:
         assert len(re.findall(rf"^  {target}\s", plain, re.MULTILINE)) == 1
     assert "Deprecated aliases" not in plain
-    assert re.search(r"^  gateway-build-docker\s+Deprecated.*gateway-build-podman", plain, re.MULTILINE)
-    assert re.search(r"^  gateway-build\s+.*CONTAINER_RUNTIME=docker.*deprecated", plain, re.MULTILINE)
+    assert "gateway-build-docker" not in plain
 
 
 @pytest.mark.parametrize("name", ["saw", "nemoclaw", "openclaw"])
@@ -131,19 +130,18 @@ esac
 
 
 def test_invalid_runtime_stops_before_build():
-    result = run_make("gateway-build", "CONTAINER_RUNTIME=invalid")
-    assert result.returncode != 0
-    assert "podman or docker" in result.stderr
+    for runtime in ("invalid", "docker"):
+        result = run_make("gateway-build", f"CONTAINER_RUNTIME={runtime}")
+        assert result.returncode != 0
+        assert "CONTAINER_RUNTIME=podman only" in result.stderr
 
 
 @pytest.mark.parametrize("cdi", [True, False])
-@pytest.mark.parametrize("target,options,runtime,image", [
-    ("gateway-build-podman", ["GATEWAY_GPU=true"], "podman", "openshell-gateway-gpu"),
-    ("gateway-build-docker", ["CONTAINER_RUNTIME=podman"], "docker", "openshell-gateway-docker"),
-    ("gateway-build", ["CONTAINER_RUNTIME=docker"], "docker", "openshell-gateway-docker"),
-    ("gateway-build", ["CONTAINER_RUNTIME=podman"], "podman", "openshell-gateway"),
+@pytest.mark.parametrize("target,options,image", [
+    ("gateway-build-podman", ["GATEWAY_GPU=true"], "openshell-gateway-gpu"),
+    ("gateway-build", ["CONTAINER_RUNTIME=podman"], "openshell-gateway"),
 ])
-def test_gateway_build_only_changes_its_own_golden_objects(tmp_path, cdi, target, options, runtime, image):
+def test_gateway_build_only_changes_its_own_golden_objects(tmp_path, cdi, target, options, image):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "calls"
@@ -162,14 +160,14 @@ esac
     env.pop("PUSH_IMAGE_REPO", None)
     result = run_make(target, *options, env=env)
     assert result.returncode == 0, result.stderr
-    assert result.stderr.count("openshell-gateway-docker disk are deprecated") == (runtime == "docker")
+    assert "deprecated" not in result.stderr
     calls = log.read_text()
     assert f"start-build {image} -n openshell-agents --follow --wait" in calls
     assert f"helm upgrade --install {image}-image " in calls
-    assert f"--set containerRuntime={runtime}" in calls
+    assert "--set containerRuntime=podman" in calls
     assert ("--set gpu.enabled=true" in calls) == (image == "openshell-gateway-gpu")
-    assert ("--set gpu.enabled=" in calls) == (runtime == "podman")
-    for other in {"openshell-gateway", "openshell-gateway-gpu", "openshell-gateway-docker"} - {image}:
+    assert "--set gpu.enabled=" in calls
+    for other in {"openshell-gateway", "openshell-gateway-gpu"} - {image}:
         assert not re.search(rf"(?:^|[=\\s]){other}(?:-golden|-image)?(?:\\s|$)", calls)
     assert (f"delete dv {image}-golden" in calls) == cdi
     assert (f"delete datasource {image}" in calls) == cdi
@@ -521,10 +519,6 @@ esac
     assert log.read_text().splitlines() == expected
     assert f"Mirrored openshell-gateway:{tag} as {destinations}." in result.stdout
     assert "deprecated" not in result.stderr
-    result = run_make("images-mirror", f"IMAGE_TAG={tag}", "MIRROR_IMAGES=openshell-gateway-docker", env=env)
-    assert result.returncode == 0, result.stderr
-    assert "openshell-gateway-docker is deprecated" in result.stderr
-    assert f"Mirrored openshell-gateway-docker:{tag}" in result.stdout
     log.unlink()
     result = run_make("images-mirror", "IMAGE_TAG=sha-missing", env=dict(env, FAIL_MIRROR="1"))
     assert result.returncode != 0
@@ -569,7 +563,7 @@ exit "${DOCKER_STATUS:-0}"
 
 
 @pytest.mark.parametrize("target", ["sandbox-build", "cli-build", "gateway-build-podman",
-                                    "gateway-build-docker", "gateway-build",
+                                    "gateway-build",
                                     "governance-interceptor-build"])
 @pytest.mark.parametrize("repo", [None, "ghcr.io/validatedpatterns-sandbox", "ghcr.io/VALIDATEDPATTERNS-SANDBOX/", "ghcr.io/example"])
 def test_manual_builds_keep_images_local_unless_safe_destination_is_explicit(tmp_path, target, repo):

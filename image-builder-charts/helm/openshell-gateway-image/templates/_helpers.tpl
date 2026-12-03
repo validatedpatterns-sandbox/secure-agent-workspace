@@ -3,12 +3,10 @@
 {{- end }}
 
 {{- define "openshell-gateway-image.imageName" -}}
-{{- if and .Values.gpu.enabled (eq .Values.containerRuntime "docker") -}}
-{{- fail "gpu.enabled requires containerRuntime=podman" -}}
+{{- if ne .Values.containerRuntime "podman" -}}
+{{- fail "containerRuntime must be podman; Docker compatibility images are retired" -}}
 {{- else if .Values.gpu.enabled -}}
 openshell-gateway-gpu
-{{- else if eq .Values.containerRuntime "docker" -}}
-openshell-gateway-docker
 {{- else -}}
 openshell-gateway
 {{- end -}}

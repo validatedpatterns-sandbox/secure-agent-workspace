@@ -54,14 +54,9 @@ To build the supported disk in-cluster, run `make gateway-build-podman`.
 Kata workspaces use their own images and run as pods without this gateway disk.
 [Container workspaces](container-workspaces.md) · [Kata workspaces](kata-workspaces.md)
 
-### Deprecated Docker compatibility disk
-
-CI still publishes `openshell-gateway-docker` for existing amd64 consumers.
-Both `make gateway-build-docker` and `make gateway-build CONTAINER_RUNTIME=docker`
-warn and still build that disk. Use `openshell-gateway` for SAW VMs. The
-`docker://` prefix in a disk source identifies an OCI registry transport.
-Docker Buildx packages and publishes the supported Podman image in CI.
-[Published images and tags](container-images.md)
+Docker Buildx packages and publishes the Podman disk as an OCI image. The
+`docker://` prefix in a disk source identifies registry transport, not a guest
+Docker runtime. [Published images and tags](container-images.md)
 
 ## Connecting to the TUI
 

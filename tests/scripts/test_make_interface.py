@@ -462,12 +462,20 @@ def test_image_mirror_uses_selected_ghcr_tag_without_fallback(tmp_path, tag):
     echo "$*" >> "$MIRROR_LOG"
     if [[ "${FAIL_MIRROR:-0}" == 1 ]]; then echo "manifest unknown" >&2; exit 2; fi ;;
   "tag "*) echo "$*" >> "$MIRROR_LOG" ;;
+  "registry login "*) echo "$*" >> "$LOGIN_LOG" ;;
   *) : ;;
 esac
 ''')
-    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", MIRROR_LOG=str(log))
+    logins = tmp_path / "login.log"
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", MIRROR_LOG=str(log), LOGIN_LOG=str(logins))
+    env.pop("XDG_RUNTIME_DIR", None)   # the utility container has none
     result = run_make("images-mirror", f"IMAGE_TAG={tag}", env=env)
     assert result.returncode == 0, result.stderr
+    # Login and mirror share a private auth file, never the default location.
+    login, = logins.read_text().splitlines()
+    auth = login.split("--registry-config=", 1)[1]
+    assert auth.endswith("/auth.json") and not Path(auth).exists()
+    log.write_text(log.read_text().replace(f" --registry-config={auth}", ""))
     expected = [
         f"image mirror ghcr.io/validatedpatterns-sandbox/openshell-gateway:{tag} "
         f"registry.example/openshell-agents/openshell-gateway:{tag} "

@@ -98,3 +98,61 @@ def test_only_declared_settings_are_read(source):
     agent(source, "custom-inference", "org/model")
     before = compiled(source)
     assert compiled(source, thinking="high") == before
+
+
+def mutable(source):
+    """A lifecycle workspace: the model (and its settings) come from the gate."""
+    import base64
+    key = base64.b64encode(bytes.fromhex("302a300506032b6570032100") + bytes(range(32))).decode()
+    source[1]["bindings"]["default/toolbox"]["toolGate"] = {
+        "ownerLogin": "alice", "receiptKey": key, "modelSelector": True,
+        "trusted": {"claimName": "saw-gate-test", "uid": "gate-uid", "readOnly": True},
+        "audit": {"claimName": "saw-audit-test", "uid": "audit-uid", "readOnly": False}}
+
+
+def config_from_gate(command, selection):
+    """Run the startup's config builder with `selection` as the gate's model.json."""
+    if not shutil.which("node"):
+        pytest.skip("node is required to execute the compiled startup")
+    js = command[2].split("<<'JS'\n", 1)[1].split("\nJS\n", 1)[0]
+    js = js.split("const target = process.env.OPENCLAW_CONFIG_PATH;", 1)[0]
+    js = js.split("// Best-effort audit", 1)[0].split("const root =", 1)[0]  # stop before the gate preflight
+    js = js.replace("fs.readFileSync('/sandbox/.saw/trusted/model.json','utf8')", json.dumps(json.dumps(selection)))
+    done = subprocess.run(["node", "-"], input=js + "\nconsole.log(JSON.stringify(config));",
+                          capture_output=True, text=True)
+    return done.returncode, (json.loads(done.stdout) if done.returncode == 0 else done.stderr)
+
+
+def test_mutable_model_settings_follow_each_publication(source):
+    """create -> update -> clear: the compiled command is stable (it holds the
+    enrollment-time values only for validation) and OpenClaw gets the settings
+    published with the current selection."""
+    agent(source, "custom-inference", "org/model")
+    declare_settings(source)
+    mutable(source)
+    command = compiled(source, thinking="high", maxTokens="32768")
+    selections = [{"thinking": "high", "maxTokens": 32768}, {"thinking": "high", "maxTokens": 16384}, {}]
+    entries = []
+    for generation, settings in enumerate(selections, 1):
+        code, config = config_from_gate(command, {"generation": generation, "model": "org/model",
+                                                  "settings": settings})
+        assert code == 0, config
+        entries.append((model_entry(config), config["agents"]["defaults"].get("models")))
+    assert entries[0][0]["maxTokens"] == 32768 and entries[0][0]["reasoning"] is True
+    assert entries[1][0]["maxTokens"] == 16384
+    assert list(entries[1][1].values()) == [{"params": {"thinking": "high"}}]
+    assert entries[2] == ({"id": "org/model", "name": "org/model"}, None), "cleared settings use the defaults"
+
+
+def test_mutable_model_keeps_literal_settings_and_rejects_bad_publications(source):
+    agent(source, "custom-inference", "org/model")
+    declare_settings(source)
+    sandbox(source, lambda s: s["inference"].update(contextWindow=128000))
+    mutable(source)
+    command = compiled(source)
+    code, config = config_from_gate(command, {"generation": 1, "model": "org/model", "settings": {"reasoning": False}})
+    assert code == 0, config
+    assert model_entry(config) == {"id": "org/model", "name": "org/model", "contextWindow": 128000, "reasoning": False}
+    for bad in [{"thinking": "max"}, {"maxTokens": "16384"}, {"maxTokens": 0}, {"temperature": 1}, []]:
+        code, _ = config_from_gate(command, {"generation": 1, "model": "org/model", "settings": bad})
+        assert code != 0, bad

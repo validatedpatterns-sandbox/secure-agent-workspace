@@ -178,6 +178,12 @@ stated (`openai`): the installer cannot infer it for a profile of your own.
   the pod. The OpenClaw config is rewritten at every container start, so a
   cleared setting returns to OpenClaw's default. Without any settings the
   pod's startup command is unchanged.
+- When the owner can change the model later (model lifecycle), the settings
+  are published with it: the gate preparation Job writes them into the
+  trusted `model.json` beside the selected model (`{}` when none is set), and
+  OpenClaw's startup reads them from there. Changing or clearing a setting
+  restarts the workspace with the new values; the values given at enrollment
+  are only used to validate the first compile.
 
 ### Keycloak compatibility
 

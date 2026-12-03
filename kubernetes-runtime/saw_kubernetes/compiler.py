@@ -189,21 +189,62 @@ def _model_settings(info):
     return entry, thinking
 
 
+# With a mutable model, the settings read from inputs come from the gate's
+# model.json with the model, so an owner's later change (or clearing one)
+# reaches OpenClaw on restart. The rules are _model_settings's.
+PUBLISHED_SETTINGS_JS = """
+if (selection.settings !== undefined &&
+    (typeof selection.settings !== 'object' || selection.settings === null || Array.isArray(selection.settings)))
+  throw new Error('invalid published model settings');
+const published = (() => {
+  const settings = Object.assign(@SAW_LITERAL_SETTINGS@, selection.settings ?? {});
+  for (const [key, value] of Object.entries(settings)) {
+    const ok = key === 'thinking' ? @SAW_THINKING_LEVELS@.includes(value)
+      : key === 'reasoning' ? typeof value === 'boolean'
+      : (key === 'maxTokens' || key === 'contextWindow') && Number.isSafeInteger(value) && value > 0;
+    if (!ok) throw new Error('invalid published model settings');
+  }
+  const entry = {};
+  for (const key of ['contextWindow', 'maxTokens']) if (key in settings) entry[key] = settings[key];
+  const thinking = settings.thinking ?? '';
+  const reasoning = settings.reasoning ?? (thinking ? thinking !== 'off' : undefined);
+  if (reasoning !== undefined) {
+    entry.reasoning = reasoning;
+    if (reasoning) entry.compat = {supportedReasoningEfforts: @SAW_REASONING_EFFORTS@};
+  }
+  return {entry, thinking};
+})();
+"""
+
+
+def _published_settings_js(literal):
+    return (PUBLISHED_SETTINGS_JS
+            .replace("@SAW_LITERAL_SETTINGS@", json.dumps(literal, sort_keys=True))
+            .replace("@SAW_THINKING_LEVELS@", json.dumps(list(shared.THINKING_LEVELS)))
+            .replace("@SAW_REASONING_EFFORTS@", json.dumps(list(shared.REASONING_EFFORTS))))
+
+
 HOST_AUTOMATIONS_OFF_LINE = "export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1\n"
 
 
-def _openclaw_startup(kind, info, host_automations=False):
+def _openclaw_startup(kind, info, host_automations=False, published_settings=False):
     key_env = governed.inference_key_env(kind)
     endpoint = info.get("baseUrl") or shared.NATIVE_BASE_URLS[kind]
     provider_id = shared.openclaw_managed_provider_id(kind)
     timeout = info.get("timeoutSeconds", 0)
-    entry, thinking = _model_settings(info)
-    # Unchanged text when there are no settings, so existing pods keep their command.
-    model_entry = ("{id: model, name: model}" if not entry else
-                   "Object.assign({id: model, name: model}, " + json.dumps(entry, sort_keys=True) + ")")
-    defaults = ("" if not thinking else
-                "config.agents.defaults.models = {['@SAW_PROVIDER_ID@/' + model]: "
-                "{params: {thinking: " + json.dumps(thinking) + "}}};\n")
+    if published_settings:
+        # `published` is defined with the published selection (see compile).
+        model_entry = "Object.assign({id: model, name: model}, published.entry)"
+        defaults = ("if (published.thinking) config.agents.defaults.models = "
+                    "{['@SAW_PROVIDER_ID@/' + model]: {params: {thinking: published.thinking}}};\n")
+    else:
+        entry, thinking = _model_settings(info)
+        # Unchanged text when there are no settings, so existing pods keep their command.
+        model_entry = ("{id: model, name: model}" if not entry else
+                       "Object.assign({id: model, name: model}, " + json.dumps(entry, sort_keys=True) + ")")
+        defaults = ("" if not thinking else
+                    "config.agents.defaults.models = {['@SAW_PROVIDER_ID@/' + model]: "
+                    "{params: {thinking: " + json.dumps(thinking) + "}}};\n")
     script = Path(__file__).with_name("openclaw.sh").read_text()
     if script.count(HOST_AUTOMATIONS_OFF_LINE) != 1:
         raise ContractError("openclaw.sh must set the host-automation kill switch exactly once")
@@ -394,7 +435,14 @@ def compile_profile_files(files, config, gateway_profiles=None):
                            for p in providers):
                     raise ContractError("agent requires an explicitly bound inference credential")
                 kind = inference_provider.type
-                script = _openclaw_startup(kind, info, sandbox.host_automations)
+                gate_binding = bindings.get(f"{ws_name}/{sandbox.name}", {}).get("toolGate", {})
+                # Settings from inputs: with a mutable model they are published with it.
+                input_settings = ([k for k in shared.MODEL_SETTING_KEYS
+                                   if isinstance((sandbox.inference or {}).get(k), dict)]
+                                  if gate_binding.get("modelSelector") is True else [])
+                literal_settings = {k: info[k] for k in shared.MODEL_SETTING_KEYS
+                                    if k in info and k not in input_settings}
+                script = _openclaw_startup(kind, info, sandbox.host_automations, bool(input_settings))
                 browser = bindings.get(f"{ws_name}/{sandbox.name}", {}).get("browser")
                 extra = ""
                 if browser is not None:
@@ -458,7 +506,7 @@ if (!Number.isSafeInteger(selection.generation) || selection.generation < 1 ||
     typeof selection.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(selection.model))
   throw new Error('invalid published model');
 const model = selection.model;
-""")
+""" + (_published_settings_js(literal_settings) if input_settings else ""))
                     if kind in {"custom-inference", "nvidia"}:
                         command[2] = command[2].replace("[A-Za-z0-9._-]{0,99}", r"[A-Za-z0-9._\/-]{0,99}")
                     script = script.replace("for (const path of treeFiles(root).sort()) {",

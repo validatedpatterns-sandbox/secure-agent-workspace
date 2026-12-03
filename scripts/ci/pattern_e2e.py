@@ -1681,8 +1681,8 @@ class Runner:
         self.stop_run_utility_containers()
         self.update_lock_data({"state": "cleanup-in-progress"})
         if self.install_attempted:
-            self.call(["./pattern.sh", "make", "pattern-uninstall"], timeout=5400)
-            self.call(["./pattern.sh", "make", "pattern-uninstall"], timeout=5400)
+            self.call(["./pattern.sh", "make", "uninstall"], timeout=5400)
+            self.call(["./pattern.sh", "make", "uninstall"], timeout=5400)
         if self.build_attempted:
             # These names were absent at preflight. Check for remaining VMs
             # before removing the namespaces that the run created.

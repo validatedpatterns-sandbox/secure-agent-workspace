@@ -518,7 +518,7 @@ running:
 Then remove the platform:
 
 ```bash
-./pattern.sh make pattern-uninstall   # Validated Pattern
+./pattern.sh make uninstall   # Validated Pattern
 make quickstart-delete                # quickstart
 ```
 

@@ -1,13 +1,13 @@
 # SAW Make command inventory
 
-November 30 sync follow-up, reviewed December 3, 2026. This inventory covers the cleanup worktree based on `8a9f9e21`. Run commands from the repository root as `make <target>`.
+November 30 sync follow-up, reviewed December 3, 2026. This inventory compares the current checkout with cleanup baseline `8a9f9e21`. Run commands from the repository root as `make <target>`.
 
 | Current interface | Verified count |
 |---|---:|
-| Commands listed in `make help` | 100 |
+| Commands listed in `make help` | 97 |
 | Internal prerequisites outside help | 7 |
-| Distinct active project targets | **107** |
-| Retired aliases | **31** |
+| Distinct active project targets | **104** |
+| Retired targets in the migration table | **34** |
 
 The private `.check-prereqs` rule was folded into `make prereqs-check`.
 
@@ -17,7 +17,7 @@ The private `.check-prereqs` rule was folded into `make prereqs-check`.
 
 | Candidate | Recommendation and compatibility impact |
 |---|---|
-| OIDC helpers | **Keep the public commands and stop at the shared decoder for this cleanup.** Make and the Python CLI already read identity claims through the same standard-library module. The shell path also supports direct `refresh` and `token` actions, Keycloak namespace/realm discovery, and state-checked browser callbacks. Make logout attempts remote revocation and local gateway credential cleanup even if one fails. Replacing it with the Python login module would require explicit parity for those behaviors, cache format, CA trust and exit codes, plus a way to run from a checkout without installing the CLI. Keep the VM issuer-CA preflight separate from workstation login. [Claim reader](../cli/src/openshell_saw/token_claims.py) · [Shell OIDC actions](../scripts/oidc-login.sh) · [Python OIDC](../cli/src/openshell_saw/oidc.py) · [Logout contract tests](../tests/scripts/test_make_interface.py) |
+| OIDC helpers | **Keep the public commands and consolidate logout in `oidc-login.sh`.** Make and the Python CLI already read identity claims through the same standard-library module. The shell path also supports direct `refresh` and `token` actions, Keycloak namespace/realm discovery, and state-checked browser callbacks. The script has separate `logout` and `gateway-logout` actions. `make logout` runs both via `logout-all` and reports failures after both attempts. Replacing it with the Python login module would require explicit parity for those behaviors, cache format, CA trust and exit codes, plus a way to run from a checkout without installing the CLI. Keep the VM issuer-CA preflight separate from workstation login. [Claim reader](../cli/src/openshell_saw/token_claims.py) · [Shell OIDC actions](../scripts/oidc-login.sh) · [Python OIDC](../cli/src/openshell_saw/oidc.py) · [Logout contract tests](../tests/scripts/test_make_interface.py) |
 | SAW list and delete | **Keep both scripts and their separate CLI contracts.** Make list joins Helm releases and labelled VMs, including Pattern-only VMs. CLI list starts from Helm releases, includes legacy chart names and accepts a namespace filter. CLI delete confirms a Helm uninstall and keeps the namespace. Make VM delete schedules the named VM/disk for deletion, removes the release if present, then checks the namespace ownership label. Container/Kata delete checks the installation identity before uninstalling its release. Sharing lookup functions preserves these differences. A common destructive entry point would change the scope of deletion for existing callers. [Shared reads](../scripts/lib/saw-cluster.sh) · [Make list](../scripts/saw-list.sh) · [VM delete](../scripts/saw-delete.sh) · [Container delete](../scripts/container-workspace.py) · [CLI commands](../cli/src/openshell_saw/cli.py) · [CLI inventory](../cli/src/openshell_saw/helm.py) |
 | Docker compatibility disk | **Retired.** CI and Helm no longer build or publish it; `gateway-build-podman` accepts Podman only. Docker Buildx remains the OCI packaging tool for the Podman disk. Existing published tags are not deleted. [CI matrix](../.github/workflows/build-openshell-gateway.yml#L37) · [VM chart guard](../charts/openshell-saw/templates/virtualmachine.yaml#L3) · [Image guide](container-images.md) |
 | Sandbox and notebook builds | **Keep both.** The sandbox build consumes a freshly built discovery digest. The notebook helper adapts a BOM-pinned image for OpenShift namespace UIDs and prints site values for container/Kata deployment. Substituting either output would break the other workflow. [Pattern E2E build list](../scripts/ci/pattern_e2e.py#L994) · [Notebook helper](../scripts/container-notebook-image.sh) · [Kata guide](kata-workspaces.md) |
@@ -75,7 +75,6 @@ The private `.check-prereqs` rule was folded into `make prereqs-check`.
 |---|---|---|---|
 | `pre-uninstall` | Keep | Runs each operator cleanup script with `mark` to record ownership, drains GitOps writers and prepares resources before the framework uninstall. Order matters. | [quickstart](../Makefile-quickstart#L282) |
 | `uninstall` | Keep | Coordinates pre-uninstall, framework removal or missing-Pattern handling, then OLM cleanup. This owns the actual pattern teardown. | [quickstart](../Makefile-quickstart#L292) · [runner](../scripts/test-deployment.sh#L178) |
-| `pattern-uninstall` | Keep | Documented Pattern lifecycle spelling. Already delegates to `uninstall` and costs no separate implementation. | [quickstart](../Makefile-quickstart#L304) · [README](../README.md) |
 | `sandbox-pre-delete` | Keep | Calls `saw-delete.sh pre-delete` to schedule one VM and disk for deletion. It is a prerequisite of `saw-delete` and skips VM work for container/Kata. | [quickstart](../Makefile-quickstart#L308) |
 | `quickstart-delete` | Keep | Removes quickstart Keycloak and image releases. Individual SAWs are explicitly left for `make saw-delete`. | [quickstart](../Makefile-quickstart#L640) · [README](../README.md) |
 
@@ -92,7 +91,7 @@ The private `.check-prereqs` rule was folded into `make prereqs-check`.
 | `keycloak-user-info` | Keep | Reports the account subject, enabled flag and email. The README uses it to obtain `ownerSubject`. | [quickstart](../Makefile-quickstart#L343) · [README](../README.md) |
 | `keycloak-add-users` | Keep | Imports missing accounts from a users file and records passwords in a Secret. Suitable for reproducible bulk setup. | [quickstart](../Makefile-quickstart#L332) · [README](../README.md) |
 | `keycloak-add-user` | Keep | Accepts one `KC_USER` and feeds the same add-users implementation via stdin. Preserves the account-only onboarding path. | [quickstart](../Makefile-quickstart#L335) · [guide](personal-assistant.md) |
-| `keycloak-register` | Keep | Adds the account and registers web UI redirects for that user. Sharing the account step is reasonable if redirect waiting and failures still propagate. | [quickstart](../Makefile-quickstart#L360) |
+| `keycloak-register` | Keep | Adds the account and registers web UI redirects for that user. Depends on `keycloak-add-user`, then waits for and registers the redirects. | [quickstart](../Makefile-quickstart#L360) |
 | `keycloak-redirects` | Keep | Lists configured redirect URIs and missing routes through the redirect tool’s read-only mode. | [quickstart](../Makefile-quickstart#L365) |
 | `keycloak-redirects-sync` | Keep | Reconciles redirects across workspaces, including removing obsolete entries. Used when automatic registration is disabled. | [quickstart](../Makefile-quickstart#L368) |
 | `keycloak-harden` | Keep | Ensures users and applies realm security policy. Password rotation for one user is a different administrative operation. | [quickstart](../Makefile-quickstart#L321) · [README](../README.md) |
@@ -145,9 +144,7 @@ The private `.check-prereqs` rule was folded into `make prereqs-check`.
 | `catalog` | Keep | Regenerates the portal form and profile catalogs from the BOM profiles. Maintainers need the write path. | [quickstart](../Makefile-quickstart#L531) · [CI](../.github/workflows/profile-catalog.yml#L119) |
 | `catalog-check` | Keep | Runs the same generator in check mode to detect stale outputs without rewriting them. | [quickstart](../Makefile-quickstart#L534) · [guide](self-service-portal.md) |
 | `git-hooks` | Keep | Opts the local clone into the repository’s catalog-generation hooks. CI validation does not configure a developer’s clone. | [quickstart](../Makefile-quickstart#L537) · [CI](../.github/workflows/profile-catalog.yml#L13) |
-| `test` | Keep | Short public entry point for the local suite. Already delegates to `test-installer`. | [quickstart](../Makefile-quickstart#L523) · [README](../README.md) |
-| `test-installer` | Keep | Runs the Python suites with selectable interpreter, paths and pytest arguments. The installer CI matrix calls it with different selections. | [quickstart](../Makefile-quickstart#L661) · [CI](../.github/workflows/installer-tests.yml#L87) |
-| `test-tool-gate` | Keep | Checks Node and Python dependencies and runs the focused tool-action gate tests. Useful for this cross-runtime component. | [quickstart](../Makefile-quickstart#L671) · [guide](governance-interceptor.md) |
+| `test` | Keep | Runs the Python suites with selectable interpreter, paths and pytest arguments. Both installer CI selections and `lint-interface` use the same runner. | [quickstart](../Makefile-quickstart#L514) · [CI](../.github/workflows/installer-tests.yml#L87) |
 | `test-credential-proxy` | Keep | Runs Go vet and race-enabled tests for the proxy. Python tests do not run these checks. | [quickstart](../Makefile-quickstart#L655) · [guide](credential-isolation.md) |
 | `test-credential-isolation` | Keep | Runs credential-isolation checks for a selected SAW with live or script-supported offline checks. Exercises the deployed boundary. | [quickstart](../Makefile-quickstart#L658) · [guide](credential-isolation.md) |
 | `test-dependencies` | Keep | Produces the deployment validation report. The deployment-validation workflow calls this target. | [quickstart](../Makefile-quickstart#L547) · [CI](../.github/workflows/deployment-validation.yml#L37) |
@@ -174,12 +171,15 @@ The private `.check-prereqs` rule was folded into `make prereqs-check`.
 | `.check-gateway-ca` | Keep | Checks the named gateway’s mTLS CA before sandbox SSH or interactive access. Directs callers to gateway configuration. | [quickstart](../Makefile-quickstart#L693) |
 | `.check-image-repo` | Keep | Validates the publish destination before build recipes can mutate cluster resources or push images. | [quickstart](../Makefile-quickstart#L701) |
 
-## Retired aliases
+## Retired targets
 
-These removals are already implemented. Replace the target token in existing `make` invocations with the name in the right column. The former aliases forwarded their Make variables to that target. The individual SAW and whole-quickstart teardown commands have different scopes. [Deployment migration table](deployment-guide.md#make-target-reference)
+These removals are already implemented. Replace the target token in existing `make` invocations with the name in the right column. Keep any Make variable overrides from the old invocation. The individual SAW and whole-quickstart teardown commands have different scopes. [Deployment migration table](deployment-guide.md#make-target-reference)
 
 | Removed target | Run instead |
 |---|---|
+| `pattern-uninstall` | `make uninstall` (use the same `./pattern.sh` wrapper for Pattern deployments) |
+| `test-installer` | `make test` |
+| `test-tool-gate` | `make test TEST_PATHS=tests/installer/test_tool_gate.py` with Node on `PATH` |
 | `check-prereqs` | `make prereqs-check` |
 | `generate-keys` | `make ssh-key-generate` |
 | `build-nemoclaw` | `make sandbox-build` |
@@ -222,7 +222,7 @@ The local `credential-proxy-image` shortcut was removed. To build locally, run `
 
 Checked the working tree against `make -s help` and `make -rRnp help`. The latter prints GNU Make’s resolved database without running deployment recipes. Counted distinct explicit names in `Makefile`, `Makefile-common` and `Makefile-quickstart`, combining prerequisites from repeated definitions. The database also lists the three Makefile names and the special entries `.DEFAULT`, `.SUFFIXES` and `.PHONY`. These six entries are excluded.
 
-- **100 listed + 7 internal = 107 active.** Six internal rules start with `.check-`; the seventh is `prepare-gitops`.
+- **97 listed + 7 internal = 104 active.** Six internal rules start with `.check-`; the seventh is `prepare-gitops`.
 - **12 framework targets** come from `Makefile-common`. The root extends `pattern-install` and `operator-deploy` and defines `prepare-gitops`. Each logical target appears once above.
-- **104 phony + 3 ordinary explicit targets = 107.** The ordinary targets are `catalog`, `catalog-check` and `git-hooks`.
+- **101 phony + 3 ordinary explicit targets = 104.** The ordinary targets are `catalog`, `catalog-check` and `git-hooks`.
 - **27 historical forwarding definitions** were read from `git show 8a9f9e21:Makefile-quickstart`. Every old name is absent from the current project rules and every replacement appears in help. The Make interface tests also check that invoking each removed name fails. [Contract test](../tests/scripts/test_make_interface.py#L182)

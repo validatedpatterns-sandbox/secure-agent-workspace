@@ -526,5 +526,5 @@ echo "  3. openshell sandbox list"
 if [[ "${ui_routes}" != '[]' ]]; then
   echo "  Sandbox UIs: make sandbox-ui SAW_NS=${quoted_ns}"
 fi
-echo "  OpenClaw UI, when enabled: make openclaw-gui OPENSHELL_SAW_NAME=${quoted_name} SAW_NS=${quoted_ns} SANDBOX_NAME=notebook"
+echo "  OpenClaw UI, when enabled: make saw-gui OPENSHELL_SAW_NAME=${quoted_name} SAW_NS=${quoted_ns} SANDBOX_NAME=notebook"
 echo "Shell on the VM (adds your SSH key on demand): make saw-vm-ssh OPENSHELL_SAW_NAME=${OPENSHELL_SAW_NAME} SAW_NS=${DEPLOY_NS}"

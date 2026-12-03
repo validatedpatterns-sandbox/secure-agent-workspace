@@ -307,12 +307,17 @@ def _project_workspace(workspace, defaults, site, catalog, read=None):
     # A profile with an endpoint input (custom-inference) uses the owner's own
     # URL: the portal form value, or customInferenceURL in a static entry. The
     # custom-inference governance profile approves its host at run time.
-    if any(sb.get("endpointInput") for _, sb in enabled_catalog_sandboxes(catalog[selected])):
+    # A custom-inference provider needs the URL even when no sandbox reads it
+    # as an endpoint input (a generic sandbox): its Secret carries the URL
+    # and the runtime plan records it.
+    if any(sb.get("endpointInput") for _, sb in enabled_catalog_sandboxes(catalog[selected])) or any(
+            "custom-inference" in entry.get("providers", [entry.get("provider")])
+            for entry in catalog[selected].get("secrets", {}).values()):
         if not ws.get("customInferenceURL"):
             raise WorkspaceError(f"{ws['name']}: set customInferenceURL (the inference server's base URL)")
         site["customInferenceURL"] = custom_inference_url(ws["customInferenceURL"])
     elif ws.get("customInferenceURL"):
-        raise WorkspaceError("only a profile with an endpoint input takes customInferenceURL")
+        raise WorkspaceError("only a profile with an endpoint input or a custom-inference provider takes customInferenceURL")
     if managed:
         site.update(lifecycleVersion=1, modelInputs=ws["initialModelInputs"],
                     requestedModels=ws.get("modelInputs", {}), desiredState=ws["desiredState"],

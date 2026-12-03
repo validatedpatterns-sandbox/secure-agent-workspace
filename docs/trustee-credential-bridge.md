@@ -318,7 +318,15 @@ permissions, resource ownership, or coexistence with the vendor controllers.
 On a disposable qualification cluster, use the generated Trustee Application
 with a reviewed Git revision and public canary registration values. Restrict
 the project and controller permissions to the required namespaces and resource
-types. Keep `prune: false`, `selfHeal: true`, and bootstrap guest ingress closed.
+types. When provisioning a restricted Argo controller, account for its RBAC
+sync helper (`kubectl auth reconcile`): updating a namespaced Role also needs
+`get` on that exact Namespace. A RoleBinding alone cannot grant cluster-scoped
+Namespace reads; provision any such named, read-only permission through the
+site's approved GitOps administration process. This is an Argo controller
+prerequisite, not permission for the bridge ServiceAccount. Test actual Role
+updates, including disabled-after-enabled sync, rather than only an already
+matching Role. Keep `prune: false`, `selfHeal: true`, and bootstrap guest ingress
+closed.
 Vault and ESO must already be healthy and their scoped roles bootstrapped.
 
 Require the following before accepting that milestone:

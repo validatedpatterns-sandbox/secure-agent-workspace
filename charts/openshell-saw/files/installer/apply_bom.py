@@ -3436,7 +3436,16 @@ class ProfileApplier:
             if not got.ok:
                 return True  # Never recreate on a read failure.
             have = _label_from_text(got.out, SETUP_LABEL_KEY)
-        return have == setup_digest(sb.setup)
+        return have == self.sandbox_setup_digest(ws, sb)
+
+    def sandbox_setup_digest(self, ws, sb):
+        """What the setup label records: the whole start command, so a change
+        to the setup files or scripts, or to the inference values it hands
+        them (SAW_INFERENCE_*: endpoint, model, protocol, key variable),
+        recreates the sandbox. "" without setup."""
+        if not sb.setup:
+            return ""
+        return hashlib.sha256(self.sandbox_command(ws, sb).encode()).hexdigest()[:16]
 
     def sandbox_command(self, ws, sb):
         """`sleep infinity`, or for a generic sandbox with setup, the script
@@ -3797,7 +3806,7 @@ class ProfileApplier:
             # Asks the Podman driver to attach GPU devices via CDI. A no-op
             # request unless the VM itself received a passed-through GPU.
             args += ["--label", f"{GPU_LABEL_KEY}={gpu_label(sb)}", "--gpu", str(sb.gpu_count)]
-        digest = setup_digest(sb.setup)
+        digest = self.sandbox_setup_digest(ws, sb)
         if digest:
             args += ["--label", f"{SETUP_LABEL_KEY}={digest}"]
         # Keep the sandbox Ready for the follow-up `sandbox exec` setup.

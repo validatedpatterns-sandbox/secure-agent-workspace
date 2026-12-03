@@ -1,4 +1,5 @@
 """Profile setup: files and scripts a generic sandbox runs (shared core and the VM installer)."""
+import hashlib
 import json
 import os
 import subprocess
@@ -107,8 +108,10 @@ def test_vm_installer_runs_setup_as_the_sandbox_command(ab, fake_env, config, pr
     toolbox.setup = SETUP
     make_applier(ab, config, creds).apply(profiles)
     create, = _creates(fake_env, "toolbox")
-    assert f"{ab.SETUP_LABEL_KEY}={ab.setup_digest(SETUP)}" in create
     command = create[create.index("--") + 1:]
+    # The label hashes the whole start command (setup and the values it gets).
+    label = hashlib.sha256(command[2].encode()).hexdigest()[:16]
+    assert f"{ab.SETUP_LABEL_KEY}={label}" in create
     assert command[:2] == ["sh", "-c"]
     assert "saw setup: before configure.sh" in command[2]
     assert "export SAW_SANDBOX=toolbox" in command[2] and "exec sleep infinity" in command[2]
@@ -130,6 +133,27 @@ def test_vm_setup_change_recreates_and_keeps_files(ab, fake_env, config, profile
     assert "different setup files or scripts; recreating it" in capsys.readouterr().out
     make_applier(ab, config, creds).apply(profiles)
     assert len(_creates(fake_env, "toolbox")) == 2
+
+
+def test_vm_inference_change_recreates_a_setup_sandbox(ab, fake_env, config, profiles, creds, capsys):
+    # The setup command carries the resolved endpoint and model
+    # (SAW_INFERENCE_*); a new model in the Secret must reach the scripts,
+    # not leave the sandbox configured for the old one.
+    ws, toolbox = _toolbox(profiles)
+    toolbox.enabled = True
+    toolbox.setup = SETUP
+    provider = next(p.name for p in ws.providers if p.enabled and not p.credential_free)
+    toolbox.inference_values = {"providerRef": provider, "protocol": "openai",
+                                "baseUrl": "https://models.example.test/v1", "model": "org/first"}
+    make_applier(ab, config, creds).apply(profiles)
+    make_applier(ab, config, creds).apply(profiles)
+    assert len(_creates(fake_env, "toolbox")) == 1
+    toolbox.inference_values = {**toolbox.inference_values, "model": "org/second"}
+    make_applier(ab, config, creds).apply(profiles)
+    creates = _creates(fake_env, "toolbox")
+    assert len(creates) == 2
+    assert "export SAW_INFERENCE_MODEL=org/second" in creates[-1][-1]
+    assert "recreating it" in capsys.readouterr().out
 
 
 def test_sandboxes_without_setup_keep_their_command_and_no_label(ab, fake_env, config, profiles, creds):

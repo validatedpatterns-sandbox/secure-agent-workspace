@@ -180,8 +180,9 @@ files and scripts kept in its profile's workspace directory:
   Binaries belong in the image: a script reaches only the hosts the
   sandbox's providers allow.
 - Both backends run the same script as the sandbox's start command
-  (`setup_script` in the shared core). On a VM a setup change recreates the
-  sandbox and carries `/sandbox` over. In a container or Kata workspace the
+  (`setup_script` in the shared core). On a VM a change to the setup, or to the
+  inference values it hands the scripts (a new model or endpoint in the
+  Secret), recreates the sandbox and carries `/sandbox` over. In a container or Kata workspace the
   script is part of the compiled plan, so a change needs a new generation
   (see [Re-enrollment](container-installation.md#re-enrollment-after-a-compiled-plan-change)).
 - `$HOME` is where files go and scripts run. On a VM it is `/sandbox`. In a

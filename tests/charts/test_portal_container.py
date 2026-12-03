@@ -236,6 +236,25 @@ def test_model_gate_claim_is_shared_only_for_the_publisher_and_agent():
     assert claims["workspace-"+U]["accessModes"] == claims[U+"-history"]["accessModes"] == ["ReadWriteOnce"]
 
 
+def test_a_generic_target_gets_only_its_workspace_volume():
+    # No tool gate: no saw-gate/saw-audit claims, no writer or forwarder, and
+    # enrollment may read only the workspace claim.
+    target = dict(workspace="default", sandbox="coder", ui=False, base=U, relayID=REG,
+                  subjectMap="saw-portal-relay-subject", toolGate=False,
+                  image="example/coder@sha256:" + "e"*64)
+    site = {**SITE, "auditReceipts": True, "targets": {"default/coder": target}}
+    manifests = render("saw-portal-container", U, "saw-"+U, {
+        "site": site, "owner": U, "registration": REG, "installationID": user()["installationID"],
+        "ownerSubject": SITE["subject"], "vaultPrefix": user()["vaultPrefix"], "global": GLOBAL})
+    writer, = [r for r in manifests if r["kind"]=="Application" and r["spec"]["source"]["path"]=="charts/saw-audit-writer"]
+    assert writer["spec"]["source"]["helm"]["valuesObject"]["toolGate"] is False
+    objects = child(writer)
+    assert [(r["kind"], r["metadata"]["name"]) for r in objects] == [("PersistentVolumeClaim", "workspace-"+U)]
+    claim_rules = [rule for r in manifests if r["kind"] == "Role" for rule in r.get("rules", [])
+                   if rule.get("resources") == ["persistentvolumeclaims"]]
+    assert claim_rules and all(rule["resourceNames"] == ["workspace-"+U] for rule in claim_rules)
+
+
 @pytest.mark.parametrize("receipts", [False, None])
 def test_model_selection_without_receipts_is_rejected_before_enrollment(receipts):
     site = {**SITE, "lifecycleVersion": 1, "targets": {

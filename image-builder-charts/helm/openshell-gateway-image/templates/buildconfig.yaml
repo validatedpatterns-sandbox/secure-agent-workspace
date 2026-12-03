@@ -374,6 +374,9 @@ spec:
           rm -f base.qcow2
 
       FROM registry.access.redhat.com/ubi9-micro:latest
+      {{- if eq .Values.containerRuntime "docker" }}
+      LABEL org.opencontainers.image.description="Deprecated amd64 compatibility disk. Use openshell-gateway (Podman) for SAW VMs."
+      {{- end }}
       COPY --from=builder /output/disk.qcow2 /disk/disk.qcow2
   strategy:
     type: Docker

@@ -168,13 +168,11 @@ openshell-gateway-image, or mirrored by make images-mirror).
 
 {{/*
 The golden image name: the DataSource to clone, and the internal registry
-image. Priority: explicit source.dataSource > derived from containerRuntime.
+image. An explicit source.dataSource takes precedence over the standard or GPU Podman disk.
 */}}
 {{- define "openshell-sandbox.dataSourceName" -}}
 {{- if .Values.source.dataSource -}}
 {{- .Values.source.dataSource -}}
-{{- else if eq .Values.containerRuntime "docker" -}}
-openshell-gateway-docker
 {{- else if .Values.vm.gpu.enabled -}}
 openshell-gateway-gpu
 {{- else -}}

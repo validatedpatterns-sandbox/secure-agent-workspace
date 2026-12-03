@@ -91,6 +91,14 @@ def test_ci_builds_podman_on_both_architectures_and_docker_on_amd64():
     assert "openshell-gateway-docker" in push["with"]["image_name"]
     assert "openshell-gateway'" in push["with"]["image_name"]
     assert workflow["jobs"]["merge"]["strategy"]["matrix"]["image_name"] == ["openshell-gateway"]
+    assert "matrix.container_runtime == 'docker' && 'DISK_DESCRIPTION=Deprecated" in push["with"]["build_args"]
+    assert "LABEL org.opencontainers.image.description=" in (CHART / "Dockerfile").read_text()
+
+
+def test_only_docker_build_carries_the_deprecation_label():
+    label = 'LABEL org.opencontainers.image.description="Deprecated'
+    assert label in dockerfile("--set", "containerRuntime=docker")
+    assert label not in dockerfile("--set", "containerRuntime=podman")
 
 
 @pytest.mark.ci_external

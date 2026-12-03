@@ -189,7 +189,7 @@ files and scripts kept in its profile's workspace directory:
   cannot write the image's `/sandbox`, and OpenShell reserves `/sandbox` for
   its own workspace volume; so a generic sandbox's `HOME` there is its
   retained workspace volume, `/sandbox/workspace` (the setup script exports
-  it, and `openshell sandbox connect` sessions get it from the sandbox's
+  it, and `openshell sandbox exec` sessions get it from the sandbox's
   environment). Tools that follow `HOME` or the XDG directories keep their
   configuration there.
 
@@ -212,9 +212,12 @@ which already has opencode, git, gh, node and uv. Nothing is built for SAW.
   `~/.config/opencode/opencode.json` with a `saw` provider for
   `SAW_INFERENCE_BASE_URL` and `SAW_INFERENCE_MODEL`, and the key as
   `{env:CUSTOM_INFERENCE_API_KEY}`: the placeholder, never the key.
-- Use: `openshell sandbox connect coder`, then `opencode` (or
-  `opencode run "..."`). From outside the cluster, a container workspace
-  needs the opt-in gateway route
+- Use: `openshell sandbox exec coder -- opencode run "..."`, or
+  `openshell sandbox exec coder --tty -- bash` for a shell, then `opencode`.
+  (`openshell sandbox connect coder` attaches to the sandbox's main process,
+  which here is the setup script and then `sleep infinity`, so it shows the
+  setup output and no shell; detach with Ctrl-P Ctrl-Q.) From outside the
+  cluster, a container workspace needs the opt-in gateway route
   ([External CLI access](container-installation.md#external-cli-access-opt-in-gateway-route)).
 - In a container or Kata workspace, opencode's configuration and cache live in
   the retained workspace volume (`HOME=/sandbox/workspace`). The image's own

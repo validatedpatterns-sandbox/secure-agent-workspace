@@ -90,3 +90,49 @@ def test_the_setup_script_fails_without_an_endpoint(tmp_path):
                             env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
                             capture_output=True, text=True)
     assert result.returncode != 0 and "no inference endpoint" in result.stderr
+
+
+def _configure(home, model="qwen3-32b", url="https://llm.example.com/v1"):
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "SAW_INFERENCE_BASE_URL": url,
+           "SAW_INFERENCE_MODEL": model, "SAW_INFERENCE_KEY_ENV": "CUSTOM_INFERENCE_API_KEY"}
+    return subprocess.run(["sh", str(PROFILE / "scripts" / "configure-opencode.sh")],
+                          env=env, capture_output=True, text=True, check=True)
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_setup_script_keeps_what_the_user_added(tmp_path):
+    path = tmp_path / ".config" / "opencode" / "opencode.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({
+        "share": "manual", "theme": "dark", "mcp": {"local": {"type": "local"}},
+        "model": "saw/old-model",
+        "provider": {"other": {"npm": "x"},
+                     "saw": {"options": {"baseURL": "https://stale.example/v1", "timeout": 600000},
+                             "models": {"extra": {"name": "extra"}}}}}))
+    _configure(tmp_path)
+    config = json.loads(path.read_text())
+    assert config["theme"] == "dark" and config["mcp"] == {"local": {"type": "local"}}
+    assert config["share"] == "manual" and config["autoupdate"] is False
+    assert config["provider"]["other"] == {"npm": "x"}
+    saw = config["provider"]["saw"]
+    # SAW's own: endpoint and key reference are reset; the user's options stay.
+    assert saw["options"] == {"baseURL": "https://llm.example.com/v1", "timeout": 600000,
+                              "apiKey": "{env:CUSTOM_INFERENCE_API_KEY}"}
+    assert set(saw["models"]) == {"extra", "qwen3-32b"}
+    assert config["model"] == "saw/qwen3-32b"   # a saw/ default follows the registration
+    # A model the user picked from another provider is kept.
+    config["model"] = "other/their-model"
+    path.write_text(json.dumps(config))
+    _configure(tmp_path)
+    assert json.loads(path.read_text())["model"] == "other/their-model"
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_an_unreadable_config_is_kept_aside(tmp_path):
+    path = tmp_path / ".config" / "opencode" / "opencode.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{not json")
+    result = _configure(tmp_path)
+    assert (path.parent / "opencode.json.invalid").read_text() == "{not json"
+    assert json.loads(path.read_text())["model"] == "saw/qwen3-32b"
+    assert "kept the unreadable" in result.stderr

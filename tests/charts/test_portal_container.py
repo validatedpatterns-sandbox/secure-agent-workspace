@@ -802,3 +802,44 @@ def test_a_gateway_route_host_must_be_a_dns_name():
                             input=json.dumps(src["helm"].get("valuesObject") or yaml.safe_load(src["helm"]["values"])),
                             text=True,capture_output=True)
     assert result.returncode != 0 and "is not a DNS name" in result.stderr
+
+
+def _build_slot():
+    """enroll.py's build_slot, without importing the Job script (which reads
+    its service-account files at import)."""
+    import ast
+    source = (ROOT / "charts/saw-portal-container/files/enroll.py").read_text()
+    node = next(n for n in ast.parse(source).body
+                if isinstance(n, ast.FunctionDef) and n.name == "build_slot")
+    namespace = {}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), "enroll.py", "exec"), namespace)
+    return namespace["build_slot"]
+
+
+def _slot(target, **site):
+    looked_up = []
+    def pvc(name, ro):
+        looked_up.append(name)
+        return {"claimName": name, "uid": "uid-" + name, "readOnly": ro}
+    x = {"resources": {}, "domain": "apps.example", **site}
+    target = {"base": "bob", "ui": False, "workspace": "default", "sandbox": "coder", **target}
+    return _build_slot()("default/coder", target, x, "bob", pvc, {}, lambda base: "key-" + base), looked_up
+
+
+def test_a_generic_slot_binds_only_its_workspace_volume():
+    slot, looked_up = _slot({"toolGate": False}, auditReceipts=True)
+    assert looked_up == ["workspace-bob"]
+    assert "toolGate" not in slot
+
+
+def test_a_gated_slot_binds_gate_and_audit_claims():
+    slot, looked_up = _slot({}, auditReceipts=True, lifecycleVersion=1)
+    assert looked_up == ["workspace-bob", "saw-gate-bob", "saw-audit-bob"]
+    assert slot["toolGate"]["receiptKey"] == "key-bob"
+    slot, _ = _slot({"modelInput": "inference.model"}, lifecycleVersion=1)
+    assert slot["toolGate"]["modelSelector"] is True and slot["toolGate"]["localAudit"] is True
+
+
+def test_a_generic_slot_refuses_model_selection():
+    with pytest.raises(ValueError, match="needs the tool gate"):
+        _slot({"toolGate": False, "modelInput": "inference.model"})

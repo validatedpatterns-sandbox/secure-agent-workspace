@@ -208,10 +208,13 @@ which already has opencode, git, gh, node and uv. Nothing is built for SAW.
   `opencode.ai`, as in the base image's own policy. The opencode binaries are
   also listed in the `custom-inference` profile, so opencode can reach the
   model.
-- Setup: `scripts/configure-opencode.sh` (a `before` script) writes
-  `~/.config/opencode/opencode.json` with a `saw` provider for
-  `SAW_INFERENCE_BASE_URL` and `SAW_INFERENCE_MODEL`, and the key as
-  `{env:CUSTOM_INFERENCE_API_KEY}`: the placeholder, never the key.
+- Setup: `scripts/configure-opencode.sh` (a `before` script) merges a `saw`
+  provider for `SAW_INFERENCE_BASE_URL` and `SAW_INFERENCE_MODEL` into
+  `~/.config/opencode/opencode.json`, with the key as
+  `{env:CUSTOM_INFERENCE_API_KEY}`: the placeholder, never the key. Other
+  settings in that file, and a default model from another provider, are kept.
+- The model is fixed for the registration (no model lifecycle for a generic
+  sandbox; see [container installation](container-installation.md)).
 - Use: `openshell sandbox exec coder -- opencode run "..."`, or
   `openshell sandbox exec coder --tty -- bash` for a shell, then `opencode`.
   (`openshell sandbox connect coder` attaches to the sandbox's main process,

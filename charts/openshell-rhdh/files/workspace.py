@@ -38,8 +38,25 @@ def enabled_catalog_sandboxes(profile):
                     yield workspace["name"], sandbox
 
 
+# Sandbox types with the OpenClaw tool gate. Only these can take a model
+# change at run time: the gate publishes it (/sandbox/.saw/trusted/model.json)
+# without changing the compiled plan. A generic sandbox has no gate, and its
+# model is part of its compiled setup command.
+GATED_TYPES = ("openclaw", "nemoclaw")
+
+
+def model_lifecycle_supported(profile):
+    """False when an enabled generic sandbox reads a model input: its model is
+    fixed for the registration (a change needs a new registration)."""
+    return not any(sb.get("modelInput") and sb.get("type") not in GATED_TYPES
+                   for _, sb in enabled_catalog_sandboxes(profile))
+
+
 def validate_model_audit(site, lifecycle, profile):
     """Reject mutable models without a receipt-backed gate before enrollment."""
+    if lifecycle and not model_lifecycle_supported(profile):
+        raise WorkspaceError("this profile's generic sandbox takes its model at registration: "
+                             "omit lifecycleVersion (a model change needs a new registration)")
     if (lifecycle and site.get("auditReceipts") is not True
             and any(sb.get("modelInput") for _, sb in enabled_catalog_sandboxes(profile))):
         raise WorkspaceError("model selection requires auditReceipts=true")
@@ -57,13 +74,13 @@ def sandbox_targets(user, registration, profile, *, model_lifecycle=False):
                             image=sb.get("image", ""), base=user if single else user+"-"+suffix[:8],
                             relayID=registration if single else suffix,
                             subjectMap="saw-portal-relay-subject" if single else "saw-portal-relay-"+suffix)
-        if model_lifecycle and sb.get("modelInput"):
+        if model_lifecycle and sb.get("modelInput") and sb.get("type") in GATED_TYPES:
             targets[key]["modelInput"] = sb["modelInput"]
             # The gate Job publishes these settings with the model, so a
             # later change reaches OpenClaw on restart.
             if sb.get("modelSettingInputs"):
                 targets[key]["modelSettingInputs"] = sb["modelSettingInputs"]
-        if sb.get("type") not in ("openclaw", "nemoclaw"):
+        if sb.get("type") not in GATED_TYPES:
             # A generic sandbox has no OpenClaw tool hook: it gets no gate
             # binding (its boundary is its providers' network policy).
             targets[key]["toolGate"] = False

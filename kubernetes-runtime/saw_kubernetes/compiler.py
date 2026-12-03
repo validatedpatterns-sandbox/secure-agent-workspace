@@ -448,6 +448,26 @@ def compile_profile_files(files, config, gateway_profiles=None):
             if sandbox.ui and (sandbox.type not in ("openclaw","nemoclaw") or sandbox.ui != {"route": True}
                                or not bindings.get(f"{ws_name}/{sandbox.name}", {}).get("browser")):
                 raise ContractError("UI route capability requires the matching approved OpenClaw browser binding")
+            if sandbox.setup:
+                # Profile setup: files and scripts the generic sandbox runs
+                # before its main command (shared.setup_script, as on VMs).
+                problems = (["setup is only for generic sandboxes"] if sandbox.type != "generic"
+                            else shared.setup_problems(sandbox.setup))
+                if problems:
+                    raise ContractError("invalid sandbox setup: " + "; ".join(problems))
+                setup_env = {"SAW_WORKSPACE": ws_name, "SAW_SANDBOX": sandbox.name}
+                if sandbox.inference:
+                    inference_provider, info = _compatible_inference(workspace, sandbox, config)
+                    if not any(p["metadata"]["name"] == inference_provider.name and p.get("credentialRef")
+                               for p in providers):
+                        raise ContractError("setup inference requires an explicitly bound credential")
+                    kind = inference_provider.type
+                    setup_env.update(
+                        SAW_INFERENCE_PROTOCOL=info["protocol"], SAW_INFERENCE_BASE_URL=info["baseUrl"],
+                        SAW_INFERENCE_MODEL=info["model"],
+                        SAW_INFERENCE_KEY_ENV=("CUSTOM_INFERENCE_API_KEY" if kind == "custom-inference"
+                                               else shared.PROVIDER_CRED_MAP.get(kind, "")))
+                command = ["sh", "-c", shared.setup_script(sandbox.setup, setup_env)]
             if sandbox.type in ("openclaw", "nemoclaw"):
                 inference_provider, info = _compatible_inference(workspace, sandbox, config)
                 if not any(p["metadata"]["name"] == inference_provider.name and p.get("credentialRef")
@@ -481,7 +501,8 @@ def compile_profile_files(files, config, gateway_profiles=None):
                              "allowLoopback:true,deviceAutoApprove:{enabled:true,scopes:['operator.read','operator.write']}}};\n")
                 script = script.replace("@SAW_BROWSER_CONFIG@\n", extra)
                 command = ["sh", "-ec", script, "saw-openclaw", info["model"]]
-            elif sandbox.type != "generic" or sandbox.inference:
+            elif sandbox.type != "generic" or (sandbox.inference and not sandbox.setup):
+                # A generic sandbox's inference settings reach it only through setup.
                 raise ContractError("agent or inference capability is not yet ported to Kubernetes")
             if not IMAGE.fullmatch(sandbox.image):
                 raise ContractError("sandbox image must be pinned by sha256 digest")

@@ -2226,6 +2226,10 @@ INSTANCE_LABEL_KEY = "saw.redhat.com/instance"
 # GPU attachment is fixed at creation. A missing label means no GPU, so
 # upgrading existing CPU sandboxes does not recreate them.
 GPU_LABEL_KEY = "saw.redhat.com/gpu"
+# A generic sandbox's setup files and scripts are part of its start command,
+# fixed at creation: their digest is a label, and a change recreates the
+# sandbox (its /sandbox is carried over). Unset means no setup.
+SETUP_LABEL_KEY = "saw.redhat.com/setup"
 
 # OpenShell 0.0.116 and 0.1.2 print the two kinds differently (confirmed on
 # a 0.0.116 guest, and the same in the 0.1.2 CLI): `sandbox get` human text
@@ -3421,6 +3425,40 @@ class ProfileApplier:
             have = _label_from_text(got.out, GPU_LABEL_KEY)
         return have == gpu_label(sb)
 
+    def sandbox_setup_ok(self, ws, sb):
+        """The sandbox was created with the setup its profile has now."""
+        got = self.cli("sandbox", "get", sb.name, *ws_args(ws.name), "--output", "json",
+                       check=False, quiet=True)
+        have = _label_from_json(got.out, SETUP_LABEL_KEY) if got.ok else None
+        if have is None:
+            got = self.cli("sandbox", "get", sb.name, *ws_args(ws.name),
+                           check=False, quiet=True)
+            if not got.ok:
+                return True  # Never recreate on a read failure.
+            have = _label_from_text(got.out, SETUP_LABEL_KEY)
+        return have == setup_digest(sb.setup)
+
+    def sandbox_command(self, ws, sb):
+        """`sleep infinity`, or for a generic sandbox with setup, the script
+        that writes its files and runs its scripts first (setup_script)."""
+        if not sb.setup:
+            return SETUP_MAIN
+        env = {"SAW_WORKSPACE": ws.name, "SAW_SANDBOX": sb.name}
+        info = sb.inference_values or {}
+        if info:
+            provider = next((p for p in ws.providers
+                             if p.enabled and p.name == info.get("providerRef")), None)
+            protocol = info.get("protocol", "")
+            # "" is the protocol's (or provider type's) own API.
+            base_url = (info.get("baseUrl") or NATIVE_BASE_URLS.get(provider.type if provider else "", "")
+                        or PROTOCOL_NATIVE_BASE_URLS.get(protocol, ""))
+            env.update(SAW_INFERENCE_PROTOCOL=protocol, SAW_INFERENCE_BASE_URL=base_url,
+                       SAW_INFERENCE_MODEL=info.get("model", ""))
+            if provider is not None:
+                env["SAW_INFERENCE_KEY_ENV"] = credential_env_name(provider.type,
+                                                                   self.provider_profiles) or ""
+        return setup_script(sb.setup, env)
+
     def sandbox_gateway_ca_ok(self, ws, sb):
         return self.sandbox_label_matches(ws, sb, "saw.redhat.com/gateway-ca", self.gateway_ca_label)
 
@@ -3703,6 +3741,9 @@ class ProfileApplier:
             elif not self.sandbox_gpu_ok(ws, sb):
                 self.begin_migration(ws, sb, labels, reason="a different GPU request")
                 state = "missing"
+            elif not self.sandbox_setup_ok(ws, sb):
+                self.begin_migration(ws, sb, labels, reason="different setup files or scripts")
+                state = "missing"
         if state == "running" and not self.sh.dry_run and not self.sandbox_mounts_ok(ws, sb):
             self.begin_migration(ws, sb, labels, reason="stale or missing trusted mounts")
             state = "missing"
@@ -3756,8 +3797,11 @@ class ProfileApplier:
             # Asks the Podman driver to attach GPU devices via CDI. A no-op
             # request unless the VM itself received a passed-through GPU.
             args += ["--label", f"{GPU_LABEL_KEY}={gpu_label(sb)}", "--gpu", str(sb.gpu_count)]
+        digest = setup_digest(sb.setup)
+        if digest:
+            args += ["--label", f"{SETUP_LABEL_KEY}={digest}"]
         # Keep the sandbox Ready for the follow-up `sandbox exec` setup.
-        args += ["--no-tty", "--detach", "--", "sh", "-c", "sleep infinity"]
+        args += ["--no-tty", "--detach", "--", "sh", "-c", self.sandbox_command(ws, sb)]
         self.cli(*args, timeout=900)
         self.remember("sandbox", ws.name, sb.name)
         if pending:

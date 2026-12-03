@@ -14,7 +14,6 @@ from pathlib import Path, PurePosixPath
 
 from .core import shared
 from . import harness
-from . import provider as governed
 
 SOURCE_REVISION = "305c8b3d7bbdb97a6f2f7264c3ad43b0087c307f"
 OWNER = "saw.redhat.com/runtime-owner"
@@ -176,7 +175,10 @@ HOST_AUTOMATIONS_OFF_LINE = "export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1\n"
 
 
 def _openclaw_startup(kind, info, host_automations=False):
-    key_env = governed.inference_key_env(kind)
+    # The env var the agent reads its key's placeholder from: the same table the
+    # VM installer uses (custom-inference is the deployment's own profile).
+    key_env = ("CUSTOM_INFERENCE_API_KEY" if kind == "custom-inference"
+               else shared.PROVIDER_CRED_MAP[kind])
     endpoint = info.get("baseUrl") or shared.NATIVE_BASE_URLS[kind]
     provider_id = shared.openclaw_managed_provider_id(kind)
     timeout = info.get("timeoutSeconds", 0)
@@ -209,7 +211,9 @@ def _compatible_inference(workspace, sandbox, config):
                 shared.NATIVE_BASE_URLS.get(provider.type) or shared.PROTOCOL_NATIVE_BASE_URLS[protocol])
     if custom:
         try:
-            governed.custom_host(endpoint)
+            # The same base-URL check the VM installer applies; where the key
+            # may go is the governance profile's decision.
+            shared.check_base_url(endpoint)
         except (ValueError, TypeError) as exc:
             raise ContractError("custom inference endpoint is not approved") from exc
     inputs = config.get("modelInputs", {})
@@ -267,7 +271,7 @@ def compile_profile_files(files, config, gateway_profiles=None):
                      "workloadRuntimeClass", "workloadRuntimeClassUID", "workloadRuntimeClassDigest", "bindings",
                      "approvedCredentialFreeProviders", "gatewayVersion", "retiredSandboxes", "modelInputs", "credentialBindings", "customInferenceURL"},
             {"ownerID", "namespace", "namespaceUID", "ownerSubject", "mode", "bindings",
-             "approvedCredentialFreeProviders", "gatewayVersion"}, "administrator configuration")
+             "gatewayVersion"}, "administrator configuration")
     try:
         owner = str(uuid.UUID(config["ownerID"]))
         if uuid.UUID(owner).int == 0:
@@ -298,9 +302,6 @@ def compile_profile_files(files, config, gateway_profiles=None):
         runtime_ref["sha256"] = sha
     else:
         raise ContractError("this adapter only accepts container or kata")
-    approved = config["approvedCredentialFreeProviders"]
-    if not isinstance(approved, list) or any(not isinstance(p, str) for p in approved):
-        raise ContractError("approvedCredentialFreeProviders must be a list")
     bindings = config["bindings"]
     if not isinstance(bindings, dict):
         raise ContractError("bindings must be an object")
@@ -323,8 +324,6 @@ def compile_profile_files(files, config, gateway_profiles=None):
             if provider.credential_free:
                 if provider.type == "custom-inference":
                     raise ContractError("custom inference requires a bound credential")
-                if provider.type not in approved:
-                    raise ContractError("credential-free provider requires administrator approval")
             else:
                 ref = {"secret": provider.credential_secret, "key": provider.credential_secret_key,
                        "type": provider.type}

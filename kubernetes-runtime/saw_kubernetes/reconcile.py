@@ -263,9 +263,10 @@ class Reconciler:
                                         safe_reason="ProviderProfileMismatch")
                 self.credential_env[provider_type] = slots[0]["env_vars"][0]
                 continue
-            if (profile.get("id") != provider_type or profile.get("credentials")
-                    or not profile.get("source", "").startswith("interceptor/")):
-                raise ContractError("provider profile is not a governed credential-free platform profile",
+            # Keyless: the interceptor's profile, used as served (as on VMs);
+            # it must not expect a key the provider will never be given.
+            if profile.get("id") != provider_type or profile.get("credentials"):
+                raise ContractError("provider profile is not a credential-free profile",
                                     safe_reason="ProviderProfileMismatch")
         pending = []
         adapter = SimpleNamespace(

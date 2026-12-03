@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-import subprocess
 from urllib.parse import urlsplit
 
 from .compiler import ContractError, OWNER, digest
@@ -75,25 +73,6 @@ class GrpcGateway:
 
     def close(self):
         self.channel.close()
-
-
-class OcReader:
-    """Read only namespaces/PVCs/RuntimeClasses using existing verified oc auth."""
-
-    def __init__(self, executable="oc", *, timeout=20):
-        self.executable, self.timeout = executable, timeout
-
-    def __call__(self, kind, name, namespace=None):
-        if kind not in {"namespace", "persistentvolumeclaim", "runtimeclass"}:
-            raise ContractError("resource lookup is outside the verifier allowlist")
-        command = [self.executable, "get", kind, name, "-o", "json", "--request-timeout=15s"]
-        if namespace:
-            command.extend(["--namespace", namespace])
-        try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=self.timeout, check=True)
-            return json.loads(result.stdout)
-        except (subprocess.SubprocessError, OSError, ValueError):
-            raise ContractError("cannot verify current Kubernetes resource identity") from None
 
 
 class KubernetesResourceVerifier:

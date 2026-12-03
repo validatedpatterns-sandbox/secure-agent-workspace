@@ -610,6 +610,7 @@ def test_pattern_script_labels_only_ci_utility_containers(tmp_path, run_id):
     env = os.environ.copy()
     env["PATH"] = f"{fake_bin}{os.pathsep}{env['PATH']}"
     env["HOME"] = str(tmp_path / "home")
+    env.pop("KUBECONFIG", None)
     env["PODMAN_ARGS_CAPTURE"] = str(capture)
     env.pop("SAW_CI_RUN_ID", None)
     if run_id is not None:

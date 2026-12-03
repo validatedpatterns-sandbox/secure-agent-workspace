@@ -199,8 +199,9 @@ spec:
       message: Supervisor executable, TLS projection and token must match the stock contract.
     - expression: >-
         variables.role != 'workload' || (object.spec.containers[0].name == 'agent' &&
-        (!has(object.spec.containers[0].env) || object.spec.containers[0].env.all(e, e.name in ['TMPDIR',
-        'OPENSHELL_TELEMETRY_ENABLED','OPENSHELL_OCI_IMAGE_USER','OPENSHELL_SANDBOX_UID','OPENSHELL_SANDBOX_GID'])) &&
+        (!has(object.spec.containers[0].env) || object.spec.containers[0].env.all(e, e.name in ['TMPDIR','HOME',
+        'OPENSHELL_TELEMETRY_ENABLED','OPENSHELL_OCI_IMAGE_USER','OPENSHELL_SANDBOX_UID','OPENSHELL_SANDBOX_GID'] &&
+        (e.name != 'HOME' || e.value == '/sandbox/workspace'))) &&
         object.spec.containers[0].command == ['/.openshell/runtime/openshell-sandbox','--bootstrap','/.openshell/state/bootstrap/boundary.json'] &&
         has(object.spec.initContainers) && object.spec.initContainers.size() == 1 &&
         object.spec.initContainers.all(c, c.image == {{ .Values.runtimeImage | toJson }} && c.name == 'openshell-sandbox-bootstrap' &&

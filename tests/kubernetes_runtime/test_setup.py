@@ -114,3 +114,12 @@ def test_the_shipped_opencode_profile_compiles(tmp_path, source):
     assert "export SAW_INFERENCE_KEY_ENV=CUSTOM_INFERENCE_API_KEY" in script
     names = {p["metadata"]["name"] for p in plan["workspaces"][0]["providers"]}
     assert names == {"custom-inference", "opencode"}
+
+
+def test_the_generic_home_is_the_one_the_runtime_policy_admits():
+    # saw-runtime-policies admits HOME on a sandbox pod only with this value.
+    from pathlib import Path
+    from saw_kubernetes.compiler import GENERIC_HOME
+    policy = (Path(__file__).resolve().parents[2] /
+              "charts/saw-runtime-policies/templates/runtime-validation.yaml").read_text()
+    assert f"e.name != 'HOME' || e.value == '{GENERIC_HOME}'" in policy

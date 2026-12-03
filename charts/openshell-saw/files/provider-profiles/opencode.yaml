@@ -1,0 +1,27 @@
+# opencode's own hosts, as in the OpenShell community base image's policy
+# (NVIDIA/OpenShell-Community sandboxes/base/policy.yaml): its provider
+# packages from npm and opencode.ai. Keyless (a SAW-BOM provider of this
+# type sets credentialFree: true) and read-only. The model endpoint is a
+# separate provider (custom-inference, or a hosted API).
+id: opencode
+display_name: opencode
+description: Package and service hosts the opencode coding agent needs
+category: other
+endpoints:
+  - host: registry.npmjs.org
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    access: read-only
+  - host: opencode.ai
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    access: read-only
+binaries:
+  # The community base image: opencode-ai from npm -g (the native binary;
+  # /usr/local/bin/opencode links to it).
+  - /usr/lib/node_modules/opencode-ai/bin/.opencode
+  - /usr/local/bin/opencode
+  - /usr/bin/node
+  - /usr/local/bin/node

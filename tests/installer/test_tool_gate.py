@@ -157,7 +157,7 @@ def test_shipped_tool_actions_yaml_parses_in_node():
     assert doc["version"] == 1 and doc["defaultAction"] == "deny"
     assert [rule["tool"] for rule in doc["rules"] if rule["action"] == "allow"] == [
         "exec", "exec", "exec", "exec", "exec", "tool_search", "tool_call",
-        "slack-reader__new_messages", "slack-reader__channels", "gmail-reader__new_messages",
+        "tool_describe", "dispatch_action", "slack-reader__new_messages", "slack-reader__channels", "gmail-reader__new_messages",
         "briefing-writer__save_briefing", "read", "memory_search", "memory_get",
         "session_status", "sessions_list", "sessions_history", "write", "edit"]
     identity_rule = next(rule for rule in doc["rules"]

@@ -107,6 +107,15 @@ rules:
   - id: tool-call
     tool: tool_call
     action: allow
+  # OpenClaw 2026.11 names the dispatcher dispatch_action and adds
+  # tool_describe. Catalog targets stay wrapped with the hook, so the target's
+  # own rule still decides.
+  - id: tool-describe
+    tool: tool_describe
+    action: allow
+  - id: tool-dispatch
+    tool: dispatch_action
+    action: allow
   - id: slack-new-messages
     tool: slack-reader__new_messages
     action: allow

@@ -1,6 +1,4 @@
-# Container runtime to bake into the golden image. SAW VMs require Podman.
-# docker: deprecated amd64 compatibility disk, tagged as openshell-gateway-docker
-# podman: keeps Fedora default Podman, enables podman.socket, tags as openshell-gateway
+# SAW VM disks use rootless Podman.
 containerRuntime: podman
 
 openshell:

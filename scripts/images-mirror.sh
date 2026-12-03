@@ -43,9 +43,6 @@ oc registry login --registry="${registry}" --registry-config="${auth}" >/dev/nul
 
 log="${REGISTRY_TLS_DIR}/mirror.log"
 for image in ${images}; do
-  if [[ "${image}" == openshell-gateway-docker ]]; then
-    echo "Warning: openshell-gateway-docker is deprecated. Mirror openshell-gateway for SAW VMs." >&2
-  fi
   if [[ ! "${image}" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
     echo "Error: invalid image name: ${image}." >&2
     exit 1

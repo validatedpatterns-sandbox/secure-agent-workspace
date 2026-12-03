@@ -80,8 +80,8 @@ in [Versioned BOM installer](versioned-bom-installer.md).
 │  │     │  │  Workspace: cuda-dev            │   │                 │  │
 │  │     │  │  Provider: nvidia               │   │                 │  │
 │  │     │  │  OpenClaw Gateway (:18789)      │   │                 │  │
-│  │     │  │  ├── TUI: make nemoclaw-tui     │   │                 │  │
-│  │     │  │  └── GUI: make nemoclaw-gui     │   │                 │  │
+│  │     │  │  ├── TUI: make saw-tui          │   │                 │  │
+│  │     │  │  └── GUI: make saw-gui          │   │                 │  │
 │  │     │  └─────────────────────────────────┘   │                 │  │
 │  │     │                                        │                 │  │
 │  │     │  ┌─────────────────────────────────┐   │                 │  │
@@ -90,8 +90,8 @@ in [Versioned BOM installer](versioned-bom-installer.md).
 │  │     │  │  Workspace: default              │  │                 │  │
 │  │     │  │  Provider: nvidia                │  │                 │  │
 │  │     │  │  OpenClaw Gateway (:18789)       │  │                 │  │
-│  │     │  │  ├── TUI: make openclaw-tui      │  │                 │  │
-│  │     │  │  └── GUI: make openclaw-gui      │  │                 │  │
+│  │     │  │  ├── TUI: make saw-tui           │  │                 │  │
+│  │     │  │  └── GUI: make saw-gui           │  │                 │  │
 │  │     │  └─────────────────────────────────┘   │                 │  │
 │  │     │                                        │                 │  │
 │  │     │  ┌─────────────────────────────────┐   │                 │  │
@@ -280,9 +280,5 @@ User → OpenClaw TUI/GUI
 
 | Target | Description | Example |
 |--------|-------------|---------|
-| `nemoclaw-tui` | NemoClaw sandbox TUI | `OPENSHELL_SAW_NAME=alice SANDBOX_NAME=cuda-sandbox make nemoclaw-tui` |
-| `openclaw-tui` | OpenClaw sandbox TUI | `OPENSHELL_SAW_NAME=alice SANDBOX_NAME=notebook make openclaw-tui` |
-| `nemoclaw-gui` | NemoClaw sandbox GUI | `... GUI_PORT=18789 make nemoclaw-gui` |
-| `openclaw-gui` | OpenClaw sandbox GUI | `... GUI_PORT=18790 make openclaw-gui` |
-| `saw-tui` | Alias for nemoclaw-tui | `make saw-tui` |
-| `saw-gui` | Alias for nemoclaw-gui | `make saw-gui` |
+| `saw-tui` | Terminal UI for the selected sandbox | `make saw-tui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev` |
+| `saw-gui` | Web UI for the selected sandbox | `make saw-gui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=notebook GUI_PORT=18790` |

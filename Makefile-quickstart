@@ -470,29 +470,21 @@ saw-ssh: .check-saw-name .check-gateway-ca ## Open a shell in a sandbox
 
 # --- User access ---
 
-nemoclaw-tui: .check-saw-name .check-gateway-ca ## Launch NemoClaw TUI (e.g. make nemoclaw-tui SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev)
+saw-tui: .check-saw-name .check-gateway-ca ## Launch the terminal UI for the selected sandbox and workspace
 	@$(SCRIPTS_DIR)/saw-tui.sh nemoclaw
 
-openclaw-tui: .check-saw-name .check-gateway-ca ## Launch OpenClaw TUI (e.g. make openclaw-tui SANDBOX_NAME=notebook)
-	@$(SCRIPTS_DIR)/saw-tui.sh openclaw
-
-saw-tui: .check-saw-name ## Launch the NemoClaw TUI
-	@$(MAKE) nemoclaw-tui
-
-nemoclaw-gui: .check-saw-name .check-gateway-ca ## Open NemoClaw web UI (e.g. make nemoclaw-gui SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev)
+saw-gui: .check-saw-name .check-gateway-ca ## Open the web UI for the selected sandbox and workspace
 	@$(SCRIPTS_DIR)/saw-gui.sh
 
-openclaw-gui: .check-saw-name .check-gateway-ca ## Open OpenClaw web UI (e.g. make openclaw-gui SANDBOX_NAME=notebook GUI_PORT=28789)
-	@$(SCRIPTS_DIR)/saw-gui.sh
+# Compatibility names for existing runbooks.
+nemoclaw-tui openclaw-tui: saw-tui
+nemoclaw-gui openclaw-gui: saw-gui
 
 sandbox-ui: .check-saw-name ## List the sandbox web UI routes without credentials
 	@$(SCRIPTS_DIR)/sandbox-ui.sh
 
 portal-vault-setup: ## Let the self-service portal write users' keys to Vault (policy + role; the imperative job does the same)
 	@scripts/portal-vault-setup.sh
-
-saw-gui: .check-saw-name ## Open the NemoClaw web UI
-	@$(MAKE) nemoclaw-gui
 
 # --- Governance profiles ---
 

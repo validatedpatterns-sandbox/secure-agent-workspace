@@ -48,7 +48,9 @@ def test_custom_inference_requires_site_approval():
 
 
 @pytest.mark.parametrize("bad", ["http://models.fixture.test/v1", "https://models.fixture.test:8443/v1",
-    "https://10.0.0.1/v1", "https://models.fixture.test/v2", "https://localhost/v1"])
+    "https://10.0.0.1/v1", "https://models.fixture.test/v2", "https://localhost/v1",
+    "https://-models.fixture.test/v1", "https://models-.fixture.test/v1",
+    "https://" + "a" * 64 + ".fixture.test/v1"])
 def test_keyed_custom_inference_needs_https_on_443(bad):
     # The site-approved URL itself is checked, not only the BOM's copy of it:
     # the API key must never be sent in cleartext or to an unexpected port.

@@ -136,7 +136,8 @@ def test_custom_inference_uses_the_owners_own_url():
     assert "reference" not in projected["automaticEnrollment"]
     assert result["users"][0]["webSearch"] == {"enabled": False}  # dedicated endpoint, as in the portal
     for bad in ("http://api.inference.example/v1", "https://api.inference.example/v2",
-                "https://api.inference.example:8443/v1", "https://10.0.0.1/v1"):
+                "https://api.inference.example:8443/v1", "https://10.0.0.1/v1",
+                "https://-api.inference.example/v1", "https://api-.inference.example/v1"):
         owner["customInferenceURL"] = bad
         with pytest.raises(workspace.WorkspaceError, match="HTTPS base URL ending in /v1"):
             workspace.project_workspace(owner, {}, site, CATALOG, lambda _: {})
@@ -182,6 +183,28 @@ def test_a_generic_sandbox_with_a_custom_inference_provider_needs_the_url():
     owner["customInferenceURL"] = "https://api.inference.example/v1"
     result = workspace.project_workspace(owner, {}, site, catalog, lambda _: {})
     assert result["containerSites"]["alice"]["customInferenceURL"] == "https://api.inference.example/v1"
+
+
+@pytest.mark.parametrize("entry, expected", [
+    ({"providers": ["custom-inference", "brave"]}, ["custom-inference", "brave"]),
+    ({"providers": "custom-inference"}, ["custom-inference"]),
+    ({"providers": "extended-custom-inference-v2"}, ["extended-custom-inference-v2"]),
+    ({"providers": None}, []),
+    ({"providers": None, "provider": "brave"}, ["brave"]),
+    ({"provider": "custom-inference"}, ["custom-inference"]),
+    ({}, []),
+])
+def test_secret_providers_are_a_list(entry, expected):
+    # null must not crash the projection, and one name is not a substring test.
+    assert workspace.secret_providers(entry) == expected
+
+
+def test_a_null_secret_providers_entry_does_not_crash_the_projection():
+    catalog = copy.deepcopy(CATALOG)
+    catalog["data-science"].setdefault("secrets", {})["extra"] = {"providers": None}
+    owner, _ = inputs()
+    result = workspace.project_workspace(owner, {}, auto_site(owner), catalog, lambda _: {})
+    assert "customInferenceURL" not in result["containerSites"]["alice"]
 
 
 def test_only_an_endpoint_profile_takes_a_custom_inference_url():

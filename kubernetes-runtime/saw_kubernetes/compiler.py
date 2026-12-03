@@ -275,7 +275,11 @@ def _openclaw_startup(kind, info, host_automations=False, published_settings=Fal
 # (the same rule as projection's custom_inference_url). The governance profile
 # names the host the key may reach but cannot require TLS, so the runtime
 # refuses anything that would send the key in cleartext.
-KEYED_CUSTOM_URL = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
+# Matches CUSTOM_INFERENCE_URL in the workspace projection (saw-users): DNS
+# labels of letters, digits and inner hyphens, at most 63 characters.
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+KEYED_CUSTOM_URL = re.compile(
+    rf"https://{_DNS_LABEL}(?:\.{_DNS_LABEL})+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
 
 
 def keyed_custom_url(endpoint):

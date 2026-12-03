@@ -123,7 +123,21 @@ MODEL_SETTING_PATTERNS = {
 }
 
 
-CUSTOM_INFERENCE_URL = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
+# A DNS label: letters, digits and inner hyphens, at most 63 characters.
+DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+CUSTOM_INFERENCE_URL = re.compile(
+    rf"https://{DNS_LABEL}(?:\.{DNS_LABEL})+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
+
+
+def secret_providers(entry):
+    """The providers a catalog Secret entry serves, as a list: `providers`
+    (a list, or one name), else the single `provider`; null means none."""
+    providers = entry.get("providers")
+    if providers is None:
+        providers = entry.get("provider")
+    if providers is None:
+        return []
+    return [providers] if isinstance(providers, str) else list(providers)
 
 
 def custom_inference_url(endpoint):
@@ -344,7 +358,7 @@ def _project_workspace(workspace, defaults, site, catalog, read=None):
     # as an endpoint input (a generic sandbox): its Secret carries the URL
     # and the runtime plan records it.
     if any(sb.get("endpointInput") for _, sb in enabled_catalog_sandboxes(catalog[selected])) or any(
-            "custom-inference" in entry.get("providers", [entry.get("provider")])
+            "custom-inference" in secret_providers(entry)
             for entry in catalog[selected].get("secrets", {}).values()):
         if not ws.get("customInferenceURL"):
             raise WorkspaceError(f"{ws['name']}: set customInferenceURL (the inference server's base URL)")

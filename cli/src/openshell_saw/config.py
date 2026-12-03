@@ -1,7 +1,5 @@
 """Configuration and path resolution."""
 
-import base64
-import json
 import os
 import re
 import subprocess
@@ -9,6 +7,8 @@ from functools import lru_cache
 from pathlib import Path
 
 import yaml
+
+from .token_claims import token_claims
 
 SHARED_NAMESPACE = "openshell-agents"
 KEYCLOAK_NAMESPACE = "saw-keycloak"
@@ -127,21 +127,4 @@ def user_namespace(username):
 
 def get_username_from_token(token_dir):
     """Extract preferred_username from the saved OIDC token, or None."""
-    tf = Path(token_dir) / "token.json"
-    if not tf.exists():
-        return None
-    try:
-        with open(tf) as f:
-            data = json.load(f)
-        access_token = data.get("access_token", "")
-        parts = access_token.split(".")
-        if len(parts) < 2:
-            return None
-        payload = parts[1]
-        padding = 4 - len(payload) % 4
-        if padding < 4:
-            payload += "=" * padding
-        claims = json.loads(base64.urlsafe_b64decode(payload))
-        return claims.get("preferred_username")
-    except Exception:
-        return None
+    return token_claims(token_dir).get("preferred_username")

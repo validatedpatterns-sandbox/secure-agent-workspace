@@ -757,3 +757,48 @@ def test_gate_job_publishes_changed_and_cleared_model_settings():
     cleared = gate_publication({"inference.model": "org/model"}, 3)
     assert cleared[1:] == ("org/model", {})
     assert len({created[0], updated[0], cleared[0]}) == 3, "each publication is a new Job"
+
+
+def _portal_apps(site):
+    top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:site}})
+    portal, = [a for a in top if a["kind"]=="Application" and a["spec"]["source"]["path"]=="charts/saw-portal-container"]
+    apps = [r for r in child(portal) if r["kind"]=="Application"]
+    gateway, = [a for a in apps if a["metadata"]["name"].endswith("-gateway")]
+    identity, = [a for a in apps if a["metadata"]["name"].endswith("-identity")]
+    return app_values(gateway), app_values(identity)
+
+
+def test_container_gateways_have_no_route_by_default():
+    gateway, identity = _portal_apps(copy.deepcopy(SITE))
+    assert gateway["route"] == {"enabled": False}
+    assert all(".apps." not in san for san in identity["serverSans"])
+
+
+@pytest.mark.parametrize("host, expected", [
+    (None, f"{U}-gateway-saw-{U}.apps.cluster.example.com"),
+    ("cli.example.test", "cli.example.test"),
+])
+def test_an_opted_in_gateway_route_is_in_the_server_certificate(host, expected):
+    site = copy.deepcopy(SITE)
+    site["stack"]["gateway"]["values"]["route"] = {"enabled": True, **({"host": host} if host else {})}
+    gateway, identity = _portal_apps(site)
+    assert gateway["route"] == {"enabled": True, "host": expected}
+    assert identity["serverSans"][-1] == expected
+    assert f"{U}-gateway.saw-{U}.svc" in identity["serverSans"]
+    # The gateway chart renders a passthrough Route at that host.
+    rendered = render("openshell-saw-kubernetes", U, "saw-"+U, gateway)
+    route, = [r for r in rendered if r["kind"] == "Route"]
+    assert route["spec"]["host"] == expected and route["spec"]["tls"] == {"termination": "passthrough"}
+
+
+def test_a_gateway_route_host_must_be_a_dns_name():
+    site = copy.deepcopy(SITE)
+    site["stack"]["gateway"]["values"]["route"] = {"enabled": True, "host": "bad_host"}
+    top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:site}})
+    portal, = [a for a in top if a["kind"]=="Application" and a["spec"]["source"]["path"]=="charts/saw-portal-container"]
+    src = portal["spec"]["source"]
+    result = subprocess.run(["helm","template",src["helm"]["releaseName"],str(ROOT/"charts"/"saw-portal-container"),
+                             "--namespace",portal["spec"]["destination"]["namespace"],"-f","-"],
+                            input=json.dumps(src["helm"].get("valuesObject") or yaml.safe_load(src["helm"]["values"])),
+                            text=True,capture_output=True)
+    assert result.returncode != 0 and "is not a DNS name" in result.stderr

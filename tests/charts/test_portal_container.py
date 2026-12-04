@@ -236,6 +236,25 @@ def test_model_gate_claim_is_shared_only_for_the_publisher_and_agent():
     assert claims["workspace-"+U]["accessModes"] == claims[U+"-history"]["accessModes"] == ["ReadWriteOnce"]
 
 
+def test_a_generic_target_gets_only_its_workspace_volume():
+    # No tool gate: no saw-gate/saw-audit claims, no writer or forwarder, and
+    # enrollment may read only the workspace claim.
+    target = dict(workspace="default", sandbox="coder", ui=False, base=U, relayID=REG,
+                  subjectMap="saw-portal-relay-subject", toolGate=False,
+                  image="example/coder@sha256:" + "e"*64)
+    site = {**SITE, "auditReceipts": True, "targets": {"default/coder": target}}
+    manifests = render("saw-portal-container", U, "saw-"+U, {
+        "site": site, "owner": U, "registration": REG, "installationID": user()["installationID"],
+        "ownerSubject": SITE["subject"], "vaultPrefix": user()["vaultPrefix"], "global": GLOBAL})
+    writer, = [r for r in manifests if r["kind"]=="Application" and r["spec"]["source"]["path"]=="charts/saw-audit-writer"]
+    assert writer["spec"]["source"]["helm"]["valuesObject"]["toolGate"] is False
+    objects = child(writer)
+    assert [(r["kind"], r["metadata"]["name"]) for r in objects] == [("PersistentVolumeClaim", "workspace-"+U)]
+    claim_rules = [rule for r in manifests if r["kind"] == "Role" for rule in r.get("rules", [])
+                   if rule.get("resources") == ["persistentvolumeclaims"]]
+    assert claim_rules and all(rule["resourceNames"] == ["workspace-"+U] for rule in claim_rules)
+
+
 @pytest.mark.parametrize("receipts", [False, None])
 def test_model_selection_without_receipts_is_rejected_before_enrollment(receipts):
     site = {**SITE, "lifecycleVersion": 1, "targets": {
@@ -757,3 +776,89 @@ def test_gate_job_publishes_changed_and_cleared_model_settings():
     cleared = gate_publication({"inference.model": "org/model"}, 3)
     assert cleared[1:] == ("org/model", {})
     assert len({created[0], updated[0], cleared[0]}) == 3, "each publication is a new Job"
+
+
+def _portal_apps(site):
+    top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:site}})
+    portal, = [a for a in top if a["kind"]=="Application" and a["spec"]["source"]["path"]=="charts/saw-portal-container"]
+    apps = [r for r in child(portal) if r["kind"]=="Application"]
+    gateway, = [a for a in apps if a["metadata"]["name"].endswith("-gateway")]
+    identity, = [a for a in apps if a["metadata"]["name"].endswith("-identity")]
+    return app_values(gateway), app_values(identity)
+
+
+def test_container_gateways_have_no_route_by_default():
+    gateway, identity = _portal_apps(copy.deepcopy(SITE))
+    assert gateway["route"] == {"enabled": False}
+    assert all(".apps." not in san for san in identity["serverSans"])
+
+
+@pytest.mark.parametrize("host, expected", [
+    (None, f"{U}-gateway-saw-{U}.apps.cluster.example.com"),
+    ("cli.example.test", "cli.example.test"),
+])
+def test_an_opted_in_gateway_route_is_in_the_server_certificate(host, expected):
+    site = copy.deepcopy(SITE)
+    site["stack"]["gateway"]["values"]["route"] = {"enabled": True, **({"host": host} if host else {})}
+    gateway, identity = _portal_apps(site)
+    assert gateway["route"] == {"enabled": True, "host": expected}
+    assert identity["serverSans"][-1] == expected
+    assert f"{U}-gateway.saw-{U}.svc" in identity["serverSans"]
+    # The gateway chart renders a passthrough Route at that host.
+    rendered = render("openshell-saw-kubernetes", U, "saw-"+U, gateway)
+    route, = [r for r in rendered if r["kind"] == "Route"]
+    assert route["spec"]["host"] == expected and route["spec"]["tls"] == {"termination": "passthrough"}
+
+
+def test_a_gateway_route_host_must_be_a_dns_name():
+    site = copy.deepcopy(SITE)
+    site["stack"]["gateway"]["values"]["route"] = {"enabled": True, "host": "bad_host"}
+    top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:site}})
+    portal, = [a for a in top if a["kind"]=="Application" and a["spec"]["source"]["path"]=="charts/saw-portal-container"]
+    src = portal["spec"]["source"]
+    result = subprocess.run(["helm","template",src["helm"]["releaseName"],str(ROOT/"charts"/"saw-portal-container"),
+                             "--namespace",portal["spec"]["destination"]["namespace"],"-f","-"],
+                            input=json.dumps(src["helm"].get("valuesObject") or yaml.safe_load(src["helm"]["values"])),
+                            text=True,capture_output=True)
+    assert result.returncode != 0 and "is not a DNS name" in result.stderr
+
+
+def _build_slot():
+    """enroll.py's build_slot, without importing the Job script (which reads
+    its service-account files at import)."""
+    import ast
+    source = (ROOT / "charts/saw-portal-container/files/enroll.py").read_text()
+    node = next(n for n in ast.parse(source).body
+                if isinstance(n, ast.FunctionDef) and n.name == "build_slot")
+    namespace = {}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), "enroll.py", "exec"), namespace)
+    return namespace["build_slot"]
+
+
+def _slot(target, **site):
+    looked_up = []
+    def pvc(name, ro):
+        looked_up.append(name)
+        return {"claimName": name, "uid": "uid-" + name, "readOnly": ro}
+    x = {"resources": {}, "domain": "apps.example", **site}
+    target = {"base": "bob", "ui": False, "workspace": "default", "sandbox": "coder", **target}
+    return _build_slot()("default/coder", target, x, "bob", pvc, {}, lambda base: "key-" + base), looked_up
+
+
+def test_a_generic_slot_binds_only_its_workspace_volume():
+    slot, looked_up = _slot({"toolGate": False}, auditReceipts=True)
+    assert looked_up == ["workspace-bob"]
+    assert "toolGate" not in slot
+
+
+def test_a_gated_slot_binds_gate_and_audit_claims():
+    slot, looked_up = _slot({}, auditReceipts=True, lifecycleVersion=1)
+    assert looked_up == ["workspace-bob", "saw-gate-bob", "saw-audit-bob"]
+    assert slot["toolGate"]["receiptKey"] == "key-bob"
+    slot, _ = _slot({"modelInput": "inference.model"}, lifecycleVersion=1)
+    assert slot["toolGate"]["modelSelector"] is True and slot["toolGate"]["localAudit"] is True
+
+
+def test_a_generic_slot_refuses_model_selection():
+    with pytest.raises(ValueError, match="needs the tool gate"):
+        _slot({"toolGate": False, "modelInput": "inference.model"})

@@ -6,7 +6,8 @@
 {{- define "portal.claims" -}}
 {{- $claims := list -}}
 {{- range $slot := include "portal.targets" . | fromJson -}}
-{{- range $prefix := list "workspace-" "saw-gate-" "saw-audit-" -}}
+{{- /* A generic slot (toolGate: false) has only its workspace volume. */ -}}
+{{- range $prefix := ternary (list "workspace-") (list "workspace-" "saw-gate-" "saw-audit-") (eq (toString $slot.toolGate) "false") -}}
 {{- $claims = append $claims (printf "%s%s" $prefix $slot.base) -}}
 {{- end -}}{{- end -}}
 {{ $claims | toJson }}

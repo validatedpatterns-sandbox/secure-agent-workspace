@@ -49,8 +49,13 @@ subjects: [{kind: ServiceAccount, name: saw-gate-preparation, namespace: {{ $ns 
 {{- end }}
 {{- range $key,$target := $targets }}
 {{- $slot := index $b.bindings $key }}
+{{- if ne $slot.workspace.claimName (printf "workspace-%s" $target.base) }}{{ fail "invalid storage binding" }}{{- end }}
+{{- /* Generic sandboxes (toolGate: false in the target) have no gate to prepare. */ -}}
+{{- if eq (toString $target.toolGate) "false" }}
+{{- if or $slot.toolGate $target.ui }}{{ fail "a generic sandbox slot takes no tool gate or UI" }}{{- end }}
+{{- else }}
 {{- $gate := $slot.toolGate }}
-{{- if or (ne $slot.workspace.claimName (printf "workspace-%s" $target.base)) (ne $gate.trusted.claimName (printf "saw-gate-%s" $target.base)) (ne $gate.audit.claimName (printf "saw-audit-%s" $target.base)) (ne $gate.ownerLogin $u) (not (or $gate.receiptKey $gate.localAudit)) }}{{ fail "invalid storage binding" }}{{- end }}
+{{- if or (not $gate) (ne $gate.trusted.claimName (printf "saw-gate-%s" $target.base)) (ne $gate.audit.claimName (printf "saw-audit-%s" $target.base)) (ne $gate.ownerLogin $u) (not (or $gate.receiptKey $gate.localAudit)) }}{{ fail "invalid storage binding" }}{{- end }}
 {{- if and $target.ui (or (ne $slot.browser.ownerLogin $u) (ne $slot.browser.origin (printf "https://%s-%s-%s-ui.apps.%s" $u $target.workspace $target.sandbox $.Values.global.clusterDomain))) }}{{ fail "invalid owner UI binding" }}{{- end }}
 {{- $job := ternary "saw-gate-preparation" (printf "gate-%s" $target.relayID) (eq (len $targets) 1) }}
 {{- if $gate.harness }}
@@ -97,6 +102,7 @@ spec:
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
         volumeMounts: [{name: gate, mountPath: /volume}{{ if $target.ui }}, {name: proof, mountPath: /proof, readOnly: true}{{ end }}{{ if $gate.harness }}, {name: bom, mountPath: /bom, readOnly: true}{{ end }}]
       volumes: [{name: gate, persistentVolumeClaim: {claimName: {{ $gate.trusted.claimName }}}}{{ if $target.ui }}, {name: proof, secret: {secretName: ui-{{ $target.relayID }}-browser-proof, items: [{key: relay-proof, path: relay-proof}]}}{{ end }}{{ if $gate.harness }}, {name: bom, configMap: {name: saw-bom-profiles}}{{ end }}]
+{{- end }}
 {{- end }}
 {{- $credentialSecrets := list }}
 {{- range ($site.credentialBindings | default list) }}{{- $credentialSecrets = append $credentialSecrets .secret }}{{- end }}

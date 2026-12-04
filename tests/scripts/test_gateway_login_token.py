@@ -9,6 +9,16 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _configure_env(home, bindir, **extra):
+    """Environment for saw-configure.sh with workspace 'test'. SAW_NS is dropped:
+    `make test-installer` exports it (saw-, with no name set), and it would
+    override the namespace the script derives from the name."""
+    env = dict(os.environ, HOME=str(home), PATH=f'{bindir}:{os.environ["PATH"]}',
+               OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none', **extra)
+    env.pop('SAW_NS', None)
+    return env
+
+
 @pytest.mark.parametrize('cached_issuer', ['https://old-cluster/realms/openshell', 'https://new-cluster/realms/openshell'])
 def test_configure_keeps_gateway_login_token(tmp_path, cached_issuer):
     home = tmp_path / 'home'
@@ -63,8 +73,7 @@ def test_configure_without_oidc_does_not_pass_literal_none(tmp_path):
     cli = bindir / 'openshell'
     cli.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CLI_LOG"\n')
     cli.chmod(0o755)
-    env = dict(os.environ, HOME=str(home), PATH=f'{bindir}:{os.environ["PATH"]}',
-               CLI_LOG=str(log), OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none')
+    env = _configure_env(home, bindir, CLI_LOG=str(log))
     result = subprocess.run(['bash', str(scripts / 'saw-configure.sh')],
                             cwd=ROOT, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -96,8 +105,7 @@ def _configure_container(tmp_path, **oc):
     _container_oc(bindir, 'test-gateway-saw-test.apps.cluster.example.com', **oc)
     (bindir / 'openshell').write_text('#!/bin/sh\nexit 0\n')
     (bindir / 'openshell').chmod(0o755)
-    env = dict(os.environ, HOME=str(home), PATH=f'{bindir}:{os.environ["PATH"]}',
-               OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none')
+    env = _configure_env(home, bindir)
     result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
                             cwd=ROOT, env=env, capture_output=True, text=True)
     return result, home / '.config/openshell/gateways/test/mtls/ca.crt'
@@ -131,8 +139,7 @@ def test_configure_a_container_workspace_reads_its_published_ca(tmp_path):
     cli = bindir / 'openshell'
     cli.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CLI_LOG"\n')
     cli.chmod(0o755)
-    env = dict(os.environ, HOME=str(home), PATH=f'{bindir}:{os.environ["PATH"]}',
-               CLI_LOG=str(log), OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none')
+    env = _configure_env(home, bindir, CLI_LOG=str(log))
     result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
                             cwd=ROOT, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -146,8 +153,7 @@ def test_configure_a_container_workspace_without_a_route_says_how_to_enable_it(t
     _container_oc(bindir, '')
     (bindir / 'openshell').write_text('#!/bin/sh\nexit 0\n')
     (bindir / 'openshell').chmod(0o755)
-    env = dict(os.environ, HOME=str(tmp_path / 'home'), PATH=f'{bindir}:{os.environ["PATH"]}',
-               OPENSHELL_SAW_NAME='test', OIDC_ISSUER='none')
+    env = _configure_env(tmp_path / 'home', bindir)
     result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
                             cwd=ROOT, env=env, capture_output=True, text=True)
     assert result.returncode != 0

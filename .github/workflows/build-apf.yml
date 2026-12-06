@@ -25,6 +25,7 @@ env:
   APF_UPSTREAM: NVIDIA/agent-policy-fabric
   APF_SHA: 5bc7544054b2f23c9fce9c477b2f2bef4d61a18f
   APF_CHART_VERSION: '0.6.0'
+  APF_RUST_BUILDER: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
   APF_REGISTRY: ghcr.io/validatedpatterns-sandbox
   COSIGN_IDENTITY: https://github.com/validatedpatterns-sandbox/secure-agent-workspace/.github/workflows/build-apf.yml@refs/heads/main
 
@@ -45,6 +46,18 @@ jobs:
           repository: ${{ env.APF_UPSTREAM }}
           ref: ${{ env.APF_SHA }}
           persist-credentials: false
+
+      - name: Match the Rust builder to the lockfile
+        env:
+          DOCKERFILE: deploy/docker/${{ matrix.image }}/Dockerfile
+        run: |
+          set -euo pipefail
+          # The pinned source uses Rust 1.88 here. Its locked yaml-sigil
+          # dependencies require Rust 1.95 or later.
+          grep -Fxq 'FROM rust:1.88-bookworm AS build' "$DOCKERFILE"
+          grep -Fq 'cargo build --release' "$DOCKERFILE"
+          sed -i -e "s|^FROM rust:1.88-bookworm AS build$|FROM $APF_RUST_BUILDER AS build|" \
+            -e 's/cargo build --release/cargo build --locked --release/' "$DOCKERFILE"
 
       - uses: docker/setup-buildx-action@v3
 

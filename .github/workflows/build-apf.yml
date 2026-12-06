@@ -1,0 +1,255 @@
+name: Build and publish APF
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/build-apf.yml
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build-apf.yml
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify anonymous pulls and signatures after the packages are public
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apf-${{ github.ref }}
+
+env:
+  APF_UPSTREAM: NVIDIA/agent-policy-fabric
+  APF_SHA: 5bc7544054b2f23c9fce9c477b2f2bef4d61a18f
+  APF_CHART_VERSION: '0.6.0'
+  APF_REGISTRY: ghcr.io/validatedpatterns-sandbox
+  COSIGN_IDENTITY: https://github.com/validatedpatterns-sandbox/secure-agent-workspace/.github/workflows/build-apf.yml@refs/heads/main
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request'
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        image: [apf-policy-gateway, apf-policy-service]
+        platform:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.platform.runner }}
+    steps: &image_steps
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.APF_UPSTREAM }}
+          ref: ${{ env.APF_SHA }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build APF runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/${{ matrix.image }}/Dockerfile
+          target: runtime
+          platforms: linux/${{ matrix.platform.arch }}
+          tags: ${{ env.APF_REGISTRY }}/${{ matrix.image }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.APF_SHA }}
+            org.opencontainers.image.licenses=Apache-2.0
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+          provenance: false
+          load: true
+
+      - name: Check runtime and license files
+        env:
+          IMAGE: ${{ env.APF_REGISTRY }}/${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm "$IMAGE" --help
+          sha256sum LICENSE THIRD_PARTY_LICENSES.txt > "$RUNNER_TEMP/expected-licenses"
+          docker run --rm --entrypoint /bin/sh "$IMAGE" -ec \
+            'cd /usr/share/licenses/apf && sha256sum LICENSE THIRD_PARTY_LICENSES.txt' \
+            > "$RUNNER_TEMP/image-licenses"
+          diff -u "$RUNNER_TEMP/expected-licenses" "$RUNNER_TEMP/image-licenses"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Push the platform image by digest
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/${{ matrix.image }}/Dockerfile
+          target: runtime
+          platforms: linux/${{ matrix.platform.arch }}
+          tags: ${{ env.APF_REGISTRY }}/${{ matrix.image }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.APF_SHA }}
+            org.opencontainers.image.licenses=Apache-2.0
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+          provenance: false
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+
+      - name: Record the platform digest
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: apf-digest-${{ matrix.image }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digest
+          if-no-files-found: error
+
+  push-platforms:
+    if: >-
+      github.repository == 'validatedpatterns-sandbox/secure-agent-workspace' &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.verify_only
+    permissions:
+      contents: read
+      packages: write
+    strategy: *platforms
+    runs-on: ${{ matrix.platform.runner }}
+    steps: *image_steps
+
+  package-chart:
+    if: github.event_name == 'pull_request' || !inputs.verify_only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.APF_UPSTREAM }}
+          ref: ${{ env.APF_SHA }}
+          persist-credentials: false
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Validate and package APF
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/apf
+          actual=$(helm show chart "$chart" | awk '$1 == "version:" {print $2}')
+          test "$actual" = "$APF_CHART_VERSION"
+          helm lint "$chart"
+          helm package "$chart" --version "$APF_CHART_VERSION-saw.$APF_SHA"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apf-chart
+          path: apf-${{ env.APF_CHART_VERSION }}-saw.${{ env.APF_SHA }}.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: [push-platforms, package-chart]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: apf-*
+
+      - uses: docker/setup-buildx-action@v3
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
+        with:
+          version: 1.4.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Publish and sign the APF artifacts
+        run: |
+          set -euo pipefail
+          export HELM_REGISTRY_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          for image in apf-policy-gateway apf-policy-service; do
+            repo="$APF_REGISTRY/$image"
+            amd64=$(<"artifacts/apf-digest-$image-amd64/digest")
+            arm64=$(<"artifacts/apf-digest-$image-arm64/digest")
+            docker buildx imagetools create --tag "$repo:sha-$APF_SHA" "$repo@$amd64" "$repo@$arm64"
+          done
+          version="$APF_CHART_VERSION-saw.$APF_SHA"
+          helm push "artifacts/apf-chart/apf-$version.tgz" "oci://$APF_REGISTRY/charts"
+          {
+            printf '### APF packages\n\n'
+            printf 'Upstream commit <code>%s</code>\n\n' "$APF_SHA"
+            printf 'Signing identity <code>%s</code>\n\n' "$COSIGN_IDENTITY"
+            printf 'Set first-time packages to Public and run this workflow with verify_only.\n\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for tag in "$APF_REGISTRY/apf-policy-gateway:sha-$APF_SHA" \
+                     "$APF_REGISTRY/apf-policy-service:sha-$APF_SHA" \
+                     "$APF_REGISTRY/charts/apf:$version"; do
+            digest=$(oras resolve "$tag")
+            ref="${tag%:*}@$digest"
+            cosign sign --yes "$ref"
+            printf -- '- <code>%s</code>\n' "$ref" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  verify-public:
+    if: >-
+      github.repository == 'validatedpatterns-sandbox/secure-agent-workspace' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.verify_only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
+        with:
+          version: 1.4.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Check anonymous pulls, signatures, and image platforms
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/apf-anonymous"
+          mkdir -p "$DOCKER_CONFIG"
+          export HELM_REGISTRY_CONFIG="$DOCKER_CONFIG/config.json"
+          printf '{"auths":{}}\n' > "$HELM_REGISTRY_CONFIG"
+          version="$APF_CHART_VERSION-saw.$APF_SHA"
+          for tag in "$APF_REGISTRY/apf-policy-gateway:sha-$APF_SHA" \
+                     "$APF_REGISTRY/apf-policy-service:sha-$APF_SHA" \
+                     "$APF_REGISTRY/charts/apf:$version"; do
+            digest=$(oras resolve "$tag")
+            ref="${tag%:*}@$digest"
+            cosign verify --certificate-identity "$COSIGN_IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref"
+            if [[ "${tag%:*}" == "$APF_REGISTRY/charts/apf" ]]; then
+              helm pull "oci://$ref" --destination "$RUNNER_TEMP"
+            else
+              oras manifest fetch "$ref" | jq -e '
+                [.manifests[].platform | [.os, .architecture]] | sort ==
+                [["linux", "amd64"], ["linux", "arm64"]]'
+              for arch in amd64 arm64; do
+                docker pull --platform "linux/$arch" "$ref"
+              done
+            fi
+            printf -- '- <code>%s</code>\n' "$ref" >> "$GITHUB_STEP_SUMMARY"
+          done

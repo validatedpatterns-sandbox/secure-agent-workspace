@@ -3445,20 +3445,16 @@ class ProfileApplier:
         recreates the sandbox. "" without setup."""
         if not sb.setup:
             return ""
-        return hashlib.sha256(self.sandbox_command(ws, sb).encode()).hexdigest()[:16]
+        return hashlib.sha256(b"vm-setup-v2\n" + self.sandbox_command(ws, sb).encode()).hexdigest()[:16]
 
-    def sandbox_command(self, ws, sb):
-        """`sleep infinity`, or for a generic sandbox with setup, the script
-        that writes its files and runs its scripts first (setup_script)."""
-        if not sb.setup:
-            return SETUP_MAIN
+    def sandbox_setup_env(self, ws, sb):
+        """Non-secret values shared by initial setup and migration replay."""
         env = {"SAW_WORKSPACE": ws.name, "SAW_SANDBOX": sb.name}
         info = sb.inference_values or {}
         if info:
             provider = next((p for p in ws.providers
                              if p.enabled and p.name == info.get("providerRef")), None)
             protocol = info.get("protocol", "")
-            # "" is the protocol's (or provider type's) own API.
             base_url = (info.get("baseUrl") or NATIVE_BASE_URLS.get(provider.type if provider else "", "")
                         or PROTOCOL_NATIVE_BASE_URLS.get(protocol, ""))
             env.update(SAW_INFERENCE_PROTOCOL=protocol, SAW_INFERENCE_BASE_URL=base_url,
@@ -3466,7 +3462,22 @@ class ProfileApplier:
             if provider is not None:
                 env["SAW_INFERENCE_KEY_ENV"] = credential_env_name(provider.type,
                                                                    self.provider_profiles) or ""
-        return setup_script(sb.setup, env)
+        return env
+
+    def sandbox_setup_replay(self, ws, sb):
+        """Run only current files and before scripts after restoring /sandbox."""
+        setup = sb.setup or {}
+        replay = {key: setup[key] for key in ("files", "before") if setup.get(key)}
+        if not replay:
+            return ""
+        return setup_script(replay, self.sandbox_setup_env(ws, sb), main="true")
+
+    def sandbox_command(self, ws, sb):
+        """`sleep infinity`, or for a generic sandbox with setup, the script
+        that writes its files and runs its scripts first (setup_script)."""
+        if not sb.setup:
+            return SETUP_MAIN
+        return setup_script(sb.setup, self.sandbox_setup_env(ws, sb))
 
     def sandbox_gateway_ca_ok(self, ws, sb):
         return self.sandbox_label_matches(ws, sb, "saw.redhat.com/gateway-ca", self.gateway_ca_label)
@@ -5059,8 +5070,8 @@ class ProfileApplier:
                                  "the verified archive is retained for retry")
 
     def complete_migration(self, ws, sb):
-        """The restore verified: forget the record and the archive. The only
-        place the archive is ever deleted."""
+        """Restore and setup succeeded: forget the record and archive. The
+        only place the archive is ever deleted."""
         record = self.migrations.pop(self.migration_key(ws, sb), None)
         self.save_migrations()
         if record:
@@ -5093,7 +5104,7 @@ class ProfileApplier:
         (when running) its identity, returns the state create_sandbox should
         continue from:
 
-        - replacement running  -> restore and verify into it; "running"
+        - replacement running  -> restore, reapply setup and verify; "running"
         - original running     -> refresh its archive (replacing the old one
                                   only once the new one verified), delete it;
                                   "missing"
@@ -5117,9 +5128,13 @@ class ProfileApplier:
             log(f"Finishing the recreation of sandbox '{sb.name}': restoring its files")
             self.wait_exec_ready(ws, sb)
             self.restore_sandbox(ws, sb, record)
+            replay = self.sandbox_setup_replay(ws, sb)
+            if replay:
+                self.cli("sandbox", "exec", "-n", sb.name, *ws_args(ws.name),
+                         "--no-tty", "--", "sh", "-c", replay)
             self.recover_openclaw_lock(ws, sb)
             self.complete_migration(ws, sb)
-            log(f"Sandbox '{sb.name}': files restored")
+            log(f"Sandbox '{sb.name}': files restored and setup applied")
             return "running"
         if same_sandbox(seen, {"instance": record.get("fromInstance", ""),
                                "native": record.get("fromNative", "")}):

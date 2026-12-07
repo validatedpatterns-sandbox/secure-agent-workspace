@@ -560,6 +560,7 @@ DEFAULT_EGRESS_HOSTS = [
     "api.anthropic.com",
     "api.tavily.com",
     "registry.npmjs.org",
+    "opencode.ai",
     "github.com",
     "api.github.com",
     "api-1.github.com",

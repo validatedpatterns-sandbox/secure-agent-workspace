@@ -65,6 +65,17 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/instance: {{ $u }}, openshell.pattern/role: gateway}}
       ports: [{port: 18081, protocol: TCP}]
 
+{{- /* Optional external CLI access (site option stack.gateway.values.route.enabled):
+       a passthrough Route to the gateway, named in its server certificate so
+       `openshell gateway add https://<host>` validates. Off by default. */}}
+{{- $routeHost := "" }}
+{{- $gatewayRoute := dig "gateway" "values" "route" dict $stack }}
+{{- if eq (toString ($gatewayRoute.enabled | default false)) "true" }}
+{{- $routeHost = $gatewayRoute.host | default (printf "%s-gateway-%s.apps.%s" $u $runtime $g.clusterDomain) }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$" $routeHost) }}
+{{- fail (printf "gateway route host %q is not a DNS name" $routeHost) }}
+{{- end }}
+{{- end }}
 {{- $charts := dict "identity" (list "saw-kubernetes-identity" $trusted) "policy" (list "saw-runtime-policies" $runtime) "gateway" (list "openshell-saw-kubernetes" $runtime) }}
 {{- range $slot := $targets }}{{- $key := ternary "audit" (printf "audit-%s" $slot.relayID) (eq (len $targets) 1) }}{{- $_ := set $charts $key (list "saw-audit-writer" (ternary $archive $runtime $receipts) $slot) }}{{- end }}
 {{- range $key, $c := $charts }}
@@ -102,7 +113,15 @@ the identical resolved values instead of its own chart defaults. */}}
 {{- $supervisor := $k.supervisor | default dict }}
 {{- if not $supervisor.image }}{{- $_ := set $supervisor "image" $.Values.driverDefaults.supervisorImage }}{{- end }}
 {{- $_ := set $k "supervisor" $supervisor }}
+{{- if $routeHost }}
+{{- $_ := set $gateway "route" (dict "enabled" true "host" $routeHost) }}
+{{- end }}
 {{- $values = toJson $gateway }}
+{{- end }}
+{{- if and (eq $key "identity") $routeHost }}
+{{- $identity := fromJson $values }}
+{{- $_ := set $identity "serverSans" (append ($identity.serverSans | default list) $routeHost | uniq) }}
+{{- $values = toJson $identity }}
 {{- end }}
 {{- if and (eq $key "gateway") $site.kataRuntimeClass }}
 {{- $gateway := fromJson $values }}
@@ -147,6 +166,7 @@ the identical resolved values instead of its own chart defaults. */}}
 {{- if and $site.lifecycleVersion $slot.modelInput }}{{- $_ := set $v "shareGateForModelSelection" true }}{{- end }}
 {{- $_ := set $v.identity "workspace" $slot.workspace }}{{- $_ := set $v.identity "sandbox" $slot.sandbox }}
 {{- $_ := set $v "receipts" $receipts }}
+{{- if eq (toString $slot.toolGate) "false" }}{{- $_ := set $v "toolGate" false }}{{- end }}
 {{- $values = toJson $v }}
 {{- end }}
 {{- if regexMatch "@[A-Z_]+@" $values }}{{ fail "unknown site value placeholder" }}{{ end }}

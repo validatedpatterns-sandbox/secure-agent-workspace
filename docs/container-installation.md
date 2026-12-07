@@ -790,6 +790,31 @@ The intent CLI accepts `--restart-generation`. When updating with
 including absence on legacy intents. The value ranges from zero through the
 intent generation and cannot decrease.
 
+### External CLI access (opt-in gateway route)
+
+A container or Kata gateway has no Route by default: owners reach their
+sandboxes through the browser relay. To let owners use the OpenShell CLI from
+their own machines, turn on a passthrough Route for the site:
+
+```yaml
+# overrides/saw-container-defaults.yaml (or containerSites.<name>)
+containerDefaults:
+  stack:
+    gateway:
+      values:
+        route:
+          enabled: true
+          # host: cli-<name>.example.com   # default: <owner>-gateway-saw-<owner>.apps.<cluster domain>
+```
+
+The host is added to the gateway's server certificate, so the CLI validates
+it. The owner then runs `make saw-configure OPENSHELL_SAW_NAME=<owner>`,
+which reads the gateway CA from the `<owner>-gateway-ca` ConfigMap in
+`saw-ctl-<registration>`, followed by `openshell gateway login`. The gateway
+still accepts only OIDC users of its workspace and its operator identities.
+Turning the Route on changes the enrolled identity and gateway values, so an
+existing workspace needs a new generation.
+
 ### Network access and storage
 
 Container workspaces need no cluster addresses. Each workspace namespace
@@ -857,7 +882,13 @@ run until its receipt arrives. The sandbox reaches the writer through a shared
 (ReadWriteMany) exchange volume, named `saw-shared`: `make saw-init` creates it
 as a copy of the cluster's shared-filesystem class (an existing `saw-shared` is
 kept; set `stack.audit.values.exchangeStorageClass` for another class).
-Changing the model at run time (`lifecycleVersion: 1`) requires receipts.
+Changing the model at run time (`lifecycleVersion: 1`) requires receipts, and
+works only for gated (OpenClaw, NemoClaw) sandboxes: the gate publishes the new
+model without changing the compiled plan. A generic sandbox that reads a model
+(the `opencode` profile) takes it at registration, in its setup command; static
+projection rejects `lifecycleVersion: 1` for such a profile, and the portal
+registers it with a fixed model even when the site has `modelLifecycle` on. A
+model change then needs a new registration.
 Static projection and portal requests reject model selection without
 `auditReceipts: true` before enrollment. Direct composition-chart values are
 rejected at render time. Fixed-model registrations using the default local

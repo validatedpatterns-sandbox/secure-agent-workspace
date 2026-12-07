@@ -136,7 +136,8 @@ def test_custom_inference_uses_the_owners_own_url():
     assert "reference" not in projected["automaticEnrollment"]
     assert result["users"][0]["webSearch"] == {"enabled": False}  # dedicated endpoint, as in the portal
     for bad in ("http://api.inference.example/v1", "https://api.inference.example/v2",
-                "https://api.inference.example:8443/v1", "https://10.0.0.1/v1"):
+                "https://api.inference.example:8443/v1", "https://10.0.0.1/v1",
+                "https://-api.inference.example/v1", "https://api-.inference.example/v1"):
         owner["customInferenceURL"] = bad
         with pytest.raises(workspace.WorkspaceError, match="HTTPS base URL ending in /v1"):
             workspace.project_workspace(owner, {}, site, CATALOG, lambda _: {})
@@ -182,6 +183,73 @@ def test_a_generic_sandbox_with_a_custom_inference_provider_needs_the_url():
     owner["customInferenceURL"] = "https://api.inference.example/v1"
     result = workspace.project_workspace(owner, {}, site, catalog, lambda _: {})
     assert result["containerSites"]["alice"]["customInferenceURL"] == "https://api.inference.example/v1"
+
+
+@pytest.mark.parametrize("entry, expected", [
+    ({"providers": ["custom-inference", "brave"]}, ["custom-inference", "brave"]),
+    ({"providers": "custom-inference"}, ["custom-inference"]),
+    ({"providers": "extended-custom-inference-v2"}, ["extended-custom-inference-v2"]),
+    ({"providers": None}, []),
+    ({"providers": None, "provider": "brave"}, ["brave"]),
+    ({"provider": "custom-inference"}, ["custom-inference"]),
+    ({}, []),
+])
+def test_secret_providers_are_a_list(entry, expected):
+    # null must not crash the projection, and one name is not a substring test.
+    assert workspace.secret_providers(entry) == expected
+
+
+def test_a_null_secret_providers_entry_does_not_crash_the_projection():
+    catalog = copy.deepcopy(CATALOG)
+    catalog["data-science"].setdefault("secrets", {})["extra"] = {"providers": None}
+    owner, _ = inputs()
+    result = workspace.project_workspace(owner, {}, auto_site(owner), catalog, lambda _: {})
+    assert "customInferenceURL" not in result["containerSites"]["alice"]
+
+
+def _opencode_owner(**lifecycle):
+    owner, _ = inputs()
+    owner.update(profiles=["opencode"], customInferenceURL="https://api.inference.example/v1")
+    for key in ("lifecycleVersion", "initialModelInputs", "modelInputs", "desiredState", "restartGeneration"):
+        owner.pop(key)
+    owner.update(lifecycle)
+    return owner
+
+
+def test_model_lifecycle_is_only_for_gated_sandboxes():
+    # coder (generic) reads inference.model but has no tool gate: its model
+    # is part of its compiled setup command, fixed for the registration.
+    assert CATALOG["opencode"]["workspaces"][0]["sandboxes"][0]["modelInput"] == "inference.model"
+    assert not workspace.model_lifecycle_supported(CATALOG["opencode"])
+    assert workspace.model_lifecycle_supported(CATALOG["custom-inference"])
+    targets = workspace.sandbox_targets("bob", "a"*16, CATALOG["opencode"], model_lifecycle=True)
+    assert targets["default/coder"]["toolGate"] is False
+    assert "modelInput" not in targets["default/coder"]
+
+
+def test_a_generic_sandbox_model_is_fixed_at_registration():
+    owner = _opencode_owner(lifecycleVersion=1, initialModelInputs={"inference.model": "org/model"},
+                            modelInputs={"inference.model": "org/model"}, desiredState="Running",
+                            restartGeneration=0)
+    with pytest.raises(workspace.WorkspaceError, match="takes its model at registration"):
+        workspace.project_workspace(owner, {}, auto_site(owner), CATALOG, lambda _: {})
+    # Receipts do not change that: there is no gate to publish a new model.
+    site = auto_site(owner)
+    site["auditReceipts"] = True
+    with pytest.raises(workspace.WorkspaceError, match="takes its model at registration"):
+        workspace.project_workspace(owner, {}, site, CATALOG, lambda _: {})
+
+
+def test_a_fixed_model_generic_sandbox_projects_without_a_gate_or_receipts():
+    owner = _opencode_owner(modelInputs={"inference.model": "org/model"})
+    site = auto_site(owner)
+    site["auditReceipts"] = False
+    result = workspace.project_workspace(owner, {}, site, CATALOG, lambda _: {})
+    projected = result["containerSites"]["alice"]
+    assert projected["targets"]["default/coder"]["toolGate"] is False
+    assert "modelInput" not in projected["targets"]["default/coder"]
+    assert projected["modelInputs"] == {"inference.model": "org/model"}
+    assert "lifecycleVersion" not in projected
 
 
 def test_only_an_endpoint_profile_takes_a_custom_inference_url():
@@ -239,3 +307,16 @@ def test_kata_requires_reviewed_placement_and_reuses_the_same_targets():
     owner["values"]["deployment"]["mode"] = "container"
     with pytest.raises(workspace.WorkspaceError, match="Kata approval"):
         workspace.project_workspace(owner, {}, site, CATALOG)
+
+
+def test_generic_sandboxes_enroll_without_a_tool_gate():
+    # A generic sandbox has no OpenClaw tool hook; agent sandboxes keep theirs.
+    profile = copy.deepcopy(CATALOG["data-science"])
+    for ws in profile["workspaces"]:
+        for sb in ws["sandboxes"]:
+            sb["enabled"] = sb["type"] in ("openclaw", "generic")
+    targets = workspace.sandbox_targets("alice", "a" * 16, profile)
+    by_type = {sb["type"]: f'{ws["name"]}/{sb["name"]}' for ws in profile["workspaces"]
+               for sb in ws["sandboxes"] if sb["enabled"]}
+    assert targets[by_type["generic"]]["toolGate"] is False
+    assert "toolGate" not in targets[by_type["openclaw"]]

@@ -41,7 +41,7 @@ jobs:
           - {arch: arm64, runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.platform.runner }}
     steps: &image_steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ env.APF_UPSTREAM }}
           ref: ${{ env.APF_SHA }}
@@ -59,10 +59,10 @@ jobs:
           sed -i -e "s|^FROM rust:1.88-bookworm AS build$|FROM $APF_RUST_BUILDER AS build|" \
             -e 's/cargo build --release/cargo build --locked --release/' "$DOCKERFILE"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Build APF runtime
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/docker/${{ matrix.image }}/Dockerfile
@@ -92,7 +92,7 @@ jobs:
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -101,7 +101,7 @@ jobs:
       - name: Push the platform image by digest
         if: github.event_name != 'pull_request'
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/docker/${{ matrix.image }}/Dockerfile
@@ -125,7 +125,7 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name != 'pull_request'
         with:
           name: apf-digest-${{ matrix.image }}-${{ matrix.platform.arch }}
@@ -147,13 +147,13 @@ jobs:
     if: github.event_name == 'pull_request' || !inputs.verify_only
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ env.APF_UPSTREAM }}
           ref: ${{ env.APF_SHA }}
           persist-credentials: false
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
         with:
           version: v3.19.0
 
@@ -166,7 +166,7 @@ jobs:
           helm lint "$chart"
           helm package "$chart" --version "$APF_CHART_VERSION-saw.$APF_SHA"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apf-chart
           path: apf-${{ env.APF_CHART_VERSION }}-saw.${{ env.APF_SHA }}.tgz
@@ -179,20 +179,20 @@ jobs:
       packages: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
           pattern: apf-*
 
-      - uses: docker/setup-buildx-action@v3
-      - uses: azure/setup-helm@v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
         with:
           version: v3.19.0
       - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
         with:
           version: 1.4.0
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -202,28 +202,35 @@ jobs:
         run: |
           set -euo pipefail
           export HELM_REGISTRY_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          refs="$RUNNER_TEMP/apf-published-refs"
+          : > "$refs"
           for image in apf-policy-gateway apf-policy-service; do
             repo="$APF_REGISTRY/$image"
             amd64=$(<"artifacts/apf-digest-$image-amd64/digest")
             arm64=$(<"artifacts/apf-digest-$image-arm64/digest")
-            docker buildx imagetools create --tag "$repo:sha-$APF_SHA" "$repo@$amd64" "$repo@$arm64"
+            metadata="$RUNNER_TEMP/$image-metadata.json"
+            docker buildx imagetools create --metadata-file "$metadata" \
+              --tag "$repo:sha-$APF_SHA" "$repo@$amd64" "$repo@$arm64"
+            digest=$(jq -er '."containerimage.descriptor".digest' "$metadata")
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            printf '%s@%s\n' "$repo" "$digest" >> "$refs"
           done
           version="$APF_CHART_VERSION-saw.$APF_SHA"
-          helm push "artifacts/apf-chart/apf-$version.tgz" "oci://$APF_REGISTRY/charts"
+          helm push "artifacts/apf-chart/apf-$version.tgz" "oci://$APF_REGISTRY/charts" \
+            2>&1 | tee "$RUNNER_TEMP/apf-chart-push.log"
+          digest=$(awk '$1 == "Digest:" {print $2}' "$RUNNER_TEMP/apf-chart-push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s/charts/apf@%s\n' "$APF_REGISTRY" "$digest" >> "$refs"
           {
             printf '### APF packages\n\n'
             printf 'Upstream commit <code>%s</code>\n\n' "$APF_SHA"
             printf 'Signing identity <code>%s</code>\n\n' "$COSIGN_IDENTITY"
             printf 'Set first-time packages to Public and run this workflow with verify_only.\n\n'
           } >> "$GITHUB_STEP_SUMMARY"
-          for tag in "$APF_REGISTRY/apf-policy-gateway:sha-$APF_SHA" \
-                     "$APF_REGISTRY/apf-policy-service:sha-$APF_SHA" \
-                     "$APF_REGISTRY/charts/apf:$version"; do
-            digest=$(oras resolve "$tag")
-            ref="${tag%:*}@$digest"
+          while IFS= read -r ref; do
             cosign sign --yes "$ref"
             printf -- '- <code>%s</code>\n' "$ref" >> "$GITHUB_STEP_SUMMARY"
-          done
+          done < "$refs"
 
   verify-public:
     if: >-
@@ -231,7 +238,7 @@ jobs:
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.verify_only
     runs-on: ubuntu-latest
     steps:
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
         with:
           version: v3.19.0
       - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1

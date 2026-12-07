@@ -17,9 +17,9 @@ enabled: true
 engine: interceptor
 
 # NVIDIA/OpenShell v0.1.10 interceptor with the SAW extension that admits the
-# container runtime's mTLS operator (118b4cfa). Main build c44caef7
+# container runtime's mTLS operator (118b4cfa). Main build 8523ed5c
 # (build-governance-interceptor.yml, linux/amd64 + linux/arm64).
-image: "ghcr.io/validatedpatterns-sandbox/governance-interceptor@sha256:47e951003582774405bb229a4f3ffee7d223c5128306e2da2cd2d3fc678fe0e4"
+image: "ghcr.io/validatedpatterns-sandbox/governance-interceptor@sha256:66a46b49880443651d78eca3a2a927019e7a2a74129964f1a65279c59be8c6ae"
 # gRPC listen port
 port: 18081
 # Provider profiles a deployment adds to the shipped catalog: a ConfigMap of

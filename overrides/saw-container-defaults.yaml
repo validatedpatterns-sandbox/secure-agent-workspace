@@ -32,8 +32,8 @@ containerDefaults:
     # The saw-kubernetes-runtime image, pinned by digest and pullable
     # anonymously from inside the cluster (make saw-init checks this).
     # Multi-arch image built by build-kubernetes-runtime.yml from main
-    # (tag sha-df5f88514c585a6fdc48bbd3fecc0c44e10d94a9).
-    image: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:a5932137927da3cb09d5116d8675b617daa6c975e25e56e507c97c7fcd3a2640
+    # (tag sha-8523ed5c8b645ea1003006e7e13679d9a91f50d2).
+    image: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:93bb4f636774142dd79b2e142bbda2c88fe8d5106910834990479136336bfd34
     buildNamespace: saw-component-builds
     relay:
       keycloakNamespace: saw-keycloak

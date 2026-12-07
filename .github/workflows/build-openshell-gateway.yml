@@ -97,7 +97,7 @@ jobs:
 
       - name: Cache Fedora Cloud base image
         id: fedora-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: fedora-base.qcow2
           key: fedora-cloud-${{ steps.params.outputs.fedora_cache_key }}

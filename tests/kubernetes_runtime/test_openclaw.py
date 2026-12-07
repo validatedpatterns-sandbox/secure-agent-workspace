@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-import shlex
+import shutil
 import stat
 import subprocess
 
@@ -65,14 +65,15 @@ def test_openclaw_reads_its_key_from_the_openshell_placeholder(source):
 
 
 def test_openclaw_launcher_keeps_temp_files_outside_the_workspace(source, tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("node is required to execute the compiled startup configuration")
     agent(source)
     command = compile_profile(*source)["workspaces"][0]["sandboxes"][0]["spec"]["command"]
     workspace = tmp_path / "workspace"
-    startup = command[2].split("# Only the stock gateway", 1)[0].replace(
-        "/sandbox/workspace", shlex.quote(str(workspace))
-    )
+    startup = command[2].split("\nopenclaw config set ", 1)[0].replace("/sandbox/workspace", '"$2"', 3)
     result = subprocess.run(
-        ["sh", "-c", startup + r'printf "%s\n" "$TMPDIR" "$SQLITE_TMPDIR" "$OPENCLAW_CONFIG_PATH"'],
+        ["sh", "-c", startup + '\n' + r'printf "%s\n" "$TMPDIR" "$SQLITE_TMPDIR" "$OPENCLAW_CONFIG_PATH"',
+         command[3], command[4], str(workspace)],
         capture_output=True, text=True, check=True,
     )
     scratch, sqlite_scratch, config = map(Path, result.stdout.splitlines())
@@ -81,7 +82,9 @@ def test_openclaw_launcher_keeps_temp_files_outside_the_workspace(source, tmp_pa
         assert sqlite_scratch == scratch
         assert stat.S_IMODE(scratch.stat().st_mode) == 0o700
         assert config == workspace / ".openclaw" / "openclaw.json"
-        assert config.parent.is_dir()
+        batch = json.loads(config.with_suffix(".json.saw-managed").read_text())
+        settings = {entry["path"]: entry["value"] for entry in batch}
+        assert Path(settings["logging.file"]) == scratch / "openclaw-gateway.log"
     finally:
         scratch.rmdir()
 

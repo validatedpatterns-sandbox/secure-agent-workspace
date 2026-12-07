@@ -35,8 +35,10 @@ for (const [path, empty] of Object.entries({
 // directly loses its metadata and triggers restoration of the previous backup.
 const batch = target + '.saw-managed';
 const tmp = batch + '.' + crypto.randomUUID();
-fs.writeFileSync(tmp, JSON.stringify(Object.entries(config).map(([path, value]) => ({path, value}))),
-                 {flag: 'wx', mode: 0o600});
+const settings = Object.entries(config).map(([path, value]) => ({path, value}));
+// The default logger resolves a separate temp root under the workspace state directory.
+settings.push({path: 'logging.file', value: process.env.TMPDIR + '/openclaw-gateway.log'});
+fs.writeFileSync(tmp, JSON.stringify(settings), {flag: 'wx', mode: 0o600});
 fs.renameSync(tmp, batch);
 JS
 openclaw config set --batch-file "$OPENCLAW_CONFIG_PATH.saw-managed"

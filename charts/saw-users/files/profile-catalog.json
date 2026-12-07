@@ -257,6 +257,60 @@
         }
       ]
     },
+    "opencode": {
+      "dedicatedEndpointSecrets": [
+        "inference"
+      ],
+      "description": "Coding agent (opencode) on the OpenShell community base image, backed by a custom OpenAI-compatible endpoint",
+      "harnessRequired": false,
+      "secrets": {
+        "inference": {
+          "fields": [
+            {
+              "key": "api_key",
+              "kind": "secret",
+              "required": true,
+              "title": "API key"
+            },
+            {
+              "key": "url",
+              "kind": "url",
+              "required": true,
+              "title": "Endpoint base URL (OpenAI-compatible, ending in /v1)"
+            },
+            {
+              "key": "model",
+              "kind": "text",
+              "required": true,
+              "title": "Model"
+            }
+          ],
+          "provider": "custom-inference",
+          "providers": [
+            "custom-inference"
+          ]
+        }
+      },
+      "workspaces": [
+        {
+          "description": "Coding agent (opencode) on the OpenShell community base image, backed by a custom OpenAI-compatible endpoint",
+          "enabled": true,
+          "name": "default",
+          "sandboxes": [
+            {
+              "enabled": true,
+              "endpointInput": "inference.url",
+              "harnessRequired": false,
+              "image": "ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e",
+              "modelInput": "inference.model",
+              "name": "coder",
+              "type": "generic",
+              "uiRoute": false
+            }
+          ]
+        }
+      ]
+    },
     "personal-assistant": {
       "description": "Personal assistant: NemoClaw agent with NVIDIA inference and a daily Slack and Gmail briefing",
       "harnessRequired": true,

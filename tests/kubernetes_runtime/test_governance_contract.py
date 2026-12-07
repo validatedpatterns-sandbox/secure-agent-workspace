@@ -11,6 +11,28 @@ from saw_kubernetes import compile_profile_files
 from .profile_fixtures import ROOT, briefing_inputs
 
 
+def _opencode_driver():
+    """The shipped opencode profile (a generic sandbox), compiled as the
+    runtime compiles it: only the workspace volume."""
+    import yaml
+    root = ROOT / "charts/saw-bom/profiles/opencode/default"
+    files = {f"profiles__opencode__default__{name}": (root / name).read_text()
+             for name in ("workspace.yaml", "providers.yaml", "sandbox.yaml")}
+    key = "profiles__opencode__default__sandbox.yaml"
+    doc = yaml.safe_load(files[key])
+    coder = doc["spec"]["sandboxes"][0]
+    coder["setup"]["before"] = [{"name": "configure-opencode.sh",
+                                 "run": (root / coder["setup"]["before"][0]["source"]).read_text()}]
+    files[key] = yaml.safe_dump(doc)
+    _, config = briefing_inputs()
+    config = dict(config, customInferenceURL="https://models.example.test/v1",
+                  modelInputs={"inference.model": "org/model"},
+                  credentialBindings=[{"type": "custom-inference", "secret": "inference", "key": "api_key"}],
+                  bindings={"default/coder": {"workspace": {
+                      "claimName": "workspace-coder", "uid": "pvc-uid", "readOnly": False}}})
+    return compile_profile_files(files, config)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"]
+
+
 def test_compiler_harness_output_and_tampering_against_rust_guard(tmp_path):
     if not shutil.which("cargo"):
         if os.environ.get("SAW_REQUIRE_RUST_TESTS") == "1":
@@ -32,6 +54,8 @@ def test_compiler_harness_output_and_tampering_against_rust_guard(tmp_path):
     del gate["receiptKey"]
     gate["localAudit"] = True
     valid.append(compile_profile_files(files, local)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"])
+    # A generic sandbox (the opencode profile): only the workspace volume.
+    valid.append(_opencode_driver())
     invalid = []
     for index, field, value in [
         (3,"name","saw-workspace"), (3,"read_only",False), (3,"mount_path","/etc"),

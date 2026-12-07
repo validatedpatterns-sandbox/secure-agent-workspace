@@ -4,7 +4,16 @@
 {{- $webSearch := ne (toString .Values.webSearch.enabled) "false" }}
 {{- $imageOverrides := .Values.imageOverrides | default dict }}
 {{- range $profile := .Values.profiles }}
-{{- $files := $.Files.Glob (printf "profiles/%s/**/*.yaml" $profile) }}
+{{- /* Profile documents only: profiles/<profile>/<workspace>/{workspace,
+     providers,sandbox}.yaml. Anything else under a workspace directory (a
+     setup source such as files/config.yaml) is inlined by its sandbox, never
+     shipped as a document. */ -}}
+{{- $files := dict }}
+{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/*.yaml" $profile) }}
+{{- if has (base $path) (list "workspace.yaml" "providers.yaml" "sandbox.yaml") }}
+{{- $_ := set $files $path true }}
+{{- end }}
+{{- end }}
 {{- /* Provider names are scoped to the workspace directory, not the profile. */ -}}
 {{- $disabled := dict }}
 {{- if not $webSearch }}
@@ -33,9 +42,44 @@
 {{- end }}
 {{- end }}
 {{- if $changed }}{{- $content = toYaml $doc }}{{- end }}
-{{- else if and (eq (base $path) "sandbox.yaml") (or $names (not $.Values.harnessEnabled) $imageOverrides) }}
+{{- else if and (eq (base $path) "sandbox.yaml") (or $names (not $.Values.harnessEnabled) $imageOverrides (contains "setup:" $content)) }}
 {{- $doc := $content | fromYaml }}
 {{- range $sb := (($doc.spec).sandboxes | default list) }}
+{{- /* setup: `source:` names a file in this workspace directory (for example
+     scripts/configure.sh); its content is inlined here, so the installer and
+     the container runtime only ever see `content` / `run`. */ -}}
+{{- if hasKey $sb "setup" }}
+{{- $setup := $sb.setup }}
+{{- range $field := list "files" "before" "after" }}
+{{- if hasKey $setup $field }}
+{{- $rendered := list }}
+{{- range $entry := (get $setup $field) }}
+{{- if and (kindIs "map" $entry) (hasKey $entry "source") }}
+{{- $source := toString $entry.source }}
+{{- if or (hasPrefix "/" $source) (has ".." (splitList "/" $source)) }}
+{{- fail (printf "%s: setup source %q must be a path inside the workspace directory" $path $source) }}
+{{- end }}
+{{- $file := printf "%s/%s" (dir $path) $source }}
+{{- if not (len ($.Files.Glob $file)) }}
+{{- fail (printf "%s: setup source %q does not exist" $path $source) }}
+{{- end }}
+{{- $out := omit $entry "source" }}
+{{- if eq $field "files" }}
+{{- $_ := set $out "content" ($.Files.Get $file) }}
+{{- else }}
+{{- $_ := set $out "name" ($entry.name | default (base $source)) }}
+{{- $_ := set $out "run" ($.Files.Get $file) }}
+{{- end }}
+{{- $rendered = append $rendered $out }}
+{{- else }}
+{{- $rendered = append $rendered $entry }}
+{{- end }}
+{{- end }}
+{{- $_ := set $setup $field $rendered }}
+{{- end }}
+{{- end }}
+{{- $changed = true }}
+{{- end }}
 {{- with (index $imageOverrides $sb.name) }}
 {{- $_ := set $sb "image" . }}
 {{- $changed = true }}
@@ -72,7 +116,7 @@
 {{- $wanted := dict }}
 {{- if .Values.harnessEnabled }}
 {{- range $profile := .Values.profiles }}
-{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/**/sandbox.yaml" $profile) }}
+{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/sandbox.yaml" $profile) }}
 {{- range $sb := ((($.Files.Get $path | fromYaml).spec).sandboxes | default list) }}
 {{- if and $sb.harnessRef (not $sb.harnessRef.image) }}
 {{- $_ := set $wanted ($sb.harnessRef.name | default "") true }}
@@ -137,7 +181,7 @@
 {{- $imageRefs := false }}
 {{- if .Values.harnessEnabled }}
 {{- range $profile := $.Values.profiles }}
-{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/**/sandbox.yaml" $profile) }}
+{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/sandbox.yaml" $profile) }}
 {{- range $sb := ((($.Files.Get $path | fromYaml).spec).sandboxes | default list) }}
 {{- if and $sb.harnessRef $sb.harnessRef.image }}
 {{- $imageRefs = true }}

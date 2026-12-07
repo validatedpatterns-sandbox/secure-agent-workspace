@@ -26,12 +26,13 @@ spec:
       profile:
         title: Profile
         type: string
-        enum: [ci-nvidia, custom-inference, data-science, personal-assistant]
+        enum: [ci-nvidia, custom-inference, data-science, opencode, personal-assistant]
         enumNames: ['ci-nvidia: CI workspace with NVIDIA inference', 'custom-inference: Agent workspace
             backed by a custom OpenAI-compatible endpoint (vLLM, Ollama, ...)', 'data-science: Data science
             workspace with NVIDIA inference and web search; CUDA development workspace with NVIDIA inference',
-          'personal-assistant: Personal assistant: NemoClaw agent with NVIDIA inference and a daily Slack
-            and Gmail briefing']
+          'opencode: Coding agent (opencode) on the OpenShell community base image, backed by a custom
+            OpenAI-compatible endpoint', 'personal-assistant: Personal assistant: NemoClaw agent with
+            NVIDIA inference and a daily Slack and Gmail briefing']
         default: data-science
     dependencies:
       profile:
@@ -77,6 +78,14 @@ spec:
             web_search__api_key: {title: 'web-search: API key', type: string, 'ui:field': Secret, description: Stored
                 in Vault for your workspace only (provider brave)}
           required: [inference__api_key, web_search__api_key]
+        - properties:
+            profile: {const: opencode}
+            inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
+                in Vault for your workspace only (provider custom-inference)}
+            inference__url: {title: 'inference: Endpoint base URL (OpenAI-compatible, ending in /v1)',
+              type: string, pattern: '^https?://'}
+            inference__model: {title: 'inference: Model', type: string}
+          required: [inference__api_key, inference__url, inference__model]
         - properties:
             profile: {const: personal-assistant}
             uiRoutes: {title: Sandbox web UIs, type: 'null', description: 'Published on their own route,

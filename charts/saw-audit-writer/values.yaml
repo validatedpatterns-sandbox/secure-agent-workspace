@@ -11,3 +11,7 @@ storageClass: ""
 ownerID: ""
 identity: {}
 exchangeStorageClass: ""
+
+# false for a generic sandbox (no tool gate): only its workspace PVC is
+# created; no gate or audit claim, writer or forwarder.
+toolGate: true

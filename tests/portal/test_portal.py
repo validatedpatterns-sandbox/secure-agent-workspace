@@ -2385,6 +2385,29 @@ def test_model_lifecycle_audit_is_checked_before_credentials_are_written(portal,
         assert portal.read_entry(fake.objects[REGISTRY])["lifecycleVersion"] == 1
 
 
+def test_a_generic_model_profile_registers_a_fixed_model_on_a_lifecycle_site(portal, world, monkeypatch):
+    # opencode's generic sandbox takes its model at registration, so even a
+    # site with model lifecycle on records a fixed model (no receipts needed).
+    fake, signer = world
+    url = "https://models.fixture.test/v1"
+    site = synthetic_preflight_site(portal, {
+        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9", "modelLifecycle": True,
+        "auditReceipts": False,
+        "automaticEnrollment": {"approvedProfiles": {"opencode": "a" * 64}},
+    })
+    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
+    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
+    request = ds_request(signer, deploymentMode="container", profile="opencode",
+                         **{"inference.url": url, "inference.model": "org/model",
+                            "inference.api_key": "private-test-key"})
+    request.pop("web-search.api_key")
+    fake.request("saw-req-1", request)
+    assert portal.main(["create", "saw-req-1"]) == 0
+    entry = portal.read_entry(fake.objects[REGISTRY])
+    assert "lifecycleVersion" not in entry and "initialModelInputs" not in entry
+    assert entry["modelInputs"] == {"inference.model": "org/model"}
+
+
 def test_custom_endpoint_is_validated_before_writing_vault(portal, world, monkeypatch):
     fake, signer = world
     url="https://models.fixture.test/v1"

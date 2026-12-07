@@ -9,8 +9,12 @@ client_id="${OIDC_CLIENT_ID:-openshell-cli}"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 command -v openshell >/dev/null || { echo "Error: openshell CLI is required." >&2; exit 1; }
-host="$(oc get route "${name}-gateway" -n "${namespace}" -o jsonpath='{.spec.host}')"
-[[ -n "${host}" ]] || { echo "Error: gateway route has no host." >&2; exit 1; }
+host="$(oc get route "${name}-gateway" -n "${namespace}" -o jsonpath='{.spec.host}' 2>/dev/null || true)"
+if [[ -z "${host}" ]]; then
+  echo "Error: no gateway Route ${name}-gateway in ${namespace}. For a container or Kata" >&2
+  echo "  workspace, turn it on for the site (stack.gateway.values.route.enabled: true)." >&2
+  exit 1
+fi
 
 issuer="${OIDC_ISSUER:-}"
 if [[ -z "${issuer}" ]]; then
@@ -19,8 +23,31 @@ if [[ -z "${issuer}" ]]; then
 fi
 
 config_dir="${HOME}/.config/openshell/gateways/${name}"
-NS="${namespace}" VM_NAME="${name}" \
-  OUT_FILE="${config_dir}/mtls/ca.crt" "${script_dir}/extract-gateway-ca.sh"
+if oc get virtualmachine "${name}" -n "${namespace}" >/dev/null 2>&1; then
+  NS="${namespace}" VM_NAME="${name}" \
+    OUT_FILE="${config_dir}/mtls/ca.crt" "${script_dir}/extract-gateway-ca.sh"
+else
+  # Container or Kata workspace: the gateway CA is published next to its
+  # reconciler, in saw-ctl-<registration>; the registration is the workspace
+  # namespace's own label (never a cluster-wide search by name). Its Route
+  # exists only where the site turned it on (stack.gateway.values.route.enabled).
+  registration="$(oc get namespace "${namespace}" \
+    -o jsonpath='{.metadata.labels.saw\.redhat\.com/registration}' 2>/dev/null || true)"
+  if [[ ! "${registration}" =~ ^[0-9a-f]{16}$ ]]; then
+    echo "Error: ${namespace} has no saw.redhat.com/registration label; is the workspace enrolled?" >&2
+    exit 1
+  fi
+  ca_ns="saw-ctl-${registration}"
+  mkdir -p "${config_dir}/mtls"
+  if ! oc get configmap "${name}-gateway-ca" -n "${ca_ns}" -o jsonpath='{.data.ca\.crt}' \
+      > "${config_dir}/mtls/ca.crt.tmp" 2>/dev/null; then
+    rm -f "${config_dir}/mtls/ca.crt.tmp"
+    echo "Error: no ${name}-gateway-ca ConfigMap in ${ca_ns}; is the workspace enrolled?" >&2
+    exit 1
+  fi
+  [[ -s "${config_dir}/mtls/ca.crt.tmp" ]] || { echo "Error: the gateway CA is empty." >&2; exit 1; }
+  mv "${config_dir}/mtls/ca.crt.tmp" "${config_dir}/mtls/ca.crt"
+fi
 
 if removal="$(openshell gateway remove "${name}" 2>&1)"; then
   :

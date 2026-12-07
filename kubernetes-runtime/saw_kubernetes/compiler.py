@@ -271,7 +271,14 @@ def _openclaw_startup(kind, info, host_automations=False, published_settings=Fal
 # (the same rule as projection's custom_inference_url). The governance profile
 # names the host the key may reach but cannot require TLS, so the runtime
 # refuses anything that would send the key in cleartext.
-KEYED_CUSTOM_URL = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
+# The home of a generic sandbox: its retained workspace volume.
+GENERIC_HOME = "/sandbox/workspace"
+
+# Matches CUSTOM_INFERENCE_URL in the workspace projection (saw-users): DNS
+# labels of letters, digits and inner hyphens, at most 63 characters.
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+KEYED_CUSTOM_URL = re.compile(
+    rf"https://{_DNS_LABEL}(?:\.{_DNS_LABEL})+(?::443)?(?:/[A-Za-z0-9_-]+)*/v1")
 
 
 def keyed_custom_url(endpoint):
@@ -448,6 +455,26 @@ def compile_profile_files(files, config, gateway_profiles=None):
             if sandbox.ui and (sandbox.type not in ("openclaw","nemoclaw") or sandbox.ui != {"route": True}
                                or not bindings.get(f"{ws_name}/{sandbox.name}", {}).get("browser")):
                 raise ContractError("UI route capability requires the matching approved OpenClaw browser binding")
+            if sandbox.setup:
+                # Profile setup: files and scripts the generic sandbox runs
+                # before its main command (shared.setup_script, as on VMs).
+                problems = (["setup is only for generic sandboxes"] if sandbox.type != "generic"
+                            else shared.setup_problems(sandbox.setup))
+                if problems:
+                    raise ContractError("invalid sandbox setup: " + "; ".join(problems))
+                setup_env = {"SAW_WORKSPACE": ws_name, "SAW_SANDBOX": sandbox.name}
+                if sandbox.inference:
+                    inference_provider, info = _compatible_inference(workspace, sandbox, config)
+                    if not any(p["metadata"]["name"] == inference_provider.name and p.get("credentialRef")
+                               for p in providers):
+                        raise ContractError("setup inference requires an explicitly bound credential")
+                    kind = inference_provider.type
+                    setup_env.update(
+                        SAW_INFERENCE_PROTOCOL=info["protocol"], SAW_INFERENCE_BASE_URL=info["baseUrl"],
+                        SAW_INFERENCE_MODEL=info["model"],
+                        SAW_INFERENCE_KEY_ENV=("CUSTOM_INFERENCE_API_KEY" if kind == "custom-inference"
+                                               else shared.PROVIDER_CRED_MAP.get(kind, "")))
+                command = ["sh", "-c", shared.setup_script(sandbox.setup, setup_env, home=GENERIC_HOME)]
             if sandbox.type in ("openclaw", "nemoclaw"):
                 inference_provider, info = _compatible_inference(workspace, sandbox, config)
                 if not any(p["metadata"]["name"] == inference_provider.name and p.get("credentialRef")
@@ -481,7 +508,8 @@ def compile_profile_files(files, config, gateway_profiles=None):
                              "allowLoopback:true,deviceAutoApprove:{enabled:true,scopes:['operator.read','operator.write']}}};\n")
                 script = script.replace("@SAW_BROWSER_CONFIG@\n", extra)
                 command = ["sh", "-ec", script, "saw-openclaw", info["model"]]
-            elif sandbox.type != "generic" or sandbox.inference:
+            elif sandbox.type != "generic" or (sandbox.inference and not sandbox.setup):
+                # A generic sandbox's inference settings reach it only through setup.
                 raise ContractError("agent or inference capability is not yet ported to Kubernetes")
             if not IMAGE.fullmatch(sandbox.image):
                 raise ContractError("sandbox image must be pinned by sha256 digest")
@@ -575,6 +603,14 @@ exec openclaw gateway""")
             # assigns a distinct UID per namespace, which cannot write an
             # image's own TMPDIR, so every sandbox type gets /tmp.
             spec["template"]["environment"] = {"TMPDIR": "/tmp"}
+            if sandbox.type == "generic":
+                # The image's /sandbox belongs to the image's user, not the
+                # namespace UID, and OpenShell reserves /sandbox for its own
+                # workspace volume. A generic sandbox's home is therefore the
+                # retained workspace volume: interactive and exec sessions take
+                # HOME from this environment; the setup script exports it too
+                # (the supervisor sets HOME=/sandbox for the main command).
+                spec["template"]["environment"]["HOME"] = GENERIC_HOME
             sandboxes.append({"name": sandbox.name, "spec": spec, "annotations": {REVISION: digest(spec)},
                               "labels": {MANAGED: "kubernetes-runtime", OWNER: owner}})
         workspaces.append({"name": ws_name, "providers": sorted(providers, key=lambda p: p["metadata"]["name"]),

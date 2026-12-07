@@ -1803,7 +1803,11 @@ def handle(action, request_name):
                     raise PortalError("changing the endpoint requires a new registration")
                 models = public_model_inputs(catalog[profile], secrets)
                 previous = committed_entry(cm)
-                lifecycle = previous.get("lifecycleVersion") == 1 if previous else container_site(user).get("modelLifecycle") is True
+                # A profile whose generic sandbox reads the model fixes it at
+                # registration, even on a site with model lifecycle on.
+                lifecycle = (previous.get("lifecycleVersion") == 1 if previous else
+                             container_site(user).get("modelLifecycle") is True
+                             and _workspace.model_lifecycle_supported(catalog[profile]))
                 try:
                     _workspace.validate_model_audit(site, lifecycle, catalog[profile])
                 except _workspace.WorkspaceError as exc:

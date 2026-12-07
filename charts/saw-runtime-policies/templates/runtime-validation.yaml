@@ -227,7 +227,7 @@ spec:
           (m.name == 'data-{{ $i }}' && m.mountPath == {{ $m.mountPath | toJson }} &&
            !has(m.subPath) && m.?readOnly.orValue(false) == {{ $m.readOnly }}) ||
           {{ end -}}
-          (m.name == 'saw-workspace' && ((m.mountPath == '/sandbox/workspace' && !has(m.subPath)) || (m.mountPath == '/sandbox/briefing' && m.subPath == 'briefing'))) ||
+          (m.name == 'saw-workspace' && ((m.mountPath == '/sandbox/workspace' && !has(m.subPath)) || (has(m.subPath) && m.subPath.matches('^[a-z0-9][a-z0-9-]{0,31}$') && !(m.subPath in ['harness', 'workspace', 'trusted']) && m.mountPath == '/sandbox/' + m.subPath))) ||
           (m.name == 'saw-audit' && m.subPath == 'log' && m.mountPath == '/sandbox/.saw/audit') ||
           (m.name == 'openshell-runtime' && m.mountPath == '/.openshell/runtime' && m.readOnly) ||
           (m.name == 'openshell-runtime-state' && m.mountPath == '/.openshell/state') ||

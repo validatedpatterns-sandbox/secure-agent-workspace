@@ -55,7 +55,6 @@ test("the consequential set is the policy file, not the gate source", () => {
     "exec-consequential", "exec-git-status", "exec-git-diff", "exec-git-log", "exec-git-show",
     "exec-openclaw-automation-inspect", "exec-openclaw-automation-change", "exec-openclaw-set-identity",
     "tool-search", "tool-call", "tool-describe", "tool-dispatch",
-    "slack-new-messages", "slack-channels", "gmail-new-messages", "briefing-save",
     "read", "memory-search", "memory-get", "session-status", "sessions-list", "sessions-history",
     "message-send", "saw-denied-tool", "workspace-write", "workspace-edit",
   ]);
@@ -110,18 +109,18 @@ test("message sends require approval", () => {
   assert.equal(decided.record.rule, "message-send");
 });
 
-test("briefing discovery and exact read/write targets have named allows", () => {
-  for (const toolName of ["tool_search", "tool_call", "tool_describe", "dispatch_action",
-    "slack-reader__new_messages",
-    "slack-reader__channels", "gmail-reader__new_messages", "briefing-writer__save_briefing"]) {
+test("discovery tools have named allows; a harness's tools come from the harness", () => {
+  for (const toolName of ["tool_search", "tool_call", "tool_describe", "dispatch_action"]) {
     const result = call({ toolName, params: {} });
     assert.equal(result.effect.kind, "allow", toolName);
     assert.notEqual(result.record.rule, "default", toolName);
   }
   // Runtime evidence verifies OpenClaw re-enters the hook for the target;
   // that second decision still denies every target without a named allow.
-  for (const toolName of ["slack-reader__post_message", "gmail-reader__send_message",
-    "briefing-writer__write_file", "tool_search_code", "unknown-tool"]) {
+  // The base policy names no harness tool: the installer appends the
+  // enrolled harness's own rules (harness.yaml tools:).
+  for (const toolName of ["slack-reader__new_messages", "slack-reader__post_message",
+    "gmail-reader__send_message", "briefing-writer__write_file", "tool_search_code", "unknown-tool"]) {
     const result = call({ toolName, params: {} });
     assert.equal(result.effect.kind, "deny", toolName);
     assert.equal(result.record.rule, "default", toolName);

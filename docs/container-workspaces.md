@@ -75,11 +75,15 @@ reconciler reuses the request ID and accepts the stock gateway's durable receipt
 only for the unchanged resource revision. It never infers credential ownership
 from a redacted read. See [recovery and qualification](provider-driver-qualification.md).
 
-The briefing harness mounts two subdirectories from existing approved PVCs:
-the digest-named harness on the read-only gate PVC at `/sandbox/harness`, and
-`briefing` on the writable workspace PVC at `/sandbox/briefing`. Governance
-admits only these exact aliases in addition to the base mounts; it does not
-allow arbitrary additional mounts, subpaths or volume sources.
+A harness mounts subdirectories of existing approved PVCs only: the
+digest-named harness on the read-only gate PVC at `/sandbox/harness`, and each
+directory the bundle declares in `spec.stateDirs` (for the briefing bundles,
+`briefing`) from the writable workspace PVC at `/sandbox/<name>`, subpath
+`<name>`. Governance admits only these shapes in addition to the base mounts:
+a state directory is a plain name (lowercase letters, digits, `-`; not
+`harness`, `workspace` or `trusted`) mounted at the matching path of the
+user's own workspace PVC. It does not allow other mounts, subpaths or volume
+sources.
 
 ## Configuration and policy distribution
 
@@ -158,9 +162,9 @@ Policies protect different boundaries:
   VM and container alike, and the controller trusts it as the VM installer
   does. Adding or changing a provider is a Git change; it needs no new
   runtime image.
-- **Tool-action policy** uses the same `tool-actions.yaml`, decision engine and
-  OpenClaw hook as VM mode. The Kubernetes adapter changes storage and audit
-  transport, not the decision rules.
+- **Tool-action policy** uses the same `tool-actions.yaml`, the same harness
+  tool rules, decision engine and OpenClaw hook as VM mode. The Kubernetes
+  adapter changes storage and audit transport, not the decision rules.
 
 ### Administrator sessions and retained identity
 

@@ -1,0 +1,40 @@
+apiVersion: saw.redhat.com/v1alpha1
+kind: Sandboxes
+metadata: {}
+spec:
+  sandboxes:
+    # A generic sandbox: no OpenClaw gateway, no UI and no tool gate. The
+    # owner runs `openshell sandbox exec --tty -n coder -- bash`, then
+    # `opencode`; what it can reach is set by the providers above.
+    - name: coder
+      type: generic
+      enabled: true
+      # Built by .github/workflows/build-opencode-image.yml from
+      # images/saw-opencode. Container workspaces need a digest: set it in
+      # containerDefaults.profileImageOverrides.demo-developer.coder.
+      image: ghcr.io/validatedpatterns-sandbox/saw-opencode:latest
+      providers:
+        - custom-inference
+        - github-demo
+      # Handed to the setup script below (SAW_INFERENCE_*), as in the opencode
+      # profile; the profile of the `custom-inference` provider must name the
+      # endpoint's host (docs/custom-inference.md).
+      inference:
+        providerRef: custom-inference
+        protocol: openai
+        baseUrl:
+          secretKeyRef:
+            name: inference
+            key: url
+          title: Endpoint base URL (OpenAI-compatible, ending in /v1)
+        model:
+          secretKeyRef:
+            name: inference
+            key: model
+          title: Model
+      # Points opencode at the endpoint and model above, and git at the demo
+      # repository's token placeholder, each start (the same script as the
+      # opencode profile's).
+      setup:
+        before:
+          - source: scripts/configure-opencode.sh

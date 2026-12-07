@@ -8,6 +8,16 @@ trustee:
   name: saw-trustee
   httpsSecretName: saw-trustee-https
   attestationTokenSecretName: saw-trustee-token
+  internalTLS:
+    enabled: false
+    # Set after the OpenShift Service CA issues the certificate.
+    useForKBS: false
+    serviceName: saw-trustee-internal
+    secretName: saw-trustee-internal-service-tls
+    # The TLS rollout checker uses the API directly and has no Secret API
+    # permission. Supply only the API Service/endpoint addresses it needs.
+    schedule: '* * * * *'
+    apiServerEndpoints: []
   # Explicitly approved staging records only. This never grants guest access.
   credentialBridge:
     enabled: false
@@ -15,6 +25,7 @@ trustee:
     registrations: {}
     refreshInterval: 1m
     schedule: '* * * * *'
+    # Shared pinned Python image for the credential bridge and TLS checker.
     image: registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
     # Explicit cluster-specific API Service and endpoint IPs (/32 or /128).
     # Required when enabled. The bridge uses the injected numeric API address;

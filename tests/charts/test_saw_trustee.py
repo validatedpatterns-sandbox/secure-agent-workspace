@@ -81,7 +81,131 @@ def test_enabled_config_requires_https_and_denies_every_resource():
     assert config["spec"]["attestationTokenVerificationSpec"]["tlsSecretName"] == "saw-trustee-token"
     assert all("Prune=false" in obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
                for obj in (policy, config))
-    assert not any(obj["kind"] in {"Secret", "KataConfig", "RuntimeClass", "Route"} for obj in docs)
+    assert not any(obj["kind"] in {"Secret", "Service", "KataConfig", "RuntimeClass", "Route"} for obj in docs)
+
+
+@pytest.mark.parametrize("activate", [False, True])
+def test_internal_tls_stages_service_and_switches_only_the_https_certificate(activate):
+    result, docs = render(
+        "--set", "global.confidential.enabled=true",
+        "--set", "trustee.internalTLS.enabled=true",
+        "--set", "trustee.internalTLS.useForKBS=" + str(activate).lower(),
+        "--set", "trustee.internalTLS.apiServerEndpoints[0].cidr=192.0.2.20/32",
+        "--set", "trustee.internalTLS.apiServerEndpoints[0].port=6443",
+    )
+    assert result.returncode == 0, result.stderr
+    service, = [obj for obj in docs if obj["kind"] == "Service"]
+    assert service["metadata"] == {
+        "name": "saw-trustee-internal",
+        "namespace": "trustee-operator-system",
+        "annotations": {
+            "service.beta.openshift.io/serving-cert-secret-name": "saw-trustee-internal-service-tls",
+            "argocd.argoproj.io/sync-options": "Prune=false,Delete=false",
+        },
+    }
+    assert service["spec"] == {
+        "type": "ClusterIP",
+        "selector": {"app": "kbs"},
+        "ports": [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 8080}],
+    }
+    config, = [obj for obj in docs if obj["kind"] == "TrusteeConfig"]
+    assert config["spec"]["profileType"] == "Restricted"
+    assert config["spec"]["kbsServiceType"] == "ClusterIP"
+    assert config["spec"]["httpsSpec"]["tlsSecretName"] == (
+        "saw-trustee-internal-service-tls" if activate else "saw-trustee-https"
+    )
+    assert config["spec"]["attestationTokenVerificationSpec"]["tlsSecretName"] == "saw-trustee-token"
+    kbs_ingress, = [
+        obj for obj in docs if obj["kind"] == "NetworkPolicy"
+        and obj["spec"]["podSelector"] == {"matchLabels": {"app": "kbs"}}
+    ]
+    assert kbs_ingress["spec"]["ingress"] == []
+    assert not any(obj["kind"] in {"Secret", "Route", "KataConfig", "RuntimeClass"} for obj in docs)
+    rollout = [obj for obj in docs if obj["kind"] == "CronJob"
+               and obj["metadata"]["name"] == "saw-trustee-tls-rollout"]
+    assert len(rollout) == (1 if activate else 0)
+
+
+def test_internal_tls_rollout_is_gated_and_has_only_named_read_patch_access():
+    result, docs = render(
+        "--set", "global.confidential.enabled=true",
+        "--set", "trustee.internalTLS.enabled=true",
+        "--set", "trustee.internalTLS.useForKBS=true",
+        "--set", "trustee.internalTLS.apiServerEndpoints[0].cidr=192.0.2.20/32",
+        "--set", "trustee.internalTLS.apiServerEndpoints[0].port=6443",
+    )
+    assert result.returncode == 0, result.stderr
+    sa, = [x for x in docs if x["kind"] == "ServiceAccount"
+           and x["metadata"]["name"] == "saw-trustee-tls-rollout"]
+    assert sa["automountServiceAccountToken"] is False
+    role, = [x for x in docs if x["kind"] == "Role" and x["metadata"]["name"] == "saw-trustee-tls-rollout"]
+    assert role["rules"] == [
+        {"apiGroups": ["confidentialcontainers.org"], "resources": ["trusteeconfigs"],
+         "resourceNames": ["saw-trustee"], "verbs": ["get"]},
+        {"apiGroups": ["confidentialcontainers.org"], "resources": ["kbsconfigs"],
+         "resourceNames": ["saw-trustee-kbs-config"], "verbs": ["get"]},
+        {"apiGroups": [""], "resources": ["configmaps"],
+         "resourceNames": ["saw-trustee-kbs-config"], "verbs": ["get", "patch"]},
+    ]
+    assert not any(x["kind"] in {"ClusterRole", "ClusterRoleBinding"} for x in docs)
+    assert not any("secrets" in rule["resources"] for rule in role["rules"])
+    policy, = [x for x in docs if x["kind"] == "NetworkPolicy"
+               and x["metadata"]["name"] == "saw-trustee-tls-rollout-egress"]
+    assert policy["spec"] == {
+        "podSelector": {"matchLabels": {"saw.redhat.com/trustee-tls-rollout": "saw-trustee"}},
+        "policyTypes": ["Ingress", "Egress"],
+        "ingress": [],
+        "egress": [{"to": [{"ipBlock": {"cidr": "192.0.2.20/32"}}],
+                    "ports": [{"protocol": "TCP", "port": 6443}] }],
+    }
+    cron, = [x for x in docs if x["kind"] == "CronJob"
+             and x["metadata"]["name"] == "saw-trustee-tls-rollout"]
+    assert cron["spec"]["suspend"] is False
+    assert cron["spec"]["concurrencyPolicy"] == "Forbid"
+    pod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "saw-trustee-tls-rollout"
+    container, = pod["containers"]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert "rotate-certificate" in container["command"]
+    cert_volume, = [x for x in pod["volumes"] if x["name"] == "certificate"]
+    assert cert_volume["secret"]["secretName"] == "saw-trustee-internal-service-tls"
+    assert cert_volume["secret"]["items"] == [{"key": "tls.crt", "path": "tls.crt"}]
+    config, = [x for x in docs if x["kind"] == "ConfigMap"
+               and x["metadata"]["name"] == "saw-trustee-bridge"]
+    assert json.loads(config["data"]["config.json"])["internalTLS"] == {
+        "enabled": True, "secretName": "saw-trustee-internal-service-tls"}
+
+
+@pytest.mark.parametrize("override", [
+    "trustee.internalTLS.useForKBS=true",
+    "trustee.internalTLS.useForKBS=true,trustee.internalTLS.apiServerEndpoints[0].cidr=0.0.0.0/0,trustee.internalTLS.apiServerEndpoints[0].port=443",
+    "trustee.internalTLS.useForKBS=true,trustee.internalTLS.apiServerEndpoints[0].cidr=192.0.2.20/32,trustee.internalTLS.apiServerEndpoints[0].port=80",
+])
+def test_internal_tls_rollout_requires_narrow_api_egress(override):
+    result, _ = render("--set", "global.confidential.enabled=true,trustee.internalTLS.enabled=true",
+                       "--set", override)
+    assert result.returncode != 0
+
+
+@pytest.mark.parametrize(("override", "reason"), [
+    ("trustee.internalTLS.enabled=false,trustee.internalTLS.useForKBS=true",
+     "enable the internal TLS Service before selecting its certificate for KBS"),
+    ("trustee.internalTLS.serviceName=kbs-service", "requires a separate Service"),
+    ("trustee.internalTLS.secretName=saw-trustee-https", "requires a separate TLS Secret name"),
+    ("trustee.internalTLS.secretName=saw-trustee-token", "requires a separate TLS Secret name"),
+    ("trustee.internalTLS.serviceName=../invalid", "serviceName"),
+    ("trustee.internalTLS.secretName=../invalid", "secretName"),
+])
+def test_internal_tls_rejects_invalid_settings(override, reason):
+    result, docs = render(
+        "--set", "global.confidential.enabled=true,trustee.internalTLS.enabled=true",
+        "--set", "trustee.internalTLS.apiServerEndpoints[0].cidr=192.0.2.20/32",
+        "--set", "trustee.internalTLS.apiServerEndpoints[0].port=6443",
+        "--set", override,
+    )
+    assert result.returncode != 0
+    assert reason in result.stderr
+    assert docs == []
 
 
 @pytest.mark.parametrize("override", ["trustee.httpsSecretName=", "trustee.attestationTokenSecretName=",

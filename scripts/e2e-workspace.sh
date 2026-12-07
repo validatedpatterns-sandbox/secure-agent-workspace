@@ -92,8 +92,10 @@ read -r -d '' TURN <<'SH' || true
 set -eu
 cfg="$1"; home="$2"; nonce="$3"
 export HOME="$home" OPENCLAW_HOME="$home" OPENCLAW_CONFIG_PATH="$cfg"
-export TMPDIR="$(dirname "$cfg")/state" SQLITE_TMPDIR="$(dirname "$cfg")/state"
 [ -f "$cfg" ] || { echo "no OpenClaw config at $cfg"; exit 3; }
+scratch=$(mktemp -d /tmp/saw-e2e.XXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+export TMPDIR="$scratch" SQLITE_TMPDIR="$scratch"
 mode=$(node -e 'process.stdout.write(String(require(process.argv[1]).gateway.auth.mode||""))' "$cfg")
 secret=$(node -e 'const a=require(process.argv[1]).gateway.auth;process.stdout.write(a.password||a.token||"")' "$cfg")
 [ -n "$secret" ] || { echo "no gateway secret in $cfg"; exit 3; }

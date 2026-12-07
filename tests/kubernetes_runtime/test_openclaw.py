@@ -1,4 +1,9 @@
 import json
+from pathlib import Path
+import shlex
+import stat
+import subprocess
+
 import pytest
 
 from saw_kubernetes.compiler import ContractError, compile_profile
@@ -57,6 +62,28 @@ def test_openclaw_reads_its_key_from_the_openshell_placeholder(source):
     assert command[-1] == "gpt-4.1-mini-2025-04-14"
     assert "OPENAI_API_KEY" in command[2]
     assert "loopback" in command[2]
+
+
+def test_openclaw_launcher_keeps_temp_files_outside_the_workspace(source, tmp_path):
+    agent(source)
+    command = compile_profile(*source)["workspaces"][0]["sandboxes"][0]["spec"]["command"]
+    workspace = tmp_path / "workspace"
+    startup = command[2].split("# Only the stock gateway", 1)[0].replace(
+        "/sandbox/workspace", shlex.quote(str(workspace))
+    )
+    result = subprocess.run(
+        ["sh", "-c", startup + r'printf "%s\n" "$TMPDIR" "$SQLITE_TMPDIR" "$OPENCLAW_CONFIG_PATH"'],
+        capture_output=True, text=True, check=True,
+    )
+    scratch, sqlite_scratch, config = map(Path, result.stdout.splitlines())
+    assert scratch.parent == Path("/tmp")
+    try:
+        assert sqlite_scratch == scratch
+        assert stat.S_IMODE(scratch.stat().st_mode) == 0o700
+        assert config == workspace / ".openclaw" / "openclaw.json"
+        assert config.parent.is_dir()
+    finally:
+        scratch.rmdir()
 
 
 @pytest.mark.parametrize("change", ["absent", "alternative-url", "shell", "unknown-input"])

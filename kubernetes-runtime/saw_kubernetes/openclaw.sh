@@ -2,8 +2,10 @@ set -eu
 umask 077
 export HOME=/sandbox/workspace OPENCLAW_HOME=/sandbox/workspace
 export OPENCLAW_CONFIG_PATH=/sandbox/workspace/.openclaw/openclaw.json
-export TMPDIR=/sandbox/workspace/.openclaw/state SQLITE_TMPDIR=/sandbox/workspace/.openclaw/state
-mkdir -p "$TMPDIR"
+mkdir -p "$(dirname "$OPENCLAW_CONFIG_PATH")"
+# OpenClaw rejects writable ancestors without sticky protection.
+scratch=$(mktemp -d /tmp/saw-openclaw.XXXXXX)
+export TMPDIR="$scratch" SQLITE_TMPDIR="$scratch"
 # Only the stock gateway's injected placeholder is visible here. Keep its
 # environment reference in the config so the supervisor can rotate it.
 node - "$1" <<'JS'

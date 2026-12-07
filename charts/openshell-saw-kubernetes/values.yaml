@@ -24,7 +24,7 @@ kubernetes:
     # TEMPORARY carry (openshell-sandbox-carry/): the official
     # odh-openshell-sandbox v0.1.10-rhaiv.0 panics on every connect on RHEL 9.
     # Keep equal to saw-portal-container driverDefaults.runtimeImage.
-    runtimeImage: ghcr.io/sauagarwa/saw-openshell-sandbox@sha256:402b9727a690e8c8a10fb10c0cee21e96ea034b652d6c7d5b3f06eba916c9881
+    runtimeImage: ghcr.io/validatedpatterns-sandbox/saw-openshell-sandbox@sha256:119f02beecb9e69962917862fe587895665919bb39bbfb2ce134eb37bd41d69a
     runtimeClassName: ""
   identity:
     # Existing, retained identity; generated once outside Helm by its owner.

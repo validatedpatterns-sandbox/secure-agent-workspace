@@ -26,13 +26,15 @@ spec:
       profile:
         title: Profile
         type: string
-        enum: [ci-nvidia, custom-inference, data-science, opencode, personal-assistant]
+        enum: [ci-nvidia, custom-inference, data-science, demo-assistant, demo-developer, opencode, personal-assistant]
         enumNames: ['ci-nvidia: CI workspace with NVIDIA inference', 'custom-inference: Agent workspace
             backed by a custom OpenAI-compatible endpoint (vLLM, Ollama, ...)', 'data-science: Data science
             workspace with NVIDIA inference and web search; CUDA development workspace with NVIDIA inference',
-          'opencode: Coding agent (opencode) on the OpenShell community base image, backed by a custom
-            OpenAI-compatible endpoint', 'personal-assistant: Personal assistant: NemoClaw agent with
-            NVIDIA inference and a daily Slack and Gmail briefing']
+          'demo-assistant: Personal assistant over on-cluster email, chat and calendar (Mailpit, Mattermost,
+            Radicale)', 'demo-developer: Coding agent (opencode) for the agentic SDLC demo, limited to
+            one GitHub repository', 'opencode: Coding agent (opencode) on the OpenShell community base
+            image, backed by a custom OpenAI-compatible endpoint', 'personal-assistant: Personal assistant:
+            NemoClaw agent with NVIDIA inference and a daily Slack and Gmail briefing']
         default: data-science
     dependencies:
       profile:
@@ -78,6 +80,46 @@ spec:
             web_search__api_key: {title: 'web-search: API key', type: string, 'ui:field': Secret, description: Stored
                 in Vault for your workspace only (provider brave)}
           required: [inference__api_key, web_search__api_key]
+        - properties:
+            profile: {const: demo-assistant}
+            uiRoutes: {title: Sandbox web UIs, type: 'null', description: 'Published on their own route,
+                signed in with Keycloak, for you only: notebook (default)'}
+            inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
+                in Vault for your workspace only (provider custom-inference)}
+            inference__url: {title: 'inference: Endpoint base URL (OpenAI-compatible, ending in /v1)',
+              type: string, pattern: '^https?://'}
+            inference__model: {title: 'inference: Model', type: string}
+          required: [inference__api_key, inference__url, inference__model]
+          allOf:
+          - if:
+              properties:
+                deploymentMode: {const: vm}
+            then:
+              properties:
+                calendar__api_key: {title: 'calendar: API key', type: string, 'ui:field': Secret, description: Stored
+                    in Vault for your workspace only (provider calendar)}
+                mailpit__api_key: {title: 'mailpit: API key', type: string, 'ui:field': Secret, description: Stored
+                    in Vault for your workspace only (provider mailpit)}
+                mattermost__api_key: {title: 'mattermost: API key', type: string, 'ui:field': Secret,
+                  description: Stored in Vault for your workspace only (provider mattermost)}
+              required: [calendar__api_key, mailpit__api_key, mattermost__api_key]
+        - properties:
+            profile: {const: demo-developer}
+            inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
+                in Vault for your workspace only (provider custom-inference)}
+            inference__url: {title: 'inference: Endpoint base URL (OpenAI-compatible, ending in /v1)',
+              type: string, pattern: '^https?://'}
+            inference__model: {title: 'inference: Model', type: string}
+          required: [inference__api_key, inference__url, inference__model]
+          allOf:
+          - if:
+              properties:
+                deploymentMode: {const: vm}
+            then:
+              properties:
+                github__api_key: {title: 'github: API key', type: string, 'ui:field': Secret, description: Stored
+                    in Vault for your workspace only (provider github-demo)}
+              required: [github__api_key]
         - properties:
             profile: {const: opencode}
             inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
@@ -125,6 +167,8 @@ spec:
             parameters.inference__reasoning }}', inference.max_tokens: '${{ parameters.inference__max_tokens
             }}', inference.context_window: '${{ parameters.inference__context_window }}', web-search.api_key: '${{
             secrets.web_search__api_key }}', inference.cuda_model: '${{ parameters.inference__cuda_model
+            }}', calendar.api_key: '${{ secrets.calendar__api_key }}', mailpit.api_key: '${{ secrets.mailpit__api_key
+            }}', mattermost.api_key: '${{ secrets.mattermost__api_key }}', github.api_key: '${{ secrets.github__api_key
             }}', gmail.client_id: '${{ secrets.gmail__client_id }}', gmail.client_secret: '${{ secrets.gmail__client_secret
             }}', gmail.refresh_token: '${{ secrets.gmail__refresh_token }}', slack.bot_token: '${{ secrets.slack__bot_token
             }}'}

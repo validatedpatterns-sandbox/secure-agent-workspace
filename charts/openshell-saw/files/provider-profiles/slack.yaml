@@ -8,7 +8,9 @@ category: messaging
 credentials:
   - name: api_token
     description: Slack bot or user token
-    env_vars: [SLACK_BOT_TOKEN, SLACK_TOKEN]
+    # Not SLACK_BOT_TOKEN: OpenClaw reads that as its own Slack channel's
+    # token and would start the channel. The provider is for governed reads.
+    env_vars: [SLACK_API_TOKEN]
     required: true
     auth_style: bearer
     header_name: authorization

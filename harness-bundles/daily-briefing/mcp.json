@@ -8,7 +8,7 @@
         "${PLUGIN_ROOT}/mcp/slack-reader.mjs"
       ],
       "env": {
-        "SLACK_BOT_TOKEN": "${SLACK_BOT_TOKEN}",
+        "SLACK_API_TOKEN": "${SLACK_API_TOKEN}",
         "NODE_EXTRA_CA_CERTS": "${NODE_EXTRA_CA_CERTS}"
       }
     },

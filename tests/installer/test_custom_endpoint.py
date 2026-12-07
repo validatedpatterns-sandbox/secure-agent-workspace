@@ -217,7 +217,8 @@ def test_the_extra_profile_file_is_a_complete_openshell_profile():
     # The default profile is published, but its placeholder alone grants no
     # network access: an administrator must also set egress.extraAllow.
     kustomization = yaml.safe_load((EXTRA_PROFILE.parent / "kustomization.yaml").read_text())
-    assert kustomization["configMapGenerator"][0]["files"] == ["custom-inference.yaml"]
+    # custom-inference first; a deployment's own profiles follow it.
+    assert kustomization["configMapGenerator"][0]["files"][0] == "custom-inference.yaml"
     assert doc["endpoints"][0]["host"] == "api.inference.example.com", "a placeholder, not a real host"
 
 

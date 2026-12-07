@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: radicale-config
+  labels:
+    app.kubernetes.io/name: radicale
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  config: |
+    [server]
+    hosts = 0.0.0.0:{{ .Values.httpPort }}
+    ssl = false
+    [auth]
+    {{- if .Values.auth.secretName }}
+    type = htpasswd
+    htpasswd_filename = /auth/users
+    htpasswd_encryption = plain
+    [rights]
+    type = owner_only
+    {{- else }}
+    type = none
+    {{- end }}
+    [storage]
+    filesystem_folder = /var/lib/radicale/collections
+    [web]
+    type = internal

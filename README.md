@@ -114,8 +114,11 @@ More detail: [deployment guide](docs/deployment-guide.md),
 
 ## Installation
 
-Run `./pattern.sh` from a host that can run the Validated Patterns utility
-image natively (for example, an x86_64 Linux machine with Podman).
+### Host requirement
+
+The `./pattern.sh` commands in this guide run inside the Validated Patterns
+utility container. Use a host with Podman that can run that utility image
+natively.
 
 ### 1. Fork and clone
 

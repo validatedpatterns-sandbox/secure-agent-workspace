@@ -62,6 +62,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "
         "saw-create saw-configure saw-list saw-logs saw-status saw-restart saw-restart-pending "
         "saw-vm-ssh saw-ssh saw-tui saw-gui saw-delete quickstart-delete "
+        "governance-interceptor-build governance-interceptor-build-local "
         "governance-deploy governance-delete governance-profile-list "
         "governance-profile-add governance-profile-remove governance-profile-create "
         "status check-oidc-ca catalog catalog-check git-hooks "
@@ -74,9 +75,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
     validation_help = plain.split("\nValidation\n", 1)[1].split("\n\n", 1)[0]
     for target in ("test-credential-proxy", "test-credential-isolation", "kata-worker-check"):
         assert re.search(rf"^  {target} +", validation_help, re.MULTILINE)
-    assert re.search(r"^Retired targets\n  build-gateway-docker +Print Podman migration instructions and exit$",
-                     plain, re.MULTILINE)
-    assert "gateway-build-docker" not in plain
+    assert "Retired targets" not in plain
 
 
 @pytest.mark.parametrize("target", ["saw-tui", "saw-gui"])
@@ -182,32 +181,6 @@ esac
     assert (f"delete dv {image}-golden" in calls) == cdi
     assert (f"delete datasource {image}" in calls) == cdi
     assert ("--set goldenImage.enabled=false" in calls) == (not cdi)
-
-
-def test_removed_make_targets_and_their_documented_replacements():
-    guide = (ROOT / "docs/deployment-guide.md").read_text()
-    table = guide.split("| Removed target | Run instead |", 1)[1].split("\n\n", 1)[0]
-    pairs = re.findall(r"\| `([\w-]+)` \| `([^`]+)` \|", table)
-    assert len(pairs) == 33
-    help_text = re.sub(r"\x1b\[[0-9;]*m", "", run_make("help").stdout)
-    for old, replacement in pairs:
-        current = replacement.split()[0]
-        assert re.search(rf"^  {current}\s", help_text, re.MULTILINE)
-        assert not re.search(rf"^  {old}\s", help_text, re.MULTILINE)
-        result = run_make("-n", old, env=dict(os.environ, LC_ALL="C"))
-        assert result.returncode != 0
-        assert "No rule to make target" in result.stderr
-
-
-def test_retired_docker_target_explains_podman_migration_before_cluster_calls(tmp_path):
-    marker = tmp_path / "called"
-    for tool in ("oc", "helm"):
-        executable(tmp_path / tool, 'touch "$MARKER"; exit 99')
-    env = dict(os.environ, MARKER=str(marker), PATH=f"{tmp_path}:{os.environ['PATH']}")
-    result = run_make("build-gateway-docker", env=env)
-    assert result.returncode == 2, result.stderr
-    assert "make gateway-build-podman CONTAINER_RUNTIME=podman" in result.stderr
-    assert not marker.exists()
 
 
 def test_profile_path_with_spaces_is_one_argument(tmp_path):
@@ -1056,8 +1029,17 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
 
 
 @pytest.mark.parametrize("target", [
-    "keycloak-issuer", "credential-proxy-image", "gateway-build",
-    "clean-stale-operators",
+    "check-prereqs", "generate-keys", "build-nemoclaw", "build-nemoclaw-cli",
+    "build-gateway-podman", "build-governance-interceptor",
+    "build-governance-interceptor-local", "copy-images", "keycloak", "delete-keycloak",
+    "delete-all", "openshell-saw-create", "openshell-saw-configure-gateway",
+    "openshell-saw-list", "openshell-saw-logs", "openshell-saw-status", "openshell-saw-vm-ssh",
+    "openshell-saw-restart", "openshell-saw-ssh", "openshell-saw-tui", "openshell-saw-gui",
+    "openshell-saw-delete", "governance-list-profiles", "governance-add-profile",
+    "governance-remove-profile", "governance-create-profile", "pattern-uninstall",
+    "nemoclaw-tui", "openclaw-tui", "nemoclaw-gui", "openclaw-gui", "test-installer",
+    "test-tool-gate", "keycloak-issuer", "credential-proxy-image", "gateway-build",
+    "gateway-build-docker", "build-gateway-docker", "clean-stale-operators",
 ])
 def test_retired_target_was_removed(target):
     result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))

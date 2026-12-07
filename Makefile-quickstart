@@ -688,9 +688,3 @@ status: ## Show status of all OpenShell resources (every SAW namespace + $(NS))
 .PHONY: .check-image-repo
 .check-image-repo:
 	@$(SCRIPTS_DIR)/check-build-repo.sh "$$PUSH_IMAGE_REPO"
-
-##@ Retired targets
-.PHONY: build-gateway-docker
-build-gateway-docker: ## Print Podman migration instructions and exit
-	@echo "Error: the Docker gateway VM disk is retired. Use 'make gateway-build-podman CONTAINER_RUNTIME=podman'." >&2
-	@exit 2

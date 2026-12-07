@@ -118,10 +118,14 @@ def test_gui_refuses_an_occupied_port_before_connecting(gui, tmp_path, monkeypat
     assert not (tmp_path / "openshell.calls").exists()
 
 
-def test_gui_reports_ssh_failure_without_opening_browser(gui, tmp_path, monkeypatch):
+@pytest.mark.parametrize("ssh_status,expected_status", [(37, 37), (0, 1)])
+def test_gui_reports_ssh_stopping_without_opening_browser(gui, tmp_path, monkeypatch,
+                                                        ssh_status, expected_status):
     monkeypatch.setenv("GATEWAY_NAME", "alice")
     monkeypatch.setenv("SANDBOX_NAME", "chosen")
     monkeypatch.setenv("GATEWAY_CONFIG", '{"gateway":{"auth":{"mode":"trusted-proxy"}}}')
-    executable(tmp_path / "ssh", "#!/bin/sh\nexit 37\n")
-    assert gui().returncode == 37
+    executable(tmp_path / "ssh", f"#!/bin/sh\nexit {ssh_status}\n")
+    result = gui()
+    assert result.returncode == expected_status
+    assert "Error: the UI forward stopped." in result.stderr
     assert not (tmp_path / "browser.url").exists()

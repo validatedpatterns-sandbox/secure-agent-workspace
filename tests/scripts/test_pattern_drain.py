@@ -114,7 +114,7 @@ def test_documented_uninstall_drains_writers_before_vm_and_operator_cleanup():
     ordered = [
         "pattern-operator-cleanup.sh mark", "pattern-pipelines-cleanup.sh mark",
         "pattern-drain-applications.py", "pattern-pre-uninstall.sh", "rhvp.cluster_utils.uninstall",
-        "pattern-operator-cleanup.sh\n", "pattern-pipelines-cleanup.sh\n",
+        "pattern-operator-cleanup.sh cleanup", "pattern-pipelines-cleanup.sh cleanup",
     ]
     positions = [commands.index(command) for command in ordered]
     assert positions == sorted(positions)

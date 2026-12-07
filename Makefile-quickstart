@@ -298,8 +298,8 @@ uninstall: pre-uninstall ## Uninstall the pattern, then clean operator state
 		oc delete ns "$(NS)" --wait=false --ignore-not-found=true; \
 	fi
 	@echo "Cleaning OLM state for openshift-cnv to prevent stale InstallPlan on reinstall..."
-	@$(SCRIPTS_DIR)/pattern-operator-cleanup.sh
-	@$(SCRIPTS_DIR)/pattern-pipelines-cleanup.sh
+	@$(SCRIPTS_DIR)/pattern-operator-cleanup.sh cleanup
+	@$(SCRIPTS_DIR)/pattern-pipelines-cleanup.sh cleanup
 
 # Clean up one sandbox's VM and DataVolume before saw-delete. This target
 # handles only OPENSHELL_SAW_NAME; pattern uninstall has its own cleanup.
@@ -511,6 +511,9 @@ governance-apf: ## Quickstart: run APF as the governance interceptor (GHCR_USER=
 
 ##@ Validation
 
+TEST_PATHS ?= tests/installer tests/charts tests/scripts tests/portal tests/credential_proxy tests/kubernetes_runtime cli/tests
+PYTEST_ARGS ?=
+
 test: ## Run the complete local Python test suite with uv
 	@if [ -n "$(PYTHON)" ]; then \
 		PYTHONPATH=cli/src$${PYTHONPATH:+:$$PYTHONPATH} $(PYTHON) -m pytest \
@@ -520,6 +523,14 @@ test: ## Run the complete local Python test suite with uv
 		uv run --locked pytest -q -p no:cacheprovider \
 			$(PYTEST_ARGS) $(TEST_PATHS); \
 	fi
+
+.PHONY: test-credential-proxy test-credential-isolation
+GO ?= go
+test-credential-proxy: ## Race-enabled credential proxy tests
+	cd credential-proxy && $(GO) vet ./... && $(GO) test -race ./...
+
+test-credential-isolation: ## Verify credential isolation on a live SAW
+	SAW_NS=$(SAW_NS) VM_NAME=$(or $(VM_NAME),$(OPENSHELL_SAW_NAME)) tests/test-credential-isolation.sh
 
 # The RHDH form and the profile catalogs are generated from
 # charts/saw-bom/profiles (scripts/saw-profile-catalog.py).
@@ -546,9 +557,12 @@ e2e-workspace: .check-saw-name .check-deployment-mode ## Check one workspace end
 test-dependencies: ## Validate rendered charts and deployment dependencies
 	@uv run --locked scripts/ci/deployment_validation.py --report deployment-validation.json
 
-.PHONY: kata-operator-check
+.PHONY: kata-operator-check kata-worker-check
 kata-operator-check: ## Check the installed OSC Subscription and CSV before adding Kata users
 	@python3 scripts/check-sandboxed-operator.py
+
+kata-worker-check: ## Report firmware and verify KVM on selected local-Kata workers
+	@$(or $(PYTHON),uv run --locked python) scripts/kata_worker_check.py
 
 test-pattern-e2e: ## Run E2E checks on a fresh cluster; cleanup is separate
 	@uv run --locked scripts/ci/pattern_e2e.py
@@ -626,7 +640,7 @@ test-harness-e2e: .check-saw-name ## Verify one SAW's harness bundle on the clus
 saw-delete: sandbox-pre-delete ## Uninstall one sandbox and its owned namespace
 	@if [ "$(DEPLOYMENT_MODE)" != vm ]; then \
 		$(or $(PYTHON),uv run --locked python) $(SCRIPTS_DIR)/container-workspace.py delete; \
-	else $(SCRIPTS_DIR)/saw-delete.sh; fi
+	else $(SCRIPTS_DIR)/saw-delete.sh delete; fi
 
 .PHONY: .check-deployment-mode
 .check-deployment-mode:
@@ -651,18 +665,7 @@ quickstart-delete: keycloak-delete ## Remove quickstart Keycloak and image relea
 status: ## Show status of all OpenShell resources (every SAW namespace + $(NS))
 	@$(SCRIPTS_DIR)/saw-cluster-status.sh
 
-# --- Local Python tests (no cluster needed) ---
-TEST_PATHS ?= tests/installer tests/charts tests/scripts tests/portal tests/credential_proxy tests/kubernetes_runtime cli/tests
-PYTEST_ARGS ?=
-.PHONY: test-credential-proxy test-credential-isolation
-GO ?= go
-test-credential-proxy: ## Race-enabled credential proxy tests
-	cd credential-proxy && $(GO) vet ./... && $(GO) test -race ./...
-
-test-credential-isolation: ## Verify credential isolation on a live SAW
-	SAW_NS=$(SAW_NS) VM_NAME=$(or $(VM_NAME),$(OPENSHELL_SAW_NAME)) tests/test-credential-isolation.sh
-
-##@ Internal Checks
+# --- Internal checks ---
 
 .check-saw-name:
 	@$(SCRIPTS_DIR)/check-saw-name.sh
@@ -686,6 +689,8 @@ test-credential-isolation: ## Verify credential isolation on a live SAW
 .check-image-repo:
 	@$(SCRIPTS_DIR)/check-build-repo.sh "$$PUSH_IMAGE_REPO"
 
-.PHONY: kata-worker-check
-kata-worker-check: ## Report firmware and verify KVM on selected local-Kata workers
-	@$(or $(PYTHON),uv run --locked python) scripts/kata_worker_check.py
+##@ Retired targets
+.PHONY: build-gateway-docker
+build-gateway-docker: ## Print Podman migration instructions and exit
+	@echo "Error: the Docker gateway VM disk is retired. Use 'make gateway-build-podman CONTAINER_RUNTIME=podman'." >&2
+	@exit 2

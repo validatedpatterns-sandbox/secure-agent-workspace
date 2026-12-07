@@ -808,18 +808,21 @@ the Helm-only `cleanupOnDelete=false` firewall caveat.
 
 ## Make target reference
 
-These aliases have been removed. The table lists their historical replacements.
-For SAW VMs use `gateway-build-podman`. Run `make help` for the current command
-list.
+The names below were removed. The aliases carried a one-release compatibility
+promise that has been met: they were added while `charts/openshell-saw` was at
+0.2.0, and that chart has since shipped 0.3.0. Replace the target token in existing
+runbooks with the name in the right column and keep any Make variable
+overrides. Run `make help` for the current command list and see
+[retired targets](#retired-targets) for commands that still exist but no
+longer run their original action.
 
-| Previous target | Current target |
+| Removed target | Run instead |
 |---|---|
 | `check-prereqs` | `prereqs-check` |
 | `generate-keys` | `ssh-key-generate` |
 | `build-nemoclaw` | `sandbox-build` |
 | `build-nemoclaw-cli` | `cli-build` |
 | `build-gateway-podman` | `gateway-build-podman` |
-| `build-gateway-docker` | `gateway-build-podman` |
 | `build-governance-interceptor` | `governance-interceptor-build` |
 | `build-governance-interceptor-local` | `governance-interceptor-build-local` |
 | `copy-images` | `images-mirror` |
@@ -841,10 +844,17 @@ list.
 | `governance-add-profile` | `governance-profile-add` |
 | `governance-remove-profile` | `governance-profile-remove` |
 | `governance-create-profile` | `governance-profile-create` |
+| `pattern-uninstall` | `uninstall` |
+| `nemoclaw-tui` | `saw-tui` |
+| `openclaw-tui` | `saw-tui` |
+| `nemoclaw-gui` | `saw-gui` |
+| `openclaw-gui` | `saw-gui` |
+| `test-installer` | `test` |
+| `test-tool-gate` | `test TEST_PATHS=tests/installer/test_tool_gate.py` |
 
-Use `make gateway-build-podman` in place of the retired `make gateway-build`.
-It builds the Podman disk, `openshell-gateway`, and rejects any
-`CONTAINER_RUNTIME` value other than `podman`. The SAW VM chart requires Podman.
+Keep the `./pattern.sh` wrapper if you use it for Pattern uninstall. Keep
+workspace, sandbox, and port overrides when switching UI targets. The
+tool-gate tests require Node on `PATH`.
 
 Operator removal happens during pattern uninstall.
 
@@ -874,7 +884,23 @@ are documented in [Container images](container-images.md).
 passwords. If a GUI port is in use, choose another `GUI_PORT`; the command
 will not stop the other process.
 
-Use `make keycloak-check` to verify Keycloak in place of the retired `make keycloak-issuer`.
+### Retired targets
+
+- `gateway-build` and `gateway-build-docker` were removed. The old
+  `build-gateway-docker` command prints migration instructions and exits.
+  Use `make gateway-build-podman CONTAINER_RUNTIME=podman` for the supported disk.
+- Use `make keycloak-check` in place of `make keycloak-issuer`.
+- Replace `make credential-proxy-image` with `make credential-proxy-build` for
+  an OpenShift build. For a local image, run
+  `podman build -f credential-proxy/Containerfile -t localhost/saw-credential-proxy:dev credential-proxy`
+  from the repository root.
+- The `clean-stale-operators` diagnostic target was removed.
+
+Replace the retired `ghcr.io/validatedpatterns-sandbox/openshell-gateway-docker`
+VM disk image with `ghcr.io/validatedpatterns-sandbox/openshell-gateway`. Run
+`make images-mirror MIRROR_IMAGES=openshell-gateway` to mirror it. Update any
+Docker DataSource or registry override to use the Podman disk. The updated
+source applies to new VM disks. [VM disk source options](#golden-image-tag)
 
 ## Uninstall and reinstall
 
@@ -893,6 +919,10 @@ make keycloak-delete       # quickstart Keycloak and PostgreSQL
 make quickstart-delete     # quickstart Keycloak and image releases
 ./pattern.sh make uninstall
 ```
+
+Direct script calls require `mark` or `cleanup` for `pattern-operator-cleanup.sh`
+and `pattern-pipelines-cleanup.sh`, and `pre-delete` or `delete` for `saw-delete.sh`.
+The Make targets pass the appropriate mode automatically.
 
 A full SAW uninstall first drains the Pattern-owned `openshell-rhdh` and
 `saw-users` Applications. The command sets their clustergroup `disabled`

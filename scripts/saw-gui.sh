@@ -60,9 +60,10 @@ cleanup_forward() {
 trap cleanup_forward EXIT
 sleep 2
 if ! kill -0 "${forward_pid}" 2>/dev/null; then
-  wait "${forward_pid}"
+  forward_status=1
+  wait "${forward_pid}" || forward_status=$?
   echo "Error: the UI forward stopped." >&2
-  exit 1
+  exit "${forward_status}"
 fi
 
 if command -v open >/dev/null; then

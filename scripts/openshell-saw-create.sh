@@ -161,8 +161,14 @@ fi
 # The token's subject is the identity OpenShell uses for workspace membership.
 if [[ -f "${OIDC_TOKEN_DIR}/token.json" ]]; then
   claims="$(python3 "$(dirname "$0")/../cli/src/openshell_saw/token_claims.py" "${OIDC_TOKEN_DIR}")"
-  token_user="$(jq -er '.preferred_username | strings | select(length > 0)' <<<"${claims}")"
-  token_subject="$(jq -er '.sub | strings | select(length > 0)' <<<"${claims}")"
+  token_user="$(jq -er '.preferred_username | strings | select(length > 0)' <<<"${claims}")" || {
+    echo "Error: the OIDC token has no preferred_username. Run 'make login'." >&2
+    exit 1
+  }
+  token_subject="$(jq -er '.sub | strings | select(length > 0)' <<<"${claims}")" || {
+    echo "Error: the OIDC token has no sub. Run 'make login'." >&2
+    exit 1
+  }
   if [[ -z "${OWNER}" ]]; then
     printf "Logged in as '\033[1m%s\033[0m'\n" "${token_user}"
     printf "Press Enter to set owner to '%s', or type a different owner: " "${token_user}"

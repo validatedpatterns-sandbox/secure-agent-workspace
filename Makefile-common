@@ -7,6 +7,12 @@ DOCS_URL := https://validatedpatterns.io/blog/2025-08-29-new-common-makefile-str
 help: ## Print this help message
 	@echo "For a complete guide to these targets and the available overrides, please visit $(DOCS_URL)"
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_0-9.-]+:.*##/ { if (!seen[$$1]++) printf "  \033[36m%-35s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+	@if [ -n "$(ALIAS_HELP)" ]; then \
+		printf '\nDeprecated aliases (kept for one release):\n'; \
+		for pair in $(ALIAS_HELP); do \
+			printf '  %-35s use %s\n' "$${pair%%:*}" "$${pair#*:}"; \
+		done; \
+	fi
 
 ##@ Pattern Install Tasks
 .PHONY: show

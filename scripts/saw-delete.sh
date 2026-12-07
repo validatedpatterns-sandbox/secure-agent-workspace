@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+if [[ $# != 1 || ( $1 != pre-delete && $1 != delete ) ]]; then
+  echo "Usage: ${0##*/} pre-delete|delete" >&2
+  exit 2
+fi
+
 source "$(dirname "$0")/lib/saw-cluster.sh"
 
 name="${OPENSHELL_SAW_NAME:?OPENSHELL_SAW_NAME is required}"
 namespace="${SAW_NS:-saw-${name}}"
 
-if (( $# > 0 )); then
-  if [[ $# != 1 || $1 != pre-delete ]]; then
-    echo "Usage: ${0##*/} [pre-delete]" >&2
-    exit 2
-  fi
+if [[ $1 == pre-delete ]]; then
   metadata="$(namespace_metadata "${namespace}")"
   if [[ "${metadata}" == null ]]; then
     echo "Namespace ${namespace} is already absent."

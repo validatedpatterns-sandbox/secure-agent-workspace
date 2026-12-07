@@ -93,7 +93,7 @@ def test_operator_cleanup_keeps_unowned_resources(tmp_path):
              "installplans.operators.coreos.com"]
     env, log = fake_oc(tmp_path, [{"metadata": {"name": "openshift-cnv"}}],
                        kinds, {kind: [owned, other] for kind in kinds})
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "cleanup"],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     calls = log.read_text().splitlines()
@@ -119,7 +119,7 @@ def test_operator_cleanup_removes_orphaned_hco_crd(tmp_path):
     })
     # The CRD lookup returns one object, unlike list lookups.
     (tmp_path / "fixtures" / "crd.json").write_text(json.dumps(crd))
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "cleanup"],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     calls = log.read_text().splitlines()
@@ -133,7 +133,7 @@ def test_operator_cleanup_fails_without_removing_crd_when_cnv_namespace_remains(
             "secure-agent-workspace-prod:/Namespace:patterns-operator/openshift-cnv"}}}
     env, log = fake_oc(tmp_path, [namespace], [], {})
     env["OC_WAIT_FAIL"] = "yes"
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "cleanup"],
                             env=env, capture_output=True, text=True)
     assert result.returncode != 0
     assert "CNV teardown incomplete" in result.stderr
@@ -156,7 +156,7 @@ def test_operator_cleanup_preserves_crd_with_hco(tmp_path):
         "subscriptions.operators.coreos.com": [],
     })
     (tmp_path / "fixtures" / "crd.json").write_text(json.dumps(crd))
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "cleanup"],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert "delete crd" not in log.read_text()
@@ -174,7 +174,7 @@ def test_operator_cleanup_removes_marked_crd_after_namespace_is_gone(tmp_path):
         "subscriptions.operators.coreos.com": [],
     })
     (tmp_path / "fixtures" / "crd.json").write_text(json.dumps(crd))
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "cleanup"],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     calls = log.read_text().splitlines()
@@ -188,7 +188,7 @@ def test_operator_cleanup_keeps_unmarked_crd_after_namespace_is_gone(tmp_path):
         "operators.coreos.com/kubevirt-hyperconverged.openshift-cnv": ""}}}
     env, log = fake_oc(tmp_path, [], [], {})
     (tmp_path / "fixtures" / "crd.json").write_text(json.dumps(crd))
-    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-operator-cleanup.sh"), "cleanup"],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert not log.exists()

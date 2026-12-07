@@ -4,11 +4,12 @@ set -euo pipefail
 
 namespace=openshift-operators
 
-if (( $# > 0 )); then
-  if [[ $# != 1 || $1 != mark ]]; then
-    echo "Usage: ${0##*/} [mark]" >&2
-    exit 2
-  fi
+if [[ $# != 1 || ( $1 != mark && $1 != cleanup ) ]]; then
+  echo "Usage: ${0##*/} mark|cleanup" >&2
+  exit 2
+fi
+
+if [[ $1 == mark ]]; then
   name=openshift-pipelines-operator-rh
   tracking="secure-agent-workspace-prod:operators.coreos.com/Subscription:${namespace}/${name}"
   subscription="$(oc get subscription "${name}" -n "${namespace}" \

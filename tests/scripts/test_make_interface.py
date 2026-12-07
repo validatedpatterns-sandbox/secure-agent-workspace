@@ -65,12 +65,17 @@ def test_help_lists_public_targets_once_without_make_warnings():
         "governance-deploy governance-delete governance-profile-list "
         "governance-profile-add governance-profile-remove governance-profile-create "
         "status check-oidc-ca catalog catalog-check git-hooks "
-        "test-credential-proxy credential-proxy-build "
+        "test-credential-proxy credential-proxy-build kata-worker-check "
         "credential-proxy-pin credential-proxy-pin-check test-credential-isolation"
     ).split()
     for target in targets:
         assert len(re.findall(rf"^  {target}\s", plain, re.MULTILINE)) == 1
     assert "Deprecated aliases" not in plain
+    validation_help = plain.split("\nValidation\n", 1)[1].split("\n\n", 1)[0]
+    for target in ("test-credential-proxy", "test-credential-isolation", "kata-worker-check"):
+        assert re.search(rf"^  {target} +", validation_help, re.MULTILINE)
+    assert re.search(r"^Retired targets\n  build-gateway-docker +Print Podman migration instructions and exit$",
+                     plain, re.MULTILINE)
     assert "gateway-build-docker" not in plain
 
 
@@ -181,15 +186,28 @@ esac
 
 def test_removed_make_targets_and_their_documented_replacements():
     guide = (ROOT / "docs/deployment-guide.md").read_text()
-    table = guide.split("| Previous target | Current target |", 1)[1].split("\n\n", 1)[0]
-    pairs = re.findall(r"\| `([\w-]+)` \| `([\w-]+)` \|", table)
-    assert len(pairs) == 27
+    table = guide.split("| Removed target | Run instead |", 1)[1].split("\n\n", 1)[0]
+    pairs = re.findall(r"\| `([\w-]+)` \| `([^`]+)` \|", table)
+    assert len(pairs) == 33
     help_text = re.sub(r"\x1b\[[0-9;]*m", "", run_make("help").stdout)
-    for old, current in pairs:
-        assert not re.search(rf"^  {old}\s", help_text, re.MULTILINE)
+    for old, replacement in pairs:
+        current = replacement.split()[0]
         assert re.search(rf"^  {current}\s", help_text, re.MULTILINE)
+        assert not re.search(rf"^  {old}\s", help_text, re.MULTILINE)
         result = run_make("-n", old, env=dict(os.environ, LC_ALL="C"))
-        assert result.returncode != 0 and "No rule to make target" in result.stderr
+        assert result.returncode != 0
+        assert "No rule to make target" in result.stderr
+
+
+def test_retired_docker_target_explains_podman_migration_before_cluster_calls(tmp_path):
+    marker = tmp_path / "called"
+    for tool in ("oc", "helm"):
+        executable(tmp_path / tool, 'touch "$MARKER"; exit 99')
+    env = dict(os.environ, MARKER=str(marker), PATH=f"{tmp_path}:{os.environ['PATH']}")
+    result = run_make("build-gateway-docker", env=env)
+    assert result.returncode == 2, result.stderr
+    assert "make gateway-build-podman CONTAINER_RUNTIME=podman" in result.stderr
+    assert not marker.exists()
 
 
 def test_profile_path_with_spaces_is_one_argument(tmp_path):
@@ -784,21 +802,23 @@ echo '[{"name":"alice","namespace":"saw-alice","chart":"openshell-saw-1","status
         ["alice", "saw-alice", "deployed"], ["bob", "saw-bob", "Pattern"]]
 
 
-@pytest.mark.parametrize("script,phase", [
-    ("saw-delete.sh", "pre-delete"),
-    ("pattern-operator-cleanup.sh", "mark"),
-    ("pattern-pipelines-cleanup.sh", "mark"),
+@pytest.mark.parametrize("script,first_phase,second_phase", [
+    ("saw-delete.sh", "pre-delete", "delete"),
+    ("pattern-operator-cleanup.sh", "mark", "cleanup"),
+    ("pattern-pipelines-cleanup.sh", "mark", "cleanup"),
 ])
-def test_teardown_phase_rejects_invalid_arguments_before_cluster_calls(tmp_path, script, phase):
+def test_teardown_phase_rejects_invalid_arguments_before_cluster_calls(
+        tmp_path, script, first_phase, second_phase):
     marker = tmp_path / "called"
     for tool in ("oc", "helm"):
         executable(tmp_path / tool, 'touch "$MARKER"; exit 99')
-    env = dict(os.environ, OPENSHELL_SAW_NAME="alice", MARKER=str(marker),
-               PATH=f"{tmp_path}:{os.environ['PATH']}")
-    for args in (["typo"], [phase, "extra"]):
+    env = dict(os.environ, MARKER=str(marker), PATH=f"{tmp_path}:{os.environ['PATH']}")
+    env.pop("OPENSHELL_SAW_NAME", None)
+    for args in ([], ["typo"], [first_phase, "extra"], [second_phase, "extra"]):
         result = subprocess.run([ROOT / "scripts" / script, *args],
                                 env=env, capture_output=True, text=True)
         assert result.returncode == 2, result.stderr
+        assert f"Usage: {script} {first_phase}|{second_phase}" in result.stderr
         assert not marker.exists()
 
 
@@ -1037,8 +1057,7 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
 
 @pytest.mark.parametrize("target", [
     "keycloak-issuer", "credential-proxy-image", "gateway-build",
-    "nemoclaw-tui", "openclaw-tui", "nemoclaw-gui", "openclaw-gui",
-    "clean-stale-operators", "pattern-uninstall", "test-installer", "test-tool-gate",
+    "clean-stale-operators",
 ])
 def test_retired_target_was_removed(target):
     result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))

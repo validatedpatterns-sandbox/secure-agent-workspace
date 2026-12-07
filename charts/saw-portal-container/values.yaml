@@ -8,10 +8,10 @@ driverDefaults:
   gatewayVersion: 0.1.10-rhaiv.0
   supervisorImage: quay.io/opendatahub/odh-openshell-supervisor@sha256:c2c8e9d3d19a1612074df0f637078064cff45b92d35c74b116a72fb503b3c1bc
   # TEMPORARY carry of odh-openshell-sandbox v0.1.10-rhaiv.0 with the auxv
-  # warm-up fix (openshell-sandbox-carry/, main build c44caef7): the official
+  # warm-up fix (openshell-sandbox-carry/, main build 8523ed5c): the official
   # build's network broker panics on every connect on RHEL 9 kernels. Return to
   # quay.io/opendatahub/odh-openshell-sandbox once a fixed build is released.
-  runtimeImage: ghcr.io/validatedpatterns-sandbox/saw-openshell-sandbox@sha256:119f02beecb9e69962917862fe587895665919bb39bbfb2ce134eb37bd41d69a
+  runtimeImage: ghcr.io/validatedpatterns-sandbox/saw-openshell-sandbox@sha256:f99ab2e47d67782f35890851ee66748855d7db3dc4e2f5874ace3054f8ef3305
 
 # The wiring every container site shares. A site (saw-users containerDefaults
 # and containerSites, or the portal's) sets only what differs per cluster and

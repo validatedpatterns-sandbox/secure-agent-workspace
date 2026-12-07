@@ -808,53 +808,7 @@ the Helm-only `cleanupOnDelete=false` firewall caveat.
 
 ## Make target reference
 
-The names below were removed. The aliases carried a one-release compatibility
-promise that has been met: they were added while `charts/openshell-saw` was at
-0.2.0, and that chart has since shipped 0.3.0. Replace the target token in existing
-runbooks with the name in the right column and keep any Make variable
-overrides. Run `make help` for the current command list and see
-[retired targets](#retired-targets) for commands that still exist but no
-longer run their original action.
-
-| Removed target | Run instead |
-|---|---|
-| `check-prereqs` | `prereqs-check` |
-| `generate-keys` | `ssh-key-generate` |
-| `build-nemoclaw` | `sandbox-build` |
-| `build-nemoclaw-cli` | `cli-build` |
-| `build-gateway-podman` | `gateway-build-podman` |
-| `build-governance-interceptor` | `governance-interceptor-build` |
-| `build-governance-interceptor-local` | `governance-interceptor-build-local` |
-| `copy-images` | `images-mirror` |
-| `keycloak` | `keycloak-deploy` |
-| `delete-keycloak` | `keycloak-delete` |
-| `delete-all` | `quickstart-delete` |
-| `openshell-saw-create` | `saw-create` |
-| `openshell-saw-configure-gateway` | `saw-configure` |
-| `openshell-saw-list` | `saw-list` |
-| `openshell-saw-logs` | `saw-logs` |
-| `openshell-saw-status` | `saw-status` |
-| `openshell-saw-vm-ssh` | `saw-vm-ssh` |
-| `openshell-saw-restart` | `saw-restart` |
-| `openshell-saw-ssh` | `saw-ssh` |
-| `openshell-saw-tui` | `saw-tui` |
-| `openshell-saw-gui` | `saw-gui` |
-| `openshell-saw-delete` | `saw-delete` |
-| `governance-list-profiles` | `governance-profile-list` |
-| `governance-add-profile` | `governance-profile-add` |
-| `governance-remove-profile` | `governance-profile-remove` |
-| `governance-create-profile` | `governance-profile-create` |
-| `pattern-uninstall` | `uninstall` |
-| `nemoclaw-tui` | `saw-tui` |
-| `openclaw-tui` | `saw-tui` |
-| `nemoclaw-gui` | `saw-gui` |
-| `openclaw-gui` | `saw-gui` |
-| `test-installer` | `test` |
-| `test-tool-gate` | `test TEST_PATHS=tests/installer/test_tool_gate.py` |
-
-Keep the `./pattern.sh` wrapper if you use it for Pattern uninstall. Keep
-workspace, sandbox, and port overrides when switching UI targets. The
-tool-gate tests require Node on `PATH`.
+Run `make help` to list the available targets.
 
 Operator removal happens during pattern uninstall.
 
@@ -884,23 +838,12 @@ are documented in [Container images](container-images.md).
 passwords. If a GUI port is in use, choose another `GUI_PORT`; the command
 will not stop the other process.
 
-### Retired targets
+Run `make credential-proxy-build` to build the credential proxy image on
+OpenShift. To build it locally, run the following from the repository root.
 
-- `gateway-build` and `gateway-build-docker` were removed. The old
-  `build-gateway-docker` command prints migration instructions and exits.
-  Use `make gateway-build-podman CONTAINER_RUNTIME=podman` for the supported disk.
-- Use `make keycloak-check` in place of `make keycloak-issuer`.
-- Replace `make credential-proxy-image` with `make credential-proxy-build` for
-  an OpenShift build. For a local image, run
-  `podman build -f credential-proxy/Containerfile -t localhost/saw-credential-proxy:dev credential-proxy`
-  from the repository root.
-- The `clean-stale-operators` diagnostic target was removed.
-
-Replace the retired `ghcr.io/validatedpatterns-sandbox/openshell-gateway-docker`
-VM disk image with `ghcr.io/validatedpatterns-sandbox/openshell-gateway`. Run
-`make images-mirror MIRROR_IMAGES=openshell-gateway` to mirror it. Update any
-Docker DataSource or registry override to use the Podman disk. The updated
-source applies to new VM disks. [VM disk source options](#golden-image-tag)
+```bash
+podman build -f credential-proxy/Containerfile -t localhost/saw-credential-proxy:dev credential-proxy
+```
 
 ## Uninstall and reinstall
 

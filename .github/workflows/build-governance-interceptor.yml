@@ -111,7 +111,7 @@ jobs:
           PY_RENDER
 
       - name: Compile and test OpenShift interceptor builder
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: image-builder-charts/helm/governance-interceptor-image/files
           file: ${{ runner.temp }}/governance-build.Dockerfile

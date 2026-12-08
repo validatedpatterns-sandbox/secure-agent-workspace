@@ -25,8 +25,7 @@ def render(chart, *args):
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_proxy_policy_matches_all_keyed_profile_copies():
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                  "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))
+    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))
     cm = next(d for d in docs if d["kind"] == "ConfigMap" and
               d["metadata"]["name"] == "saw-test-credential-proxy-config")
     policy = json.loads(cm["data"]["config.json"])
@@ -52,7 +51,6 @@ def test_proxy_policy_matches_all_keyed_profile_copies():
 def test_proxy_image_requires_digest():
     for image in ("", "quay.io/example/proxy:latest"):
         result = run_helm([HELM, "template", "saw-test", str(SAW), "-n", "saw-test",
-                                 "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
                                  "--set-string", "credentialProxy.image=" + image],
                                 capture_output=True, text=True)
         assert result.returncode != 0
@@ -65,7 +63,7 @@ def test_default_proxy_image_is_the_published_digest():
     image = yaml.safe_load((SAW / "values.yaml").read_text())["credentialProxy"]["image"]
     assert re.fullmatch(
         r"ghcr\.io/validatedpatterns-sandbox/saw-credential-proxy@sha256:[0-9a-f]{64}", image)
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"))
+    docs = render(SAW)
     deployment = next(d for d in docs if d["kind"] == "Deployment" and
                       d["metadata"]["name"] == "saw-test-credential-proxy")
     hook = next(d for d in docs if d["kind"] == "Pod" and
@@ -92,8 +90,7 @@ def test_provider_metadata_external_secrets_contain_no_key():
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_unattached_search_secret_has_no_proxy_binding_or_mount():
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                  "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
+    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
                   "--set-json", "additionalProviderSecrets=[]")
     configmaps = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ConfigMap"}
     policy = json.loads(configmaps["saw-test-credential-proxy-config"]["data"]["config.json"])
@@ -108,8 +105,7 @@ def test_unattached_search_secret_has_no_proxy_binding_or_mount():
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_gitops_ca_hook_has_a_bounded_failure():
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                  "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
+    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
                   "--set", "cleanupOnDelete=false")
     hook = next(d for d in docs if d["kind"] == "Pod"
                 and d["metadata"]["name"] == "saw-credential-proxy-ca-hook")
@@ -120,8 +116,7 @@ def test_gitops_ca_hook_has_a_bounded_failure():
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_gitops_updates_legacy_firewall_before_bootstrapping_the_ca():
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                  "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))
+    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))
     firewall = next(d for d in docs if d["kind"] == "EgressFirewall")
     firewall_annotations = firewall["metadata"]["annotations"]
     assert "argocd.argoproj.io/hook" not in firewall_annotations
@@ -136,8 +131,7 @@ def test_gitops_updates_legacy_firewall_before_bootstrapping_the_ca():
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_gitops_grants_registry_pull_before_bootstrapping_the_ca():
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                  "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))
+    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))
     pull_binding = next(d for d in docs if d["kind"] == "RoleBinding"
                         and d["roleRef"]["name"] == "system:image-puller")
     assert pull_binding["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io",
@@ -152,8 +146,7 @@ def test_gitops_grants_registry_pull_before_bootstrapping_the_ca():
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_public_issuer_ca_stays_in_the_guest_mount_list():
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                  "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
+    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
                   "--set", "oidc.clusterCaSecret=saw-ingress-ca",
                   "--set-json", 'credentialProxy.secrets=[{"name":"inference","key":"api_key","providers":["build"]},{"name":"saw-ingress-ca","key":"api_key","providers":["openai"]}]')
     installer = next(d for d in docs if d["kind"] == "ConfigMap"
@@ -170,8 +163,7 @@ def test_public_issuer_ca_stays_in_the_guest_mount_list():
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_gmail_refresh_uses_only_the_shipped_profile_url():
-    docs = render(SAW, '-f', str(ROOT / 'tests/fixtures/saw-network-topology.yaml'),
-                  '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
+    docs = render(SAW, '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
                   '--set-json', 'additionalProviderSecrets=["gmail"]',
                   '--set-json', 'credentialProxy.secrets=[{"name":"gmail","key":"access_token","providers":["gmail"],"refresh":true}]')
     cm = next(d for d in docs if d['kind'] == 'ConfigMap' and d['metadata']['name'].endswith('credential-proxy-config'))
@@ -186,7 +178,7 @@ def test_gmail_refresh_uses_only_the_shipped_profile_url():
 @pytest.mark.parametrize('types,key', [(['nvidia'], 'api_key'), (['gmail','slack'], 'access_token'), (['gmail'], 'refresh_token')])
 def test_invalid_refresh_binding_is_refused(types, key):
     binding = json.dumps([{'name':'gmail','key':key,'providers':types,'refresh':True}])
-    result = run_helm([HELM, 'template', 'saw-test', str(SAW), '-f', str(ROOT / 'tests/fixtures/saw-network-topology.yaml'),
+    result = run_helm([HELM, 'template', 'saw-test', str(SAW),
                        '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'), '--set-json', 'additionalProviderSecrets=["gmail"]',
                        '--set-json', 'credentialProxy.secrets=' + binding], capture_output=True, text=True)
     assert result.returncode != 0 and 'refresh' in result.stderr
@@ -217,7 +209,6 @@ def test_shipped_refresh_url_is_validated_at_render(tmp_path, token_url, mode):
     profile['credentials'][0]['refresh']['token_url'] = token_url
     path.write_text(yaml.safe_dump(profile))
     result = run_helm([HELM, 'template', 'saw-test', str(chart),
-                       '-f', str(ROOT / 'tests/fixtures/saw-network-topology.yaml'),
                        '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
                        '--set', 'credentialProxy.enabled=' + str(mode == 'proxy').lower(),
                        '--set-json', 'additionalProviderSecrets=["gmail"]',
@@ -228,8 +219,7 @@ def test_shipped_refresh_url_is_validated_at_render(tmp_path, token_url, mode):
 
 @pytest.mark.ci_external
 def test_direct_mode_needs_no_image_and_renders_no_proxy_objects():
-    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                  "--set", "credentialProxy.enabled=false")
+    docs = render(SAW, "--set", "credentialProxy.enabled=false")
     assert not any("credential-proxy" in d["metadata"]["name"] for d in docs)
     vm = next(d for d in docs if d["kind"] == "VirtualMachine")
     vols = vm["spec"]["template"]["spec"]["volumes"]
@@ -257,8 +247,7 @@ def test_refresh_egress_ignores_unselected_refresh_providers(mode, selection):
     if selection != 'unmapped':
         bindings.append({'name': 'mail-credentials', 'key': 'access_token',
                          'providers': ['gmail'], 'refresh': selection != 'static'})
-    docs = render(SAW, '-f', str(ROOT / 'tests/fixtures/saw-network-topology.yaml'),
-                  '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
+    docs = render(SAW, '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
                   '--set', 'credentialProxy.enabled=' + str(mode == 'proxy').lower(),
                   '--set-json', 'additionalProviderSecrets=' + json.dumps(
                       ['mail-credentials'] if selection == 'static' else []),
@@ -272,8 +261,7 @@ def test_refresh_egress_ignores_unselected_refresh_providers(mode, selection):
 @pytest.mark.ci_external
 @pytest.mark.parametrize('mode', ['proxy', 'direct'])
 def test_selected_slack_provider_does_not_require_google_egress(mode):
-    docs = render(SAW, '-f', str(ROOT / 'tests/fixtures/saw-network-topology.yaml'),
-                  '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
+    docs = render(SAW, '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
                   '--set', 'credentialProxy.enabled=' + str(mode == 'proxy').lower(),
                   '--set-json', 'additionalProviderSecrets=["slack"]',
                   '--set-json', 'credentialProxy.secrets=[{"name":"inference","key":"api_key","providers":["nvidia"]},{"name":"slack","key":"bot_token","providers":["slack"]}]',
@@ -297,7 +285,6 @@ def test_selected_refresh_egress_respects_egress_firewall(mode, egress_enabled, 
         extra.append('oauth2.googleapis.com')
     # Selection follows the provider mapping, even when its Secret is renamed.
     result = run_helm([HELM, 'template', 'saw-test', str(SAW),
-                       '-f', str(ROOT / 'tests/fixtures/saw-network-topology.yaml'),
                        '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
                        '--set', 'credentialProxy.enabled=' + str(mode == 'proxy').lower(),
                        '--set-json', 'additionalProviderSecrets=["mail-credentials"]',
@@ -333,7 +320,6 @@ def test_refresh_url_safety_only_applies_to_selected_providers(tmp_path, mode, s
     if selected:
         bindings.append({'name': 'gmail', 'key': 'access_token', 'providers': ['gmail'], 'refresh': True})
     result = run_helm([HELM, 'template', 'saw-test', str(chart),
-                       '-f', str(ROOT / 'tests/fixtures/saw-network-topology.yaml'),
                        '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
                        '--set', 'credentialProxy.enabled=' + str(mode == 'proxy').lower(),
                        '--set-json', 'additionalProviderSecrets=' + json.dumps(['gmail'] if selected else []),

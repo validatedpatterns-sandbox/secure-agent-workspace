@@ -245,8 +245,7 @@ def test_user_inherits_published_proxy_image_or_default_override(tmp_path, overr
     path = tmp_path / "workspace.yaml"
     path.write_text(yaml.safe_dump(values))
     # Bypass helm(), which supplies the deterministic proxy image fixture.
-    result = run_helm([HELM, "template", "alice", str(SAW_CHART), "-f", str(path),
-                       "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml")],
+    result = run_helm([HELM, "template", "alice", str(SAW_CHART), "-f", str(path)],
                       capture_output=True, text=True)
     docs = docs_from(result)
     expected = override or yaml.safe_load((SAW_CHART / "values.yaml").read_text())["credentialProxy"]["image"]
@@ -423,7 +422,6 @@ def test_apf_engine_reaches_per_user_saw_policy(tmp_path):
     path = tmp_path / "saw-values.yaml"
     path.write_text(yaml.safe_dump(values))
     rendered = helm("template", "alice", str(SAW_CHART), "-n", "saw-alice",
-                    "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
                     "-f", str(path))
     assert rendered.returncode == 0, rendered.stderr
     policies = [doc for doc in yaml.safe_load_all(rendered.stdout) if doc
@@ -431,13 +429,10 @@ def test_apf_engine_reaches_per_user_saw_policy(tmp_path):
                 and doc["metadata"]["name"] == "saw-vm"]
     # The pattern stages this off by default; select the first user here.
     assert not policies
-    topology = yaml.safe_load((ROOT / "tests/fixtures/saw-network-topology.yaml").read_text())
+    # No cluster addresses are needed to turn it on.
     values["networkPolicy"]["enabled"] = True
-    values["networkPolicy"].update(topology["networkPolicy"])
-    values["cleanupApi"].update(topology["cleanupApi"])
     path.write_text(yaml.safe_dump(values))
     rendered = helm("template", "alice", str(SAW_CHART), "-n", "saw-alice",
-                    "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
                     "-f", str(path))
     assert rendered.returncode == 0, rendered.stderr
     vm_policy = next(doc for doc in yaml.safe_load_all(rendered.stdout) if doc

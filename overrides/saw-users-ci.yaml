@@ -11,8 +11,3 @@ defaults:
   openshellSaw:
     networkPolicy:
       enabled: true
-      clusterNetworkCIDRs: []
-      serviceNetworkCIDRs: []
-    cleanupApi:
-      serviceIP: ""
-      endpoints: []

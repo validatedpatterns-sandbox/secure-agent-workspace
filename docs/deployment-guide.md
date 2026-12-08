@@ -330,11 +330,11 @@ oc get events -n saw-<user> | grep FailedMount
 ## NetworkPolicy upgrade procedure
 
 This release introduces default-deny NetworkPolicy. The standalone
-`openshell-saw` chart enables it by default and refuses to render until pod
-CIDRs, Service CIDRs, the Kubernetes API Service IP, and exact API EndpointSlice
-backend IPs and ports are supplied. `make saw-create` discovers these values
-before writing any namespace or Secret. `SAW_VALUES_FILE` remains a Helm
-overlay for other settings; conflicting topology values in it are rejected.
+`openshell-saw` chart enables it by default and needs no cluster addresses:
+outside traffic is narrowed to hostnames by the EgressFirewall, and an
+AdminNetworkPolicy keeps the workspace's pods off every other pod in the
+cluster. The cluster must support AdminNetworkPolicy (OVN-Kubernetes);
+`make saw-init` checks it.
 
 For an existing GitOps deployment, `saw-users` starts with NetworkPolicy off
 for each user, so a sync does not cut off active VMs. Roll it out one user at a
@@ -343,25 +343,18 @@ time:
 1. Audit that user's in-cluster inference, MCP, registry, and package-mirror
    destinations. Add each required namespace, pod selector, and TCP port under
    that user's `networkPolicy.extraEgress`.
-2. Run `make prereqs-check`. It reads the live Network resource, the
-   `default/kubernetes` Service, and its EndpointSlices. Paste the printed
-   `defaults.openshellSaw` snippet into `overrides/saw-users.yaml`. An enabled
-   user's effective topology must match the live topology or this command
-   fails with a replacement snippet.
-3. Set that user's `values.networkPolicy.enabled: true`, sync its Argo CD
+2. Set that user's `values.networkPolicy.enabled: true`, sync its Argo CD
    Application, and run `tests/test-network-policy.sh` with a dedicated peer.
    Check the user's actual in-cluster workflows before enabling the next user.
 
-Argo CD cannot discover topology during Helm rendering. Run the preflight
-before each enablement and after API EndpointSlice changes; update the values
-and sync before an old endpoint is removed. Hosted control planes can expose
-the API on TCP 443 or another port, so use the discovered endpoint ports, not
-an assumed control-plane node port. On a hosted cluster with
-`cleanupOnDelete: true` and NetworkPolicy off, supply exact `cleanupApi`
-endpoints too; the legacy control-plane node fallback has no target there.
-The exact API exception remains in EgressFirewall through a temporary
-NetworkPolicy rollback, so restore isolation as soon as its scoped rules are
-correct. See [network troubleshooting](troubleshooting.md).
+The hooks reach the Kubernetes API on the control-plane nodes, selected by
+label (`kubernetesApi.to`). A hosted control plane does not serve the API from
+its own nodes: set `kubernetesApi.to` to the API host or address
+(`[{dnsName: api.example.com}]` or `[{cidrSelector: 192.0.2.10/32}]`) and
+`kubernetesApi.port` to its port. The API exception stays in the
+EgressFirewall through a temporary NetworkPolicy rollback, so restore
+isolation as soon as its scoped rules are correct. See
+[network troubleshooting](troubleshooting.md).
 
 ## Upgrading from the single-user layout
 
@@ -442,23 +435,15 @@ egress:
 
 > Rolling default-deny NetworkPolicy out on an existing deployment is a staged, one-user-at-a-time procedure — see [NetworkPolicy upgrade procedure](#networkpolicy-upgrade-procedure).
 
-The `openshell-saw` chart renders `saw-default-deny`, `saw-vm`, `saw-cdi-import`, `saw-credential-proxy`, and (when `cleanupOnDelete` is true) `saw-cleanup-hook` after NetworkPolicy is enabled for that SAW. The PreSync CA hook has its own temporary policy for exact API egress. These stable names make policy inspection and rollback consistent. The default-deny selects every pod; the VM allow policy selects only the `virt-launcher` pod carrying `openshell.pattern/role: gateway`. CDI importer pods get DNS, registry, router, and ingress from the CDI namespace; outside egress is added only for an HTTP import or a pod-pulled external registry. The cleanup hook has exact API Service and backend peers while deleting the VM and PVCs.
+The `openshell-saw` chart renders `saw-default-deny`, `saw-vm`, `saw-cdi-import`, `saw-credential-proxy`, and (when `cleanupOnDelete` is true) `saw-cleanup-hook` after NetworkPolicy is enabled for that SAW. The PreSync CA hook has its own temporary policy for API egress. These stable names make policy inspection and rollback consistent. The default-deny selects every pod; the VM allow policy selects only the `virt-launcher` pod carrying `openshell.pattern/role: gateway`. CDI importer pods get DNS, registry, router, and ingress from the CDI namespace; outside egress is added only for an HTTP import or a pod-pulled external registry. The cleanup hook may use the API Service port (443) and the API port while deleting the VM and PVCs; the EgressFirewall limits that to `kubernetesApi.to`. An AdminNetworkPolicy (`saw-vm-<namespace>`) covers every pod in the namespace: it passes the pods these policies name (this namespace, DNS, the registry, the ingress controller, governance, and `extraEgress` peers) on to the NetworkPolicy and denies every other pod in the cluster.
 
 The VM can use DNS in `openshift-dns` on TCP/UDP 5353, the governance Service's pods on TCP 18081 (interceptor or APF engine), the internal registry on TCP 5000, the configured Keycloak issuer Route via the ingress controller on TCP 443/80, and approved outside destinations. The VM reaches its credential proxy on TCP 3128. The proxy policy permits DNS and bound HTTPS destinations; add scoped in-cluster peers to its `extraEgress` when needed. The in-VM dashboard proxy also uses that issuer Route; there is no direct Keycloak Service allow. Router ingress to the VM is limited to gateway, dashboard, webui, and configured sandbox UI ports. TCP 22 ingress is allowed only from `virt-api` pods in `openshift-cnv` so `virtctl ssh` and the VM SSH helper can use KubeVirt's port-forward tunnel. The outside IPv4 rule allows TCP 443/80 plus configured `networkPolicy.externalPorts` and automatically added issuer or disk URL ports. The EgressFirewall still decides which outside hostnames may answer. `networkPolicy.allow.*` toggles disable individual peers; `networkPolicy.extraIngress` and `extraEgress` add site-specific rules.
 
-The outside rule excludes every pod and Service CIDR, exact API endpoint IPs, and `169.254.0.0/16`, so the Kubernetes API Service, other tenants, and the metadata endpoint do not inherit outside access. **Before installing or upgrading**, compare live topology with this SAW's values:
+The outside rule excludes only `169.254.0.0/16` and needs no cluster addresses. Other tenants' pods (and Services, whose traffic reaches pods) are closed by the AdminNetworkPolicy; the VM cannot reach the Kubernetes API because its policy never allows the API port; and the EgressFirewall decides which outside hosts and node ports answer. `extraBlockedCIDRs` excludes another IPv4 range. The template rejects malformed CIDRs and broad custom rules. The outside rule is IPv4 only; IPv6 has no allow rule and remains denied. NetworkPolicy and EgressFirewall cannot distinguish one Route host from another on TCP 443, so cluster Routes still rely on their own authentication.
 
-```bash
-oc get network.config cluster -o jsonpath='{.status.clusterNetwork[*].cidr} {.status.serviceNetwork[*]}'
-oc get service kubernetes -n default -o jsonpath='{.spec.clusterIP}{"\n"}'
-oc get endpointslice -n default -l kubernetes.io/service-name=kubernetes -o yaml
-```
+The API firewall exception is always present for both cleanup and credential-proxy CA hooks, including with `cleanupOnDelete: false` or during a NetworkPolicy rollback. The VM remains blocked from the API by `saw-vm`. The CA hook uses `restartPolicy: Never` and a 120-second deadline. The cleanup Pod has a 240-second deadline and each API request has bounded curl timeouts. See [network troubleshooting](troubleshooting.md).
 
-The chart has no assumed CIDR or API endpoint values. `make saw-create` discovers them; direct Helm and GitOps users must supply them. `make prereqs-check` compares each enabled pattern user's effective values with the live topology. `extraBlockedCIDRs` excludes another IPv4 range. The template rejects empty or malformed CIDR lists and broad custom rules. The outside rule is IPv4 only; IPv6 has no allow rule and remains denied. NetworkPolicy and EgressFirewall cannot distinguish one Route host from another on TCP 443, so cluster Routes still rely on their own authentication.
-
-The API firewall exception is always present for both cleanup and credential-proxy CA hooks, including with `cleanupOnDelete: false` or during a NetworkPolicy rollback. The VM remains blocked from the API by `saw-vm`. The CA hook uses `restartPolicy: Never` and a 120-second deadline. If exact endpoints were not configured on a policy-disabled, self-managed cluster, the chart uses the older control-plane node TCP 6443 fallback. That fallback does not work on hosted control planes. The cleanup Pod has a 240-second deadline and each API request has bounded curl timeouts. See [network troubleshooting](troubleshooting.md).
-
-**Upgrading an existing sandbox.** Policies do not alter the VM's checksum or restart it. In-cluster custom inference (`http://vllm.<ns>.svc:8000/v1`), an in-cluster MCP server, or an npm mirror needs a narrow `networkPolicy.extraEgress` rule for its namespace, pods, and port before the policy sync. The chart's [`saw-users` values](../charts/saw-users/values.yaml) show a commented example. Quickstart discovers topology on each run; `SAW_VALUES_FILE` remains for other settings and cannot override the discovered topology with conflicting values. See [network troubleshooting](troubleshooting.md) for layer-by-layer checks and [`tests/test-network-policy.sh`](../tests/test-network-policy.sh) for offline and live validation.
+**Upgrading an existing sandbox.** Policies do not alter the VM's checksum or restart it. In-cluster custom inference (`http://vllm.<ns>.svc:8000/v1`), an in-cluster MCP server, or an npm mirror needs a narrow `networkPolicy.extraEgress` rule for its namespace, pods, and port before the policy sync. The chart's [`saw-users` values](../charts/saw-users/values.yaml) show a commented example. See [network troubleshooting](troubleshooting.md) for layer-by-layer checks and [`tests/test-network-policy.sh`](../tests/test-network-policy.sh) for offline and live validation.
 
 For an in-cluster MCP server, also configure its sandbox provider and MCP permissions; see [In-cluster MCP Services](harness-bundles.md#in-cluster-mcp-services).
 

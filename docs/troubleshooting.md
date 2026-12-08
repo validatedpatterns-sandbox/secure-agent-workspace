@@ -81,20 +81,19 @@ The `saw-cdi-import` policy selects `app=containerized-data-importer`. It permit
 
 ## Uninstall cleanup stalls while deleting the VM
 
-Check the `saw-cleanup-hook` policy, the cleanup Pod's `openshell.pattern/role=cleanup` label, and the exact API endpoint IP and port rules in EgressFirewall. On the 2026-10-11 test cluster, EgressFirewall blocked the cleanup Pod's API call even while NetworkPolicy allowed egress. An API exception was required for uninstall. The chart now discovers or requires the API Service IP and EndpointSlice backends. The cleanup NetworkPolicy admits only those addresses; the VM and CDI outside rules exclude backend IPs, even when an API uses TCP 443. The EgressFirewall exception stays while `cleanupOnDelete: true`, including during a NetworkPolicy rollback. On hosted control planes, update `cleanupApi.endpoints` and sync when API backends rotate. The legacy control-plane node fallback applies only to policy-disabled installs without configured endpoints and does not work on hosted clusters. Curl requests time out and the cleanup Pod has a deadline; inspect its failure reason before retrying deletion.
+Check the `saw-cleanup-hook` policy, the cleanup Pod's `openshell.pattern/role=cleanup` label, and the Kubernetes API rule in EgressFirewall. On the 2026-10-11 test cluster, EgressFirewall blocked the cleanup Pod's API call even while NetworkPolicy allowed egress. An API exception was required for uninstall. The EgressFirewall allows `kubernetesApi.to` on `kubernetesApi.port`: by default the control-plane nodes on TCP 6443, selected by label, so it follows API backends without any values change. The cleanup NetworkPolicy allows the Service port (443) and the API port; the AdminNetworkPolicy keeps that off other pods. The EgressFirewall exception stays while `cleanupOnDelete: true`, including during a NetworkPolicy rollback. A hosted control plane does not serve the API from its nodes: set `kubernetesApi.to` to its host (`dnsName`) or address (`cidrSelector`) and `kubernetesApi.port` to its port. Curl requests time out and the cleanup Pod has a deadline; inspect its failure reason before retrying deletion.
 
-## Cluster topology differs from the SAW values
+## A workspace cannot reach an in-cluster Service
 
-Before enabling NetworkPolicy or after an API endpoint change, compare the cluster's pod and Service networks and API backends with the values used by this SAW:
+The `saw-vm-<namespace>` AdminNetworkPolicy denies every pod outside the
+workspace's namespace that its NetworkPolicy does not name, and it comes before
+any NetworkPolicy. Add the Service's namespace and pods to
+`networkPolicy.extraEgress`: the chart passes those peers through the
+AdminNetworkPolicy and allows them in `saw-vm`. Check it with:
 
 ```bash
-oc get network.config cluster -o jsonpath='{.status.clusterNetwork[*].cidr} {.status.serviceNetwork[*]}'
-oc get service kubernetes -n default -o jsonpath='{.spec.clusterIP}{"\n"}'
-oc get endpointslice -n default -l kubernetes.io/service-name=kubernetes -o yaml
-helm get values <name> -n saw-<name> -o json | jq '{networkPolicy, cleanupApi}'
+oc get adminnetworkpolicy saw-vm-saw-<name> -o yaml
 ```
-
-Set `networkPolicy.clusterNetworkCIDRs` and `serviceNetworkCIDRs` to the reported IPv4 ranges, `cleanupApi.serviceIP` to the API Service ClusterIP, and `cleanupApi.endpoints` to the ready IPv4 EndpointSlice backend IP and TCP port pairs. The outside `ipBlock` excludes those CIDRs, exact API backend IPs, and `169.254.0.0/16`; wrong values can allow unintended traffic on an otherwise allowed port. Quickstart discovers them before writing to the cluster; `make prereqs-check` verifies enabled GitOps users and prints a pasteable override. Argo CD cannot discover them during rendering, so repeat the preflight after endpoint rotation. The live test script checks the exclusions and API block.
 
 ## Roll back one SAW
 
@@ -105,7 +104,7 @@ helm upgrade <name> charts/openshell-saw -n saw-<name> \
   --reset-then-reuse-values --set networkPolicy.enabled=false
 ```
 
-Restore the corrected topology values and scoped rules in the chart or SAW values, then re-enable the policy and repeat `tests/test-network-policy.sh` with a dedicated peer. Disabling NetworkPolicy removes in-cluster isolation; while `cleanupOnDelete: true`, the scoped API EgressFirewall exception remains so a later delete can complete. During that rollback the VM can use that exception until NetworkPolicy is restored.
+Restore the corrected scoped rules in the chart or SAW values, then re-enable the policy and repeat `tests/test-network-policy.sh` with a dedicated peer. Disabling NetworkPolicy removes in-cluster isolation; while `cleanupOnDelete: true`, the scoped API EgressFirewall exception remains so a later delete can complete. During that rollback the VM can use that exception until NetworkPolicy is restored.
 
 ## Credential mode mismatch or rotation warning
 

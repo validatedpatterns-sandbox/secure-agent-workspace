@@ -7,7 +7,7 @@
 # Optional: OWNER, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_TOKEN_DIR, NS, SAW_NS,
 #           KEYCLOAK_NS, ENDPOINT_URL, WEB_SEARCH, SCRIPTS_DIR,
 #           PROFILES (comma-separated SAW-BOM profiles, default: the chart's),
-#           SAW_VALUES_FILE (other Helm settings; topology is discovered),
+#           SAW_VALUES_FILE (other Helm settings),
 #           CREDENTIAL_PROXY_IMAGE (digest-pinned override of the published image)
 #
 # Custom OpenAI-compatible endpoint (vLLM, Ollama, ...):
@@ -24,7 +24,6 @@ cleanup_tmp() {
   if [[ -n "${inference_patch_file:-}" ]]; then rm -f "${inference_patch_file}"; fi
   if [[ -n "${web_search_key_file:-}" ]]; then rm -f "${web_search_key_file}"; fi
   if [[ -n "${BOM_VALUES:-}" ]]; then rm -f "${BOM_VALUES}"; fi
-  if [[ -n "${NETWORK_TOPOLOGY_VALUES:-}" ]]; then rm -f "${NETWORK_TOPOLOGY_VALUES}"; fi
 }
 trap cleanup_tmp EXIT
 
@@ -101,7 +100,7 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-  echo "Error: python3 with PyYAML is required for network topology discovery." >&2
+  echo "Error: python3 with PyYAML is required to read SAW_VALUES_FILE." >&2
   exit 1
 fi
 proxy_bindings='[]'
@@ -226,14 +225,6 @@ elif [[ "${DASHBOARD}" == true ]]; then
   echo "Error: DASHBOARD=true requires an OIDC issuer." >&2
   exit 1
 fi
-
-# Discover the target cluster's networks and exact API backend before any
-# namespace, Secret, or Helm release is changed. The generated values overlay
-# follows SAW_VALUES_FILE so manually supplied stale topology cannot win.
-NETWORK_TOPOLOGY_VALUES="$(mktemp)"
-topology_opts=(--output "${NETWORK_TOPOLOGY_VALUES}")
-[[ -z "${SAW_VALUES_FILE}" ]] || topology_opts+=(--values-file "${SAW_VALUES_FILE}")
-python3 "$(dirname "$0")/network-topology.py" discover "${topology_opts[@]}"
 
 # --- Build OIDC helm options ---
 OIDC_OPTS=()
@@ -431,9 +422,7 @@ fi
 [[ "${GPU_COUNT_OVERRIDE}" != true ]] || helm_opts+=(--set "vm.gpu.count=${GPU_COUNT}")
 [[ "${GPU_DEVICE_NAME_OVERRIDE}" != true ]] || helm_opts+=(--set-string "vm.gpu.deviceName=${GPU_DEVICE_NAME}")
 if [[ -n "${SAW_VALUES_FILE}" ]]; then
-  helm_opts=(-f "${SAW_VALUES_FILE}" -f "${NETWORK_TOPOLOGY_VALUES}" "${helm_opts[@]}")
-else
-  helm_opts=(-f "${NETWORK_TOPOLOGY_VALUES}" "${helm_opts[@]}")
+  helm_opts=(-f "${SAW_VALUES_FILE}" "${helm_opts[@]}")
 fi
 if [[ "${dashboard_enabled}" != true ]]; then
   # External OIDC providers cannot be updated through the Keycloak Admin API.

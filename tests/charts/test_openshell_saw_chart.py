@@ -28,8 +28,7 @@ pytestmark = pytest.mark.skipif(not HELM, reason="helm is not installed")
 
 
 def helm_template(chart=CHART, *args, release="saw-test", namespace="saw-alice"):
-    topology = (["-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                 "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml")]
+    topology = (["-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml")]
                 if Path(chart) == CHART else [])
     return run_helm([HELM, "template", release, str(chart), "--namespace", namespace,
                            *topology, *args],

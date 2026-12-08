@@ -17,8 +17,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 GOV_CHART = ROOT / "charts" / "governance-interceptor"
 SAW_CHART = ROOT / "charts" / "openshell-saw"
-# Cluster CIDRs that make saw-create and the pattern discover on a cluster (#88).
-TOPOLOGY = ROOT / "tests" / "fixtures" / "saw-network-topology.yaml"
 HELM = shutil.which("helm")
 
 pytestmark = pytest.mark.skipif(not HELM, reason="helm is not installed")
@@ -195,7 +193,7 @@ def test_networkpolicy_selects_the_apf_pod(apf_chart):
 
 def gateway_toml_text(*args):
     result = run_helm([HELM, "template", "saw-test", str(SAW_CHART), "--namespace", "saw-alice",
-                             "--set", "sandboxName=saw-test", "-f", str(TOPOLOGY),
+                             "--set", "sandboxName=saw-test",
                              "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"), *args],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

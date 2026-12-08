@@ -8,7 +8,8 @@
 #   - for VM workspaces, virtiofs config volumes (virtiofs-check.sh): before
 #     OpenShift 4.22 a KubeVirt feature gate; a loud warning and an offer to
 #     enable it (unsupported override), never a failure;
-#   - for container or Kata users: OVN-Kubernetes, AdminNetworkPolicy and
+#   - the AdminNetworkPolicy API (workspace network isolation, all modes);
+#   - for container or Kata users: OVN-Kubernetes,
 #     ValidatingAdmissionPolicy and a pullable runtime image; with auditReceipts,
 #     also a shared-filesystem (ReadWriteMany) StorageClass (offers to create one);
 #   - StorageClass saw-shared, a copy of the shared-filesystem class: the fixed
@@ -107,6 +108,11 @@ if [ "$vm_needed" != no ]; then
   "${script_dir}/virtiofs-check.sh" || true
 fi
 
+# Every workspace keeps off other pods with an AdminNetworkPolicy (VM and
+# container alike), and the workspace projector reaches the API through one.
+oc get crd adminnetworkpolicies.policy.networking.k8s.io >/dev/null 2>&1 \
+  && ok "AdminNetworkPolicy API" || fail "AdminNetworkPolicy API is missing (OVN-Kubernetes on OpenShift 4.14+)"
+
 if [ "$container_users" = "-" ]; then
   # Ready for container workspaces requested later (the portal), where the
   # cluster can already back them; silent otherwise.
@@ -129,8 +135,6 @@ else
   warn "OpenShift ${version:-unknown}; container mode is qualified on 4.22 and later"
 fi
 
-oc get crd adminnetworkpolicies.policy.networking.k8s.io >/dev/null 2>&1 \
-  && ok "AdminNetworkPolicy API" || fail "AdminNetworkPolicy API is missing (OVN-Kubernetes on OpenShift 4.14+)"
 oc api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
   | grep -q '^validatingadmissionpolicies' \
   && ok "ValidatingAdmissionPolicy API" || fail "ValidatingAdmissionPolicy API is missing"

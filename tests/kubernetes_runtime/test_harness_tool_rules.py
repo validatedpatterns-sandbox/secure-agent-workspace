@@ -113,3 +113,34 @@ def test_openclaw_allowlist_gets_the_bundle_tools_but_not_base_decided_ones():
     spec = json.loads(command[2].split("const harness = ", 1)[1].split(";\n", 1)[0])
     assert "reader__read_mail" in spec["tools"]
     assert "reader__other" not in spec["tools"]
+
+
+def configured_mounts(files):
+    bundle = SimpleNamespace(files={k: base64.b64encode(v).decode() for k, (v, _) in files.items()},
+                             digest="sha256:" + "a" * 64)
+    command = ["sh", "-c", "const target = process.env.OPENCLAW_CONFIG_PATH;\nexec openclaw gateway run"]
+    driver = {"containers": {"agent": {"volume_mounts": []}}}
+    harness.configure(command, driver, bundle, SimpleNamespace(providers=[]), SimpleNamespace(providers=[]), None)
+    return [m for m in driver["containers"]["agent"]["volume_mounts"] if m["name"] == "saw-workspace"]
+
+
+def with_state_dirs(dirs):
+    files = tree([{"name": "reader"}])
+    doc = yaml.safe_load(files["harness.yaml"][0])
+    doc["spec"]["stateDirs"] = dirs
+    return {**files, "harness.yaml": (yaml.safe_dump(doc).encode(), False)}
+
+
+def test_only_the_bundles_declared_state_dirs_are_writable_and_kept():
+    """A bundle names the directories it writes (spec.stateDirs); the runtime
+    knows none of its own, so nothing is mounted for a bundle without them."""
+    assert configured_mounts(tree([{"name": "reader"}])) == []
+    assert configured_mounts(with_state_dirs(["briefing", "cache"])) == [
+        {"name": "saw-workspace", "mount_path": "/sandbox/briefing", "read_only": False, "sub_path": "briefing"},
+        {"name": "saw-workspace", "mount_path": "/sandbox/cache", "read_only": False, "sub_path": "cache"}]
+
+
+@pytest.mark.parametrize("dirs", [["../etc"], ["a/b"], ["harness"], ["workspace"], ["Briefing"], ["x", "x"], "briefing"])
+def test_state_dirs_are_plain_unreserved_names(dirs):
+    with pytest.raises(shared.InstallerError, match="stateDirs"):
+        shared.describe_harness_tree(with_state_dirs(dirs), inline=True)

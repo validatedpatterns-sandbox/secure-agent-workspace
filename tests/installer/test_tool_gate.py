@@ -157,8 +157,7 @@ def test_shipped_tool_actions_yaml_parses_in_node():
     assert doc["version"] == 1 and doc["defaultAction"] == "deny"
     assert [rule["tool"] for rule in doc["rules"] if rule["action"] == "allow"] == [
         "exec", "exec", "exec", "exec", "exec", "tool_search", "tool_call",
-        "tool_describe", "dispatch_action", "slack-reader__new_messages", "slack-reader__channels", "gmail-reader__new_messages",
-        "briefing-writer__save_briefing", "read", "memory_search", "memory_get",
+        "tool_describe", "dispatch_action", "read", "memory_search", "memory_get",
         "session_status", "sessions_list", "sessions_history", "write", "edit"]
     identity_rule = next(rule for rule in doc["rules"]
                          if rule["id"] == "exec-openclaw-set-identity")
@@ -226,3 +225,25 @@ console.log("TOOL_EXECUTED");
     result = subprocess.run(["node","--input-type=module","-e",script], cwd=GATE,
                             capture_output=True,text=True)
     assert result.returncode == 75 and "TOOL_EXECUTED" not in result.stdout
+
+
+def test_a_vm_gate_policy_takes_the_harness_tool_rules(ab):
+    """A harness declares its own MCP tools' actions; the VM installer adds
+    them to the gate policy as the container runtime does, so new tools need
+    no installer or base-policy change. The policy hash pins them."""
+    from types import SimpleNamespace as NS
+    ws, sb = NS(name="default"), NS(name="notebook", host_automations=False)
+    rule = {"id": "harness-chat_reader-read_chat", "tool": "chat_reader__read_chat", "action": "allow"}
+
+    def bundle(info):
+        applier = NS(cfg={}, harness_info={("default", "notebook"): info} if info else {},
+                     tool_gate_identity=lambda w, s: {"owner": "alice"})
+        tree, _source, _digest, policy_hash = ab.ProfileApplier.tool_gate_bundle(applier, ws, sb)
+        return tree["tool-actions.yaml"][0].decode(), policy_hash
+
+    base, base_hash = bundle(None)
+    merged, merged_hash = bundle({"toolRules": [rule]})
+    assert "chat_reader__read_chat" not in base
+    assert merged.startswith(base.rstrip("\n"))
+    assert "  - id: harness-chat_reader-read_chat\n    tool: chat_reader__read_chat\n    action: allow" in merged
+    assert merged_hash != base_hash

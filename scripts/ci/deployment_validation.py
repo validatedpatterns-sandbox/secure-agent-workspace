@@ -29,6 +29,9 @@ OWN_IMAGES = {
     "governance-interceptor",
     "saw-credential-proxy",
     "saw-kubernetes-runtime",
+    # The demo-developer sandbox (images/saw-opencode), published by
+    # build-opencode-image.yml once it is on main.
+    "saw-opencode",
 }
 CONTAINER_CHILD_CHARTS = {
     "openshell-saw-kubernetes", "saw-audit-writer", "saw-kubernetes-identity",

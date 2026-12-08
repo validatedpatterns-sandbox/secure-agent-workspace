@@ -1,0 +1,7 @@
+apiVersion: saw.redhat.com/v1alpha1
+kind: Workspace
+metadata:
+  name: default
+  description: Personal assistant over on-cluster email, chat and calendar (Mailpit, Mattermost, Radicale)
+spec:
+  enabled: true

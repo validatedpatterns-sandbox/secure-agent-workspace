@@ -45,6 +45,14 @@ virtualization settings. AMD requires SEV, SEV-ES, SEV-SNP, `/dev/kvm`, `/dev/se
 and vsock; TDX requires its firmware/module support, SGX provisioning and QGS.
 Review capacity, TEE IDs, committed guest memory and RuntimeClass overhead.
 
+Native confidential supervisors explicitly use 2048 MiB guest RAM and reserve
+3 GiB of pod memory, with the same memory limit. This accounts for the pinned
+RAM plus QEMU and guest overhead; RuntimeClass overhead is additional. Do not
+size a TEE pod from container RSS or give a 2 GiB VM a 512 MiB pod limit: the
+host cgroup can kill QEMU before the agent starts. Review the resulting total
+reservation against node capacity. Peer-pod memory remains controlled by its
+cloud VM configuration. See the vendor's [TEE memory sizing guidance](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.13/html/deploying_confidential_containers_on_bare-metal_servers/configure-cc-overview_metal-cc).
+
 Use `overrides/confidential-single-node.example.yaml` for a deliberately selected
 single-node master pool, and set `bareMetal.nfd.createInstance=false` when
 reusing NFD. Do not use a worker-only selector on such a cluster. MachineConfig

@@ -69,9 +69,14 @@ def validate_bundle(bundle, config, now=None):
                 or not re.fullmatch(r"[a-f0-9]{64,128}", binding.get("initData", ""))):
             raise BridgeError("reference approval does not match a staged supervisor registration")
         raw_hash = bytes.fromhex(binding["initdataSHA256"])
-        expected = ({hashlib.sha256(bytes(32) + raw_hash).hexdigest()} if config["hardware"] == "azure-peerpods"
-                    else {raw_hash.hex(), raw_hash.hex() + "0" * 64})
-        if binding["initData"] not in expected:
+        # Match the verifier's actual claim width: SNP HOST_DATA is 32 bytes;
+        # native TDX MRCONFIGID is 48 bytes, with a zero-padded SHA-256 digest.
+        expected = {
+            "amd-snp": raw_hash.hex(),
+            "intel-tdx": (raw_hash + bytes(16)).hex(),
+            "azure-peerpods": hashlib.sha256(bytes(32) + raw_hash).hexdigest(),
+        }[config["hardware"]]
+        if binding["initData"] != expected:
             raise BridgeError("initdata claim is not derived from the approved measured bytes")
         if binding["initdataSHA256"] in measured:
             raise BridgeError("different registrations must not share measured initdata")

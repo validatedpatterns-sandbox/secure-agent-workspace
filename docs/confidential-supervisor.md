@@ -215,7 +215,10 @@ python3 scripts/confidential-initdata.py --hardware amd-snp \
 ```
 
 The generator emits deterministic TOML, a gzip/base64 annotation, the SHA-256
-digest and the PCR08 extension. It rejects the prototype's unrestricted policy
+digest, the PCR08 extension and the platform-specific `initData` claim. Use
+`initData` in the registration reference bundle: SNP uses its 32-byte HOST_DATA,
+TDX uses the digest padded to the 48-byte MRCONFIGID, and Azure uses the PCR08
+extension. It rejects the prototype's unrestricted policy
 defaults. This guard does not replace review and executable guest-policy tests.
 Private image pulls require separate guest registry authorization; host pull
 credentials and mirror rules are not automatically inherited by a guest.

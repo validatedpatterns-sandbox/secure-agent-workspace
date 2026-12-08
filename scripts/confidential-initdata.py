@@ -44,9 +44,11 @@ def generate(hardware, url, ca, policy, policy_sha256):
     tomllib.loads(toml)
     raw = toml.encode()
     digest = hashlib.sha256(raw).digest()
+    pcr08 = hashlib.sha256(bytes(32) + digest).hexdigest()
+    init_data = {"amd-snp": digest.hex(), "intel-tdx": (digest + bytes(16)).hex(),
+                 "azure-peerpods": pcr08}[hardware]
     return raw, {"hardware": hardware, "initdataSHA256": digest.hex(),
-                 "pcr08": hashlib.sha256(bytes(32) + digest).hexdigest(),
-                 "sha256Padded": digest.hex() + "0" * 64,
+                 "pcr08": pcr08, "initData": init_data,
                  "policySHA256": policy_sha256,
                  "annotation": base64.b64encode(gzip.compress(raw, mtime=0)).decode()}
 

@@ -15,6 +15,7 @@ import click
 import requests
 
 from . import helm, kube, tls
+from .token_claims import decode_jwt_payload as _decode_jwt_payload, token_claims
 
 
 def _request(method, url, ca_bundle=None, **kwargs):
@@ -43,31 +44,6 @@ def _generate_pkce():
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     return verifier, challenge
-
-
-def _decode_jwt_payload(token):
-    """Decode the payload of a JWT without verification."""
-    parts = token.split(".")
-    if len(parts) < 2:
-        return {}
-    payload = parts[1]
-    padding = 4 - len(payload) % 4
-    if padding < 4:
-        payload += "=" * padding
-    try:
-        return json.loads(base64.urlsafe_b64decode(payload))
-    except Exception:
-        return {}
-
-
-def token_claims(token_dir):
-    """Claims of the saved access token (unverified), or {}."""
-    tf = _token_file(token_dir)
-    try:
-        with open(tf) as f:
-            return _decode_jwt_payload(json.load(f).get("access_token", ""))
-    except Exception:
-        return {}
 
 
 def auto_detect_issuer(issuer, namespace, token_dir, client_id, shared_namespace=None):

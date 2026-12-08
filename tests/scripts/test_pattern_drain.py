@@ -108,7 +108,13 @@ def test_disable_is_idempotent_and_preserves_other_site_overrides(drain, monkeyp
 
 
 
-def test_documented_target_drains_writers_before_vm_cleanup():
+def test_documented_uninstall_drains_writers_before_vm_and_operator_cleanup():
     root = Path(__file__).resolve().parents[2]
-    commands = subprocess.check_output(["make", "-n", "pre-uninstall"], cwd=root, text=True)
-    assert commands.index("pattern-drain-applications.py") < commands.index("pattern-pre-uninstall.sh")
+    commands = subprocess.check_output(["make", "-n", "uninstall"], cwd=root, text=True)
+    ordered = [
+        "pattern-operator-cleanup.sh mark", "pattern-pipelines-cleanup.sh mark",
+        "pattern-drain-applications.py", "pattern-pre-uninstall.sh", "rhvp.cluster_utils.uninstall",
+        "pattern-operator-cleanup.sh cleanup", "pattern-pipelines-cleanup.sh cleanup",
+    ]
+    positions = [commands.index(command) for command in ordered]
+    assert positions == sorted(positions)

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.ci import e2e_control, pattern_e2e, pattern_e2e_cleanup
+from scripts.ci import e2e_control, pattern_e2e
 
 
 @pytest.fixture
@@ -610,6 +610,7 @@ def test_pattern_script_labels_only_ci_utility_containers(tmp_path, run_id):
     env = os.environ.copy()
     env["PATH"] = f"{fake_bin}{os.pathsep}{env['PATH']}"
     env["HOME"] = str(tmp_path / "home")
+    env.pop("KUBECONFIG", None)
     env["PODMAN_ARGS_CAPTURE"] = str(capture)
     env.pop("SAW_CI_RUN_ID", None)
     if run_id is not None:
@@ -1234,12 +1235,16 @@ def test_guest_status_uses_user_namespace_despite_outer_make_value(runner, monke
 
 
 def test_cleanup_removes_only_run_created_pattern_infrastructure(runner, monkeypatch):
+    runner.install_attempted = True
     runner.baseline_namespaces = {"vp-gitops"}
     namespaces = {"vp-gitops", "patterns-operator"}
     deleted = []
+    uninstall_calls = []
     updates = []
 
     def fake_call(args, **_kwargs):
+        if args[:2] == ["./pattern.sh", "make"]:
+            uninstall_calls.append(args[2:])
         if args[:3] == ["oc", "delete", "namespace"]:
             deleted.append(args[3])
             namespaces.remove(args[3])
@@ -1265,6 +1270,7 @@ def test_cleanup_removes_only_run_created_pattern_infrastructure(runner, monkeyp
     monkeypatch.setattr(runner, "update_lock_data", lambda data: updates.append(data))
     monkeypatch.setattr(runner, "release_lock", lambda: None)
     runner.cleanup()
+    assert uninstall_calls == [["uninstall"], ["uninstall"]]
     assert deleted == ["patterns-operator"]
     assert runner.report["cleanup_verified"] is True
     assert updates == [
@@ -1405,21 +1411,25 @@ def test_cleanup_failure_keeps_cluster_lock_for_recovery(runner, monkeypatch):
     assert runner.report["cleanup_verified"] is False
 
 
-def test_cleanup_script_uses_recovery_mode(monkeypatch):
-    instances = []
+def test_cleanup_action_uses_recovery_mode(monkeypatch):
+    handlers = {}
 
     class FakeRunner:
         def __init__(self, *, recovery):
-            instances.append(recovery)
+            assert recovery is True
             self.cancelled = False
 
         def recover_cleanup(self):
+            assert set(handlers) == {pattern_e2e.signal.SIGINT, pattern_e2e.signal.SIGTERM}
+            with pytest.raises(KeyboardInterrupt, match="cleanup cancelled"):
+                handlers[pattern_e2e.signal.SIGTERM](None, None)
+            assert self.cancelled
             return 7
 
-    monkeypatch.setattr(pattern_e2e_cleanup, "Runner", FakeRunner)
-    monkeypatch.setattr(pattern_e2e_cleanup.signal, "signal", lambda *_args: None)
-    assert pattern_e2e_cleanup.main() == 7
-    assert instances == [True]
+    monkeypatch.setattr(sys, "argv", ["pattern_e2e.py", "cleanup"])
+    monkeypatch.setattr(pattern_e2e, "Runner", FakeRunner)
+    monkeypatch.setattr(pattern_e2e.signal, "signal", handlers.__setitem__)
+    assert pattern_e2e.main() == 7
 
 
 def test_workflow_finish_retains_source_ref_until_cleanup_is_verified(

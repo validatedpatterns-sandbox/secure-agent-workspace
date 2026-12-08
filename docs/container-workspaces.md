@@ -60,14 +60,17 @@ The implementation lives in `kubernetes-runtime/` and the `saw-kubernetes-*`,
 existing component charts for both installation paths; its name does not imply
 a dependency on Developer Hub or a second BOM dialect.
 
-Each registration has a runtime namespace (`saw-<owner>`), a separate control
-namespace (`saw-ctl-<registration>`), retained history
-(`saw-history-<registration>`) and a browser namespace per UI sandbox. Gateway
-administrator keys exist only in the controller or membership Job's memory-backed
-volume in the control namespace. Controller state and provider Secrets stay in
-that namespace. Gateway and supervisor have different service accounts and
-network permissions from the application. Each workspace has its own gateway;
-governance, Keycloak, Vault, Argo and agent-sandbox are shared platform services.
+Each container or Kata registration has a runtime namespace (`saw-<owner>`)
+and a control namespace (`saw-ctl-<registration>`) that also hosts its browser
+relays. Audit receipts use a separate retained namespace
+(`saw-history-<registration>`). Controller state and provider Secrets live in
+the control namespace. Gateway administrator keys exist only in the controller
+or membership Job's memory-backed volume. Each browser Deployment has its own
+ServiceAccount and credentials Secret, separate from the membership Job's
+gateway trust permissions. Default-deny network policies apply in the control
+and runtime namespaces. Runtime admission and the sandbox network fences
+apply to the workload in `saw-<owner>`. Each workspace has its own gateway.
+Governance, Keycloak, Vault, Argo and Agent Sandbox are shared platform services.
 
 Provider creation is restart-safe: the ledger records a pending payload digest
 and original generation before `CreateProvider`. After a lost response, the
@@ -321,7 +324,9 @@ backend so status, readiness, restart and cleanup select the matching adapter.
 Model changes use versioned public input publication; stop/start retains
 workspace storage. Foreground deletion removes owned compute and access
 resources while audit history is retained. Old registrations cannot claim a new
-registration's resources or credentials.
+registration's resources or credentials. See the
+[re-registration procedure](container-installation.md#re-register-a-workspace-with-separate-ui-namespaces)
+for workspaces created with separate UI namespaces.
 
 Preparation/enrollment/relay Jobs have input-derived names and immutable script
 ConfigMaps. A changed image or input creates a new Job rather than editing an

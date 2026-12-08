@@ -234,8 +234,11 @@ def enrolled_site(site, ws, read):
                 for target in site.get("targets",{}).values() if target["ui"]}
     fresh["subjects"] = subjects
     sub=subjects.get("saw-portal-relay-subject","") if site.get("targets") else publication("saw-portal-relay-subject").get("subject","")
-    if sub and (not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}",sub) or sub==ws["ownerSubject"]):
-        raise WorkspaceError("invalid relay subject")
+    for subject in (*subjects.values(), sub):
+        if subject and (not isinstance(subject, str)
+                        or not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", subject)
+                        or subject == ws["ownerSubject"]):
+            raise WorkspaceError("invalid relay subject")
     relay={**a["relay"],"gatewayCA":bound["gatewayCA"],"subject":sub,"workspaceID":""}
     fresh["enrollment"]={**{k:a[k] for k in ("revision","image","buildNamespace")},"registration":reg,"intent":intent,"approved":bound["approved"],"relay":relay}
     return fresh

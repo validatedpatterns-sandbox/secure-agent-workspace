@@ -3,13 +3,14 @@
 {{- range $image := list $v.pythonImage $v.cliImage $v.proxyImage }}
 {{- if not (regexMatch "^.+@sha256:[0-9a-f]{64}$" $image) }}{{ fail "relay images must be digest pinned" }}{{ end }}
 {{- end }}
-{{- $revision := dict "values" $v "script" (.Files.Get "files/identity.py") | toJson | sha256sum | trunc 10 }}
+{{- $credentials := include "relay.credentialsSecret" . }}
+{{- $revision := dict "values" $v "namespace" $ui "credentials" $credentials "script" (.Files.Get "files/identity.py") | toJson | sha256sum | trunc 10 }}
 {{- $script := printf "%s-identity-%s" $n $revision }}
-{{- if or (eq $ui $v.keycloakNamespace) (eq $ui $v.trustedNamespace) (not (hasPrefix "https://" $v.issuer)) (not $v.clientID) (not $v.workspace) (not $v.installationID) }}{{ fail "dedicated UI namespace, HTTPS issuer and explicit client/workspace scope required" }}{{ end }}
+{{- if or (eq $ui $v.keycloakNamespace) (eq $ui $v.gatewayNamespace) (not (hasPrefix "https://" $v.issuer)) (not $v.clientID) (not $v.workspace) (not $v.installationID) }}{{ fail "UI namespace outside the runtime and Keycloak, HTTPS issuer and explicit client/workspace scope required" }}{{ end }}
 apiVersion: v1
 kind: Secret
 metadata:
-  name: relay-credentials
+  name: {{ $credentials }}
   labels: {saw.redhat.com/runtime-owner: {{ $v.installationID | quote }}}
   annotations: {argocd.argoproj.io/sync-options: 'Prune=false,Delete=false'}
 type: Opaque
@@ -60,7 +61,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: {{ $n }}-identity}
 rules:
-- {apiGroups: [""], resources: [secrets], resourceNames: [relay-credentials], verbs: [get, patch]}
+- {apiGroups: [""], resources: [secrets], resourceNames: [{{ $credentials }}], verbs: [get, patch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -142,6 +143,7 @@ spec:
         - {name: PROVISIONER_NAMESPACE, value: {{ $v.keycloakNamespace | quote }}}
         - {name: REGISTRATION_STATE, value: {{ $n }}-registration-state}
         - {name: UI_NAMESPACE, value: {{ $ui }}}
+        - {name: RELAY_CREDENTIALS_SECRET, value: {{ $credentials }}}
         - {name: INSTALLATION, value: {{ $v.installationID | quote }}}
         - {name: WORKSPACE, value: {{ $v.workspace | quote }}}
         - {name: ISSUER, value: {{ $v.issuer | quote }}}

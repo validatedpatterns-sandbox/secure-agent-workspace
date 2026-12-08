@@ -1836,8 +1836,11 @@ def handle(action, request_name):
                 if models:
                     entry["modelInputs"] = models
                 if "approvedProfiles" in site.get("automaticEnrollment",{}) or auto_approved(site):
-                    slots=sandbox_targets(user,generation,catalog[profile])
-                    entry["uiNamespaces"]=sorted({"saw-ui-"+slot["relayID"] for slot in slots.values() if slot["ui"]})
+                    # Pinned split-layout charts may still own these namespaces.
+                    slots = sandbox_targets(user, generation, catalog[profile])
+                    legacy_names = previous.get("uiNamespaces", [f"saw-ui-{generation}"] if previous else [])
+                    candidates = {f"saw-ui-{slot['relayID']}" for slot in slots.values() if slot["ui"]}
+                    entry["uiNamespaces"] = sorted(candidates.union(legacy_names))
                 entry["intentGeneration"] = previous.get("intentGeneration", 0) + 1
             cm = reserve_credentials(k8s, ns, name, cm, entry, user)
             vault = vault_client()

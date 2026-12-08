@@ -2015,6 +2015,12 @@ def test_container_portal_register_update_delete(portal, world, monkeypatch, mod
         assert user["values"]["deployment"]["mode"] == mode
         assert user["installationID"] == portal.installation_id("alice", GEN[0])
         assert "test-" not in output["values"]
+        legacy = "saw-ui-" + "f" * 16
+        if i == 1:
+            entry["uiNamespaces"] = [legacy]
+            fake.objects[REGISTRY]["data"]["user.json"] = json.dumps(entry)
+        else:
+            assert legacy in entry["uiNamespaces"]
     fake.request("saw-req-3", {"token":signer.token(), "action":"delete", "workspace":"component:default/saw-alice"})
     assert portal.main(["delete","saw-req-3"]) == 0
     ns = f"/api/v1/namespaces/saw-ctl-{GEN[0]}"
@@ -2022,9 +2028,16 @@ def test_container_portal_register_update_delete(portal, world, monkeypatch, mod
     gone, detail = portal.removal_status(portal.kube(), "alice", "vp-gitops", entry)
     assert not gone and ns.split("/")[-1] in detail
     del fake.objects[ns]
+    legacy_path = f"/api/v1/namespaces/{legacy}"
+    fake.objects[legacy_path] = {"metadata": {"name": legacy}}
+    assert not portal.removal_status(portal.kube(), "alice", "vp-gitops", entry)[0]
+    del fake.objects[legacy_path]
+    history = f"/api/v1/namespaces/saw-history-{GEN[0]}"
+    fake.objects[history] = {"metadata": {"name": history.rsplit("/", 1)[-1]}}
     assert portal.removal_status(portal.kube(), "alice", "vp-gitops", entry)[0]
     assert portal.main(["finish-delete","alice"]) == 0
     assert not fake.vault and REGISTRY not in fake.objects
+    assert history in fake.objects
 
 
 def test_kata_portal_preflight_rejects_changed_runtime_before_vault(portal, world, monkeypatch, capsys):

@@ -1,5 +1,6 @@
 {{- if and .Values.enabled .Values.subject }}
 {{- $v := .Values }}{{- $n := .Release.Name }}
+{{- $credentials := include "relay.credentialsSecret" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: {{ $n }}}
@@ -124,7 +125,7 @@ spec:
         - --cookie-name=_saw_relay_session
         env:
         - name: OAUTH2_PROXY_COOKIE_SECRET
-          valueFrom: {secretKeyRef: {name: relay-credentials, key: cookie-secret}}
+          valueFrom: {secretKeyRef: {name: {{ $credentials }}, key: cookie-secret}}
         ports: [{name: http, containerPort: 4180}]
         readinessProbe: {httpGet: {path: /ping, port: http}}
         securityContext: *restricted
@@ -133,9 +134,9 @@ spec:
       - {name: session, emptyDir: {medium: Memory, sizeLimit: 2Mi}}
       - {name: config, configMap: {name: {{ $n }}}}
       - name: proof
-        secret: {secretName: relay-credentials, items: [{key: relay-proof, path: relay-proof}]}
+        secret: {secretName: {{ $credentials }}, items: [{key: relay-proof, path: relay-proof}]}
       - name: credential
-        secret: {secretName: relay-credentials, defaultMode: 0440, items: [{key: client-secret, path: client-secret}]}
+        secret: {secretName: {{ $credentials }}, defaultMode: 0440, items: [{key: client-secret, path: client-secret}]}
 ---
 apiVersion: v1
 kind: Service

@@ -1,11 +1,13 @@
 {{- if and .Values.enabled .Values.subject }}
 {{- $v := .Values }}{{- $n := .Release.Name }}{{- $ui := .Release.Namespace }}
-{{- $revision := dict "values" $v "script" (.Files.Get "files/bind.py") | toJson | sha256sum | trunc 10 }}
+{{- $shared := eq $ui $v.trustedNamespace }}
+{{- $binder := ternary (printf "%s-bind" $n) $n $shared }}
+{{- $revision := dict "values" $v "serviceAccount" $binder "script" (.Files.Get "files/bind.py") | toJson | sha256sum | trunc 10 }}
 {{- $script := printf "%s-bind-%s" $n $revision }}
 {{- if or (eq $v.subject $v.ownerSubject) (and (not $v.workspaceID) (not $v.publishSubject)) (not $v.ownerSubject) (not $v.gatewayNamespace) }}{{ fail "distinct relay subject, owner and explicit gateway/workspace identities required" }}{{ end }}
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: {{ $n }}, namespace: {{ $v.trustedNamespace }}}
+metadata: {name: {{ $binder }}, namespace: {{ $v.trustedNamespace }}}
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -17,7 +19,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: {{ $n }}-admin-session, namespace: {{ $v.gatewayNamespace }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $n }}-admin-session}
-subjects: [{kind: ServiceAccount, name: {{ $n }}, namespace: {{ $v.trustedNamespace }}}]
+subjects: [{kind: ServiceAccount, name: {{ $binder }}, namespace: {{ $v.trustedNamespace }}}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -28,7 +30,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: {{ $n }}-session-holders, namespace: {{ $v.trustedNamespace }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $n }}-session-holders}
-subjects: [{kind: ServiceAccount, name: {{ $n }}, namespace: {{ $v.trustedNamespace }}}]
+subjects: [{kind: ServiceAccount, name: {{ $binder }}, namespace: {{ $v.trustedNamespace }}}]
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -42,7 +44,7 @@ metadata: {name: {{ $n }}-pull, namespace: {{ $v.imageBuildNamespace }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:image-puller}
 subjects:
 - {kind: ServiceAccount, name: {{ $n }}, namespace: {{ $ui }}}
-- {kind: ServiceAccount, name: {{ $n }}, namespace: {{ $v.trustedNamespace }}}
+- {kind: ServiceAccount, name: {{ $binder }}, namespace: {{ $v.trustedNamespace }}}
 {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -58,13 +60,14 @@ spec:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $v.trustedNamespace }}}}
       podSelector: {matchLabels: {app: {{ $n }}, role: bind}}
     ports: [{protocol: TCP, port: 17670}]
-{{- range $ns := list $ui $v.trustedNamespace }}
+{{- range $role := list "relay" "bind" }}
+{{- $ns := ternary $ui $v.trustedNamespace (eq $role "relay") }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: {{ $n }}-egress, namespace: {{ $ns }}}
+metadata: {name: {{ $n }}{{ if $shared }}-{{ $role }}{{ end }}-egress, namespace: {{ $ns }}}
 spec:
-  podSelector: {matchLabels: {app: {{ $n }}, role: {{ ternary "relay" "bind" (eq $ns $ui) }} }}
+  podSelector: {matchLabels: {app: {{ $n }}, role: {{ $role }} }}
   policyTypes: [Egress]
   egress:
   - to:
@@ -94,7 +97,7 @@ spec:
   template:
     metadata: {labels: {app: {{ $n }}, role: bind, saw.redhat.com/kubernetes-api: allow}}
     spec:
-      serviceAccountName: {{ $n }}
+      serviceAccountName: {{ $binder }}
       automountServiceAccountToken: false
       restartPolicy: Never
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}

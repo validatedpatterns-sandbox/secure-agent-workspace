@@ -10,38 +10,27 @@
 {{- $archive := printf "saw-history-%s" $reg }}
 {{- $g := .Values.global }}
 {{- $ownerID := required "installationID required" .Values.installationID }}
-{{- $ui := printf "saw-ui-%s" $reg }}
-{{- $map := dict "RUNTIME" $runtime "TRUSTED" $trusted "ARCHIVE" $archive "UI" $ui "OWNER" $u "SUBJECT" .Values.ownerSubject "INSTALLATION" $ownerID "DOMAIN" $g.clusterDomain }}
+{{- $map := dict "RUNTIME" $runtime "TRUSTED" $trusted "ARCHIVE" $archive "UI" $trusted "OWNER" $u "SUBJECT" .Values.ownerSubject "INSTALLATION" $ownerID "DOMAIN" $g.clusterDomain }}
 {{- $targets := include "portal.targets" . | fromJson }}
 {{- /* auditReceipts (advanced): signed, fail-closed tool-gate receipts with a
        retained history namespace. Off, the gate keeps a local audit log. */}}
 {{- $receipts := $site.auditReceipts | default false }}
-{{- $namespaces := dict }}
-{{- if $receipts }}{{- $_ := set $namespaces $archive "retained" }}{{- end }}
-{{- range $slot := $targets }}{{- if $slot.ui }}{{- $_ := set $namespaces (printf "saw-ui-%s" $slot.relayID) "ephemeral" }}{{- end }}{{- end }}
-{{- range $name, $dest := $namespaces }}
+{{- if $receipts }}
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ $name }}
+  name: {{ $archive }}
   labels:
-    {{- if eq $dest "ephemeral" }}
-    openshell.pattern/saw: "true"
-    {{- end }}
     saw.redhat.com/runtime-owner: {{ $ownerID | quote }}
     saw.redhat.com/registration: {{ $reg | quote }}
     saw.redhat.com/portal-owner: {{ $u | quote }}
     pod-security.kubernetes.io/enforce: restricted
-  {{- if eq $dest "retained" }}
   annotations: {argocd.argoproj.io/compare-options: IgnoreExtraneous, argocd.argoproj.io/sync-options: 'Prune=false,Delete=false', argocd.argoproj.io/sync-wave: "-2"}
-  {{- else }}
-  annotations: {argocd.argoproj.io/sync-wave: "-2"}
-  {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: default-deny, namespace: {{ $name }}, annotations: {argocd.argoproj.io/sync-wave: "-1"}}
+metadata: {name: default-deny, namespace: {{ $archive }}, annotations: {argocd.argoproj.io/sync-wave: "-1"}}
 spec: {podSelector: {}, policyTypes: [Ingress, Egress], ingress: [], egress: []}
 {{- end }}
 ---

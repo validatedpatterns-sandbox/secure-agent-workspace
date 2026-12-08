@@ -39,9 +39,9 @@ Additional requirements:
   reuse a compatible platform-owned installation. Do not adopt an existing
   release or replace its CRDs from a per-workspace install.
 - Argo CD ApplicationSet plugin generators, a project permitting the configured
-  destinations/resource kinds, and permission for Argo to manage the workload,
-  control, UI and history namespaces. The standalone projector's namespace is
-  separate from Argo CD and labelled `argocd.argoproj.io/managed-by`.
+  destinations/resource kinds, and permission for Argo to manage the runtime,
+  shared control, and retained history namespaces. The standalone projector's
+  namespace is separate from Argo CD and labelled `argocd.argoproj.io/managed-by`.
 - RWO storage for gateway state, workspace data, the controller ledger and the
   tool gate's audit log. With [audit receipts](#audit-receipts), also a shared
   filesystem class for the audit exchange.
@@ -235,9 +235,11 @@ cleanup procedure before replacing its credentials.
 
 Component `values` accept the composition placeholders `@OWNER@`, `@SUBJECT@`,
 `@INSTALLATION@`, `@RUNTIME@`, `@TRUSTED@`, `@ARCHIVE@`, `@UI@` and `@DOMAIN@`.
-The composition substitutes these as data; it does not evaluate user input as
-Helm templates. Do not author `targets`, `enrollment`, `providerPolicy` or relay
-subjects manually; the common projector and trusted bootstrap derive them.
+Both `@UI@` and `@TRUSTED@` resolve to `saw-ctl-<registration>`. Pair a network
+rule's UI namespace selector with a relay pod selector such as
+`role: relay` to keep the grant scoped to browser relays. The composition
+substitutes placeholders as data. The common projector and trusted bootstrap
+derive `targets`, `enrollment`, `providerPolicy` and relay subjects.
 
 The relay membership Job reads Pod identities and updates the named public
 client-trust Secret before connecting to OpenShell, so it reaches the
@@ -727,6 +729,39 @@ must stay unchanged. The portal's chart revision and its generated workload
 revisions are separate: retain the site's `global.targetRevision` fallback and
 use the map to move only reviewed owners. A source pin does not approve a new
 BOM, image, boundary or storage identity; those retain their normal checks.
+
+### Re-register a workspace with separate UI namespaces
+
+Container and Kata registrations created with the split layout can move to
+the shared layout through re-registration. Plan for downtime and new workspace
+PVCs.
+
+1. Before advancing shared charts, pin existing owners to their deployed
+   workspace revision with `workspaceRevisions` or
+   `sawUsers.workspaceRevisions`. Keep their site relay revisions on the
+   compatible split-layout chart until deletion is complete. Check the actual
+   revisions of the workspace and relay Applications in Argo CD.
+2. Export workspace data that must survive. Record the profile, owner site,
+   and storage inputs. Delete from the RHDH workspace form, via
+   `make saw-delete DEPLOYMENT_MODE=<container|kata> OPENSHELL_SAW_NAME=<owner>`
+   for the Make entry point, or by removing the owner from the static Git
+   configuration with foreground cleanup enabled. Wait for Argo to remove
+   the old workspace and relay Applications, UI Routes, `saw-ui-*` namespaces
+   for the old registration, and its runtime and control namespaces. Confirm
+   that the separate audit history namespace still exists if receipts were enabled.
+3. Select the shared-layout workspace and relay revisions. Ensure the Argo
+   project permits relay resources in `saw-ctl-<registration>` and review any
+   site network peer that used the old UI namespace. Create a fresh registration
+   through the same entry point. For static Git or Make, increment `generation`
+   or supply a new registration ID if one is set explicitly. Re-submit
+   credentials as required and follow the site's normal boundary review and
+   enrollment procedure.
+4. Restore the exported data. Check that all relay Applications target the new
+   control namespace and the expected UI Routes accept owner login. Run
+   `make e2e-workspace` with the registration's `DEPLOYMENT_MODE` and
+   `OPENSHELL_SAW_NAME`.
+
+### Workspace updates
 
 Update public `modelInputs`, increment `intentGeneration` and
 `restartGeneration`, then reapply through the same entry point. Keep

@@ -56,7 +56,8 @@ def main():
         raise RuntimeError("expected a registration-scoped relay client ID")
     registration_url = issuer + "/clients-registrations/default"
     sa = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-    address = "https://kubernetes.default.svc/api/v1/namespaces/" + os.environ["UI_NAMESPACE"] + "/secrets/relay-credentials"
+    address = (f"https://kubernetes.default.svc/api/v1/namespaces/{os.environ['UI_NAMESPACE']}"
+               f"/secrets/{os.environ['RELAY_CREDENTIALS_SECRET']}")
     def secret(method="GET", body=None):
         return api(address, method=method, token=(sa/"token").read_text(), ca=str(sa/"ca.crt"), body=body, patch=bool(body))
     opts = dict(token=(sa/"token").read_text(), ca=str(sa/"ca.crt"))

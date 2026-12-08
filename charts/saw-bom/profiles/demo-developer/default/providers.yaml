@@ -1,0 +1,22 @@
+apiVersion: saw.redhat.com/v1alpha1
+kind: Providers
+metadata:
+  profile: demo-developer
+spec:
+  providers:
+    # The deployment's OpenAI-compatible model. opencode reads the key as
+    # {env:CUSTOM_INFERENCE_API_KEY}: a placeholder inside the sandbox.
+    - name: custom-inference
+      type: custom-inference
+      credentialSecret: inference
+      credentialSecretKey: api_key
+    # GitHub for ONE repository (overrides/governance-profiles/
+    # github-demo.yaml): its REST paths and git endpoints only; no
+    # GraphQL, merge or deletes. Pair it with a fine-grained token for that
+    # repository, so the token and the policy each hold the boundary.
+    - name: github-demo
+      type: github-demo
+      credentialSecret: github
+      credentialSecretKey: api_key
+    # No package registry: the image carries the app's test packages
+    # (images/saw-opencode/requirements-demo.txt).

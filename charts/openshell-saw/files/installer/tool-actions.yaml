@@ -116,18 +116,6 @@ rules:
   - id: tool-dispatch
     tool: dispatch_action
     action: allow
-  - id: slack-new-messages
-    tool: slack-reader__new_messages
-    action: allow
-  - id: slack-channels
-    tool: slack-reader__channels
-    action: allow
-  - id: gmail-new-messages
-    tool: gmail-reader__new_messages
-    action: allow
-  - id: briefing-save
-    tool: briefing-writer__save_briefing
-    action: allow
   - id: read
     tool: read
     action: allow

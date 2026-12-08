@@ -43,6 +43,7 @@ Vault-to-KBS mappings, automatic reloads, and failure/retirement behavior.
 | [Harness bundles](harness-bundles.md) | Ship skills, MCP servers and tool plugins into a sandbox |
 | [Testing](testing.md) | Run tests, choose fixtures, control runtime, and select CI coverage |
 | [Custom inference](custom-inference.md) | Point a SAW at your own OpenAI-compatible server (vLLM, Ollama, …) |
+| [Two-profile demo](demo-two-profiles.md) | Personal assistant (VM, on-cluster email/chat/calendar) and an opencode agentic SDLC (container, one GitHub repository) |
 | [Container runtime](container-runtime.md) | Podman gateway disks for SAW VMs |
 | [Container images](container-images.md) | CI-published images, mirroring, registries, retained Quay dependencies |
 | [arm64 clusters](arm64.md) | Run on arm64 (GB200 / Grace): multi-arch images, golden image and interceptor builds |

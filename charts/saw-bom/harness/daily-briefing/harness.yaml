@@ -17,9 +17,19 @@ spec:
   # the sandbox's egress proxy swaps in the real credential from the namespace proxy,
   # only for the profile's (read-only) endpoints. No key is in the bundle.
   plugins: []
+  # Written and kept across restarts: the servers' state and the briefing.
+  stateDirs: [briefing]
+  # Each server's tools and what SAW's tool gate does with them.
   mcpServers:
     - name: slack-reader
       governanceProfile: slack
+      tools:
+        - {name: new_messages, action: allow}
+        - {name: channels, action: allow}
     - name: gmail-reader
       governanceProfile: gmail
+      tools:
+        - {name: new_messages, action: allow}
     - name: briefing-writer
+      tools:
+        - {name: save_briefing, action: allow}

@@ -1,5 +1,5 @@
 // MCP server (stdio): new Slack messages for the daily briefing, read-only.
-// SLACK_BOT_TOKEN holds an OpenShell placeholder; the `slack` provider
+// SLACK_API_TOKEN holds an OpenShell placeholder; the `slack` provider
 // profile lets the sandbox proxy put the real token in for slack.com only.
 import { appendItems, clip, drain, getJson, loadState, LockBusy, pageSize, saveState, serve, today, withLock } from "./briefing-lib.mjs";
 
@@ -29,8 +29,8 @@ function lookbackDays() {
 }
 
 async function call(method, params) {
-  const token = process.env.SLACK_BOT_TOKEN || process.env.SLACK_TOKEN;
-  if (!token) throw new Error("SLACK_BOT_TOKEN is not set: the sandbox has no slack provider");
+  const token = process.env.SLACK_API_TOKEN;
+  if (!token) throw new Error("SLACK_API_TOKEN is not set: the sandbox has no slack provider");
   const url = new URL(`${API}/${method}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
   const body = await getJson(url, token);

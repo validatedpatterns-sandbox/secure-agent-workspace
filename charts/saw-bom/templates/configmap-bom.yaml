@@ -129,8 +129,17 @@
 {{- $digestLines := dict }}
 {{- $payload := 0 }}
 {{- $pathMaps := dict }}
+{{- $harnessFiles := dict }}
 {{- range $path, $_ := $.Files.Glob "harness/**" }}
-{{- $content := $.Files.Get $path }}
+{{- $_ := set $harnessFiles $path ($.Files.Get $path) }}
+{{- end }}
+{{- /* demo-assistant's source readers read their fixed scope (which host,
+     whose mailbox, team and calendar) from config.json, never from the
+     agent: saw-users fills .Values.demoAssistant for the workspace owner. */ -}}
+{{- if hasKey $wanted "demo-assistant" }}
+{{- $_ := set $harnessFiles "harness/demo-assistant/config.json" (required "demoAssistant is required for the demo-assistant harness" .Values.demoAssistant | toJson) }}
+{{- end }}
+{{- range $path, $content := $harnessFiles }}
 {{- $parts := splitList "/" $path }}
 {{- if lt (len $parts) 3 }}
 {{- fail (printf "harness file %q is not inside a bundle directory; expected harness/<bundle>/<path>" $path) }}

@@ -1,0 +1,7 @@
+apiVersion: saw.redhat.com/v1alpha1
+kind: Workspace
+metadata:
+  name: default
+  description: "Coding agent (opencode) for the agentic SDLC demo, limited to one GitHub repository"
+spec:
+  enabled: true

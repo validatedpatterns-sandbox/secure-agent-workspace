@@ -31,7 +31,27 @@ def approved(hardware="amd-snp"):
     if hardware == "azure-peerpods":
         import hashlib
         bundle["registrations"][0]["initData"] = hashlib.sha256(bytes(32) + bytes.fromhex("e" * 64)).hexdigest()
+    if hardware == "amd-snp":
+        bundle["referenceValues"].update({key: [12] for key in configure.SNP_TCB_REFERENCES})
     return bundle, config, now
+
+
+@pytest.mark.parametrize("value", ["12", True, -1, 256, 12.0, None, {}, []])
+def test_snp_tcb_references_require_numeric_unsigned_bytes(value):
+    bundle, config, now = approved()
+    bundle["referenceValues"]["snp_bootloader"] = [value]
+    with pytest.raises(bridge.BridgeError, match="type"):
+        configure.validate_bundle(bundle, config, now)
+
+
+def test_snp_rvps_preserves_numeric_tcb_references():
+    import base64
+    bundle, config, now = approved()
+    values, bindings = configure.validate_bundle(bundle, config, now)
+    rvps = json.loads(configure.rvps(values, bindings, bundle["expires"], "amd-snp"))
+    entry = json.loads(base64.urlsafe_b64decode(rvps["snp_bootloader"] + "=="))
+    assert entry["value"] == [12]
+    assert type(entry["value"][0]) is int
 
 
 @pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])

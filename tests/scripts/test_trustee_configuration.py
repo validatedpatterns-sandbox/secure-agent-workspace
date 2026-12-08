@@ -31,6 +31,8 @@ def approved(hardware="amd-snp"):
     if hardware == "azure-peerpods":
         import hashlib
         bundle["registrations"][0]["initData"] = hashlib.sha256(bytes(32) + bytes.fromhex("e" * 64)).hexdigest()
+    elif hardware == "intel-tdx":
+        bundle["registrations"][0]["initData"] += "0" * 32
     if hardware == "amd-snp":
         bundle["referenceValues"].update({key: [12] for key in configure.SNP_TCB_REFERENCES})
     return bundle, config, now
@@ -52,6 +54,21 @@ def test_snp_rvps_preserves_numeric_tcb_references():
     entry = json.loads(base64.urlsafe_b64decode(rvps["snp_bootloader"] + "=="))
     assert entry["value"] == [12]
     assert type(entry["value"][0]) is int
+
+
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+@pytest.mark.parametrize("suffix", ["", "0" * 32, "0" * 64])
+def test_reference_initdata_matches_only_the_platform_verifier_claim(hardware, suffix):
+    bundle, config, now = approved(hardware)
+    candidate = "e" * 64 + suffix
+    binding = bundle["registrations"][0]
+    expected = binding["initData"]
+    binding["initData"] = candidate
+    if candidate == expected:
+        configure.validate_bundle(bundle, config, now)
+    else:
+        with pytest.raises(bridge.BridgeError, match="not derived"):
+            configure.validate_bundle(bundle, config, now)
 
 
 @pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])

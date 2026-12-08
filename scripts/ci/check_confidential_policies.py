@@ -14,7 +14,8 @@ def generate(directory):
     for hardware, evidence_name in (("amd-snp", "snp"), ("intel-tdx", "tdx"), ("azure-peerpods", "az-snp-vtpm")):
         folder = directory / hardware
         folder.mkdir(parents=True, exist_ok=True)
-        binding = {"resource": "saw-cc-" + "a" * 56, "initData": "b" * 64}
+        binding = {"resource": "saw-cc-" + "a" * 56,
+                   "initData": "b" * 64 + ("0" * 32 if hardware == "intel-tdx" else "")}
         (folder / "resource.rego").write_text(configure.resource_policy(hardware, [binding], "2099-01-01T00:00:00Z"))
         evidence = {"init_data": binding["initData"], evidence_name: {"verified": True}}
         token = {"submods": {"cpu0": {"ear.trustworthiness-vector": {

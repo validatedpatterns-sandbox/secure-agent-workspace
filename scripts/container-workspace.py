@@ -293,12 +293,17 @@ def preflight(config, namespace, user):
             nodes = json.loads(run("oc", "get", "nodes", "-o", "json"))["items"]
             kata_crd = "kataconfigs.kataconfiguration.openshift.io"
             api_readiness[kata_crd] = preflight_checks.crd_established(get("crd", kata_crd))
+            api_readiness["sandboxedOperator"] = preflight_checks.sandboxed_operator_ready(
+                json.loads(run("oc", "get", "--raw", preflight_checks.OSC_SUBSCRIPTIONS_PATH)).get("items"),
+                json.loads(run("oc", "get", "--raw", preflight_checks.OSC_CSVS_PATH)).get("items"))
             preflight_checks.verify_kata_platform(site, runtime, configs, nodes,
                                                   api_readiness, version)
             placement = (runtime.get("scheduling") or {}).get("nodeSelector") or {}
             selector = ",".join(f"{key}={value}" for key, value in sorted(placement.items()))
             try:
-                kata_worker_check.check(run("oc", "whoami", "--show-server").strip(), selector)
+                target = (site.get("singleNodeKata") or {}).get("nodeName")
+                options = {"single_node": target} if target else {}
+                kata_worker_check.check(run("oc", "whoami", "--show-server").strip(), selector, **options)
             except Exception:
                 raise InstallError("Kata preflight failed: KataWorkersNotReady") from None
             observations.update(osc=True, kataConfig=True, workers=True, runtimeClass=True)

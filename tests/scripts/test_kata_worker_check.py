@@ -25,6 +25,32 @@ def test_reject_unsafe_target(items):
         check.workers(items)
 
 
+def test_explicit_single_node_approval_keeps_worker_and_health_checks():
+    single = node("worker", "master", "control-plane")
+    assert check.workers([single], single_node="worker-1") == ["worker-1"]
+    for items, name in [([single], "other"), ([single, node("worker")], "worker-1"),
+                         ([node("master")], "worker-1")]:
+        with pytest.raises(ValueError):
+            check.workers(items, single_node=name)
+    single["spec"]["unschedulable"] = True
+    with pytest.raises(ValueError, match="unavailable"):
+        check.workers([single], single_node="worker-1")
+
+
+def test_single_node_probe_checks_complete_inventory_before_host_access(monkeypatch):
+    calls = []
+    def oc(*args):
+        calls.append(args)
+        if args == ("whoami", "--show-server"): return "https://cluster"
+        if args == ("get", "nodes", "-o", "json"):
+            return json.dumps({"items": [node("master", "worker"), node("worker")]})
+        raise AssertionError("must reject before selected-node or host access")
+    monkeypatch.setattr(check, "oc", oc)
+    with pytest.raises(ValueError, match="exactly that one node"):
+        check.check("https://cluster", "role=explicit", single_node="worker-1")
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize("facts, passes", [("legacy-BIOS\nKVM", True), ("UEFI\nmissing-KVM", False),
                                            ("", False), ("UEFI\nKVM", True)])
 def test_probe(monkeypatch, facts, passes):

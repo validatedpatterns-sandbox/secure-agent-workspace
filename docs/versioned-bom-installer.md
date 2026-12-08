@@ -671,8 +671,13 @@ one line of at most 8 KiB.
   sandbox deleted. After the new sandbox is created the archive is
   uploaded, verified, unpacked and compared against the archive
   (`tar -df`); a failure fails the apply and the record stays, so the next
-  apply finishes the restore. A verified restore writes an archive SHA-256
-  stamp inside the replacement before returning. If the installer stops
+  apply finishes the restore. After restoring, the installer reapplies the
+  current generic sandbox setup files and runs its `before` scripts before
+  completing migration. This prevents archived setup output from replacing
+  configuration for the current inference endpoint or model. These scripts
+  may run again if setup fails, so they must tolerate retries. `after` scripts
+  do not run again during migration. A verified restore writes an archive
+  SHA-256 stamp inside the replacement before returning. If the installer stops
   before clearing its migration record, the next apply sees the stamp and
   keeps any user edits made since the restore. Every `sandbox create` stamps a random
   `saw.redhat.com/instance` label, and the record names the original's and
@@ -792,3 +797,17 @@ caFingerprint}`; direct status omits that field. Optional `rotationRequired`
 lists exposed Secret/key names until the operator rotates keys and increases
 `credentialProxy.keyGeneration`. `/var/lib/saw/credential-mode.json` is
 root-owned and never stores credential values.
+
+### VM setup migration on upgrade
+
+The setup digest version forces one recreation of existing generic VM
+sandboxes with setup on the first apply after this upgrade. The installer
+preserves `/sandbox`, but open sessions end. Startup setup must finish before
+restore starts. A completion marker outside `/sandbox` prevents startup and
+restore from writing the same files at the same time. Startup wait and replay
+each have a 900-second limit. Failure keeps the archive and migration record.
+
+After restore, current setup files and `before` scripts run against `/sandbox`.
+Thus `before` scripts run both at startup and after a successful restore, and
+can run again on retry. They must tolerate repeated execution. Migration does
+not rerun `after` scripts.

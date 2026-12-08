@@ -180,7 +180,11 @@ files and scripts kept in its profile's workspace directory:
 - Both backends run the same script as the sandbox's start command
   (`setup_script` in the shared core). On a VM a change to the setup, or to the
   inference values it hands the scripts (a new model or endpoint in the
-  Secret), recreates the sandbox and carries `/sandbox` over. In a container or Kata workspace the
+  Secret), recreates the sandbox and carries `/sandbox` over. After restore,
+  the VM installer reapplies the current setup files and `before` scripts so
+  archived configuration cannot replace the current endpoint or model. A
+  failed replay keeps the migration pending for retry, so `before` scripts
+  must tolerate another run. In a container or Kata workspace the
   script is part of the compiled plan, so a change needs a new generation
   (see [Re-enrollment](container-installation.md#re-enrollment-after-a-compiled-plan-change)).
 - `$HOME` is where files go and scripts run. On a VM it is `/sandbox`. In a
@@ -282,3 +286,17 @@ User → OpenClaw TUI/GUI
 |--------|-------------|---------|
 | `saw-tui` | Terminal UI for the selected sandbox | `make saw-tui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev` |
 | `saw-gui` | Web UI for the selected sandbox | `make saw-gui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=notebook GUI_PORT=18790` |
+
+### VM setup migration on upgrade
+
+The setup digest version forces one recreation of existing generic VM
+sandboxes with setup on the first apply after this upgrade. The installer
+preserves `/sandbox`, but open sessions end. Startup setup must finish before
+restore starts. A completion marker outside `/sandbox` prevents startup and
+restore from writing the same files at the same time. Startup wait and replay
+each have a 900-second limit. Failure keeps the archive and migration record.
+
+After restore, current setup files and `before` scripts run against `/sandbox`.
+Thus `before` scripts run both at startup and after a successful restore, and
+can run again on retry. They must tolerate repeated execution. Migration does
+not rerun `after` scripts.

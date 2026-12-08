@@ -14,6 +14,7 @@
 {{- $scripts := (.Files.Glob "files/*.py").AsConfig -}}
 {{- with $s.kataRuntimeClass }}{{- $_ := set $bootstrap "kataRuntimeClass" . }}{{- end }}
 {{- with $s.supervisorRuntimeClass }}{{- $_ := set $bootstrap "supervisorRuntimeClass" . }}{{- end }}
+{{- if hasKey $s "singleNodeKata" }}{{- $_ := set $bootstrap "singleNodeKata" $s.singleNodeKata }}{{- end }}
 {{- $revision := dict "chartVersion" .Chart.Version "image" $a.image "config" $bootstrap "scripts" $scripts | toJson | sha256sum | trunc 12 -}}
 {{- $scriptName := printf "bootstrap-%s" $revision -}}
 apiVersion: v1

@@ -449,12 +449,15 @@ def test_kata_enrollment_has_only_namespace_scoped_operator_read_access():
                                     "namespace": "saw-ctl-" + REG}]
 
 
-def test_kata_supervisor_runtime_class_reaches_gateway_policy_and_enrollment():
+@pytest.mark.parametrize("single_node", [None, "explicit-sno"])
+def test_kata_supervisor_runtime_class_reaches_gateway_policy_and_enrollment(single_node):
     from copy import deepcopy
     site = deepcopy(SITE)
     site["kataRuntimeClass"] = {"name": "saw-kata", "uid": "11111111-1111-4111-8111-111111111111",
                                 "sha256": "a" * 64}
     site["supervisorRuntimeClass"] = "kata-remote"
+    if single_node:
+        site["singleNodeKata"] = {"nodeName": single_node}
     site["automaticEnrollment"]["autoApprove"] = True
     docs = render("saw-portal-container", U, "saw-"+U, dict(
         site=site, owner=U, ownerSubject=site["subject"], registration=REG,
@@ -470,6 +473,9 @@ def test_kata_supervisor_runtime_class_reaches_gateway_policy_and_enrollment():
     assert any('object.spec.runtimeClassName == "kata-remote"' in c and "'supervisor'" in c for c in checks)
     bootstrap = [o for o in docs if o["kind"] == "ClusterRole" and o["metadata"]["name"].endswith("enroll-" + REG)]
     assert any(r.get("resourceNames") == ["saw-kata", "kata-remote"] for o in bootstrap for r in o["rules"])
+    config, = [json.loads(o["data"]["config.json"]) for o in docs
+               if o["kind"] == "ConfigMap" and "config.json" in o.get("data", {})]
+    assert config.get("singleNodeKata") == site.get("singleNodeKata")
 
 
 def test_static_mixed_backends_keep_vm_resolution_in_the_root():

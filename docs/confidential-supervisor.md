@@ -69,6 +69,16 @@ cluster owner's maintenance approval first. **On NVIDIA-managed clusters, any
 future OpenShift upgrade or channel change requires explicit NVIDIA approval.**
 Setup never performs that upgrade or approves unrelated operator updates.
 
+For a single-node workspace installation, also set the administrator-owned
+site field `singleNodeKata: {nodeName: <exact-node-name>}` under
+`containerSites.<owner>` or `containerDefaults`. The preflight requires the
+complete cluster inventory to contain exactly that node, checks the pinned
+RuntimeClass placement and still requires a healthy installed Kata runtime and
+working KVM. The standalone host probe accepts the same named approval through
+`KATA_SINGLE_NODE=<exact-node-name>`. Without this explicit choice, workspace
+checks continue requiring dedicated workers. This is separate from reboot
+maintenance approval.
+
 ```sh
 INSTALL_WITH_TRUSTEE=true CONFIDENTIAL_HARDWARE=amd-snp \
   python3 scripts/confidential-preflight.py

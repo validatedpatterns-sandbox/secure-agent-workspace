@@ -42,7 +42,6 @@ def signer():
 def helm_template(chart=CHART):
     return subprocess.run([
         HELM, "template", "saw-test", str(chart), "--namespace", "saw-test",
-        "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
         "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
         "--set", "sandboxName=saw-test",
     ], capture_output=True, text=True)

@@ -461,68 +461,43 @@ render time so a typo cannot open part of the pod or service network. */}}
 {{- end -}}
 {{- end }}
 
-{{/* The API Service and its exact IPv4 backends. No hostname or subnet is
-accepted: these addresses are also excluded from the VM's TCP 443 outside
-rule. The list can be empty only while NetworkPolicy is disabled. */}}
-{{- define "openshell-sandbox.cleanupApiTargets" -}}
-{{- $api := .Values.cleanupApi | default dict -}}
-{{- $serviceIP := $api.serviceIP | default "" -}}
-{{- if $serviceIP -}}
-  {{- include "openshell-sandbox.validateNetworkPolicyCIDR" (printf "%s/32" $serviceIP) -}}
-{{- end -}}
-{{- $endpoints := $api.endpoints | default list -}}
-{{- if not (kindIs "slice" $endpoints) -}}
-  {{- fail "cleanupApi.endpoints must be a list of {ip, port} objects" -}}
-{{- end -}}
-{{- $targets := list -}}
-{{- $seen := dict -}}
-{{- range $entry := $endpoints -}}
-  {{- if not (kindIs "map" $entry) -}}
-    {{- fail "cleanupApi.endpoints must contain {ip, port} objects" -}}
-  {{- end -}}
-  {{- $ip := get $entry "ip" | toString -}}
-  {{- include "openshell-sandbox.validateNetworkPolicyCIDR" (printf "%s/32" $ip) -}}
-  {{- $rawPort := printf "%v" (get $entry "port") -}}
-  {{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $rawPort)) (gt (int $rawPort) 65535) -}}
-    {{- fail (printf "cleanupApi endpoint %q has invalid TCP port %q" $ip $rawPort) -}}
-  {{- end -}}
-  {{- $key := printf "%s:%s" $ip $rawPort -}}
-  {{- if not (hasKey $seen $key) -}}
-    {{- $_ := set $seen $key true -}}
-    {{- $targets = append $targets (dict "ip" $ip "cidr" (printf "%s/32" $ip) "port" (int $rawPort)) -}}
-  {{- end -}}
-{{- end -}}
-{{- toJson $targets -}}
-{{- end }}
-
-{{/* Return all outside-rule exclusions as JSON, including link-local. */}}
+{{/* Return all outside-rule exclusions as JSON. The outside rule needs no
+cluster addresses: the EgressFirewall narrows it to hostnames, and the
+AdminNetworkPolicy denies other pods. Link-local is always closed. */}}
 {{- define "openshell-sandbox.networkPolicyExcept" -}}
 {{- $np := .Values.networkPolicy -}}
-{{- if or (not (kindIs "slice" $np.clusterNetworkCIDRs)) (eq (len $np.clusterNetworkCIDRs) 0) -}}
-  {{- fail "networkPolicy.clusterNetworkCIDRs must be a non-empty list of IPv4 CIDRs" -}}
-{{- end -}}
-{{- if or (not (kindIs "slice" $np.serviceNetworkCIDRs)) (eq (len $np.serviceNetworkCIDRs) 0) -}}
-  {{- fail "networkPolicy.serviceNetworkCIDRs must be a non-empty list of IPv4 CIDRs" -}}
-{{- end -}}
-{{- if not (kindIs "slice" $np.extraBlockedCIDRs) -}}
+{{- $extra := $np.extraBlockedCIDRs | default list -}}
+{{- if not (kindIs "slice" $extra) -}}
   {{- fail "networkPolicy.extraBlockedCIDRs must be a list of IPv4 CIDRs" -}}
 {{- end -}}
-{{- $api := .Values.cleanupApi | default dict -}}
-{{- $targets := include "openshell-sandbox.cleanupApiTargets" . | fromJsonArray -}}
-{{- if not ($api.serviceIP | default "") -}}
-  {{- fail "cleanupApi.serviceIP is required when networkPolicy.enabled=true" -}}
-{{- end -}}
-{{- if eq (len $targets) 0 -}}
-  {{- fail "cleanupApi.endpoints is required when networkPolicy.enabled=true" -}}
-{{- end -}}
 {{- $cidrs := list "169.254.0.0/16" -}}
-{{- $apiCIDRs := list -}}
-{{- range $targets -}}{{- $apiCIDRs = append $apiCIDRs .cidr -}}{{- end -}}
-{{- range concat $np.clusterNetworkCIDRs $np.serviceNetworkCIDRs $np.extraBlockedCIDRs $apiCIDRs -}}
+{{- range $extra -}}
   {{- include "openshell-sandbox.validateNetworkPolicyCIDR" . -}}
   {{- if not (has . $cidrs) -}}{{- $cidrs = append $cidrs . -}}{{- end -}}
 {{- end -}}
 {{- toJson $cidrs -}}
+{{- end }}
+
+{{/* The Kubernetes API port the hooks use, validated. */}}
+{{- define "openshell-sandbox.kubernetesApiPort" -}}
+{{- $api := .Values.kubernetesApi | default dict -}}
+{{- $raw := printf "%v" ($api.port | default 6443) -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $raw)) (gt (int $raw) 65535) -}}
+  {{- fail (printf "kubernetesApi.port %q is not a TCP port" $raw) -}}
+{{- end -}}
+{{- $raw -}}
+{{- end }}
+
+{{/* NetworkPolicy egress for the hooks that call the Kubernetes API through
+KUBERNETES_SERVICE_HOST: the Service port (443) and the API port, to any
+address. The EgressFirewall limits this to kubernetesApi.to, and the
+AdminNetworkPolicy keeps it off other pods. */}}
+{{- define "openshell-sandbox.kubernetesApiEgress" -}}
+{{- $except := include "openshell-sandbox.networkPolicyExcept" . | fromJsonArray -}}
+{{- $ports := list (dict "protocol" "TCP" "port" 443) -}}
+{{- $apiPort := int (include "openshell-sandbox.kubernetesApiPort" .) -}}
+{{- if ne $apiPort 443 -}}{{- $ports = append $ports (dict "protocol" "TCP" "port" $apiPort) -}}{{- end -}}
+{{- toYaml (list (dict "to" (list (dict "ipBlock" (dict "cidr" "0.0.0.0/0" "except" $except))) "ports" $ports)) -}}
 {{- end }}
 
 {{/* External host/port actually contacted by CDI for the selected disk

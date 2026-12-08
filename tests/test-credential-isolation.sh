@@ -16,7 +16,6 @@ for mode in proxy direct; do
   render_opts=(--set credentialProxy.enabled=false)
   if [[ "$mode" == proxy ]]; then render_opts=(-f "$ROOT/tests/fixtures/credential-proxy-values.yaml"); fi
   helm template saw-check "$ROOT/charts/openshell-saw" -n "$render_ns" \
-    -f "$ROOT/tests/fixtures/saw-network-topology.yaml" \
     "${render_opts[@]}" --set sandboxName=saw-check > "$tmp/rendered.yaml"
   "$PYTHON" - "$tmp/rendered.yaml" "$mode" <<'PYCHECK'
 import json, sys, yaml

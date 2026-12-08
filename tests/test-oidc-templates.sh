@@ -11,8 +11,7 @@ helm() {
   local arg
   for arg in "$@"; do
     if [[ "${arg}" == "${CHARTS_DIR}/openshell-saw" ]]; then
-      command helm "$@" -f "${REPO_ROOT}/tests/fixtures/saw-network-topology.yaml" \
-        -f "${REPO_ROOT}/tests/fixtures/credential-proxy-values.yaml"
+      command helm "$@" -f "${REPO_ROOT}/tests/fixtures/credential-proxy-values.yaml"
       return
     fi
   done

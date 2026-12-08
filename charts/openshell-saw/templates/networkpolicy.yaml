@@ -2,7 +2,6 @@
 {{- $np := .Values.networkPolicy -}}
 {{- $except := include "openshell-sandbox.networkPolicyExcept" . | fromJsonArray -}}
 {{- $externalPorts := include "openshell-sandbox.networkPolicyExternalPorts" . | fromJsonArray -}}
-{{- $apiTargets := include "openshell-sandbox.cleanupApiTargets" . | fromJsonArray -}}
 {{- $importTargets := include "openshell-sandbox.diskImportTargets" . | fromJsonArray -}}
 {{- $cdiPorts := list -}}
 {{- range $importTargets -}}
@@ -195,21 +194,6 @@ spec:
       openshell.pattern/role: cleanup
   policyTypes: [Egress]
   egress:
-    # Include both the Service IP and its backends for pre/post-DNAT policy
-    # evaluation. The hook uses KUBERNETES_SERVICE_HOST, not DNS.
-    - to:
-        - ipBlock:
-            cidr: {{ printf "%s/32" .Values.cleanupApi.serviceIP | quote }}
-      ports:
-        - protocol: TCP
-          port: 443
-    {{- range $apiTargets }}
-    - to:
-        - ipBlock:
-            cidr: {{ .cidr | quote }}
-      ports:
-        - protocol: TCP
-          port: {{ .port }}
-    {{- end }}
+{{ include "openshell-sandbox.kubernetesApiEgress" . | indent 4 }}
 {{- end }}
 {{- end }}

@@ -23,7 +23,6 @@ import traceback
 import urllib.parse
 import urllib.request
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1122,13 +1121,6 @@ class Runner:
                 )
                 time.sleep(delay)
 
-    def topology(self) -> dict[str, Any]:
-        # The established topology helper checks the API Service and ready
-        # EndpointSlice backends. It prints only public network data.
-        output = self.call(["uv", "run", "--locked", "scripts/network-topology.py",
-                            "print-json"], timeout=60).stdout
-        return json.loads(output)
-
     def prepare_registry_pull(self) -> None:
         """Give the VMs a short-lived token for the built images only."""
         if self.home is None:
@@ -1151,7 +1143,7 @@ class Runner:
             {"name": "token", "path": str(self.home / "registry-pull-token")}]})
         self.private_file(values_path.name, yaml.safe_dump(values, sort_keys=False).encode())
 
-    def install_options(self, topology: dict[str, Any]) -> str:
+    def install_options(self) -> str:
         if self.home is None:
             raise E2EError("private HOME is not ready")
         digests = self.report["image_digests"]
@@ -1174,20 +1166,9 @@ class Runner:
             ("defaults.openshellSaw.registry.host", REGISTRY_HOST),
             ("defaults.openshellSaw.registry.caBundleBase64", registry_ca),
             ("defaults.openshellSaw.registry.authSecret", "registry-pull"),
-            ("defaults.openshellSaw.networkPolicy.enabled", "true"),
-            ("defaults.openshellSaw.cleanupApi.serviceIP", topology["cleanupApi"]["serviceIP"]),
         ]
-        for key in ("clusterNetworkCIDRs", "serviceNetworkCIDRs"):
-            for index, cidr in enumerate(topology["networkPolicy"][key]):
-                parameters.append((f"defaults.openshellSaw.networkPolicy.{key}[{index}]", cidr))
-        for index, endpoint in enumerate(topology["cleanupApi"]["endpoints"]):
-            parameters.extend((
-                (f"defaults.openshellSaw.cleanupApi.endpoints[{index}].ip", endpoint["ip"]),
-                (f"defaults.openshellSaw.cleanupApi.endpoints[{index}].port",
-                 str(endpoint["port"])),
-            ))
-        # These arguments contain public network data, image digests, and the
-        # public service CA in base64 so no multiline value enters the Pattern.
+        # These arguments contain image digests and the public service CA in
+        # base64 so no multiline value enters the Pattern.
         # The Pattern install chart stores them in spec.extraParameters.
         options = ["--set", "global.extraValueFiles[0]=/values-ci.yaml"]
         for index, (name, value) in enumerate(parameters):
@@ -1197,75 +1178,11 @@ class Runner:
             options.extend(("--set-string", f"main.extraParameters[{index}].value={value}"))
         return " ".join(options)
 
-    def quote_pattern_api_ports(self, topology: dict[str, Any]) -> bool:
-        response = self.call(["oc", "get", "pattern", "secure-agent-workspace",
-                              "-n", "patterns-operator", "-o", "json"],
-                             allow_failure=True)
-        if response.returncode:
-            missing = ("NotFound", "not found", "doesn't have a resource type")
-            if any(marker in response.stderr for marker in missing):
-                return False
-            raise E2EError("cannot read Pattern resource while installing")
-        pattern = json.loads(response.stdout)
-        parameters = pattern.get("spec", {}).get("extraParameters") or []
-        patches = []
-        for index, endpoint in enumerate(topology["cleanupApi"]["endpoints"]):
-            name = f"defaults.openshellSaw.cleanupApi.endpoints[{index}].port"
-            matches = [(position, item) for position, item in enumerate(parameters)
-                       if item.get("name") == name]
-            if len(matches) != 1:
-                raise E2EError(f"Pattern resource has no unique {name} parameter")
-            position, item = matches[0]
-            plain = str(endpoint["port"])
-            quoted = f'"{plain}"'
-            if item.get("value") == quoted:
-                continue
-            if item.get("value") != plain:
-                raise E2EError(f"Pattern resource has unexpected {name} value")
-            path = f"/spec/extraParameters/{position}/value"
-            patches.extend(({"op": "test", "path": path, "value": plain},
-                            {"op": "replace", "path": path, "value": quoted}))
-        if patches:
-            # The Pattern operator renders plain numeric values as
-            # %!s(float64=6443) in child Argo CD Helm parameters.
-            try:
-                response = self.call(["oc", "patch", "pattern", "secure-agent-workspace",
-                                      "-n", "patterns-operator", "--type=json", "-p",
-                                      json.dumps(patches)], allow_failure=True)
-            except E2ECommandTimeout:
-                return False
-            if response.returncode:
-                webhook_unavailable = (
-                    "failed calling webhook" in response.stderr and
-                    "no endpoints available for service" in response.stderr
-                )
-                if webhook_unavailable:
-                    return False
-                raise E2EError("cannot patch Pattern API ports")
-        return True
-
     def install(self) -> None:
-        topology = self.topology()
-        self.env["EXTRA_HELM_OPTS"] = self.install_options(topology)
+        self.env["EXTRA_HELM_OPTS"] = self.install_options()
         self.install_attempted = True
         self.update_lock_data({"install-attempted": "true"})
-        ports_quoted = False
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            install = pool.submit(self.call, ["./pattern.sh", "make", "install"],
-                                  timeout=7200)
-            while not install.done():
-                if self.quote_pattern_api_ports(topology):
-                    ports_quoted = True
-                    break
-                time.sleep(10)
-            install.result()
-        if not ports_quoted:
-            self.wait_for(
-                "Pattern API ports to be quoted",
-                lambda: self.quote_pattern_api_ports(topology),
-                seconds=600,
-                interval=10,
-            )
+        self.call(["./pattern.sh", "make", "install"], timeout=7200)
 
     def wait_for(self, label: str, predicate, *, seconds: int, interval: int = 20) -> None:
         deadline = time.monotonic() + seconds

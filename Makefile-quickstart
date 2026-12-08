@@ -585,8 +585,8 @@ lint-static: ## Lint charts and shell syntax without running pytest
 	@for chart in charts/* image-builder-charts/helm/*; do \
 		test -f "$$chart/Chart.yaml" || continue; \
 		if [ "$$chart" = charts/openshell-saw ]; then \
-			helm lint "$$chart" --set sandboxName=lint -f tests/fixtures/saw-network-topology.yaml || exit; \
-			helm lint "$$chart" --set sandboxName=lint -f tests/fixtures/saw-network-topology.yaml --set credentialProxy.enabled=false || exit; \
+			helm lint "$$chart" --set sandboxName=lint || exit; \
+			helm lint "$$chart" --set sandboxName=lint --set credentialProxy.enabled=false || exit; \
 		elif [ "$$chart" = charts/openshell-saw-kubernetes ]; then \
 			helm lint "$$chart" --namespace saw-lint -f tests/fixtures/saw-kubernetes-values.yaml || exit; \
 			helm template saw-lint "$$chart" --namespace saw-lint \

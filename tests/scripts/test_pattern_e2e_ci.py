@@ -692,98 +692,14 @@ def test_argo_check_fails_fast_when_all_apps_are_healthy_at_another_sha(
         runner.check_argo()
 
 
-def test_install_patches_pattern_api_port_for_operator(runner, monkeypatch):
-    topology = {"cleanupApi": {"serviceIP": "172.30.0.1", "endpoints": [
-        {"ip": "192.0.2.10", "port": 6443}]}, "networkPolicy": {
-        "clusterNetworkCIDRs": ["10.128.0.0/14"],
-        "serviceNetworkCIDRs": ["172.30.0.0/16"]}}
-    calls = []
-
-    def fake_call(args, **_kwargs):
-        calls.append(args)
-        if args[1] == "get":
-            return SimpleNamespace(returncode=0, stdout=json.dumps({"spec": {
-                "extraParameters": [{"name":
-                    "defaults.openshellSaw.cleanupApi.endpoints[0].port",
-                    "value": "6443"}]}}), stderr="")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(runner, "call", fake_call)
-    assert runner.quote_pattern_api_ports(topology)
-    patch = json.loads(calls[-1][-1])
-    assert patch[-1] == {"op": "replace", "path":
-                         "/spec/extraParameters/0/value", "value": '"6443"'}
-
-
-def test_pattern_api_port_patch_retries_when_webhook_has_no_endpoints(runner, monkeypatch):
-    topology = {"cleanupApi": {"endpoints": [{"ip": "192.0.2.10", "port": 6443}]}}
-    patch_attempts = 0
-
-    def fake_call(args, **_kwargs):
-        nonlocal patch_attempts
-        if args[1] == "get":
-            return SimpleNamespace(returncode=0, stdout=json.dumps({"spec": {
-                "extraParameters": [{"name":
-                    "defaults.openshellSaw.cleanupApi.endpoints[0].port",
-                    "value": "6443"}]}}), stderr="")
-        patch_attempts += 1
-        if patch_attempts == 1:
-            return SimpleNamespace(
-                returncode=1,
-                stdout="",
-                stderr=("failed calling webhook: no endpoints available for service "
-                        "patterns-operator-controller-manager-service"),
-            )
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(runner, "call", fake_call)
-    assert not runner.quote_pattern_api_ports(topology)
-    assert runner.quote_pattern_api_ports(topology)
-    assert patch_attempts == 2
-
-
-def test_install_checks_pattern_ports_after_make_finishes(runner, monkeypatch):
-    topology = {"cleanupApi": {"endpoints": []}}
-    monkeypatch.setattr(runner, "topology", lambda: topology)
-    monkeypatch.setattr(runner, "install_options", lambda _topology: "options")
+def test_install_needs_no_cluster_addresses(runner, monkeypatch):
+    monkeypatch.setattr(runner, "install_options", lambda: "options")
     monkeypatch.setattr(runner, "update_lock_data", lambda _updates: None)
-
-    class CompletedFuture:
-        @staticmethod
-        def done():
-            return True
-
-        @staticmethod
-        def result():
-            return None
-
-    class CompletedPool:
-        def __enter__(self):
-            return self
-
-        @staticmethod
-        def __exit__(self, *_args):
-            return False
-
-        @staticmethod
-        def submit(*_args, **_kwargs):
-            return CompletedFuture()
-
-    monkeypatch.setattr(pattern_e2e, "ThreadPoolExecutor",
-                        lambda max_workers: CompletedPool())
-    quoted = iter((False, True))
-    monkeypatch.setattr(runner, "quote_pattern_api_ports",
-                        lambda _topology: next(quoted))
-    waits = []
-
-    def fake_wait_for(label, predicate, *, seconds, interval):
-        waits.append((label, seconds, interval))
-        assert not predicate()
-        assert predicate()
-
-    monkeypatch.setattr(runner, "wait_for", fake_wait_for)
+    calls = []
+    monkeypatch.setattr(runner, "call", lambda args, **_kwargs: calls.append(args))
     runner.install()
-    assert waits == [("Pattern API ports to be quoted", 600, 10)]
+    assert calls == [["./pattern.sh", "make", "install"]]
+    assert runner.env["EXTRA_HELM_OPTS"] == "options"
 
 
 def test_build_waits_for_terminal_phase_before_digest(runner, monkeypatch):
@@ -893,11 +809,7 @@ def test_install_options_use_guest_registry_and_base64_public_ca(runner, tmp_pat
     runner.home.mkdir()
     pem = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
     (runner.home / "cluster-service-ca.crt").write_bytes(pem)
-    topology = {"cleanupApi": {"serviceIP": "172.30.0.1", "endpoints": [
-        {"ip": "192.0.2.10", "port": 6443}]}, "networkPolicy": {
-        "clusterNetworkCIDRs": ["10.128.0.0/14"],
-        "serviceNetworkCIDRs": ["172.30.0.0/16"]}}
-    options = runner.install_options(topology)
+    options = runner.install_options()
     assert f"{pattern_e2e.REGISTRY_HOST}/{pattern_e2e.NAMESPACE}/nemoclaw-cli@{digest}" in options
     assert f"{pattern_e2e.REGISTRY_HOST}/{pattern_e2e.NAMESPACE}/nemoclaw-sandbox@{digest}" in options
     assert "defaults.openshellSaw.credentialProxy.image" in options
@@ -907,6 +819,8 @@ def test_install_options_use_guest_registry_and_base64_public_ca(runner, tmp_pat
     assert base64.b64encode(pem).decode("ascii") in options
     assert "--set-file" not in options
     assert "/pattern-home/cluster-service-ca.crt" not in options
+    assert "networkPolicy" not in options
+    assert "cleanupApi" not in options
 
 
 def test_e2e_script_does_not_start_cleanup(runner, monkeypatch):

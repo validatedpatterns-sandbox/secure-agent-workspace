@@ -63,16 +63,11 @@ defaults:
     prune:
       mode: report
       sandboxes: false
-    # Existing pattern sandboxes opt in one at a time after `make prereqs-check`
-    # verifies the target cluster's CIDRs and Kubernetes API backends. Put the
-    # discovered values here, then set enabled: true under one user's values.
+    # Existing pattern sandboxes opt in one at a time: set enabled: true under
+    # one user's values. Nothing cluster specific is needed (the cluster must
+    # support AdminNetworkPolicy, which `make saw-init` checks).
     networkPolicy:
       enabled: false
-      clusterNetworkCIDRs: []
-      serviceNetworkCIDRs: []
-    cleanupApi:
-      serviceIP: ""
-      endpoints: []
     # Hosts the VM may reach beyond charts/openshell-saw `egress.allow`.
     # egress:
     #   extraAllow:

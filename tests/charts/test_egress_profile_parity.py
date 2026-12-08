@@ -14,7 +14,6 @@ SAW_COPIES = ROOT / "charts/openshell-saw/files/provider-profiles"
 SAW_VALUES = ROOT / "charts/openshell-saw/values.yaml"
 POLICY_CHART = ROOT / "charts/governance-policy"
 SAW_CHART = ROOT / "charts/openshell-saw"
-TOPOLOGY_FIXTURE = ROOT / "tests/fixtures/saw-network-topology.yaml"
 HELM = shutil.which("helm")
 
 REGISTRY_HOSTS = {
@@ -54,7 +53,6 @@ def test_every_exact_profile_host_is_allowed():
 def test_profile_ports_match_firewall_and_network_policy():
     result = run_helm(
         [HELM, "template", "saw-test", str(SAW_CHART), "-n", "saw-test",
-         "-f", str(TOPOLOGY_FIXTURE),
          "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     rendered = [doc for doc in yaml.safe_load_all(result.stdout) if doc]

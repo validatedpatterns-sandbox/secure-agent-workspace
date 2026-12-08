@@ -8,7 +8,7 @@ import yaml
 
 def check_mode(mode) -> int:
     command = ["helm", "template", "saw-lint", "charts/openshell-saw",
-         "--namespace", "saw-lint", "-f", "tests/fixtures/saw-network-topology.yaml",
+         "--namespace", "saw-lint",
          "--set", "sandboxName=saw-lint"]
     if mode == "direct":
         command += ["--set", "credentialProxy.enabled=false"]

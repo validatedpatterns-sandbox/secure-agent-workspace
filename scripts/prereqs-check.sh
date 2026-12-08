@@ -43,15 +43,6 @@ oc whoami >/dev/null
 echo "OpenShift login: active"
 echo "Helm: $(helm version --short)"
 
-if [[ "${PREREQS_MODE:-pattern}" == pattern ]]; then
-  if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-    echo "Error: python3 with PyYAML is required for the pattern network check." >&2
-    exit 1
-  fi
-  python3 "${script_dir}/network-topology.py" check-pattern \
-    --values-file "${SAW_USERS_VALUES_FILE:-${script_dir}/../overrides/saw-users.yaml}"
-fi
-
 "${script_dir}/storage-class-check.sh" --check-only
 
 nodes="$(oc get nodes -o json)"

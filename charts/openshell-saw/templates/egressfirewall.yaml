@@ -15,7 +15,6 @@
 {{- include "openshell-sandbox.validateEgressHost" . }}
 {{- end }}
 {{- $keycloak := include "openshell-sandbox.keycloakRouteHost" . | trim }}
-{{- $apiTargets := include "openshell-sandbox.cleanupApiTargets" . | fromJsonArray }}
 {{- $importTargets := include "openshell-sandbox.diskImportTargets" . | fromJsonArray }}
 {{- if $keycloak }}
 {{- include "openshell-sandbox.validateEgressHost" $keycloak }}
@@ -45,26 +44,20 @@ spec:
           port: 80
     {{- /* Argo applies this at wave -30 before the CA Sync hook. */}}
     {{- if or .Values.cleanupOnDelete (include "openshell-sandbox.credentialProxyEnabled" .) }}
-    {{- if $apiTargets }}
-    {{- range $apiTargets }}
-    - type: Allow
-      to:
-        cidrSelector: {{ .cidr | quote }}
-      ports:
-        - protocol: TCP
-          port: {{ .port }}
+    {{- $apiPort := include "openshell-sandbox.kubernetesApiPort" . }}
+    {{- $apiTo := (.Values.kubernetesApi | default dict).to | default list }}
+    {{- if or (not (kindIs "slice" $apiTo)) (eq (len $apiTo) 0) }}
+    {{- fail "kubernetesApi.to must list at least one EgressFirewall destination" }}
     {{- end }}
-    {{- else }}
-    {{- /* Legacy self-managed fallback while NetworkPolicy is disabled. An
-           enabled NetworkPolicy requires exact API endpoints at render time. */}}
+    {{- range $apiTo }}
+    {{- if or (not (kindIs "map" .)) (ne (len .) 1) (not (or (hasKey . "nodeSelector") (hasKey . "cidrSelector") (hasKey . "dnsName"))) }}
+    {{- fail "each kubernetesApi.to entry needs exactly one of nodeSelector, cidrSelector or dnsName" }}
+    {{- end }}
     - type: Allow
-      to:
-        nodeSelector:
-          matchLabels:
-            node-role.kubernetes.io/control-plane: ""
+      to: {{ toJson . }}
       ports:
         - protocol: TCP
-          port: 6443
+          port: {{ $apiPort }}
     {{- end }}
     {{- end }}
     {{- range $hosts }}

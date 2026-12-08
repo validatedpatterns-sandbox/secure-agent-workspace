@@ -35,8 +35,7 @@ finish() {
 }
 
 render() {
-  helm template saw-test "${CHART}" --namespace "${SAW_NS}" \
-    -f "${REPO_ROOT}/tests/fixtures/saw-network-topology.yaml" "$@"
+  helm template saw-test "${CHART}" --namespace "${SAW_NS}" "$@"
 }
 
 echo "== offline chart checks =="
@@ -67,9 +66,10 @@ if rules[0].get("ports") != [
     {"protocol": "TCP", "port": 80},
 ]:
     sys.exit("node allow must be TCP 443 and 80 only")
-if rules[1] != {"type": "Allow", "to": {"cidrSelector": "192.0.2.10/32"},
+if rules[1] != {"type": "Allow", "to": {"nodeSelector": {"matchLabels": {
+        "node-role.kubernetes.io/control-plane": ""}}},
     "ports": [{"protocol": "TCP", "port": 6443}]}:
-    sys.exit("cleanup API allow must target the exact endpoint and port")
+    sys.exit("cleanup API allow must target the control-plane nodes on the API port")
 if "ports" in rules[-1] or "ports" in rules[-2]:
     sys.exit("the denies must not be limited to one port")
 names = []
@@ -125,7 +125,8 @@ fi
 if render --set networkPolicy.enabled=false | python3 -c '
 import sys, yaml
 firewall = next(d for d in yaml.safe_load_all(sys.stdin.read()) if d and d.get("kind") == "EgressFirewall")
-if {"type": "Allow", "to": {"cidrSelector": "192.0.2.10/32"},
+if {"type": "Allow", "to": {"nodeSelector": {"matchLabels": {
+        "node-role.kubernetes.io/control-plane": ""}}},
     "ports": [{"protocol": "TCP", "port": 6443}]} not in firewall["spec"]["egress"]:
     sys.exit("cleanup API allow disappeared during NetworkPolicy rollback")
 '; then

@@ -198,6 +198,7 @@ def test_vm_setup_replay_runs_after_archive_restore_and_before_completion(
     tmp.mkdir(exist_ok=True)
     events = []
     applier.wait_exec_ready = lambda *_: events.append("ready")
+    applier.wait_startup_setup = lambda *_: events.append("startup")
 
     def restore(*_):
         events.append("restore")
@@ -209,13 +210,16 @@ def test_vm_setup_replay_runs_after_archive_restore_and_before_completion(
 
     def cli(*args, **kwargs):
         assert args[:2] == ("sandbox", "exec")
-        command = args[args.index("--") + 1:]
-        assert command[:2] == ("sh", "-c")
+        assert kwargs == {"check": False, "quiet": True, "timeout": 900}
+        command = list(args[args.index("--") + 1:])
+        assert "export HOME=/sandbox" in command[2]
+        command[2] = command[2].replace("export HOME=/sandbox", "export HOME=" + str(home))
+        assert command[:2] == ["sh", "-c"]
         assert "exec true" in command[2]
         assert "after.sh" not in command[2]
         events.append("setup")
         result = subprocess.run(command, capture_output=True, text=True,
-                                env={"HOME": str(home), "TMPDIR": str(tmp),
+                                env={"HOME": str(tmp_path / "wrong-home"), "TMPDIR": str(tmp),
                                      "PATH": os.environ["PATH"]})
         assert result.returncode == 0, result.stderr
         return ab.Result(0, result.stdout, result.stderr)
@@ -233,18 +237,20 @@ def test_vm_setup_replay_runs_after_archive_restore_and_before_completion(
     state = applier.recover_migration(ws, toolbox, "running", ("", "replacement", ""))
 
     assert state == "running"
-    assert events == ["ready", "restore", "setup", "lock", "complete"]
+    assert events == ["ready", "startup", "restore", "setup", "lock", "complete"]
     assert json.loads((home / ".config/tool/config.json").read_text()) == {"endpoint": "current"}
     assert (home / "current-inference").read_text() == "https://new.example.test/v1 org/new"
     assert (home / "proof.txt").read_text() == "user work"
     assert not (home / "after-ran").exists()
 
 
+@pytest.mark.parametrize("failure", [7, 124], ids=["script-exit", "timeout"])
 def test_failed_vm_setup_replay_keeps_migration_record_for_retry(
-        ab, fake_env, config, profiles, creds, tmp_path):
+        ab, fake_env, config, profiles, creds, tmp_path, failure):
     ws, toolbox = _toolbox(profiles)
     toolbox.enabled = True
-    toolbox.setup = {"before": [{"name": "configure.sh", "run": "touch $HOME/configured"}]}
+    toolbox.setup = {"before": [{"name": "configure.sh", "run":
+        '#!/bin/sh\n[ ! -f "$TMPDIR/fail" ] || exit 7\ntouch "$HOME/configured"\n'}]}
     applier = make_applier(ab, config, creds)
     home, tmp = tmp_path / "home", tmp_path / "tmp"
     home.mkdir(exist_ok=True)
@@ -253,6 +259,7 @@ def test_failed_vm_setup_replay_keeps_migration_record_for_retry(
     completions = []
     attempts = []
     applier.wait_exec_ready = lambda *_: None
+    applier.wait_startup_setup = lambda *_: None
 
     def restore(*_):
         if not unpacked:
@@ -263,14 +270,20 @@ def test_failed_vm_setup_replay_keeps_migration_record_for_retry(
 
     def cli(*args, **kwargs):
         attempts.append("setup")
+        assert kwargs == {"check": False, "quiet": True, "timeout": 900}
+        command = list(args[args.index("--") + 1:])
+        assert "export HOME=/sandbox" in command[2]
+        command[2] = command[2].replace("export HOME=/sandbox", "export HOME=" + str(home))
         if len(attempts) == 1:
-            raise ab.InstallerError("setup failed")
-        command = args[args.index("--") + 1:]
+            if failure == 124:
+                return ab.Result(124, "", "timed out")
+            (tmp / "fail").touch()
+        else:
+            (tmp / "fail").unlink(missing_ok=True)
         result = subprocess.run(command, capture_output=True, text=True,
-                                env={"HOME": str(home), "TMPDIR": str(tmp),
+                                env={"HOME": str(tmp_path / "wrong-home"), "TMPDIR": str(tmp),
                                      "PATH": os.environ["PATH"]})
-        assert result.returncode == 0, result.stderr
-        return ab.Result(0, result.stdout, result.stderr)
+        return ab.Result(result.returncode, result.stdout, result.stderr)
 
     applier.cli = cli
     applier.recover_openclaw_lock = lambda *_: None
@@ -280,17 +293,18 @@ def test_failed_vm_setup_replay_keeps_migration_record_for_retry(
               "archive": str(tmp_path / "archive.tar.gz"), "sha256": "a" * 64}
     applier.migrations[key] = record
 
-    with pytest.raises(ab.InstallerError, match="setup failed"):
+    with pytest.raises(ab.InstallerError, match="setup replay failed.*archive is retained"):
         applier.recover_migration(ws, toolbox, "running", ("", "replacement", ""))
 
     assert applier.migrations[key] is record
     assert not completions
     assert (home / "user.txt").read_text() == "preserved"
+    (home / "user.txt").write_text("newer edit")
     applier.recover_migration(ws, toolbox, "running", ("", "replacement", ""))
     assert unpacked == ["once"]
     assert attempts == ["setup", "setup"]
     assert completions == ["complete"]
-    assert (home / "user.txt").read_text() == "preserved"
+    assert (home / "user.txt").read_text() == "newer edit"
     assert (home / "configured").exists()
 
 
@@ -314,8 +328,10 @@ def test_migration_replay_reconfigures_shipped_opencode_settings(ab, profiles, c
     config_path.write_text(json.dumps({"model": "saw/org/old", "custom": "keep",
                                        "provider": {"user-provider": {"name": "user"}}}))
 
+    assert "export HOME=/sandbox" in command
+    command = command.replace("export HOME=/sandbox", "export HOME=" + str(home))
     result = subprocess.run(["sh", "-c", command], capture_output=True, text=True,
-                            env={"HOME": str(home), "TMPDIR": str(tmp), "PATH": os.environ["PATH"]})
+                            env={"HOME": str(tmp_path / "wrong-home"), "TMPDIR": str(tmp), "PATH": os.environ["PATH"]})
 
     assert result.returncode == 0, result.stderr
     updated = json.loads(config_path.read_text())
@@ -355,3 +371,43 @@ def test_setup_script_home_overrides_the_supervisor_home(ab, tmp_path):
     assert (workspace / "seen").read_text().strip() == str(workspace)
     assert not any(image_home.iterdir())
     assert "export HOME" not in ab.setup_script(setup, {}, main="true")
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_startup_marker_records_before_script_result(ab, tmp_path, fail):
+    setup = {"before": [{"name": "configure.sh", "run":
+              "#!/bin/sh\n" + ("exit 7\n" if fail else "test ! -f \"$TMPDIR/saw-setup/before.done\"\n")}]}
+    result = subprocess.run(["sh", "-c", ab.setup_script(setup, {}, main="true", signal_ready=True)],
+                            capture_output=True, text=True,
+                            env={"HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": os.environ["PATH"]})
+    assert result.returncode == (7 if fail else 0)
+    assert (tmp_path / "saw-setup/before.done").exists() is not fail
+    assert (tmp_path / "saw-setup/before.failed").exists() is fail
+
+
+@pytest.mark.parametrize("state", ["delayed", "failed", "missing"])
+def test_migration_waits_for_startup_setup(ab, config, creds, profiles, tmp_path, state):
+    ws, sb = _toolbox(profiles)
+    sb.setup = SETUP
+    applier = make_applier(ab, config, creds)
+    marker_dir = tmp_path / "saw-setup"
+    marker_dir.mkdir()
+    if state == "failed":
+        (marker_dir / "before.failed").touch()
+    def cli(*args, **kwargs):
+        assert kwargs == {"check": False, "quiet": True, "timeout": 900}
+        command = list(args[args.index("--") + 1:])
+        if state == "delayed":
+            command[2] = '(sleep 0.1; touch "$TMPDIR/saw-setup/before.done") & ' + command[2]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=2,
+                                    env={"TMPDIR": str(tmp_path), "PATH": os.environ["PATH"]})
+            return ab.Result(result.returncode, result.stdout, result.stderr)
+        except subprocess.TimeoutExpired:
+            return ab.Result(124)
+    applier.cli = cli
+    if state == "delayed":
+        applier.wait_startup_setup(ws, sb)
+    else:
+        with pytest.raises(ab.InstallerError, match="startup setup.*archive is retained"):
+            applier.wait_startup_setup(ws, sb)

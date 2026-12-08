@@ -325,9 +325,9 @@ Open an agent:
 
 ```bash
 make sandbox-ui                                   # browser URLs for profile UIs
-SANDBOX_NAME=notebook make openclaw-tui           # terminal UI
-SANDBOX_NAME=notebook GUI_PORT=18790 make openclaw-gui
-SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make nemoclaw-tui
+SANDBOX_NAME=notebook make saw-tui           # terminal UI
+SANDBOX_NAME=notebook GUI_PORT=18790 make saw-gui
+SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make saw-tui
 openshell sandbox exec -n notebook -- sh          # a shell in the sandbox
 ```
 
@@ -518,7 +518,7 @@ running:
 Then remove the platform:
 
 ```bash
-./pattern.sh make pattern-uninstall   # Validated Pattern
+./pattern.sh make uninstall   # Validated Pattern
 make quickstart-delete                # quickstart
 ```
 

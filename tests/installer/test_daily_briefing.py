@@ -82,35 +82,46 @@ def test_the_bundle_is_enabled_with_capability_consent(
 def test_the_readers_are_declared_where_openclaw_expands_their_placeholders(
         ab, fake_env, config, briefing, briefing_secrets, catalog):
     """Found live: from the bundle's mcp.json the Slack reader got the literal
-    text ${SLACK_BOT_TOKEN} (Slack: invalid_auth). Re-declared in
+    text ${SLACK_API_TOKEN} (Slack: invalid_auth). Re-declared in
     openclaw.json, OpenClaw puts the provider's placeholder in."""
     creds = resolve(ab, briefing, briefing_secrets)
     applier(ab, config, creds).apply(briefing)
     cfg = fake_env.openshell_state()["sandboxes"]["personal-assistant/assistant"]["openclawConfig"]
     slack, gmail = cfg["mcp.servers.slack-reader"], cfg["mcp.servers.gmail-reader"]
     assert slack["args"] == ["/sandbox/harness/mcp/slack-reader.mjs"]
-    assert slack["env"]["SLACK_BOT_TOKEN"] == "${SLACK_BOT_TOKEN}"
+    assert slack["env"]["SLACK_API_TOKEN"] == "${SLACK_API_TOKEN}"
     assert gmail["env"]["GMAIL_ACCESS_TOKEN"] == "${GMAIL_ACCESS_TOKEN}"
     assert slack["env"]["NODE_EXTRA_CA_CERTS"] == "${NODE_EXTRA_CA_CERTS}"
 
 
-def test_openclaws_own_slack_channel_stays_off(
+# Environment variables OpenClaw reads as its own chat channels' credentials
+# (the default account's env fallback). A provider that hands its credential
+# to the sandbox under one of these names makes OpenClaw start that channel:
+# found live with SLACK_BOT_TOKEN, the gateway installed @openclaw/slack from
+# npm at startup (egress denied) and did not start.
+OPENCLAW_CHANNEL_ENV = {"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "DISCORD_BOT_TOKEN",
+                        "TELEGRAM_BOT_TOKEN", "MATTERMOST_BOT_TOKEN", "MATTERMOST_URL"}
+
+
+def test_no_profile_hands_a_credential_to_an_openclaw_channel():
+    """So the installer never switches channels off for a provider: no
+    shipped, deployment or demo profile uses a channel's env var."""
+    root = Path(__file__).resolve().parents[2]
+    paths = [*(root / "charts/governance-policy/profiles").rglob("*.yaml"),
+             *(root / "overrides/governance-profiles").glob("*.yaml"),
+             *(root / "demo/profiles").glob("*.yaml")]
+    for path in paths:
+        doc = yaml.safe_load(path.read_text()) or {}
+        names = {env for cred in doc.get("credentials") or [] for env in cred.get("env_vars") or []}
+        assert not names & OPENCLAW_CHANNEL_ENV, path.name
+
+
+def test_the_installer_leaves_openclaw_channels_alone(
         ab, fake_env, config, briefing, briefing_secrets, catalog):
-    """Found live: with the Slack provider attached, the gateway treats its
-    slack channel as configured, tries to install @openclaw/slack from npm at
-    startup (egress denied) and does not start. The provider is for the
-    harness's governed reads, not for an OpenClaw chat channel."""
     creds = resolve(ab, briefing, briefing_secrets)
     applier(ab, config, creds).apply(briefing)
     execs = [c[-1] for c in calls(fake_env, "sandbox", "exec") if c[3] == "assistant"]
-    scripts = "\n".join(execs)
-    assert "openclaw config set channels.slack.enabled false" in scripts
-    assert "channels.gmail" not in scripts
-    # The confinement stop script also recognizes gateway processes; select
-    # the script that actually installs and launches the supervisor.
-    gateway = next(i for i, s in enumerate(execs) if 'SUP=/sandbox/.saw/trusted/' in s)
-    channel = next(i for i, s in enumerate(execs) if "channels.slack.enabled" in s)
-    assert channel < gateway
+    assert not any("channels." in s for s in execs)
 
 
 def test_the_bundle_needs_the_slack_and_gmail_profiles(ab, fake_env, config, briefing,
@@ -151,7 +162,7 @@ def test_the_bundle_is_valid_and_the_chart_copy_matches():
     servers = json.loads((BUNDLE / "mcp.json").read_text())["mcpServers"]
     # The provider's placeholder, and the proxy CA (OpenClaw passes neither on).
     ca = {"NODE_EXTRA_CA_CERTS": "${NODE_EXTRA_CA_CERTS}"}
-    assert servers["slack-reader"]["env"] == {"SLACK_BOT_TOKEN": "${SLACK_BOT_TOKEN}", **ca}
+    assert servers["slack-reader"]["env"] == {"SLACK_API_TOKEN": "${SLACK_API_TOKEN}", **ca}
     assert servers["gmail-reader"]["env"] == {"GMAIL_ACCESS_TOKEN": "${GMAIL_ACCESS_TOKEN}", **ca}
 
 
@@ -231,7 +242,7 @@ def start_fake_api(tmp_path, **settings):
 def reader_env(tmp_path, port, **settings):
     import os
     return {**os.environ, "BRIEFING_DIR": str(tmp_path / "briefing"),
-            "SLACK_API_URL": f"http://127.0.0.1:{port}/slack", "SLACK_BOT_TOKEN": "slack-ph",
+            "SLACK_API_URL": f"http://127.0.0.1:{port}/slack", "SLACK_API_TOKEN": "slack-ph",
             "GMAIL_API_URL": f"http://127.0.0.1:{port}/gmail", "GMAIL_ACCESS_TOKEN": "gmail-ph",
             **settings}
 
@@ -362,7 +373,7 @@ def test_the_readers_return_only_new_messages(tmp_path):
         port = api.stdout.readline().strip()
         import os
         env = {**os.environ, "BRIEFING_DIR": str(tmp_path / "briefing"),
-               "SLACK_API_URL": f"http://127.0.0.1:{port}/slack", "SLACK_BOT_TOKEN": "slack-ph",
+               "SLACK_API_URL": f"http://127.0.0.1:{port}/slack", "SLACK_API_TOKEN": "slack-ph",
                "GMAIL_API_URL": f"http://127.0.0.1:{port}/gmail", "GMAIL_ACCESS_TOKEN": "gmail-ph"}
         first = mcp_call("slack-reader.mjs", env, "new_messages")
         assert [t["name"] for t in first[2]["result"]["tools"]] == ["new_messages", "channels"]
@@ -380,7 +391,7 @@ def test_the_readers_return_only_new_messages(tmp_path):
         items = Path(result["file"]).read_text().splitlines()
         assert [json.loads(i)["source"] for i in items] == ["slack", "gmail"]
         # A denial (here: a wrong token) comes back as a tool error, not a crash.
-        bad = mcp_call("slack-reader.mjs", {**env, "SLACK_BOT_TOKEN": "other"}, "new_messages")[3]["result"]
+        bad = mcp_call("slack-reader.mjs", {**env, "SLACK_API_TOKEN": "other"}, "new_messages")[3]["result"]
         assert bad["isError"] and "invalid_auth" in bad["content"][0]["text"]
         missing = mcp_call("gmail-reader.mjs", {k: v for k, v in env.items() if k != "GMAIL_ACCESS_TOKEN"},
                            "new_messages")[3]["result"]
@@ -803,7 +814,7 @@ def test_the_readers_trust_the_proxy_ca_themselves(tmp_path):
         port = api.stdout.readline().strip()
         base = {k: v for k, v in os.environ.items() if k != "NODE_EXTRA_CA_CERTS"}
         env = {**base, "BRIEFING_DIR": str(tmp_path / "briefing"),
-               "SLACK_API_URL": f"https://127.0.0.1:{port}/slack", "SLACK_BOT_TOKEN": "slack-ph"}
+               "SLACK_API_URL": f"https://127.0.0.1:{port}/slack", "SLACK_API_TOKEN": "slack-ph"}
         untrusted = mcp_call("slack-reader.mjs", env, "new_messages")[3]["result"]
         assert untrusted["isError"] and "SELF_SIGNED" in untrusted["content"][0]["text"]
         trusted = mcp_call("slack-reader.mjs", {**env, "BRIEFING_PROXY_CA": str(tmp_path / "cert.pem")},

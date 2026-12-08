@@ -23,7 +23,7 @@ Each sandbox provides an OpenShell gateway with OIDC authentication, governance 
                          |  |  Gateway :17670  |  |
                          |  |  Dashboard :8080 |  |
                          |  |  Agent :18789    |  |
-                         |  |  Docker sandboxes|  |
+                         |  |  Podman sandboxes|  |
                          |  +--------+---------+  |
                          |           |             |
                          |  +--------v---------+  |
@@ -67,14 +67,14 @@ qualification requirements.
 
 The `openshell-gateway-image` BuildConfig creates a Fedora 44 qcow2 image with:
 
-- Podman by default (`containerRuntime: podman`), or Docker CE with `containerRuntime: docker`; plus Node.js, Python3, cloud-init, openssh, qemu-guest-agent. See [Container runtime support](container-runtime.md).
-- `cloud-user` with sudo access (and the `docker` group only in the Docker variant)
+- Rootless Podman (`containerRuntime: podman`), Node.js, Python3, cloud-init, openssh and qemu-guest-agent. See [Container runtime support](container-runtime.md).
+- `cloud-user` with sudo access
 - Systemd user service for the OpenShell gateway (`openshell-gateway.service`)
 - First-boot setup service (`openshell-gateway-setup.service`) that starts the container runtime and enables the gateway; `saw-gateway-pki` generates gateway PKI in tmpfs through its systemd `ExecStartPre` drop-in
 
 The image is pushed to an internal ImageStream (`openshell-gateway:latest`). CDI imports it into each VM disk by default. A DataSource can be used for cloning instead.
 
-Build trigger: `make gateway-build-docker` (Docker variant) or `make gateway-build-podman` (Podman variant), or automatically via ArgoCD.
+Run `make gateway-build-podman` to build the SAW VM disk in-cluster, or let Argo CD trigger the build.
 
 ### Phase 2: Keycloak + OIDC
 
@@ -130,7 +130,7 @@ Before installing, `make check-oidc-ca` tells you which case you are in. It look
 `make prereqs-check` also runs this CA check as a warning. It does not change
 the cluster, but the CA check can save `ingress-ca.pem` in the current directory.
 
-To check from inside a VM (`make openshell-saw-vm-ssh` or `virtctl ssh`):
+To check from inside a VM (`make saw-vm-ssh` or `virtctl ssh`):
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' <issuer>/.well-known/openid-configuration
@@ -190,7 +190,7 @@ interactive sign-in. These local settings do not replace the VM settings below.
    - Validated pattern, every user: put it under `defaults.openshellSaw.oidc.caBundle` (a literal block, `caBundle: |`) in the saw-users values.
    - Validated pattern, one user: put it under that user's `values.oidc.caBundle` in `overrides/saw-users.yaml`.
      A user's `values` are admin input: whoever can change `overrides/saw-users.yaml` decides which CA that user's gateway and proxies trust, and can also turn off the proxies' verification (`dashboard.insecureSkipIssuerTlsVerify`). Treat write access to that file like admin access to those workspaces. The self-service portal never writes `values`.
-   - Quickstart, after `make -f Makefile-quickstart openshell-saw-create`: `helm upgrade <name> charts/openshell-saw -n <namespace> --reuse-values --set-file oidc.caBundle=ingress-ca.pem`.
+   - Quickstart, after `make saw-create`: `helm upgrade <name> charts/openshell-saw -n <namespace> --reuse-values --set-file oidc.caBundle=ingress-ca.pem`.
 
 3. **Restart the VM** so it reads the new config: `virtctl restart <user> -n saw-<user>`. On boot, the installer writes the issuer trust files described above and restarts the gateway. The console log shows `Trusting the issuer CA (N certificate(s)) for the gateway and the oauth2-proxies only`, then `install: Done`. Emptying the setting removes the files again.
 
@@ -499,7 +499,7 @@ Keycloak user management, redirect registration, and sandbox UI values.
 ```bash
 make ssh-key-generate           # Create SSH keypair
 make images-mirror               # Mirror the prebuilt golden image
-make gateway-build               # Or build with CONTAINER_RUNTIME=podman|docker
+make gateway-build-podman        # Or build the Podman gateway disk in-cluster
 make keycloak-deploy             # Deploy Keycloak (if not via Argo CD)
 make governance-deploy           # Deploy governance policy and interceptor
 ```
@@ -512,12 +512,12 @@ make governance-deploy           # Deploy governance policy and interceptor
 make saw-create OPENSHELL_SAW_NAME=my-saw
 
 # Access — NemoClaw sandbox
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=cuda-sandbox make nemoclaw-tui
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=cuda-sandbox GUI_PORT=18789 make nemoclaw-gui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=cuda-sandbox make saw-tui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=cuda-sandbox GUI_PORT=18789 make saw-gui
 
 # Access — OpenClaw sandbox
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=notebook make openclaw-tui
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=notebook GUI_PORT=18790 make openclaw-gui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=notebook make saw-tui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=notebook GUI_PORT=18790 make saw-gui
 
 # SSH into a sandbox
 make saw-ssh OPENSHELL_SAW_NAME=my-saw
@@ -636,8 +636,7 @@ and cleanup marker logic before using a different pattern or cluster group.
 The runner checks prerequisites, creates or recovers keys, mirrors the
 gateway image, deploys Keycloak and governance, signs in, creates a SAW,
 and waits up to 2400 seconds for both installer phases to be `Done`.
-It exercises `saw-list`, `saw-status`, `saw-configure`, VM SSH, and a
-deprecated alias. A person verifies logs, sandbox SSH, TUI, and GUI.
+It exercises `saw-list`, `saw-status`, `saw-configure`, and VM SSH. A person verifies logs, sandbox SSH, TUI, and GUI.
 Enter `yes` after each interactive check passes. The three executable
 checks send an inference request, verify owner access, and verify denial
 for the second user. Each must return the expected status code. A failed
@@ -736,7 +735,7 @@ dashboard Route.
 
 The `<name>-dashboard` Route forwards to the gateway Service on VM port 18789, but OpenClaw listens inside the sandbox container, which on OpenShell 0.1.x runs in its own network namespace with only loopback (network mode `none`, no port mappings). The Route therefore does not reach the OpenClaw UI and answers 503. Each sandbox has its own namespace, so several OpenClaw sandboxes all listen on 18789 without conflict.
 
-On the pattern path (Option A, including workspaces created in the self-service portal), a sandbox whose profile sets `ui: {route: true}` gets its own Route, `<user>-<workspace>-<sandbox>-ui.apps.<domain>`, signed in through Keycloak and open only to the workspace owner. The local-Keycloak quickstart path (Option B) also creates these Routes for enabled profile UIs. They reach OpenClaw through `openshell forward`, so they work on 0.1.x; see [Opening a sandbox UI](self-service-portal.md#sandbox-web-uis). Use `make sandbox-ui` to list them. `make openclaw-gui` and `make nemoclaw-gui` port-forward to the sandbox UI as another access method.
+On the pattern path (Option A, including workspaces created in the self-service portal), a sandbox whose profile sets `ui: {route: true}` gets its own Route, `<user>-<workspace>-<sandbox>-ui.apps.<domain>`, signed in through Keycloak and open only to the workspace owner. The local-Keycloak quickstart path (Option B) also creates these Routes for enabled profile UIs. They reach OpenClaw through `openshell forward`, so they work on 0.1.x; see [Opening a sandbox UI](self-service-portal.md#sandbox-web-uis). Use `make sandbox-ui` to list the routes or `make saw-gui` to open a port-forward to a selected sandbox.
 
 ### Web search in the default sandbox
 
@@ -809,44 +808,12 @@ the Helm-only `cleanupOnDelete=false` firewall caveat.
 
 ## Make target reference
 
-Targets renamed in earlier releases. The old names remain as aliases for one release. Each alias prints its
-replacement. Use `make help` to see all commands.
+Run `make help` to list the available targets.
 
-| Previous target | Current target |
-|---|---|
-| `check-prereqs` | `prereqs-check` |
-| `generate-keys` | `ssh-key-generate` |
-| `build-nemoclaw` | `sandbox-build` |
-| `build-nemoclaw-cli` | `cli-build` |
-| `build-gateway-podman` | `gateway-build-podman` |
-| `build-gateway-docker` | `gateway-build-docker` |
-| `build-governance-interceptor` | `governance-interceptor-build` |
-| `build-governance-interceptor-local` | `governance-interceptor-build-local` |
-| `copy-images` | `images-mirror` |
-| `keycloak` | `keycloak-deploy` |
-| `delete-keycloak` | `keycloak-delete` |
-| `delete-all` | `quickstart-delete` |
-| `openshell-saw-create` | `saw-create` |
-| `openshell-saw-configure-gateway` | `saw-configure` |
-| `openshell-saw-list` | `saw-list` |
-| `openshell-saw-logs` | `saw-logs` |
-| `openshell-saw-status` | `saw-status` |
-| `openshell-saw-vm-ssh` | `saw-vm-ssh` |
-| `openshell-saw-restart` | `saw-restart` |
-| `openshell-saw-ssh` | `saw-ssh` |
-| `openshell-saw-tui` | `saw-tui` |
-| `openshell-saw-gui` | `saw-gui` |
-| `openshell-saw-delete` | `saw-delete` |
-| `governance-list-profiles` | `governance-profile-list` |
-| `governance-add-profile` | `governance-profile-add` |
-| `governance-remove-profile` | `governance-profile-remove` |
-| `governance-create-profile` | `governance-profile-create` |
+Operator removal happens during pattern uninstall.
 
-`make gateway-build` selects Podman by default. Set
-`CONTAINER_RUNTIME=docker` for Docker. Other values fail before a build starts.
-`make pattern-uninstall` calls the standard `uninstall` target. The old
-`ssh-secret` target is gone. The chart creates a public key Secret for each
-SAW, and `saw-vm-ssh` updates it when needed.
+The chart creates a public key Secret for each SAW, and `saw-vm-ssh` updates
+it when needed.
 
 `saw-create`, `saw-delete`, `saw-status`, `saw-logs`, `saw-configure`, and
 user access targets require `OPENSHELL_SAW_NAME`. `saw-list`, `status`, and
@@ -860,16 +827,23 @@ CI namespace is refused. For `saw-create`, set `PROVIDER`, `MODEL`, and
 `IMAGE_TAG=latest` selects the CI-built gateway disk used by `images-mirror`;
 `IMAGE_TAG=sha-<commit>` selects a particular CI build. The chart's in-VM BOM
 separately pins OpenShell `0.1.10-rhaiv.0` by digest. See
-[the deployment guide](docs/deployment-guide.md#golden-image-tag).
+[Golden image tag](#golden-image-tag).
 
 If a prerequisite fails, inspect the reported CLI or operator and run
 `make prereqs-check` again. That check does not change the cluster.
 `make images-mirror` enables the registry route and stops on access errors.
 CI image names, tags, public pull checks, and retained upstream Quay dependencies
-are documented in [Container images](docs/container-images.md).
+are documented in [Container images](container-images.md).
 `make ssh-key-generate` and `make keycloak-deploy` keep existing keys and
 passwords. If a GUI port is in use, choose another `GUI_PORT`; the command
 will not stop the other process.
+
+Run `make credential-proxy-build` to build the credential proxy image on
+OpenShift. To build it locally, run the following from the repository root.
+
+```bash
+podman build -f credential-proxy/Containerfile -t localhost/saw-credential-proxy:dev credential-proxy
+```
 
 ## Uninstall and reinstall
 
@@ -886,8 +860,12 @@ leave a workspace running. Container audit history is retained separately.
 make saw-delete            # one quickstart workspace
 make keycloak-delete       # quickstart Keycloak and PostgreSQL
 make quickstart-delete     # quickstart Keycloak and image releases
-./pattern.sh make pattern-uninstall
+./pattern.sh make uninstall
 ```
+
+Direct script calls require `mark` or `cleanup` for `pattern-operator-cleanup.sh`
+and `pattern-pipelines-cleanup.sh`, and `pre-delete` or `delete` for `saw-delete.sh`.
+The Make targets pass the appropriate mode automatically.
 
 A full SAW uninstall first drains the Pattern-owned `openshell-rhdh` and
 `saw-users` Applications. The command sets their clustergroup `disabled`
@@ -895,9 +873,9 @@ overrides on the Pattern and waits for Argo to mark each child for pruning.
 It terminates any active sync and waits for foreground deletion before
 the framework removes operators and webhooks. The VM cleanup runs after this
 drain so a reconciling SAW Application cannot recreate a VM during teardown.
-If the drain fails, correct
-the reported problem and rerun `pattern-uninstall`. Those two overrides
-persist on the Pattern until uninstall completes.
+If the drain fails, correct the reported problem and rerun
+`./pattern.sh make uninstall`. Those two overrides persist on the Pattern
+until uninstall completes.
 
 To qualify a fresh RHDH-enabled installation, run the first check on the
 clean cluster and the second after installing with the configured site inputs:
@@ -955,7 +933,7 @@ A reinstall also depends on OpenShift Virtualization cleanup. Uninstall waits
 up to one hour for the Pattern-owned `openshift-cnv` namespace to disappear
 before checking whether its marked HyperConverged CRD is unused. A timeout
 returns an error. Check namespace termination, then rerun
-`./pattern.sh make pattern-uninstall` before installing again. A retained
+`./pattern.sh make uninstall` before installing again. A retained
 CRD can point OLM at a conversion webhook that no longer exists.
 
 When switching from an OperatorHub Quickstart to a clean Pattern test, confirm

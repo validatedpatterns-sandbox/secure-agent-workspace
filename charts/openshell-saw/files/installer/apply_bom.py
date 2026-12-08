@@ -668,8 +668,6 @@ HARNESS_IMAGE_MAX_BYTES = 512 * 1024 * 1024
 # Keys configure_harness may set; a shape change must unset the ones it
 # no longer wants, not leave them stale.
 HARNESS_CONFIG_KEYS = ("plugins.load.paths", "skills.load.extraDirs")
-# Provider types that are also OpenClaw chat channels.
-OPENCLAW_CHAT_CHANNELS = frozenset({"slack"})
 OPENCLAW_EXEC_ENV = ("OPENCLAW_HOME=/sandbox SQLITE_TMPDIR=/sandbox/.openclaw/state "
                      "TMPDIR=/sandbox/.openclaw/state OPENCLAW_NIX_MODE=0")
 # A marker that the installer started this sandbox's agent (the supervisor
@@ -3185,7 +3183,12 @@ class ProfileApplier:
         return _saw_core.tool_gate_identity(owner, self.cfg.get("ownerSubject"), ws.name, sb.name)
 
     def tool_gate_bundle(self, ws, sb):
+        # The harness's own tool rules join the base policy, as in container
+        # workspaces: a bundle adds tools without an installer change.
+        # prepare_harness runs first, so its description is here.
+        info = self.harness_info.get((ws.name, sb.name))
         return _saw_core.tool_gate_bundle(Path(__file__).resolve().parent, self.tool_gate_identity(ws, sb),
+                                          harness_rules=_saw_core.harness_tool_rules(info) if info else (),
                                           supervisor=gateway_supervisor_script(sb.host_automations))
 
     def prepare_tool_gate(self, ws, sb, existing=False):
@@ -4031,7 +4034,6 @@ class ProfileApplier:
         self.finalize_tool_audit(ws, sb)
         self.configure_harness(ws, sb, exec_cmd, OPENCLAW_EXEC_ENV)
         self.install_tool_gate(ws, sb, enable=True)
-        self.disable_provider_channels(ws, sb, exec_cmd, OPENCLAW_EXEC_ENV)
         self.launch_openclaw(ws, sb, exec_cmd, OPENCLAW_EXEC_ENV)
 
     def start_openclaw(self, ws, sb, provider):
@@ -4209,7 +4211,6 @@ class ProfileApplier:
         # openclaw_gateway_script restarts only on a harness refill, when none
         # is running, or when its settings changed; the files are in place either way.
         self.install_tool_gate(ws, sb, enable=True)
-        self.disable_provider_channels(ws, sb, exec_cmd, oc_env)
         self.launch_openclaw(ws, sb, exec_cmd, oc_env)
 
     def launch_openclaw(self, ws, sb, exec_cmd, oc_env):
@@ -4310,19 +4311,6 @@ class ProfileApplier:
             state.pop(model_id, None)
         self.cli(*exec_cmd, "sh", "-c",
                  f"printf '%s\\n' {shlex.quote(json.dumps(state, sort_keys=True))} > {MODEL_SETTINGS_STATE}")
-
-    def disable_provider_channels(self, ws, sb, exec_cmd, oc_env):
-        """Keep OpenClaw's own chat channel off for a provider that shares
-        its name (slack). The provider is for governed reads (the harness's
-        MCP servers); onboarding skips channels. Found live: with the Slack
-        provider attached, the gateway treats the slack channel as configured,
-        tries to install @openclaw/slack from npm at startup (egress denied)
-        and refuses to start; the UI then answers 502."""
-        types = {p.type for p in ws.providers if p.name in sb.providers}
-        for channel in sorted(types & OPENCLAW_CHAT_CHANNELS):
-            self.cli(*exec_cmd, "sh", "-c",
-                     f"{oc_env} openclaw config set channels.{channel}.enabled false",
-                     check=False)
 
     def configure_harness(self, ws, sb, exec_cmd, oc_env):
         """Point OpenClaw at the mounted bundle (openclaw_harness_config).
@@ -5578,7 +5566,7 @@ def openclaw_gateway_script(cfg, workspace, sandbox, oc_env, refilled=False, pro
         lines.append(f"openclaw config set gateway.controlUi.allowedOrigins {q(json.dumps(origins))}")
     # The gateway process keeps the environment it started with, so a
     # provider attached since (its credential placeholder, e.g.
-    # SLACK_BOT_TOKEN) reaches the agent only after a restart.
+    # SLACK_API_TOKEN) reaches the agent only after a restart.
     lines.append(f"# providers: {' '.join(sorted(providers))}")
     # Every setting above is fixed text (the secret stays "$secret"), so
     # their digest says whether the running gateway has them.

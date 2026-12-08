@@ -30,7 +30,7 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: v3.19.0
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - name: Install cluster cleanup clients
@@ -80,7 +80,7 @@ jobs:
           if [[ -d "$RUNNER_TEMP/pattern-e2e-auth" ]]; then
             rm -r "$RUNNER_TEMP/pattern-e2e-auth"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pattern-e2e-cleanup-results

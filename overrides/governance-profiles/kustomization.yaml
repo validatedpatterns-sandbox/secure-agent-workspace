@@ -23,3 +23,5 @@ configMapGenerator:
   - name: governance-interceptor-extra-profiles
     files:
       - custom-inference.yaml
+      # demo-developer (docs/demo-two-profiles.md)
+      - github-demo.yaml

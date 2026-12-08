@@ -10,7 +10,7 @@ PROFILES = ROOT / "charts" / "governance-policy" / "profiles"
 
 @pytest.mark.ci_external
 @pytest.mark.parametrize("name, token_url, env", [
-    ("slack", "https://slack.com/api/oauth.v2.access", "SLACK_BOT_TOKEN"),
+    ("slack", "https://slack.com/api/oauth.v2.access", "SLACK_API_TOKEN"),
     ("gmail", "https://oauth2.googleapis.com/token", "GMAIL_ACCESS_TOKEN")])
 def test_the_profile_declares_the_refresh_contract(name, token_url, env):
     doc = yaml.safe_load((PROFILES / f"{name}.yaml").read_text())

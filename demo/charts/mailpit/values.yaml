@@ -1,0 +1,40 @@
+# Mailpit in openshell-agents (mirrors the telemetry-proxy pattern): the
+# tenant setup Job delivers each participant's fixtures through the HTTP API
+# :8025 (/api/v1/send), and the agent reads them back through the read-only
+# view in front of that API. Auth-free, single container, ephemeral mail.
+enabled: true
+
+image: "axllent/mailpit:v1.31.4@sha256:b68349e3a014b90c5610bfb26b2ae36f3892d7b8cf25ee140c6c71c98d2fcf48"
+imagePullPolicy: IfNotPresent
+
+# SMTP listener and HTTP UI/API ports (Mailpit defaults)
+smtpPort: 1025
+uiPort: 8025
+
+# Ephemeral for the demo: mail lives in an emptyDir and is lost on pod
+# restart. Set a size, or leave size empty to skip the volume entirely.
+storage:
+  size: 64Mi
+
+# Basic auth for the UI and API (MP_UI_AUTH, "user:password" pairs separated
+# by spaces) from an existing Secret. Empty leaves Mailpit auth-free.
+# Mailpit has one shared mailbox: every login sees every user's mail, and
+# the demo reader's subject filter is not isolation. Fine for one demo user.
+# demo/demo-sources.sh creates saw-demo-sources-auth.
+auth:
+  secretName: ""
+  key: mailpit-ui-auth
+
+# Optional HTTPS edge Route for the demo UI/API; infrastructure demo opt-in
+# supplies its exact host. Standalone chart installs keep it disabled.
+route:
+  enabled: false
+  host: ""
+
+resources:
+  limits:
+    memory: 128Mi
+    cpu: 200m
+  requests:
+    memory: 32Mi
+    cpu: 10m

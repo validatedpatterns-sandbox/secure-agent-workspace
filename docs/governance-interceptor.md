@@ -194,7 +194,7 @@ The `binding_policy = "allowlist"` means only the explicitly listed RPCs are int
 
 The interceptor above does not see a tool call. The gateway only forwards the RPCs bound in its configuration (`CreateSandbox`, `CreateProvider`, `UpdateConfig`, `SubmitPolicyAnalysis`), and its timeout is too short for a person to approve something. Agent tool calls run inside the sandbox.
 
-`charts/governance-policy/tool-actions.yaml` is the tool policy (`allow`, `deny`, or `approval` per tool; `whenCommandMatches` narrows `exec`). The installer disk carries an identical copy. `saw-apply` fills a `saw-gate-*` podman volume on the host with this policy, the signed-in identity (`username` from `accessControl.owner`, `subject` from the resolved `ownerSubject`), and the plugin tree. Every OpenClaw and NemoClaw sandbox mounts it read-only at `/sandbox/.saw/trusted`. A generic toolbox sandbox gets no gate.
+`charts/governance-policy/tool-actions.yaml` is the tool policy (`allow`, `deny`, or `approval` per tool; `whenCommandMatches` narrows `exec`). The installer disk carries an identical copy. It names no harness tools: an enrolled harness adds rules for its own MCP tools from its `harness.yaml` ([tool actions](harness-bundles.md#tool-actions-for-the-bundles-mcp-tools)), after the base rules. `saw-apply` fills a `saw-gate-*` podman volume on the host with this policy and those rules, the signed-in identity (`username` from `accessControl.owner`, `subject` from the resolved `ownerSubject`), and the plugin tree. Every OpenClaw and NemoClaw sandbox mounts it read-only at `/sandbox/.saw/trusted`. A generic toolbox sandbox gets no gate.
 
 OpenClaw loads `saw-tool-gate` from `/sandbox/.saw/trusted/plugin` through `plugins.load.paths`. The installer appends it to a restrictive `plugins.allow`, enables it, and verifies that OpenClaw reports it loaded from the trusted mount. Each policy read is hashed against a SHA-256 constant embedded in the mounted plugin. A mismatch denies the call with rule `policy-hash`.
 
@@ -228,7 +228,8 @@ Residual risk: the supervisor and the gateway run as the sandbox user, so an age
 
 The gate tests live in `charts/openshell-saw/files/installer/tool-gate.test.mjs`
 and `tests/installer/test_tool_gate.py`. They run in `make test` and CI.
-`make test-tool-gate` runs the Node unit tests alone. See the
+`make test TEST_PATHS=tests/installer/test_tool_gate.py` runs the focused
+tool-action gate tests and requires Node. See the
 [testing guide](testing.md) for required tools and CI coverage.
 
 ## Audit Trail

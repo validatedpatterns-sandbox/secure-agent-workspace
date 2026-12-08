@@ -152,10 +152,11 @@ def extra_profiles():
 @pytest.mark.ci_external
 def test_the_shipped_kustomization_publishes_the_custom_inference_profile():
     kustomization = yaml.safe_load((EXTRA_DIR / "kustomization.yaml").read_text()) or {}
-    assert kustomization["configMapGenerator"] == [{
-        "name": "governance-interceptor-extra-profiles",
-        "files": ["custom-inference.yaml"],
-    }]
+    generator, = kustomization["configMapGenerator"]
+    assert generator["name"] == "governance-interceptor-extra-profiles"
+    # custom-inference first; a deployment adds its own profiles after it.
+    assert generator["files"][0] == "custom-inference.yaml"
+    assert all((EXTRA_DIR / name).is_file() for name in generator["files"])
 
 
 @pytest.mark.ci_external

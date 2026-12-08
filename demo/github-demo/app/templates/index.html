@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kudos Board</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; color: #151515; }
+    h1 { color: #ee0000; margin-bottom: 0.25rem; }
+    .subtitle { color: #6a6e73; margin-top: 0; }
+    .empty { color: #6a6e73; font-style: italic; }
+    ul.kudos { list-style: none; padding: 0; }
+    ul.kudos li { border: 1px solid #d2d2d2; border-radius: 6px; padding: 0.75rem; margin-bottom: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>Kudos Board</h1>
+  <p class="subtitle">Say thanks to a teammate.</p>
+
+  {% if kudos %}
+  <ul class="kudos" id="kudos-list">
+    {% for item in kudos %}
+    <li>{{ item }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty" id="empty-state">No kudos yet.</p>
+  {% endif %}
+</body>
+</html>

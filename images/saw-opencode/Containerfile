@@ -1,0 +1,90 @@
+# The demo-developer sandbox (docs/demo-two-profiles.md): opencode, gh, git,
+# Python with the demo's test packages, and rg, on the same AIPCC agentic
+# runtime as saw-openclaw, so the sandbox user, /sandbox layout and OpenShell
+# tools are the ones SAW already runs.
+# The lockfile pins opencode and its OpenAI-compatible provider package.
+ARG SOURCE_IMAGE=quay.io/aipcc/base-images/agentic/openclaw@sha256:1f4e62b4ebd88639f7c820265f110f5d53cc0ba31d68ffea027379ecfa6bf480
+
+# gh, ripgrep (rg, for opencode's search tools) and a standalone Python, from
+# their release tarballs, each checked against its published checksum. The
+# runtime image has no curl, no package manager and no Python, so fetch them
+# in a UBI stage.
+FROM registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c AS tools
+ARG GH_VERSION=2.106.0
+ARG GH_SHA256_AMD64=a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
+ARG GH_SHA256_ARM64=5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
+ARG PYTHON_RELEASE=20261201
+# Not PYTHON_VERSION: the UBI image sets that as ENV, which wins over ARG.
+ARG CPYTHON_VERSION=3.12.16
+ARG PYTHON_SHA256_AMD64=ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55
+ARG PYTHON_SHA256_ARM64=e1ce94941e27f99e4cdbabdfe5e82d05a35b76afbae977b8531d4afcd35b2566
+# x86_64: the static musl build; aarch64: the only Linux build published.
+ARG RG_VERSION=15.1.0
+ARG RG_SHA256_AMD64=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
+ARG RG_SHA256_ARM64=2b661c6ef508e902f388e9098d9c4c5aca72c87b55922d94abdba830b4dc885e
+ARG TARGETARCH
+USER 0
+RUN arch="${TARGETARCH:-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')}" \
+    && case "$arch" in \
+         amd64) gh_sum="$GH_SHA256_AMD64"; py_sum="$PYTHON_SHA256_AMD64"; py_arch=x86_64; \
+                rg_sum="$RG_SHA256_AMD64"; rg_target=x86_64-unknown-linux-musl ;; \
+         arm64) gh_sum="$GH_SHA256_ARM64"; py_sum="$PYTHON_SHA256_ARM64"; py_arch=aarch64; \
+                rg_sum="$RG_SHA256_ARM64"; rg_target=aarch64-unknown-linux-gnu ;; \
+         *) exit 1 ;; esac \
+    && curl -fsSL -o /tmp/gh.tgz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz" \
+    && echo "${gh_sum}  /tmp/gh.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/gh.tgz -C /tmp \
+    && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_${arch}/bin/gh" /gh \
+    && curl -fsSL -o /tmp/rg.tgz "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-${rg_target}.tar.gz" \
+    && echo "${rg_sum}  /tmp/rg.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/rg.tgz -C /tmp \
+    && install -m 0755 "/tmp/ripgrep-${RG_VERSION}-${rg_target}/rg" /rg \
+    && curl -fsSL -o /tmp/python.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_RELEASE}/cpython-${CPYTHON_VERSION}%2B${PYTHON_RELEASE}-${py_arch}-unknown-linux-gnu-install_only.tar.gz" \
+    && echo "${py_sum}  /tmp/python.tgz" | sha256sum -c - \
+    && mkdir -p /opt && tar -xzf /tmp/python.tgz -C /opt
+
+FROM ${SOURCE_IMAGE}
+ARG OPENCODE_VERSION=1.19.6
+ARG GH_VERSION=2.106.0
+ARG IMAGE_USER=sandbox:sandbox
+USER 0
+# Everything installs under /usr/local: the sandbox filesystem policy
+# (charts/governance-policy/policy.yaml) reads /usr, not /opt.
+COPY package.json package-lock.json /usr/local/lib/opencode/
+# opencode-ai ships each platform's binary as an optional package; link the
+# glibc one for this architecture directly (no install script needed).
+RUN cd /usr/local/lib/opencode && npm ci --omit=dev \
+    && npm cache clean --force \
+    && test "$(node -p 'require("./node_modules/opencode-ai/package.json").version')" = "${OPENCODE_VERSION}" \
+    && bin=$(ls /usr/local/lib/opencode/node_modules/opencode-linux-*/bin/opencode | grep -v -e musl -e baseline | head -n1) \
+    && test -x "$bin" && ln -sf "$bin" /usr/local/bin/opencode \
+    && test -d /sandbox && chmod 1777 /sandbox
+COPY --from=tools /gh /usr/local/bin/gh
+COPY --from=tools /rg /usr/local/bin/rg
+COPY --from=tools /opt/python /usr/local/python
+RUN ln -sf /usr/local/python/bin/python3 /usr/local/bin/python3 \
+    && ln -sf /usr/local/python/bin/python3 /usr/local/bin/python \
+    && ln -sf /usr/local/python/bin/pip3 /usr/local/bin/pip3 \
+    && ln -sf /usr/local/python/bin/pip3 /usr/local/bin/pip
+# The agentic SDLC demo's packages (the application's tests), from a
+# hash-locked list. Installed here because the sandbox's network policy allows
+# no package downloads.
+COPY requirements-demo.txt /usr/local/lib/saw-demo/requirements.txt
+RUN /usr/local/python/bin/python3 -m pip install --no-cache-dir --require-hashes \
+        -r /usr/local/lib/saw-demo/requirements.txt \
+    && ln -sf /usr/local/python/bin/pytest /usr/local/bin/pytest
+LABEL io.openshell.harness.version="opencode-${OPENCODE_VERSION}" \
+      org.opencontainers.image.version="${OPENCODE_VERSION}" \
+      description="SAW opencode ${OPENCODE_VERSION} with gh ${GH_VERSION} on the AIPCC runtime"
+USER ${IMAGE_USER}
+# The agentic SDLC demo also needs git, the application's test packages and
+# rg; fail the build here rather than in the demo.
+RUN opencode --version && gh --version && git --version && rg --version \
+    && pytest --version && python3 -c "import flask, requests"
+# Container workspaces run the sandbox as OpenShift's per-namespace UID, not
+# the image's sandbox user, and only the openclaw types get TMPDIR=/tmp from
+# the runtime. The base image's TMPDIR (/sandbox/.openclaw/state) is not
+# writable by that UID, so OpenShell's Landlock probe could not start; HOME
+# (/sandbox) is world-writable with the sticky bit for opencode's and git's
+# dotfiles.
+ENV XDG_CACHE_HOME=/tmp/.cache TMPDIR=/tmp SQLITE_TMPDIR=/tmp

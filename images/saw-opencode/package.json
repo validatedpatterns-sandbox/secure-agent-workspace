@@ -1,0 +1,9 @@
+{
+  "name": "saw-opencode",
+  "private": true,
+  "description": "opencode for the SAW demo-developer sandbox",
+  "dependencies": {
+    "opencode-ai": "1.19.6",
+    "@ai-sdk/openai-compatible": "3.0.98"
+  }
+}

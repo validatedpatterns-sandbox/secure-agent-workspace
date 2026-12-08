@@ -1,0 +1,229 @@
+{
+  "apiVersion": "v1",
+  "kind": "Pod",
+  "metadata": {
+    "name": "cc-test-supervisor",
+    "namespace": "saw-confidential-validation"
+  },
+  "spec": {
+    "activeDeadlineSeconds": 90,
+    "automountServiceAccountToken": false,
+    "containers": [
+      {
+        "command": [
+          "/openshell-supervisor",
+          "--backend-descriptor-file",
+          "/.openshell/supervisor/runtime-descriptor.json",
+          "--auth-bundle-file",
+          "/.openshell/supervisor/auth.json",
+          "--workdir",
+          "/sandbox",
+          "--health-socket-path",
+          "/run/openshell/health.sock",
+          "--health-port",
+          "5501"
+        ],
+        "env": [
+          {
+            "name": "OPENSHELL_ADMITTED_ISOLATION_BACKEND",
+            "value": "openshell-sandbox"
+          },
+          {
+            "name": "OPENSHELL_ENDPOINT",
+            "value": "https://gateway:8080"
+          },
+          {
+            "name": "OPENSHELL_SANDBOX_ID",
+            "value": "pair"
+          },
+          {
+            "name": "OPENSHELL_SANDBOX",
+            "value": "demo"
+          },
+          {
+            "name": "OPENSHELL_MAIN_PROCESS_SPEC",
+            "value": "{}"
+          },
+          {
+            "name": "OPENSHELL_K8S_SA_TOKEN_FILE",
+            "value": "/var/run/secrets/openshell/token"
+          },
+          {
+            "name": "OPENSHELL_SSH_SOCKET_PATH",
+            "value": "/run/openshell/ssh.sock"
+          },
+          {
+            "name": "OPENSHELL_SSH_SOCKET_SHARED",
+            "value": "true"
+          },
+          {
+            "name": "OPENSHELL_PROXY_TLS_DIR",
+            "value": "/run/openshell/proxy-tls"
+          },
+          {
+            "name": "OPENSHELL_PROXY_CA_CERT",
+            "value": "/.openshell/supervisor/proxy-ca.crt"
+          },
+          {
+            "name": "OPENSHELL_PROXY_CA_KEY",
+            "value": "/.openshell/supervisor/proxy-ca.key"
+          },
+          {
+            "name": "OPENSHELL_LOG_LEVEL",
+            "value": "info"
+          },
+          {
+            "name": "OPENSHELL_TELEMETRY_ENABLED",
+            "value": "false"
+          },
+          {
+            "name": "OPENSHELL_NETWORK_RUNTIME_CAPABILITIES"
+          },
+          {
+            "name": "OPENSHELL_GATEWAY_TLS_SERVER_NAME",
+            "value": "gateway"
+          },
+          {
+            "name": "OPENSHELL_TLS_CA",
+            "value": "/.openshell/supervisor/client-ca.crt"
+          },
+          {
+            "name": "SAW_CONFIDENTIAL_BOOTSTRAP_JSON",
+            "value": "{\"schemaVersion\":2,\"policy\":{\"markerPrefix\":\"saw-cred\",\"allowHosts\":[\"api.example.test\"],\"profiles\":{\"nvidia\":[\"api.example.test\"]},\"bindings\":[{\"secret\":\"inference\",\"key\":\"api_key\",\"providers\":[\"nvidia\"]}]},\"resources\":{\"inference\":\"default/saw-cc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/value\"},\"publicCAFile\":\"/run/openshell/saw-proxy-ca.pem\",\"nativeCredentials\":{\"schemaVersion\":2,\"owner\":\"cc-test\",\"registration\":\"0123456789abcdef\",\"bindings\":{\"NVIDIA_API_KEY\":{\"resource\":\"default/saw-cc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/value\",\"key\":\"api_key\",\"valueFormat\":\"raw\",\"endpoints\":[{\"host\":\"api.example.test\",\"port\":443,\"path\":\"/v1\"}]}}}}"
+          }
+        ],
+        "image": "ghcr.io/mtalvi/saw-confidential-supervisor-validation@sha256:946f7dc1758e8b3b34370e85666be95cc72970a82bd0c08b09ac98e4b6521351",
+        "imagePullPolicy": "IfNotPresent",
+        "name": "supervisor",
+        "readinessProbe": {
+          "failureThreshold": 3,
+          "periodSeconds": 1,
+          "successThreshold": 1,
+          "tcpSocket": {
+            "port": 5501
+          },
+          "timeoutSeconds": 1
+        },
+        "resources": {
+          "limits": {
+            "memory": "3Gi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "3Gi"
+          }
+        },
+        "securityContext": {
+          "allowPrivilegeEscalation": false,
+          "capabilities": {
+            "drop": [
+              "ALL"
+            ]
+          },
+          "readOnlyRootFilesystem": true,
+          "runAsGroup": 1000760000,
+          "runAsNonRoot": true,
+          "runAsUser": 1000760000
+        },
+        "terminationMessagePath": "/dev/termination-log",
+        "terminationMessagePolicy": "FallbackToLogsOnError",
+        "volumeMounts": [
+          {
+            "mountPath": "/.openshell/supervisor",
+            "name": "bootstrap",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/var/run/secrets/openshell",
+            "name": "sa-token",
+            "readOnly": true
+          },
+          {
+            "mountPath": "/run/openshell",
+            "name": "run"
+          },
+          {
+            "mountPath": "/var/log",
+            "name": "logs"
+          }
+        ]
+      }
+    ],
+    "dnsPolicy": "ClusterFirst",
+    "enableServiceLinks": false,
+    "nodeSelector": {
+      "amd.feature.node.kubernetes.io/snp": "true",
+      "node-role.kubernetes.io/master": ""
+    },
+    "overhead": {
+      "cpu": "250m",
+      "memory": "350Mi",
+      "sev-snp.amd.com/esids": "1"
+    },
+    "preemptionPolicy": "PreemptLowerPriority",
+    "priority": 0,
+    "restartPolicy": "Never",
+    "runtimeClassName": "kata-cc",
+    "schedulerName": "default-scheduler",
+    "securityContext": {
+      "fsGroup": 1000760000,
+      "fsGroupChangePolicy": "OnRootMismatch",
+      "seLinuxOptions": {
+        "level": "s0:c28,c2"
+      },
+      "seccompProfile": {
+        "type": "RuntimeDefault"
+      }
+    },
+    "serviceAccountName": "default",
+    "terminationGracePeriodSeconds": 30,
+    "tolerations": [
+      {
+        "effect": "NoExecute",
+        "key": "node.kubernetes.io/not-ready",
+        "operator": "Exists",
+        "tolerationSeconds": 300
+      },
+      {
+        "effect": "NoExecute",
+        "key": "node.kubernetes.io/unreachable",
+        "operator": "Exists",
+        "tolerationSeconds": 300
+      },
+      {
+        "effect": "NoSchedule",
+        "key": "node.kubernetes.io/memory-pressure",
+        "operator": "Exists"
+      }
+    ],
+    "volumes": [
+      {
+        "emptyDir": {},
+        "name": "bootstrap"
+      },
+      {
+        "name": "sa-token",
+        "projected": {
+          "defaultMode": 288,
+          "sources": [
+            {
+              "serviceAccountToken": {
+                "audience": "openshell-gateway",
+                "expirationSeconds": 600,
+                "path": "token"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "emptyDir": {},
+        "name": "run"
+      },
+      {
+        "emptyDir": {},
+        "name": "logs"
+      }
+    ]
+  }
+}

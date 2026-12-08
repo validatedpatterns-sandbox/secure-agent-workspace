@@ -53,6 +53,14 @@ host cgroup can kill QEMU before the agent starts. Review the resulting total
 reservation against node capacity. Peer-pod memory remains controlled by its
 cloud VM configuration. See the vendor's [TEE memory sizing guidance](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.13/html/deploying_confidential_containers_on_bare-metal_servers/configure-cc-overview_metal-cc).
 
+For native supervisors, the driver also sets the `run` and `logs` emptyDir
+volumes to `medium: Memory`. Kata creates these as tmpfs inside the confidential
+VM. Their contents consume guest RAM and disappear with that VM; they are not
+shared host tmpfs directories. Review the actual guest storage requests when
+qualifying an operator release. This does not change the bootstrap identity
+volume or approve disk-backed volumes without working guest encryption tools.
+Unexpected or substituted temporary volumes cause the driver to reject launch.
+
 Use `overrides/confidential-single-node.example.yaml` for a deliberately selected
 single-node master pool, and set `bareMetal.nfd.createInstance=false` when
 reusing NFD. Do not use a worker-only selector on such a cluster. MachineConfig
@@ -122,6 +130,10 @@ digests. Recalculate references after artifact, firmware or runtime changes.
 
 Native SNP uses launch measurements and reported TCB values. Native TDX uses
 MRTD, RTMR1/2 and XFAM. Azure uses the selected guest's vTPM PCR03/08/09/11/12.
+SNP TCB references (`snp_bootloader`, `snp_microcode`, `snp_snp_svn`,
+`snp_tee_svn`) are arrays of JSON integers from 0 through 255, such as `[12]`.
+Trustee emits these claims as numbers and RVPS preserves their types; `["12"]`
+cannot match them. Launch measurements, PCRs and initdata remain strings.
 Do not invent PCR claims for an evidence format that does not contain them, or
 automatically approve values observed in an untrusted guest.
 
@@ -151,6 +163,28 @@ configuration, owner/registration, provider endpoint and KBS URI into that
 policy. Deny arbitrary exec, policy replacement and unrestricted container/file
 injection. Validate against requests from the target runtime; a fixture from a
 different OpenShift release is insufficient.
+
+For a native CRI-O 1.35 / OCI 1.3.0 supervisor, the explicit compiler is
+`tools/confidential/native-policy.py`. Its [pinned inputs and scope](../tools/confidential/policy-assets/README.md)
+include fixed Kata 4.4.0 generator rules, the native handler, pause image digest
+and API Service IP. Generate a policy for the reviewed admitted Pod, recording
+any generator-only field exclusions while retaining those settings on the
+actual Pod. Do not use `--silent-unsupported-fields`. Then compile it:
+
+```sh
+python3 tools/confidential/native-policy.py --pod /approved/admitted-pod.json \
+  --generated-policy /approved/genpolicy.rego \
+  --runtime-profile /approved/runtime-profile.json --output /new/policy.rego
+```
+
+The runtime profile has exactly `name: crio-1.35-oci-1.3.0-v1`, `handler`
+(`kata-snp` or `kata-tdx`), `pauseImage` (a digest reference), and `apiServiceIP`.
+This compiler pins the exact Pod name, command, image and declared environment,
+including the full public bootstrap exactly once. It preserves the vendor's
+storage checks and requires ephemeral encryption for encrypted emptyDir disks.
+It removes request-printing diagnostics. It does not approve a replacement Pod,
+install an enrollment service or establish TDX hardware qualification. Rebuild
+and review the policy when the approved launch changes.
 
 ```sh
 python3 scripts/confidential-initdata.py --hardware amd-snp \

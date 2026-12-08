@@ -369,6 +369,59 @@ Same-process key refresh is not part of this implementation: a successful
 release is cached until controlled supervisor replacement. Revocation cannot
 erase a key already released into a running process.
 
+For a controlled rotation, record the registration, namespace UID, current
+supervisor Pod UID, retained PVC UIDs and approved initdata digest. Create a
+harmless owner file and record its digest when qualifying data retention. Change
+only the registration's exact Vault value using the site's normal secret writer;
+never put the value in command arguments or workspace values. Wait for natural
+ESO refresh, the bridge's new verified checkpoint and a completed KBS rollout.
+An ESO Ready condition alone does not prove that KBS is serving the new version.
+
+Use the normal SAW lifecycle to stop the workspace. For static configuration,
+increment the owner's `intentGeneration` and set `desiredState: Stopped`; update
+the site's explicit `desiredState` too if it is set. Wait for that exact observed
+generation to report Stopped and for the workload Pods to disappear. Preserve
+the controller's receipts, immutable enrollment and retained PVCs. A failed
+managed sandbox must not be silently adopted or recreated by editing receipts.
+Start the next generation with `desiredState: Running`. A previously reviewed
+native cohort allowance can remain during a value-only rotation when its
+namespace identity and measurement approval are unchanged. Verify a new
+supervisor Pod UID, fresh attestation and exact-resource release from its actual
+source, configuration activation, the retained file digest and an authorized
+provider request. A Running Pod alone is insufficient evidence.
+
+To revoke one registration's attestation approval, first stop its supervisors
+and close their workload allowances. Publish a reviewed reference bundle that
+omits that registration's binding, update `configuration.referenceSHA256`, and
+wait for Vault/ESO, the configuration job and KBS rollout to converge. Preserve
+the independent firmware references, expiry and measured-registration history.
+The bridge's staged mappings may remain during this authorization test: a
+staged value must still be denied to a revoked guest. The native cohort helper
+must refuse an allowance for a registration without its measured approval.
+An empty reference bundle is rejected; use the
+[bridge retirement procedure](trustee-credential-bridge.md#failure-removal-and-trust-boundaries)
+when retiring the final mapping.
+
+Qualify revocation with synthetic values and a fresh guest/session. A deliberate
+negative test may need a separately reviewed exact-source `/32` or `/128`
+allowance after checking the new Pod UID and unchanged measured launch against
+the completed revoked KBS configuration. This grants connectivity for the test,
+not release authorization. Record successful evidence verification followed by
+the actual resource-policy denial, zero successful resource releases and bounded
+supervisor startup failure. A timeout or blocked network is not policy-denial
+proof. Remove the test allowance and stop the guest afterward. Restore an
+approval only as an explicit rollback to the same reviewed registration and
+measurements; never reassign a retired digest to another owner.
+
+When diagnosing startup, separate credential activation from the ordinary
+agent's main process. A gateway configuration-acceptance receipt and a KBS
+resource response can succeed even if the agent later exits. Inspect safe
+authorized gateway diagnostics and agent logs before changing attestation.
+An OpenClaw temporary-directory error requires a compatible pinned agent image
+and safe storage permissions; weakening guest policy, TLS or credential checks
+does not repair it. Keep that application failure visible in qualification
+results until overall workspace readiness and inference also pass.
+
 Before disabling, retire confidential registrations, close workload allowances,
 detach resources and revoke permissions. Do not automatically uninstall shared
 operators or delete node MachineConfigs; reversal may require maintenance and

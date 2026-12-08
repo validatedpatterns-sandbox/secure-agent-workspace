@@ -813,7 +813,7 @@ def setup_digest(setup):
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
-def setup_script(setup, env, main=SETUP_MAIN, home=None):
+def setup_script(setup, env, main=SETUP_MAIN, home=None, signal_ready=False):
     """The POSIX sh command a generic sandbox runs: write the setup files and
     scripts under $HOME, run the before scripts (a failure stops the sandbox),
     start the after scripts in the background, then exec the main command.
@@ -829,6 +829,10 @@ def setup_script(setup, env, main=SETUP_MAIN, home=None):
     # Scripts and the after log go to TMPDIR (writable for every sandbox UID);
     # files go under $HOME, which the image must let the sandbox user write.
     lines = ["set -eu", 'saw_setup="${TMPDIR:-/tmp}/saw-setup"', 'mkdir -p "$saw_setup"']
+    if signal_ready:
+        # Outside /sandbox: an archive restore must never supply readiness.
+        lines += ['rm -f "$saw_setup/before.done" "$saw_setup/before.failed"',
+                  "trap 'touch \"$saw_setup/before.failed\"' EXIT"]
     if home:
         lines.append(f"export HOME={q(home)}")
     for name in SETUP_ENV:
@@ -847,6 +851,8 @@ def setup_script(setup, env, main=SETUP_MAIN, home=None):
     for name, target in steps["before"]:
         lines.append("echo %s >&2" % q("saw setup: before " + name))
         lines.append(target)
+    if signal_ready:
+        lines += ['touch "$saw_setup/before.done"', 'trap - EXIT']
     if steps["after"]:
         body = "; ".join("echo %s; %s || echo %s" % (q("saw setup: after " + name), target,
                                                      q("saw setup: after " + name + " failed"))

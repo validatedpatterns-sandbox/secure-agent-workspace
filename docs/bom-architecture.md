@@ -292,3 +292,17 @@ User → OpenClaw TUI/GUI
 | `openclaw-gui` | OpenClaw sandbox GUI | `... GUI_PORT=18790 make openclaw-gui` |
 | `openshell-saw-tui` | Alias for nemoclaw-tui | `make saw-tui` |
 | `openshell-saw-gui` | Alias for nemoclaw-gui | `make saw-gui` |
+
+### VM setup migration on upgrade
+
+The setup digest version forces one recreation of existing generic VM
+sandboxes with setup on the first apply after this upgrade. The installer
+preserves `/sandbox`, but open sessions end. Startup setup must finish before
+restore starts. A completion marker outside `/sandbox` prevents startup and
+restore from writing the same files at the same time. Startup wait and replay
+each have a 900-second limit. Failure keeps the archive and migration record.
+
+After restore, current setup files and `before` scripts run against `/sandbox`.
+Thus `before` scripts run both at startup and after a successful restore, and
+can run again on retry. They must tolerate repeated execution. Migration does
+not rerun `after` scripts.

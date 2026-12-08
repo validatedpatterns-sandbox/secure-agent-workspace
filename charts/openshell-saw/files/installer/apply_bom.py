@@ -3445,6 +3445,8 @@ class ProfileApplier:
         recreates the sandbox. "" without setup."""
         if not sb.setup:
             return ""
+        # Force one repair on upgrade: older restores could overwrite setup.
+        # This preserves /sandbox, but recreation ends open sandbox sessions.
         return hashlib.sha256(b"vm-setup-v2\n" + self.sandbox_command(ws, sb).encode()).hexdigest()[:16]
 
     def sandbox_setup_env(self, ws, sb):
@@ -3470,14 +3472,30 @@ class ProfileApplier:
         replay = {key: setup[key] for key in ("files", "before") if setup.get(key)}
         if not replay:
             return ""
-        return setup_script(replay, self.sandbox_setup_env(ws, sb), main="true")
+        return setup_script(replay, self.sandbox_setup_env(ws, sb), main="true", home="/sandbox")
+
+    SETUP_REPLAY_SECONDS = 900
+
+    def wait_startup_setup(self, ws, sb):
+        """Do not restore over files or scripts still used by startup setup."""
+        if not sb.setup:
+            return
+        script = ('saw_setup="${TMPDIR:-/tmp}/saw-setup"; '
+                  'while [ ! -f "$saw_setup/before.done" ]; do '
+                  '[ ! -f "$saw_setup/before.failed" ] || exit 1; sleep 1; done')
+        result = self.cli("sandbox", "exec", "-n", sb.name, *ws_args(ws.name),
+                          "--no-tty", "--", "sh", "-c", script,
+                          check=False, quiet=True, timeout=self.SETUP_REPLAY_SECONDS)
+        if not result.ok:
+            raise InstallerError(f"startup setup did not complete for '{sb.name}'; "
+                                 "the verified archive is retained for retry")
 
     def sandbox_command(self, ws, sb):
         """`sleep infinity`, or for a generic sandbox with setup, the script
         that writes its files and runs its scripts first (setup_script)."""
         if not sb.setup:
             return SETUP_MAIN
-        return setup_script(sb.setup, self.sandbox_setup_env(ws, sb))
+        return setup_script(sb.setup, self.sandbox_setup_env(ws, sb), signal_ready=True)
 
     def sandbox_gateway_ca_ok(self, ws, sb):
         return self.sandbox_label_matches(ws, sb, "saw.redhat.com/gateway-ca", self.gateway_ca_label)
@@ -5127,14 +5145,19 @@ class ProfileApplier:
         if same_sandbox(seen, {"instance": record.get("toInstance", ""), "native": ""}):
             log(f"Finishing the recreation of sandbox '{sb.name}': restoring its files")
             self.wait_exec_ready(ws, sb)
+            self.wait_startup_setup(ws, sb)
             self.restore_sandbox(ws, sb, record)
             replay = self.sandbox_setup_replay(ws, sb)
             if replay:
-                self.cli("sandbox", "exec", "-n", sb.name, *ws_args(ws.name),
-                         "--no-tty", "--", "sh", "-c", replay)
+                result = self.cli("sandbox", "exec", "-n", sb.name, *ws_args(ws.name),
+                                  "--no-tty", "--", "sh", "-c", replay,
+                                  check=False, quiet=True, timeout=self.SETUP_REPLAY_SECONDS)
+                if not result.ok:
+                    raise InstallerError(f"setup replay failed for '{sb.name}'; "
+                                         "the verified archive is retained for retry")
             self.recover_openclaw_lock(ws, sb)
             self.complete_migration(ws, sb)
-            log(f"Sandbox '{sb.name}': files restored and setup applied")
+            log(f"Sandbox '{sb.name}': files restored" + (" and setup applied" if replay else ""))
             return "running"
         if same_sandbox(seen, {"instance": record.get("fromInstance", ""),
                                "native": record.get("fromNative", "")}):

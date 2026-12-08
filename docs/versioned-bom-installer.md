@@ -798,3 +798,17 @@ caFingerprint}`; direct status omits that field. Optional `rotationRequired`
 lists exposed Secret/key names until the operator rotates keys and increases
 `credentialProxy.keyGeneration`. `/var/lib/saw/credential-mode.json` is
 root-owned and never stores credential values.
+
+### VM setup migration on upgrade
+
+The setup digest version forces one recreation of existing generic VM
+sandboxes with setup on the first apply after this upgrade. The installer
+preserves `/sandbox`, but open sessions end. Startup setup must finish before
+restore starts. A completion marker outside `/sandbox` prevents startup and
+restore from writing the same files at the same time. Startup wait and replay
+each have a 900-second limit. Failure keeps the archive and migration record.
+
+After restore, current setup files and `before` scripts run against `/sandbox`.
+Thus `before` scripts run both at startup and after a successful restore, and
+can run again on retry. They must tolerate repeated execution. Migration does
+not rerun `after` scripts.

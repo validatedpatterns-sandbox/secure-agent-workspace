@@ -150,6 +150,35 @@ create a Docker registry Secret named `ghcr-push-secret` in `BUILD_NS`, or overr
 and needs no GHCR push credentials. A fork interceptor build also needs
 `charts/governance-interceptor`'s `image` override.
 
+## Migrating a Docker gateway disk source
+
+Replace `ghcr.io/validatedpatterns-sandbox/openshell-gateway-docker` with the
+Podman disk at `ghcr.io/validatedpatterns-sandbox/openshell-gateway`. To mirror
+it into the OpenShift internal registry, run:
+
+```sh
+make images-mirror IMAGE_REPO=ghcr.io/validatedpatterns-sandbox MIRROR_IMAGES=openshell-gateway
+```
+
+Update the disk source in the Helm values or GitOps overrides that you deploy:
+
+- **Registry override** — Set `source.registryURL` to
+  `docker://ghcr.io/validatedpatterns-sandbox/openshell-gateway:latest` or its
+  pinned digest. Remove any `source.goldenImageURL` override that points to the
+  Docker disk.
+- **DataSource override** — Set `source.dataSource` to `openshell-gateway` and
+  `source.dataSourceNamespace` to the namespace containing its Podman-backed
+  DataSource, normally `openshell-agents`. If that DataSource is unavailable,
+  use the mirrored internal image as described below. Mirroring creates the
+  registry image only.
+- **Mirrored internal image** — Remove the explicit `source.registryURL`,
+  `source.goldenImageURL`, or `source.dataSource` override for the Docker disk.
+  If you mirrored into a custom `BUILD_NS`, set
+  `source.dataSourceNamespace` to that namespace.
+
+The updated source applies to new VM disks. Existing VMs keep their root
+disks. See the [disk source examples](deployment-guide.md#golden-image-tag).
+
 ## Building a container backend candidate
 
 PR CI builds images but does not publish them. For an unmerged candidate, use

@@ -845,6 +845,60 @@ OpenShift. To build it locally, run the following from the repository root.
 podman build -f credential-proxy/Containerfile -t localhost/saw-credential-proxy:dev credential-proxy
 ```
 
+### Migrating existing Make runbooks
+
+The one-release compatibility period has ended. The aliases were introduced
+with `openshell-saw` chart `0.2.0` and were still available in the
+[November 2026 rollout](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/issues/157#issuecomment-6915360447)
+on chart `0.3.0`. Update existing runbooks using the commands below.
+
+| Removed target | Run instead |
+| --- | --- |
+| `build-gateway-docker` | `make gateway-build-podman` |
+| `build-gateway-podman` | `make gateway-build-podman` |
+| `build-governance-interceptor` | `make governance-interceptor-build` |
+| `build-governance-interceptor-local` | `make governance-interceptor-build-local` |
+| `build-nemoclaw` | `make sandbox-build` |
+| `build-nemoclaw-cli` | `make cli-build` |
+| `check-prereqs` | `make prereqs-check` |
+| `clean-stale-operators` | No direct replacement. |
+| `copy-images` | `make images-mirror` |
+| `credential-proxy-image` | Use the local `podman build` command above, or run `make credential-proxy-build` for an OpenShift build. |
+| `delete-all` | `make quickstart-delete` |
+| `delete-keycloak` | `make keycloak-delete` |
+| `gateway-build` | `make gateway-build-podman` |
+| `gateway-build-docker` | `make gateway-build-podman` |
+| `generate-keys` | `make ssh-key-generate` |
+| `governance-add-profile` | `make governance-profile-add` |
+| `governance-create-profile` | `make governance-profile-create` |
+| `governance-list-profiles` | `make governance-profile-list` |
+| `governance-remove-profile` | `make governance-profile-remove` |
+| `keycloak` | `make keycloak-deploy` |
+| `keycloak-issuer` | `make keycloak-check` reports the issuer in its diagnostic output. |
+| `nemoclaw-gui` | `make saw-gui` |
+| `nemoclaw-tui` | `make saw-tui` |
+| `openclaw-gui` | `make saw-gui` |
+| `openclaw-tui` | `make saw-tui` |
+| `openshell-saw-configure-gateway` | `make saw-configure` |
+| `openshell-saw-create` | `make saw-create` |
+| `openshell-saw-delete` | `make saw-delete` |
+| `openshell-saw-gui` | `make saw-gui` |
+| `openshell-saw-list` | `make saw-list` |
+| `openshell-saw-logs` | `make saw-logs` |
+| `openshell-saw-restart` | `make saw-restart` |
+| `openshell-saw-ssh` | `make saw-ssh` |
+| `openshell-saw-status` | `make saw-status` |
+| `openshell-saw-tui` | `make saw-tui` |
+| `openshell-saw-vm-ssh` | `make saw-vm-ssh` |
+| `pattern-uninstall` | `./pattern.sh make uninstall` |
+| `test-installer` | `make test` |
+| `test-tool-gate` | `make test TEST_PATHS=tests/installer/test_tool_gate.py` (requires Node on `PATH`). |
+
+Keep applicable workspace, sandbox, and port variables. For gateway builds,
+remove any `CONTAINER_RUNTIME=docker` override and follow the
+[Podman disk migration](container-images.md#migrating-a-docker-gateway-disk-source)
+if the deployment uses a Docker disk source.
+
 ## Uninstall and reinstall
 
 For a clean reinstall, retire workspaces while the portal, Keycloak and Argo

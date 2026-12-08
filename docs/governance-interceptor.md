@@ -62,7 +62,7 @@ The ConfigMap template uses `{{ .Files.Glob "profiles/*.yaml" }}` to include eve
 | ConfigMap | Content | Mount path |
 |---|---|---|
 | `governance-interceptor-policy` | `policy.yaml` (sandbox policy) | `/config/policy/` |
-| `governance-interceptor-profiles` | All `profiles/*.yaml` files | `/config/profiles/` |
+| `governance-interceptor-profiles` | All `profiles/*.yaml` files and the `deploymentProfiles` value | `/config/profiles/` |
 
 ### governance-interceptor chart
 
@@ -77,9 +77,44 @@ Contains the interceptor application deployment.
 
 Each profile is a YAML file named after the provider ID (filename = profile ID on the gateway).
 Profiles use OpenShell's provider profile schema. Set `id` to the filename: the interceptor
-overwrites it from the filename anyway, but OpenShell's own parser requires it, so the same
-file also works with `openshell provider profile import -f <file>` (the SAW installer imports
-`brave.yaml` this way when governance is off).
+overwrites it from the filename anyway, but OpenShell's own parser requires it.
+
+All profiles live in the `governance-policy` chart, the only place one is defined:
+`profiles/*.yaml` (the pattern's catalog) and `deploymentProfiles` (a deployment's own, such
+as its custom inference host), served together from the `governance-interceptor-profiles`
+ConfigMap. A deployment sets `deploymentProfiles` in `overrides/governance-profiles.yaml`,
+the values file the `governance-policy` application adds (`values-prod.yaml`
+`extraValueFiles`); `make apf-bundle` signs the same merge. A deployment profile cannot reuse a
+shipped id, its id is at most 19 characters (it is the OpenShell provider type and name), and
+every endpoint states `host`, `port`, `protocol` and `enforcement`; the chart refuses to
+render otherwise. The gateway always takes its profiles from the interceptor; there is no
+deployment without it, and the installer imports none.
+
+### Upgrading from `overrides/governance-profiles/`
+
+Earlier releases published a deployment's own profiles from a kustomize directory,
+`overrides/governance-profiles/`, through a second application
+(`governance-extra-profiles`) and a second ConfigMap projected into the interceptor. Both
+are gone. Before syncing this release:
+
+1. **Move your profiles.** Copy each profile in your fork's `overrides/governance-profiles/`
+   into `deploymentProfiles` in `overrides/governance-profiles.yaml`, keyed by its id. For
+   `custom-inference`, `endpoints` alone is enough (the chart supplies the rest). Nothing
+   reads the old directory: a `custom-inference` host left there comes back as the chart's
+   placeholder, `api.inference.example.com`, and its providers are refused
+   (`ProviderProfileMismatch` in containers) until the host is set again.
+2. **Re-approve container boundaries.** The reviewed boundary of a container workspace
+   hashes the interceptor Deployment and the `governance-interceptor-profiles` ConfigMap.
+   This release changes both (no projected volume; the deployment profiles move into that
+   ConfigMap), so every enrolled container workspace reports `ChangedBoundary` until the
+   platform owner approves the new fingerprints, whether or not it uses a deployment
+   profile. Plan that review before rollout. From now on a deployment profile is inside the
+   reviewed boundary, so each later change to `overrides/governance-profiles.yaml` needs the
+   same approval (previously its ConfigMap was outside it).
+3. **VM installers** need no image change: the signed manifest covers the same files as
+   before, so golden images' `verify-bundle` accepts the new bundle under `enforce`.
+   Profiles earlier installers imported stay while a provider of their type remains (see
+   [Removing things from a profile](versioned-bom-installer.md#removing-things-from-a-profile)).
 
 ```yaml
 id: github

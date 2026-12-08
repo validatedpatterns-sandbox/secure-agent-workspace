@@ -326,8 +326,6 @@ def test_toggles_and_custom_namespaces():
     assert not any("namespaceSelector" in p and "policy-group.network.openshift.io/ingress" in
                    p["namespaceSelector"].get("matchLabels", {})
                    for rule in vm["egress"] for p in rule["to"])
-    vm = policies(render("--set", "governance.enabled=false"))["saw-vm"]["spec"]
-    assert not by_port(vm["egress"], 18081)
     vm = policies(render("--set", "governance.namespace=policy-system"))["saw-vm"]["spec"]
     assert only_peer(by_port(vm["egress"], 18081)[0])["namespaceSelector"]["matchLabels"] == {
         "kubernetes.io/metadata.name": "policy-system"}

@@ -3,7 +3,9 @@
 
 APF (Agent Policy Fabric) serves a signed bundle instead of the plain
 governance-policy ConfigMaps. This script keeps governance-policy the single
-source of truth: it translates policy.yaml and profiles/*.yaml into APF's
+source of truth: it translates policy.yaml, profiles/*.yaml and
+deploymentProfiles (the chart's values.yaml, then overrides/governance-profiles.yaml,
+as Argo CD renders them) into APF's
 SandboxPolicy / Provider documents, writes the manifest with every member's
 SHA-256, signs it with Ed25519 and packs the tree the way the APF chart
 expects (a gzipped tar, members without a leading "./").
@@ -21,6 +23,7 @@ import base64
 import hashlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -215,21 +218,84 @@ def unsupported(profile):
     return None
 
 
+# A profile id is the OpenShell provider type and name: a DNS label of at most
+# 19 characters (saw_core.py OPENSHELL_NAME_LIMIT; the chart checks the same).
+PROFILE_ID_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+PROFILE_ID_LIMIT = 19
+
+
+ENDPOINT_FIELDS = ("host", "port", "protocol", "enforcement")
+
+
+def overrides_file():
+    """The deployment's own profiles: the values file the governance-policy
+    application adds (values-prod.yaml extraValueFiles)."""
+    return ROOT / "overrides" / "governance-profiles.yaml"
+
+
+def helm_merge(base, over):
+    """Helm's values merge: maps merge key by key, anything else (lists
+    included) replaces, and null removes the key."""
+    out = dict(base)
+    for key, value in over.items():
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = helm_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def deployment_profiles(policy_dir, shipped):
+    """deploymentProfiles as Argo CD renders them (the chart's values.yaml,
+    then overrides/governance-profiles.yaml), checked as the chart's template
+    checks them. The default interceptor serves them from the same ConfigMap
+    as profiles/*.yaml, so APF carries the same set."""
+    values = yaml.safe_load((policy_dir / "values.yaml").read_text()) or {}
+    if overrides_file().is_file():
+        values = helm_merge(values, yaml.safe_load(overrides_file().read_text()) or {})
+    found = values.get("deploymentProfiles") or {}
+    if not isinstance(found, dict):
+        fail("deploymentProfiles must be a map of profile id -> profile")
+    for pid, profile in sorted(found.items()):
+        where = f"deploymentProfiles.{pid}"
+        if not PROFILE_ID_RE.match(str(pid)) or len(str(pid)) > PROFILE_ID_LIMIT:
+            fail(f"{where}: a profile id is a DNS label of at most {PROFILE_ID_LIMIT} characters")
+        if pid in shipped:
+            fail(f"{where}: a shipped profile has this id; pick another id")
+        if not isinstance(profile, dict) or profile.get("id") != pid:
+            fail(f"{where}: its id must be {pid!r}")
+        if not profile.get("endpoints"):
+            fail(f"{where}: endpoints are required")
+        for i, endpoint in enumerate(profile["endpoints"]):
+            missing = [f for f in ENDPOINT_FIELDS if not isinstance(endpoint, dict) or f not in endpoint]
+            if missing:
+                fail(f"{where}.endpoints[{i}]: {missing[0]} is required ({', '.join(ENDPOINT_FIELDS)})")
+        yield pid, profile
+
+
 def members(policy_dir=None, quiet=False):
-    """Bundle member path -> bytes, from governance-policy."""
+    """Bundle member path -> bytes, from governance-policy: profiles/*.yaml
+    and the chart's deploymentProfiles, the same set the ConfigMap serves."""
     policy_dir = policy_dir or POLICY_DIR
     out = {"sandbox/default-policy.yaml":
            dump(sandbox_policy(yaml.safe_load((policy_dir / "policy.yaml").read_text())), HEADER)}
+    profiles = []
     for path in sorted((policy_dir / "profiles").glob("*.yaml")):
         profile = yaml.safe_load(path.read_text())
         if profile.get("id") != path.stem:
             fail(f"{path}: id must match the file name")
+        profiles.append((path.stem, profile))
+    shipped = {pid for pid, _ in profiles}
+    profiles += list(deployment_profiles(policy_dir, shipped))
+    for pid, profile in profiles:
         reason = unsupported(profile)
         if reason:
             if not quiet:
-                print(f"apf-bundle: leaving out {path.name}: {reason}", file=sys.stderr)
+                print(f"apf-bundle: leaving out {pid}.yaml: {reason}", file=sys.stderr)
             continue
-        out[f"provider-profiles/{path.name}"] = dump(provider(profile), HEADER)
+        out[f"provider-profiles/{pid}.yaml"] = dump(provider(profile), HEADER)
     return {k: v.encode() for k, v in out.items()}
 
 

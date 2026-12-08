@@ -23,9 +23,9 @@ of pull requests:
 
 | Setting | Where |
 |---|---|
-| Inference endpoint host | `host:` in `overrides/governance-profiles/custom-inference.yaml` (ships as `api.inference.example.com`) |
-| Demo GitHub repository | `demo/demo-sources.sh github <owner>/<repo>` writes it into `overrides/governance-profiles/github-demo.yaml` (ships as `REPLACE-ME/github-demo`) |
-| Mail, chat and calendar policies | `demo/demo-sources.sh profiles` writes them for your cluster domain and lists them in `overrides/governance-profiles/kustomization.yaml` |
+| Inference endpoint host | `deploymentProfiles.custom-inference.endpoints` in `overrides/governance-profiles.yaml` (the chart's default is `api.inference.example.com`) |
+| Demo GitHub repository | `demo/demo-sources.sh github <owner>/<repo>` writes it into `deploymentProfiles.github-demo` in `overrides/governance-profiles.yaml` (ships as `REPLACE-ME/github-demo`) |
+| Mail, chat and calendar policies | `demo/demo-sources.sh profiles` writes them for your cluster domain into `deploymentProfiles` in `overrides/governance-profiles.yaml` |
 | Users | `users:` in `overrides/saw-users.yaml` (ships empty); VM egress to the inference host and the source routes under `defaults.openshellSaw.egress.extraAllow` or each user's `extraAllow` |
 | Container images | `profileImageOverrides` and `automaticEnrollment.image` in `overrides/saw-container-defaults.yaml`, when not the published ones |
 | Demo-only enrollment, gateway Routes | `overrides/saw-container-demo.yaml` and `containerSites`, listed from `values-cluster-<name>.yaml` |
@@ -34,8 +34,8 @@ of pull requests:
 
 ```bash
 demo/demo-sources.sh install        # Mailpit, Mattermost, Radicale + routes in openshell-agents
-demo/demo-sources.sh profiles       # writes overrides/governance-profiles/{mailpit,mattermost,calendar}.yaml
-git add overrides/governance-profiles && git commit -m "demo: source profiles" && git push   # your fork only
+demo/demo-sources.sh profiles       # writes mailpit, mattermost, calendar into overrides/governance-profiles.yaml
+git add overrides/governance-profiles.yaml && git commit -m "demo: source profiles" && git push   # your fork only
 demo/demo-sources.sh seed alice     # demo data, and alice's provider Secrets in Vault
 demo/demo-sources.sh values alice   # prints alice's overrides/saw-users.yaml entry
 ```
@@ -61,16 +61,16 @@ Mattermost's user is `alice` with the same password.
 
    ```bash
    demo/demo-sources.sh github <owner>/github-demo
-   git add overrides/governance-profiles/github-demo.yaml && git commit -m "demo: GitHub repository" && git push   # your fork only
+   git add overrides/governance-profiles.yaml && git commit -m "demo: GitHub repository" && git push   # your fork only
    ```
 
    It creates the repository when missing and, when it's empty, pushes
    `demo/github-demo` with `REPLACE-ME/github-demo` replaced by your repository
    in `AGENTS.md`, the opencode skills and the presenter scripts. It then
    opens the two feature issues from `docs/PLAN.md`, requires pull requests
-   and the `ci` checks on `main`, and writes the repository into
-   `overrides/governance-profiles/github-demo.yaml`, which ships with the
-   placeholder (`github-profile <owner>/<repo>` writes only that). Run it again
+   and the `ci` checks on `main`, and writes the repository into the
+   `github-demo` profile in `overrides/governance-profiles.yaml`, which ships
+   with the placeholder (`github-profile <owner>/<repo>` writes only that). Run it again
    at any time: an existing repository's content is left alone and open
    issues aren't duplicated.
 
@@ -103,8 +103,11 @@ Mattermost's user is `alice` with the same password.
 
    **Image.** Build `images/saw-opencode` (the `build-opencode-image`
    workflow, or `podman build images/saw-opencode`) and pin it by digest.
-   The `github-demo` profile is published from `overrides/governance-profiles`,
-   so no runtime image is built for it.
+   The `github-demo` profile is a `deploymentProfiles` entry of the
+   governance-policy chart, so no runtime image is built for it. Any change
+   to `overrides/governance-profiles.yaml` changes the reviewed boundary of
+   container workspaces: approve it again before they reconcile
+   ([Container installation](../docs/container-installation.md)).
 
    ```yaml
    # overrides/saw-container-defaults.yaml

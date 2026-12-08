@@ -481,18 +481,68 @@ def test_workspace_name_match_is_exact(ab, fake_env, config, creds, profiles):
 def test_dry_run_calls_nothing(ab, fake_env, config, profiles, creds):
     applier = ab.ProfileApplier(ab.Shell(dry_run=True), config, creds, harness=_shipped_harness(ab))
     applier.apply(profiles)
-    assert fake_env.openshell_calls() == []
+    # Only reads of the governance catalog, which a dry run still checks
+    # against, and the admin gateway entry those reads need: it lives in the
+    # session's config home only (PR #202 review). The relay entry is not
+    # touched.
+    calls = fake_env.openshell_env_calls()
+    assert any(c["args"][:2] == ["provider", "list-profiles"] for c in calls)
+    for c in calls:
+        assert (c["args"][:2] in (["provider", "list-profiles"], ["workspace", "list"])
+                or (c["args"][:2] in (["gateway", "remove"], ["gateway", "add"])
+                    and "saw-installer" in c["args"])), c
+        assert c["xdg"] == config["adminConfigHome"], c
 
 
-# -- providers the gateway has no profile for (governance off) --------------
+# -- providers the gateway's catalog does not serve right now ---------------
 
 def default_ws(ab, profiles):
     return next(ws for _, ws in ab.enabled_workspaces(profiles) if ws.name == "default")
 
 
+def _with_github_provider(ab, profiles, creds):
+    """A shipped, profile-backed (not built-in) type in the default workspace."""
+    import dataclasses
+    ws = default_ws(ab, profiles)
+    brave = next(p for p in ws.providers if p.type == "brave")
+    ws.providers.append(dataclasses.replace(brave, name="github", type="github"))
+    return {**creds, ws.name: {**creds[ws.name], "github": creds[ws.name][brave.name]}}
+
+
+def test_a_profile_backed_type_missing_from_the_catalog_stops_the_apply_unchanged(
+        ab, fake_env, config, profiles, creds):
+    """PR #202 review, 4: a type that is not built in (github, slack, gmail,
+    a deployment profile) needs its profile for the credential env var, so a
+    catalog without it fails the apply before anything is created; the next
+    apply (the reconcile timer) retries. Built-in types are skipped instead
+    (test below)."""
+    creds = _with_github_provider(ab, profiles, creds)
+    import yaml
+    shipped = Path(__file__).resolve().parents[2] / "charts/governance-policy/profiles"
+    fake_env.set_catalog({p.stem: yaml.safe_load(p.read_text())
+                          for p in shipped.glob("*.yaml") if p.stem != "github"})
+    before = len(fake_env.openshell_calls())
+    with pytest.raises(ab.InstallerError, match="neither a built-in type nor a profile"):
+        make_applier(ab, config, creds).apply(profiles)
+    changed = [c for c in fake_env.openshell_calls()[before:]
+               if c[:2] in (["workspace", "create"], ["provider", "create"], ["sandbox", "create"])]
+    assert not changed, changed
+
+
+def test_an_unreadable_catalog_stops_the_apply_unchanged(ab, fake_env, config, profiles, creds):
+    """The interceptor down (list-profiles fails): no governance check is
+    possible, so nothing is changed and the apply says why."""
+    fake_env.deny("provider list-profiles")
+    with pytest.raises(ab.InstallerError, match="cannot read the gateway's provider profile catalog"):
+        make_applier(ab, config, creds).apply(profiles)
+    assert not [c for c in fake_env.openshell_calls()
+                if c[:2] in (["workspace", "create"], ["provider", "create"], ["sandbox", "create"])]
+
+
 def test_provider_without_gateway_profile_is_skipped_not_fatal(ab, fake_env, config, profiles, creds):
-    """Live: with governance off, OpenShell 0.0.116 has no 'brave' profile and
-    `provider create --type brave` failed the whole apply."""
+    """A brief gap in the catalog (the interceptor restarting): `provider
+    create --type brave` must not fail the whole apply (found live on
+    OpenShell 0.0.116)."""
     fake_env.without_profiles("brave")
     applier = make_applier(ab, config, creds)
     applier.apply(profiles)
@@ -520,47 +570,33 @@ def test_other_provider_errors_still_fail(ab, fake_env, config, profiles, creds)
         make_applier(ab, config, creds).apply(profiles)
 
 
-# -- importing a shipped provider profile the gateway lacks ------------------
-
-SHIPPED_PROFILES = Path(__file__).resolve().parents[2] / "charts" / "openshell-saw" / "files" / "provider-profiles"
-
-
 def applier_with_shipped_profiles(ab, config, creds):
-    docs = {p.stem: p.read_text() for p in SHIPPED_PROFILES.glob("*.yaml")}
-    return ab.ProfileApplier(ab.Shell(), config, creds, docs, harness=_shipped_harness(ab))
+    """An applier on the shipped harness; its profiles come from the gateway."""
+    return ab.ProfileApplier(ab.Shell(), config, creds, harness=_shipped_harness(ab))
 
 
-def test_missing_profile_is_imported_from_the_chart_then_provider_created(ab, fake_env, config, profiles, creds):
-    """Governance off: the gateway has no 'brave' profile. The installer imports
-    the shipped copy (same file as governance-policy/profiles/brave.yaml) into
-    the workspace and creates the provider."""
+def test_the_installer_never_imports_a_profile(ab, fake_env, config, profiles, creds):
+    """Every profile comes from the governance interceptor; the installer has
+    no copies to import, even when the gateway lacks one."""
     fake_env.without_profiles("brave")
-    applier = applier_with_shipped_profiles(ab, config, creds)
-    applier.apply(profiles)
-    state = fake_env.openshell_state()
-    assert state["imported_profiles"] == {"default": ["brave"]}
-    assert state["providers"]["default/brave"]["credential"] == "BRAVE_API_KEY=saw-cred.web-search.api_key"
-    assert applier.skipped == set()
-    assert applier.verify(profiles) == []
-    imports = [c for c in fake_env.openshell_calls() if c[:3] == ["provider", "profile", "import"]]
-    assert len(imports) == 1 and "--workspace" not in imports[0]      # default workspace
     applier_with_shipped_profiles(ab, config, creds).apply(profiles)
-    imports = [c for c in fake_env.openshell_calls() if c[:3] == ["provider", "profile", "import"]]
-    assert len(imports) == 1
+    assert not [c for c in fake_env.openshell_calls() if c[:3] == ["provider", "profile", "import"]]
+    assert not hasattr(ab.ProfileApplier, "import_provider_profile")
 
 
-def test_failed_profile_import_stops_the_apply(ab, fake_env, config, profiles, creds):
-    fake_env.without_profiles("brave")
-    applier = ab.ProfileApplier(ab.Shell(), config, creds, {"brave": "display_name: no id\n"},
-                                harness=_shipped_harness(ab))
-    with pytest.raises(ab.InstallerError, match="could not import the 'brave' provider profile"):
-        applier.apply(profiles)
+def test_credential_proxy_profile_ids_in_source_fixtures_come_from_a_file(ab, tmp_path):
+    """Unrendered source only: Helm embeds the list in the signed file."""
+    (tmp_path / "credential-proxy-profiles.json").write_text('["brave", "github"]')
+    assert ab.proxy_host_profiles(tmp_path) == {"brave", "github"}
+    assert ab.proxy_host_profiles(tmp_path / "missing") == set()
 
 
-def test_provider_profiles_are_read_from_the_installer_disk(ab, tmp_path):
-    (tmp_path / "provider-profile-brave.yaml").write_text("id: brave\n")
-    (tmp_path / "config.json").write_text("{}")
-    assert ab.provider_profiles(tmp_path) == {"brave": "id: brave\n"}
+def test_rendered_installer_uses_the_embedded_credential_proxy_profile_ids(ab, tmp_path, monkeypatch):
+    """A rendered installer ignores any file next to it: the ids are part of
+    the signed apply_bom.py (PR #202 review, 3)."""
+    (tmp_path / "credential-proxy-profiles.json").write_text('["planted"]')
+    monkeypatch.setattr(ab, "_CREDENTIAL_PROXY_PROFILES_JSON", '["brave", "github"]')
+    assert ab.proxy_host_profiles(tmp_path) == {"brave", "github"}
 
 
 def test_verify_fails_when_openclaw_cannot_run_in_the_sandbox(ab, fake_env, config, profiles, creds):

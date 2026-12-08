@@ -73,6 +73,20 @@ installer and its runtime-user copy therefore remain one executable artifact.
 {{- fail "apply_bom.py must contain exactly one UI transport embedding marker" -}}
 {{- end -}}
 {{- $applyBom = replace $uiMarker (printf "_SAW_UI_LIMIT_EMBEDDED_B64 = %q" (b64enc $uiSource)) $applyBom -}}
+{{- /* The profile ids whose hosts the credential proxy binds a key to (its
+copy of the governance-policy chart's shipped profiles), embedded in the same
+signed file: a new adjacent file would change the manifest set that golden
+images' verify-bundle checks. The installer reads every profile itself from
+the gateway, which the interceptor serves. */ -}}
+{{- $proxyProfiles := list }}
+{{- range $path, $_ := .Files.Glob "files/provider-profiles/*.yaml" }}
+{{- $proxyProfiles = append $proxyProfiles (trimSuffix ".yaml" (base $path)) }}
+{{- end }}
+{{- $proxyMarker := "_CREDENTIAL_PROXY_PROFILES_JSON = \"__CREDENTIAL_PROXY_PROFILES_JSON__\"" -}}
+{{- if ne (len (regexFindAll $proxyMarker $applyBom -1)) 1 -}}
+{{- fail "apply_bom.py must contain exactly one credential-proxy profile marker" -}}
+{{- end -}}
+{{- $applyBom = replace $proxyMarker (printf "_CREDENTIAL_PROXY_PROFILES_JSON = %q" ($proxyProfiles | toJson)) $applyBom -}}
 {{- $signMode := .Values.signing.mode | default "warn" }}
 {{- if not (or (eq $signMode "off") (eq $signMode "warn") (eq $signMode "enforce")) }}
 {{- fail (printf "signing.mode must be off, warn, or enforce, got %q" $signMode) }}
@@ -106,7 +120,7 @@ installer and its runtime-user copy therefore remain one executable artifact.
       "mtlsGateway" "saw-installer"
       "relayGateway" "saw-relay"
       "credentialMode" (include "openshell-sandbox.credentialMode" .)
-      "governanceEngine" (ternary (include "openshell-sandbox.governanceEngine" .) "" .Values.governance.enabled)
+      "governanceEngine" (include "openshell-sandbox.governanceEngine" .)
       "credentialProxy" (dict
           "url" $proxyUrl
           "markerPrefix" "saw-cred"
@@ -189,11 +203,4 @@ data:
 {{- if .Files.Get "files/installer/bundle.sigstore.json" }}
   bundle.sigstore.json: |
 {{ .Files.Get "files/installer/bundle.sigstore.json" | indent 4 }}
-{{- end }}
-{{- /* Provider profiles the installer imports when the gateway lacks them
-(governance off). A mirror of governance-policy/profiles/*.yaml kept by
-scripts/saw-profile-catalog.py (`make catalog`); CI fails when it is stale. */}}
-{{- range $path, $_ := .Files.Glob "files/provider-profiles/*.yaml" }}
-  provider-profile-{{ base $path }}: |
-{{ $.Files.Get $path | indent 4 }}
 {{- end }}

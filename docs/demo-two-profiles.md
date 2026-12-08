@@ -76,15 +76,17 @@ mailbox access, not more Mailpit logins.
 | Sandbox image: AIPCC agentic runtime + opencode 1.19.6 (locked) + gh 2.106.0 (checksummed) + the demo repository's test packages (hash-locked `requirements-demo.txt`) and ripgrep 15.1.0 (checksummed), installed at build time | `images/saw-opencode/`, `.github/workflows/build-opencode-image.yml` |
 | BOM profile `demo-developer`: generic sandbox `coder`; providers `custom-inference`, `github-demo`; no package registry (the image carries the test packages) | `charts/saw-bom/profiles/demo-developer/` |
 | BOM profile `opencode` (general purpose, no image to build): the OpenShell community base image, providers `custom-inference` and `opencode`; no GitHub access, so existing `opencode` workspaces need no new credential. Its setup script (shared with `demo-developer`) configures opencode and, when a GitHub provider is attached, git | `charts/saw-bom/profiles/opencode/` |
-| `github-demo`: REST paths and git smart-HTTP for one repository only (ships as the placeholder `REPLACE-ME/github-demo`); no `/graphql`, no `PUT …/merge`, no `DELETE` | `overrides/governance-profiles/github-demo.yaml` |
+| `github-demo`: REST paths and git smart-HTTP for one repository only (ships as the placeholder `REPLACE-ME/github-demo`); no `/graphql`, no `PUT …/merge`, no `DELETE` | `deploymentProfiles.github-demo` in `overrides/governance-profiles.yaml` |
 | Creating and populating that repository (content, issues, protected `main`) and naming it in the policy | `demo/demo-sources.sh github <owner>/<repo>` |
 | Container support for generic sandboxes: no tool-gate binding or gate-preparation Job for a non-agent sandbox; agent slots unchanged | `charts/saw-users/files/workspace.py`, `charts/saw-portal-container/files/enroll.py`, `.../templates/enrolled-runtime.yaml` |
 | The application repository's initial content (Kudos Board, CI on kind, `AGENTS.md`, opencode skills, presenter scripts) | `demo/github-demo/` |
 
-Both profiles are published by the deployment in
-`overrides/governance-profiles`, the same way VM workspaces get theirs:
-Argo CD hands them to the governance interceptor, which serves them to the
-VM and container gateways. The container runtime enforces whatever the
+Both profiles are published by the deployment as `deploymentProfiles` in
+`overrides/governance-profiles.yaml`, the same way VM workspaces get theirs:
+Argo CD renders them into the governance-policy chart's profiles ConfigMap,
+and the governance interceptor serves them to the VM and container gateways.
+That ConfigMap is part of a container workspace's reviewed boundary, so a
+change to the file needs the boundary approved again. The container runtime enforces whatever the
 interceptor serves through the gateway and keeps no copy of the profiles
 (branch `feat/container-published-profiles`), so a new profile needs no
 new runtime image.

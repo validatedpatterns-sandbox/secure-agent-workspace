@@ -580,14 +580,13 @@ def apply_workspace_sequence(workspace, providers, sandboxes, adapter):
     return sandboxes_ready
 
 
-def validate_profiles(profiles, known_profiles=(), governed=False):
+def validate_profiles(profiles):
     """Catch mistakes before anything touches the gateway.
 
-    governed: the gateway takes its provider profiles from the governance
-    interceptor, which may serve profiles the installer does not ship
-    (overrides/governance-profiles). A type that is neither built-in nor
-    shipped is then checked against the live catalog at apply time
-    (ProfileApplier.adopt_governed_profiles) instead of refused here."""
+    The gateway takes every provider profile from the governance
+    interceptor (the governance-policy chart's catalog), so a type that is
+    not built-in is checked against that live catalog at apply time
+    (ProfileApplier.adopt_governed_profiles), not refused here."""
     errors = []
     seen = {}
     for profile, ws in enabled_workspaces(profiles):
@@ -624,7 +623,7 @@ def validate_profiles(profiles, known_profiles=(), governed=False):
                         or p.base_url or p.inference_timeout):
                     errors.append(f"{where}: keyless provider '{p.name}' cannot be combined "
                                   "with model/inference settings")
-            if governed and p.name != p.type:
+            if p.name != p.type:
                 # OpenShell 0.1.2's governance interceptor validates a new
                 # sandbox's providers by comparing each provider *name* with
                 # the vended profile ids (examples/governance-interceptor,
@@ -636,13 +635,9 @@ def validate_profiles(profiles, known_profiles=(), governed=False):
                               f"'{p.type}' (the governance interceptor checks sandbox providers "
                               "by profile id, so name and type must match)")
             if (not p.credential_free and p.type not in PROVIDER_CRED_MAP
-                    and p.type not in known_profiles):
-                if not governed:
-                    errors.append(f"{where}: provider '{p.name}' has unsupported type '{p.type}' "
-                                  "(no built-in type and no shipped provider profile)")
-                elif not NAME_RE.match(p.type or "") or len(p.type) > OPENSHELL_NAME_LIMIT:
-                    errors.append(f"{where}: provider '{p.name}' type must be a DNS label of at "
-                                  f"most {OPENSHELL_NAME_LIMIT} characters (a governance profile id)")
+                    and (not NAME_RE.match(p.type or "") or len(p.type) > OPENSHELL_NAME_LIMIT)):
+                errors.append(f"{where}: provider '{p.name}' type must be a DNS label of at "
+                              f"most {OPENSHELL_NAME_LIMIT} characters (a governance profile id)")
             if not p.credential_secret and not p.credential_free:
                 errors.append(f"{where}: provider '{p.name}' has no credentialSecret")
             elif p.credential_secret and not SECRET_NAME_RE.match(p.credential_secret):

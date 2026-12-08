@@ -1,4 +1,4 @@
-{{- if and .Values.enabled (eq (include "governance.engine" .) "apf") .Values.apf.application.enabled }}
+{{- if and (eq (include "governance.engine" .) "apf") .Values.apf.application.enabled }}
 # Installs the APF chart as release governance-interceptor, in this namespace,
 # once the inputs above exist.
 apiVersion: argoproj.io/v1alpha1

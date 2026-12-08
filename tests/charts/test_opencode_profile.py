@@ -17,8 +17,8 @@ CHART = ROOT / "charts" / "saw-bom"
 PROFILE = CHART / "profiles" / "opencode" / "default"
 CORE = ROOT / "charts" / "openshell-saw" / "files" / "installer" / "saw_core.py"
 SHIPPED = ROOT / "charts" / "governance-policy" / "profiles" / "opencode.yaml"
-CUSTOM_INFERENCE = [ROOT / "overrides" / "governance-profiles" / "custom-inference.yaml",
-                    ROOT / "charts" / "governance-policy" / "profiles" / "examples" / "custom-inference.yaml"]
+# The default deployment profile in the governance-policy chart's values.
+GOVERNANCE_VALUES = ROOT / "charts" / "governance-policy" / "values.yaml"
 HELM = shutil.which("helm")
 NODE = shutil.which("node")
 OPENCODE_BINARIES = {"/usr/lib/node_modules/opencode-ai/bin/.opencode", "/usr/local/bin/opencode"}
@@ -50,7 +50,7 @@ def test_the_rendered_profile_is_valid_and_inlines_its_script(core):
     assert set(files) == {f"profiles__opencode__default__{n}.yaml"
                           for n in ("workspace", "providers", "sandbox")}
     profiles = core.parse_profiles(files, strict=True)
-    core.validate_profiles(profiles, known_profiles={"opencode"}, governed=True)  # raises on errors
+    core.validate_profiles(profiles)  # raises on errors
     coder = _sandbox(files)
     script = (PROFILE / "scripts" / "configure-opencode.sh").read_text()
     assert coder["type"] == "generic" and "@sha256:" in coder["image"]
@@ -64,8 +64,8 @@ def test_opencode_binaries_may_reach_the_model_and_its_own_hosts():
     assert {e["host"] for e in shipped["endpoints"]} == {"registry.npmjs.org", "opencode.ai"}
     assert all(e["access"] == "read-only" for e in shipped["endpoints"])
     assert OPENCODE_BINARIES <= set(shipped["binaries"])
-    for path in CUSTOM_INFERENCE:
-        assert OPENCODE_BINARIES <= set(yaml.safe_load(path.read_text())["binaries"]), path
+    custom = yaml.safe_load(GOVERNANCE_VALUES.read_text())["deploymentProfiles"]["custom-inference"]
+    assert OPENCODE_BINARIES <= set(custom["binaries"])
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")

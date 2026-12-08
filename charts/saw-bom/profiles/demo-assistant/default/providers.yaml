@@ -5,7 +5,8 @@ metadata:
 spec:
   providers:
     # The deployment's own provider profile for its OpenAI-compatible server
-    # (overrides/governance-profiles/custom-inference.yaml): it names the
+    # (deploymentProfiles.custom-inference in overrides/governance-profiles.yaml,
+    # over the governance-policy chart's default): it names the
     # host the key may reach. A provider only holds the credential; the
     # endpoint, model and timeout are the sandbox's `inference:` settings
     # (sandbox.yaml), read from the same `inference` Secret.

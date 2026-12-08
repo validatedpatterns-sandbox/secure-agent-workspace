@@ -1,8 +1,8 @@
 """Provider profiles are the governance interceptor's, as for VM workspaces.
 
 Every gateway takes its provider profiles from the one governance interceptor,
-which vends them from Git (the pattern's and the deployment's own in
-overrides/governance-profiles) and refuses providers that do not use one; the
+which vends them from Git (the governance-policy chart: the pattern's profiles
+and the deployment's own deploymentProfiles) and refuses providers that do not use one; the
 supervisor sends a key only to its profile's endpoints. The reconciler keeps no
 copy of the profiles and does not second-guess them, so a new or changed
 provider needs no new runtime image.

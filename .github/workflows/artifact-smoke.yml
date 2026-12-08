@@ -1,0 +1,176 @@
+name: Artifact download smoke test
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/artifact-smoke.yml
+      - .github/workflows/build-apf.yml
+      - .github/workflows/pattern-e2e.yml
+
+permissions:
+  contents: read
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      gateway_amd64_sha: ${{ steps.fixtures.outputs.gateway_amd64_sha }}
+      gateway_arm64_sha: ${{ steps.fixtures.outputs.gateway_arm64_sha }}
+      service_amd64_sha: ${{ steps.fixtures.outputs.service_amd64_sha }}
+      service_arm64_sha: ${{ steps.fixtures.outputs.service_arm64_sha }}
+      chart_sha: ${{ steps.fixtures.outputs.chart_sha }}
+    steps:
+      - name: Create APF and E2E fixtures
+        id: fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/artifact-smoke"
+          mkdir -p "$root"
+
+          make_digest() {
+            local directory="$1"
+            local value="$2"
+            mkdir -p "$root/$directory"
+            printf 'sha256:%064d\n' "$value" > "$root/$directory/digest"
+          }
+
+          make_digest apf-digest-apf-policy-gateway-amd64 1
+          make_digest apf-digest-apf-policy-gateway-arm64 2
+          make_digest apf-digest-apf-policy-service-amd64 3
+          make_digest apf-digest-apf-policy-service-arm64 4
+
+          chart_version='0.6.0-saw.5bc7544054b2f23c9fce9c477b2f2bef4d61a18f'
+          chart_name="apf-${chart_version}.tgz"
+          mkdir -p "$root/chart/apf"
+          cat > "$root/chart/apf/Chart.yaml" <<EOF
+          apiVersion: v2
+          name: apf
+          version: ${chart_version}
+          EOF
+          tar -czf "$root/$chart_name" -C "$root/chart" apf
+
+          mkdir -p "$root/pattern-e2e-results"
+          printf '{"status":"passed","suite":"artifact-smoke"}\n' \
+            > "$root/pattern-e2e-results/results.json"
+
+          for pair in \
+            'gateway_amd64 apf-digest-apf-policy-gateway-amd64' \
+            'gateway_arm64 apf-digest-apf-policy-gateway-arm64' \
+            'service_amd64 apf-digest-apf-policy-service-amd64' \
+            'service_arm64 apf-digest-apf-policy-service-arm64'; do
+            read -r output directory <<< "$pair"
+            hash="$(sha256sum "$root/$directory/digest" | cut -d ' ' -f 1)"
+            printf '%s_sha=%s\n' "$output" "$hash" >> "$GITHUB_OUTPUT"
+          done
+          printf 'chart_sha=%s\n' \
+            "$(sha256sum "$root/$chart_name" | cut -d ' ' -f 1)" \
+            >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apf-digest-apf-policy-gateway-amd64
+          path: ${{ runner.temp }}/artifact-smoke/apf-digest-apf-policy-gateway-amd64/digest
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apf-digest-apf-policy-gateway-arm64
+          path: ${{ runner.temp }}/artifact-smoke/apf-digest-apf-policy-gateway-arm64/digest
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apf-digest-apf-policy-service-amd64
+          path: ${{ runner.temp }}/artifact-smoke/apf-digest-apf-policy-service-amd64/digest
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apf-digest-apf-policy-service-arm64
+          path: ${{ runner.temp }}/artifact-smoke/apf-digest-apf-policy-service-arm64/digest
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apf-chart
+          path: ${{ runner.temp }}/artifact-smoke/apf-0.6.0-saw.5bc7544054b2f23c9fce9c477b2f2bef4d61a18f.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pattern-e2e-results
+          path: ${{ runner.temp }}/artifact-smoke/pattern-e2e-results/
+          if-no-files-found: error
+          retention-days: 1
+
+  consume:
+    needs: produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: apf-*
+
+      - name: Check APF artifact names and files
+        shell: bash
+        env:
+          GATEWAY_AMD64_SHA: ${{ needs.produce.outputs.gateway_amd64_sha }}
+          GATEWAY_ARM64_SHA: ${{ needs.produce.outputs.gateway_arm64_sha }}
+          SERVICE_AMD64_SHA: ${{ needs.produce.outputs.service_amd64_sha }}
+          SERVICE_ARM64_SHA: ${{ needs.produce.outputs.service_arm64_sha }}
+          CHART_SHA: ${{ needs.produce.outputs.chart_sha }}
+        run: |
+          set -euo pipefail
+          expected="$RUNNER_TEMP/expected-apf-artifacts"
+          actual="$RUNNER_TEMP/actual-apf-artifacts"
+          printf '%s\n' \
+            apf-chart \
+            apf-digest-apf-policy-gateway-amd64 \
+            apf-digest-apf-policy-gateway-arm64 \
+            apf-digest-apf-policy-service-amd64 \
+            apf-digest-apf-policy-service-arm64 | sort > "$expected"
+          for path in artifacts/*; do
+            test -d "$path" || continue
+            basename "$path"
+          done | sort > "$actual"
+          diff -u "$expected" "$actual"
+          test ! -e artifacts/pattern-e2e-results
+
+          check_hash() {
+            local file="$1"
+            local expected_hash="$2"
+            test -f "$file"
+            actual_hash="$(sha256sum "$file" | cut -d ' ' -f 1)"
+            test "$actual_hash" = "$expected_hash"
+          }
+
+          check_hash artifacts/apf-digest-apf-policy-gateway-amd64/digest "$GATEWAY_AMD64_SHA"
+          check_hash artifacts/apf-digest-apf-policy-gateway-arm64/digest "$GATEWAY_ARM64_SHA"
+          check_hash artifacts/apf-digest-apf-policy-service-amd64/digest "$SERVICE_AMD64_SHA"
+          check_hash artifacts/apf-digest-apf-policy-service-arm64/digest "$SERVICE_ARM64_SHA"
+
+          chart='artifacts/apf-chart/apf-0.6.0-saw.5bc7544054b2f23c9fce9c477b2f2bef4d61a18f.tgz'
+          check_hash "$chart" "$CHART_SHA"
+          tar -tzf "$chart" | grep -Fxq 'apf/Chart.yaml'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: pattern-e2e-results
+          path: pattern-e2e-results
+
+      - name: Check E2E result path and content
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f pattern-e2e-results/results.json
+          jq -e '.status == "passed" and .suite == "artifact-smoke"' \
+            pattern-e2e-results/results.json

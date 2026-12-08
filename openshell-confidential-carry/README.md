@@ -45,3 +45,8 @@ translates these into the driver's `namespace/Sandbox-CR-name` keys.
 
 Follow [the runbook](../docs/confidential-supervisor.md) for hardware selection,
 references, measured launch approvals, network cutover and qualification gates.
+
+For native `kata-cc` supervisors, the driver pins VM RAM to 2048 MiB and sets
+matching 3 GiB pod memory request/limit, plus the RuntimeClass overhead. This
+prevents scheduling from ignoring SNP/TDX's committed VM memory. The cloud
+peer-pod memory settings are unchanged.

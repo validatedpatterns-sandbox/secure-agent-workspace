@@ -109,7 +109,7 @@ index 82f98cdb..3a795c0b 100644
 +    }
 +}
 diff --git a/crates/openshell-driver-kubernetes/src/driver.rs b/crates/openshell-driver-kubernetes/src/driver.rs
-index 63621d01..536192d9 100644
+index 63621d01..25a630da 100644
 --- a/crates/openshell-driver-kubernetes/src/driver.rs
 +++ b/crates/openshell-driver-kubernetes/src/driver.rs
 @@ -3371,6 +3371,7 @@ impl KubernetesComputeDriver {
@@ -137,7 +137,7 @@ index 63621d01..536192d9 100644
              crate::app_listener::configure_supervisor_pod(
                  supervisor_pod(
                      namespace,
-@@ -3586,6 +3588,27 @@ impl KubernetesComputeDriver {
+@@ -3586,6 +3588,29 @@ impl KubernetesComputeDriver {
              ),
              &self.config.supervisor_runtime_class_name,
          );
@@ -161,11 +161,13 @@ index 63621d01..536192d9 100644
 +            if annotations.insert("io.katacontainers.config.hypervisor.cc_init_data".into(), approval.init_data.clone()).is_some() {
 +                return Err(KubernetesDriverError::Message("confidential initdata duplicated".into()));
 +            }
++            crate::sandbox_runtime::configure_confidential_memory(&mut pod)
++                .map_err(KubernetesDriverError::Message)?;
 +        }
          pods.create(&PostParams::default(), &pod)
              .await
              .map_err(KubernetesDriverError::from_kube)?
-@@ -4461,6 +4484,7 @@ impl KubernetesComputeDriver {
+@@ -4461,6 +4486,7 @@ impl KubernetesComputeDriver {
                          &names,
                          sandbox_id,
                          &sandbox_name,
@@ -186,3 +188,88 @@ index 9f2b1806..a373693d 100644
              allowed_pod_annotations: args.allowed_pod_annotations,
              allowed_pod_labels: args.allowed_pod_labels,
              sa_token_ttl_secs: args.sa_token_ttl_secs,
+diff --git a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
+index 807a021f..01ea7177 100644
+--- a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
++++ b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
+@@ -645,6 +645,80 @@ pub fn supervisor_pod(
+     })
+ }
+ 
++/// Reserve the pinned native TEE VM RAM plus QEMU/guest overhead.
++/// Called only for explicitly confidential dedicated supervisors.
++pub fn configure_confidential_memory(pod: &mut Pod) -> Result<(), String> {
++    let Some(spec) = pod.spec.as_mut() else {
++        return Err("confidential supervisor spec missing".into());
++    };
++    if spec.runtime_class_name.as_deref() != Some("kata-cc") {
++        return Ok(());
++    }
++    if spec.containers.len() != 1 {
++        return Err("confidential supervisor requires one container".into());
++    }
++    let annotations = pod.metadata.annotations.get_or_insert_default();
++    let key = "io.katacontainers.config.hypervisor.default_memory";
++    if annotations.contains_key(key) {
++        return Err("confidential supervisor memory override is not approved".into());
++    }
++    annotations.insert(key.into(), "2048".into());
++    use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
++    spec.containers[0].resources = Some(k8s_openapi::api::core::v1::ResourceRequirements {
++        requests: Some(BTreeMap::from([
++            ("cpu".into(), Quantity("1".into())),
++            ("memory".into(), Quantity("3Gi".into())),
++        ])),
++        limits: Some(BTreeMap::from([("memory".into(), Quantity("3Gi".into()))])),
++        ..Default::default()
++    });
++    Ok(())
++}
++
++#[cfg(test)]
++mod confidential_memory_tests {
++    use super::*;
++
++    #[test]
++    fn native_vm_reservation_covers_pinned_ram_and_overhead() {
++        let mut pod = Pod {
++            spec: Some(PodSpec {
++                runtime_class_name: Some("kata-cc".into()),
++                containers: vec![Container::default()],
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        configure_confidential_memory(&mut pod).unwrap();
++        assert_eq!(
++            pod.metadata.annotations.as_ref().unwrap()["io.katacontainers.config.hypervisor.default_memory"],
++            "2048"
++        );
++        let resources = pod.spec.as_ref().unwrap().containers[0]
++            .resources
++            .as_ref()
++            .unwrap();
++        assert_eq!(resources.requests.as_ref().unwrap()["memory"].0, "3Gi");
++        assert_eq!(resources.limits.as_ref().unwrap()["memory"].0, "3Gi");
++        assert!(configure_confidential_memory(&mut pod).is_err());
++    }
++
++    #[test]
++    fn peer_pod_memory_is_left_to_its_cloud_configuration() {
++        let mut pod = Pod {
++            spec: Some(PodSpec {
++                runtime_class_name: Some("kata-remote".into()),
++                containers: vec![Container::default()],
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        let before = serde_json::to_value(&pod).unwrap();
++        configure_confidential_memory(&mut pod).unwrap();
++        assert_eq!(serde_json::to_value(&pod).unwrap(), before);
++    }
++}
++
+ #[allow(clippy::too_many_arguments)]
+ #[must_use]
+ pub fn sandbox_bootstrap_secret(

@@ -125,8 +125,35 @@ def test_rvps_contains_only_the_approved_initdata_values():
     values = json.loads(configure.rvps(bundle["referenceValues"], bundle["registrations"], bundle["expires"], "amd-snp"))
     entry = json.loads(base64.urlsafe_b64decode(values["init_data"]))
     assert entry["value"] == [bundle["registrations"][0]["initData"]]
-    assert entry["expiration"] == bundle["expires"]
+    assert entry["expiration"] == "2026-12-15T00:00:00Z"
     assert not any("pcr" in key for key in values)
+
+
+@pytest.mark.parametrize("expires", [
+    "2026-12-15T13:01:48+00:00",
+    "2026-12-15T18:31:48.999999+05:30",
+    "2026-12-15T08:01:48-05:00",
+    "2026-12-15T13:01:48Z",
+])
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+def test_rvps_expiration_matches_trustee_deserializer_without_extending_approval(expires, hardware):
+    import base64
+    bundle, _, _ = approved(hardware)
+    entries = json.loads(configure.rvps(bundle["referenceValues"], bundle["registrations"], expires, hardware))
+    for encoded in entries.values():
+        entry = json.loads(base64.urlsafe_b64decode(encoded))
+        assert entry["expiration"] == "2026-12-15T13:01:48Z"
+        # Mirrors the pinned RVPS protocol's strptime format, not Python's
+        # more permissive RFC3339 parser which hid this integration failure.
+        actual = datetime.strptime(entry["expiration"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        approved_expiry = datetime.fromisoformat(expires.replace("Z", "+00:00"))
+        assert actual <= approved_expiry < actual + timedelta(seconds=1)
+
+
+def test_rvps_rejects_a_timezone_free_expiration():
+    bundle, _, _ = approved()
+    with pytest.raises(bridge.BridgeError, match="timezone"):
+        configure.rvps(bundle["referenceValues"], bundle["registrations"], "2026-12-15T13:01:48", "amd-snp")
 
 
 class OperatorAPI:

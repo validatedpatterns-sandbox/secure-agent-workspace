@@ -421,6 +421,9 @@ An OpenClaw temporary-directory error requires a compatible pinned agent image
 and safe storage permissions; weakening guest policy, TLS or credential checks
 does not repair it. Keep that application failure visible in qualification
 results until overall workspace readiness and inference also pass.
+An enrolled registration pins its BOM and image digests. Qualify an agent image
+change in a fresh reviewed registration; do not replace the immutable enrollment
+or edit its pinned profile digest to make an existing workspace accept it.
 
 Before disabling, retire confidential registrations, close workload allowances,
 detach resources and revoke permissions. Do not automatically uninstall shared

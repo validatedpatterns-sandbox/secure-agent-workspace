@@ -182,9 +182,20 @@ The runtime profile has exactly `name: crio-1.35-oci-1.3.0-v1`, `handler`
 This compiler pins the exact Pod name, command, image and declared environment,
 including the full public bootstrap exactly once. It preserves the vendor's
 storage checks and requires ephemeral encryption for encrypted emptyDir disks.
-It removes request-printing diagnostics. It does not approve a replacement Pod,
-install an enrollment service or establish TDX hardware qualification. Rebuild
-and review the policy when the approved launch changes.
+It removes request-printing diagnostics. The default `--launch-identity exact-pod`
+is suitable for one known Pod. The stock gateway allocates a random sandbox UUID
+after enrollment, so a registration can instead explicitly select
+`--launch-identity openshell-sandbox-v4`. Supply a reviewed supervisor blueprint
+with a sample UUID v4, `os-supervisor-<UUID>` name, matching
+`openshell.ai/sandbox-id` annotation and `OPENSHELL_SANDBOX_ID` environment value.
+The compiled policy permits that linked UUID to vary and keeps every other
+declared environment value exact. The full owner/registration bootstrap,
+resource, endpoint, namespace, command, image and vendor storage checks remain
+bound. A UUID alone is not owner identity. Do not generalize the bootstrap or
+use this mode for unrelated Pod layouts.
+
+The compiler does not install an enrollment service or establish TDX hardware
+qualification. Rebuild and review the policy when the approved launch changes.
 
 ```sh
 python3 scripts/confidential-initdata.py --hardware amd-snp \

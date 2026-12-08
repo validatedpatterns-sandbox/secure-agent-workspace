@@ -29,3 +29,12 @@ inputs. This compiler is not an enrollment service or an automatic approver.
 An exact Pod policy may need regeneration for a replacement Pod. Hardware
 validation and Trustee allow/deny tests remain required; successful compilation
 does not establish attestation or qualify another runtime release.
+
+The explicit `openshell-sandbox-v4` launch identity mode accommodates the stock
+gateway's randomly allocated sandbox ID after enrollment. It permits only a
+UUID v4 linked across `os-supervisor-<UUID>`, the native sandbox annotation and
+the single `OPENSHELL_SANDBOX_ID` entry. Every other declared environment value
+is still required exactly once, including the complete public bootstrap.
+Namespace, owner, registration, resource, endpoint, command, image and vendor
+storage checks stay fixed. The default remains `exact-pod`; the UUID is runtime
+bookkeeping, not attested owner identity.

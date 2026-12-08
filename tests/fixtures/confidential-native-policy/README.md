@@ -27,3 +27,9 @@ policy. The OPA memory cases derive a request from the captured disk fixture
 using that runtime format; they are not additional wire captures. They reject
 host storage, different paths/groups/options and missing volumes. The canary
 had no bootstrap authentication bundle and did not contact KBS.
+
+The UUID-template cases derive new names/IDs from these public fixtures. They
+exercise consistent new gateway IDs, fresh pause state, mismatched ID fields,
+wrong UUID versions/variants and changes to the fixed owner/registration,
+resource, endpoint and execution contract. These derived requests are not wire
+captures. Fresh native hardware qualification is recorded separately.

@@ -49,6 +49,7 @@ spec:
         gatewayEndpoint: https://{{ $u }}-gateway.{{ $ns }}.svc:17670
         gatewayCA: {{ $r.gatewayCA | quote }}
         issuer: {{ $r.issuer | default (printf "https://openshell-keycloak-ingress-%s.apps.%s/realms/openshell" $r.keycloakNamespace $.Values.global.clusterDomain) | quote }}
+        caBundle: {{ $r.caBundle | default "" | quote }}
         ownerLogin: {{ $u }}
         ownerSubject: {{ $.Values.ownerSubject }}
         installationID: {{ $.Values.installationID }}

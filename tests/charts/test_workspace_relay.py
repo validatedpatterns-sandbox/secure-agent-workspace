@@ -13,13 +13,15 @@ CHART = Path(__file__).resolve().parents[2] / "charts/saw-workspace-relay"
 pytestmark = [pytest.mark.ci_external, pytest.mark.skipif(not shutil.which("helm"), reason="Helm required")]
 
 
-def test_secret_and_membership_boundaries(tmp_path):
+@pytest.mark.parametrize("ca_bundle", ["", "public-issuer-ca-pem"])
+def test_secret_and_membership_boundaries(tmp_path, ca_bundle):
     values = dict(enabled=True, clientID="site-agent", keycloakNamespace="kc", keycloakProvisionerSecret="kc-admin",
                   issuer="https://kc.example/realms/openshell", trustedNamespace="trusted", gatewayNamespace="runtime",
                   installationID="installation", gateway="gateway", workspace="agent", workspaceID="old-id",
                   sandbox="assistant", ownerLogin="alice", ownerSubject="owner", subject="relay",
                   imageBuildNamespace="build", sdkImage="example/sdk@sha256:"+"f"*64,
                   host="alice.apps.example", egress=[{"ports":[{"port":443}]}])
+    values["caBundle"] = ca_bundle
     path = tmp_path / "values.yaml"
     path.write_text(yaml.safe_dump(values))
     output = run_helm(["helm","template","relay",str(CHART),"-n","ui","-f",str(path)],
@@ -41,6 +43,25 @@ def test_secret_and_membership_boundaries(tmp_path):
     assert (CHART / "files/saw_ui_limit.py").read_bytes() == canonical.read_bytes()
     config = next(d for d in resources if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "relay")
     assert config["data"]["saw_ui_limit.py"] == canonical.read_text()
+    token_containers = [pod["initContainers"][0], containers["token-refresh"]]
+    identity_job = next(d for d in resources if d["kind"] == "Job"
+                        and d["metadata"].get("namespace") == "kc")
+    identity_pod = identity_job["spec"]["template"]["spec"]
+    identity_config = next(d for d in resources if d["kind"] == "ConfigMap"
+                           and d["metadata"]["name"] == identity_pod["volumes"][0]["configMap"]["name"])
+    if ca_bundle:
+        assert config["data"]["issuer-ca.crt"] == ca_bundle + "\n"
+        assert identity_config["data"]["issuer-ca.crt"] == ca_bundle + "\n"
+        for c in token_containers:
+            assert {e["name"]: e.get("value") for e in c["env"]}["SSL_CERT_FILE"] == "/config/issuer-ca.crt"
+        assert {e["name"]: e.get("value") for e in identity_pod["containers"][0]["env"]}["SSL_CERT_FILE"] == "/scripts/issuer-ca.crt"
+        assert "--provider-ca-file=/config/issuer-ca.crt" in containers["browser-login"]["args"]
+        assert "--use-system-trust-store=true" in containers["browser-login"]["args"]
+    else:
+        assert "issuer-ca.crt" not in config["data"]
+        assert "issuer-ca.crt" not in identity_config["data"]
+        assert all("SSL_CERT_FILE" not in {e["name"] for e in c.get("env", [])} for c in token_containers)
+        assert not any(a.startswith("--provider-ca-file=") for a in containers["browser-login"]["args"])
     assert "--authenticated-emails-file=/config/users" in containers["browser-login"]["args"]
     jobs = {d["metadata"]["namespace"]:d["spec"]["template"]["spec"] for d in resources if d["kind"]=="Job"}
     assert jobs["trusted"]["automountServiceAccountToken"] is False

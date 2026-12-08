@@ -10,5 +10,5 @@ clusterGroup:
     governance-interceptor:
       overrides:
         - name: image
-          value: image-registry.openshift-image-registry.svc:5000/saw-component-builds/governance-interceptor@sha256:2f9c806bfd8c999e6eb3a71fe1596c3271c6e8f9deea811763ce0fde22672c5f
+          value: image-registry.openshift-image-registry.svc:5000/saw-component-builds/governance-interceptor@sha256:0a55721b3753c8895bb695fc2b1895d790c9ce65f1d868e6859b772c620b8c03
           forceString: true

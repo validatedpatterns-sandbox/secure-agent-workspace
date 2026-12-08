@@ -1,0 +1,94 @@
+diagram: network-security
+claims:
+  # --- frames ---------------------------------------------------------------
+  - id: namespace
+    kind: contains
+    elements: [f_ns, f_ns__title]
+    text: "Both layers are per workspace namespace. Each sandbox namespace has its own EgressFirewall, and the chart renders the NetworkPolicies for that SAW."
+    sources: ["saw:docs/deployment-guide.md:411-412", "saw:docs/deployment-guide.md:445-447"]
+  - id: allowed-group
+    kind: contains
+    elements: [f_allow, f_allow__title]
+    text: The source of truth for what may leave is egress.allow in charts/openshell-saw/values.yaml.
+    sources: ["saw:docs/deployment-guide.md:413-414", "saw:charts/openshell-saw/values.yaml:400-435"]
+
+  # --- inside the namespace -------------------------------------------------
+  - id: vm-pod
+    kind: label
+    elements: [b_vm]
+    text: "The VM allow policy selects only the virt-launcher Pod carrying the label openshell.pattern/role gateway."
+    sources: ["saw:docs/deployment-guide.md:445-447"]
+  - id: proxy-pod
+    kind: label
+    elements: [b_prx]
+    text: The credential proxy Pod runs in the same namespace and has its own saw-credential-proxy policy.
+    sources: ["saw:docs/deployment-guide.md:445-447", "saw:docs/credential-isolation.md:108-110"]
+  - id: networkpolicy
+    kind: label
+    elements: [b_np]
+    text: The openshell-saw chart renders saw-default-deny, saw-vm, saw-cdi-import and saw-credential-proxy; the default-deny selects every Pod and the others add the flows those Pods are allowed.
+    sources: ["saw:docs/deployment-guide.md:445-447"]
+  - id: egressfirewall
+    kind: label
+    elements: [b_ef]
+    text: Each sandbox namespace has an EgressFirewall (k8s.ovn.org/v1, name default). It needs OVN-Kubernetes, uses exact hostnames only, and is independent of OpenShell's sandbox allowlist, so a process that skips the sandbox proxy still cannot reach an unlisted host.
+    sources: ["saw:docs/deployment-guide.md:411-412", "saw:docs/deployment-guide.md:419-420"]
+  - id: vm-to-policy
+    kind: connects
+    elements: [a_vm_np, l_vm_np]
+    text: The NetworkPolicies control Pod and Service flows inside the cluster.
+    sources: ["saw:docs/deployment-guide.md:417-418", "saw:docs/deployment-guide.md:445-447"]
+  - id: proxy-to-policy
+    kind: connects
+    elements: [a_prx_np]
+    text: The credential proxy Pod's flows are controlled by the same NetworkPolicy layer.
+    sources: ["saw:docs/deployment-guide.md:445-447"]
+  - id: policy-to-firewall
+    kind: connects
+    elements: [a_np_ef, l_np_ef]
+    text: Traffic that leaves the namespace meets the EgressFirewall; the NetworkPolicies below it control Pod and Service flows.
+    sources: ["saw:docs/deployment-guide.md:417-418"]
+
+  # --- what is allowed out --------------------------------------------------
+  - id: registries
+    kind: label
+    elements: [b_reg]
+    text: egress.allow includes Quay and its CDN hosts, GHCR and its blob host pkg-containers.githubusercontent.com, and Fedora's registry.
+    sources: ["saw:docs/deployment-guide.md:413-414", "saw:charts/openshell-saw/values.yaml:402-413"]
+  - id: profile-hosts
+    kind: label
+    elements: [b_prof]
+    text: egress.allow also includes every exact host in charts/governance-policy/profiles/, and a chart test fails if a shipped profile grows a host that is not listed.
+    sources: ["saw:docs/deployment-guide.md:413-414", "saw:charts/openshell-saw/values.yaml:414-435"]
+  - id: chart-added
+    kind: label
+    elements: [b_auto]
+    text: The chart also allows the Keycloak Route host taken from the OIDC issuer URL, and node addresses on TCP 443 and 80 for the ingress router.
+    sources: ["saw:docs/deployment-guide.md:413-416"]
+  - id: on-request
+    kind: label
+    elements: [b_extra]
+    text: An administrator adds further hosts under egress.extraAllow, and egress.harnessAllow adds the two Sigstore hosts when harness bundles are on.
+    sources: ["saw:docs/deployment-guide.md:419-420", "saw:docs/deployment-guide.md:429-430", "saw:charts/openshell-saw/values.yaml:436-442"]
+  - id: allowed
+    kind: connects
+    elements: [a_ef_allow, l_allow]
+    text: Only hostnames on the allow list leave the namespace.
+    sources: ["saw:docs/deployment-guide.md:413-414"]
+
+  # --- what is denied -------------------------------------------------------
+  - id: denied-box
+    kind: label
+    elements: [b_deny]
+    text: Everything else on the public internet is denied, for IPv4 and IPv6, and public NTP on UDP 123 is denied.
+    sources: ["saw:docs/deployment-guide.md:417-418", "saw:docs/deployment-guide.md:421-422"]
+  - id: denied
+    kind: connects
+    elements: [a_ef_deny, l_deny]
+    text: Any destination that is not listed is dropped by the EgressFirewall's default deny.
+    sources: ["saw:docs/deployment-guide.md:417-418"]
+
+  # --- legend ---------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_title, lg_tx0, lg_tx1, lg_tx2, lg_tx3]

@@ -1,0 +1,94 @@
+= Workspace backends
+
+// Sources:
+// saw:README.md:8-14
+// saw:docs/container-workspaces.md:1-6
+// saw:docs/container-workspaces.md:38-53
+// saw:docs/container-workspaces.md:62-65
+// saw:docs/deployment-guide.md:47,55
+// saw:docs/kata-workspaces.md:1-10
+// saw:docs/kata-workspaces.md:33-48
+// saw:docs/kata-workspaces.md:148-172
+
+Every SAW workspace runs on one of three isolation backends.
+The backend determines how the workspace is isolated from other users and from the host, how quickly it starts, and which platform components it requires.
+All three backends consume the same SAW-BOM profiles, provider profiles, and tool-action policy.
+
+image::workspace-isolation.svg["Workspace isolation backends",role=expand]
+
+== VM (default)
+
+A VM workspace runs as a single OpenShift Virtualization virtual machine per user.
+The VM contains the OpenShell gateway, supervisor, and agent sandboxes, all inside a full guest kernel.
+
+VM is the default backend and the most tested path.
+It provides the strongest isolation because every component runs inside its own kernel boundary.
+Startup is slower than the other backends because the platform must boot the virtual machine before the workspace is available.
+
+VM workspaces require the OpenShift Virtualization operator (`openshift-cnv`).
+
+== Container
+
+A Container workspace runs as Pods in a per-owner namespace (`saw-<owner>`), using the stock OpenShell Kubernetes driver.
+Container mode does not add a workspace CRD or modify the driver.
+
+Container workspaces start faster than VMs because Pods launch without a guest kernel boot.
+Isolation between workspaces comes from Kubernetes namespaces, network policies, and admission policies rather than a VM boundary.
+
+The gateway, supervisor, and workload each run as separate Pods.
+The supervisor Pod handles the agent's network traffic and credentials in its own process, separate from the workload Pod.
+Container mode shares the same SAW-BOM engine (`saw_core.py`) and administrator session code (`saw_admin.py`) as the VM backend.
+
+== Kata
+
+Kata workspaces combine the Container backend's Kubernetes-native architecture with VM-level pod isolation.
+Each workload Pod uses a Kata RuntimeClass provided by the OpenShift sandboxed containers operator.
+The supervisor Pod runs in the same RuntimeClass, so every sandbox is two Kata VMs: one for the workload and one for the supervisor.
+The supervisor never shares the workload's guest kernel.
+The gateway runs as an ordinary Pod.
+
+The pattern installs the OpenShift sandboxed containers operator.
+Kata enrollment verifies that the operator's installed CSV is `Succeeded` before proceeding.
+
+The workspace BOM, images, storage, credential routing, relay, and audit flows are shared with Container workspaces.
+Kata startup can take longer than ordinary containers.
+In Kata mode, the gateway chart sets startup timeouts to 900 seconds (compared to the OpenShell default of 300 seconds for container mode) to allow more time for the Kata VM to boot.
+
+[NOTE]
+====
+The registration API accepts `vm`, `container`, and `kata` as deployment modes.
+A registration keeps its mode for its entire lifetime.
+====
+
+== Choosing a backend
+
+[cols="1,2,2,2",options="header"]
+|===
+| | VM | Container | Kata
+
+| Isolation
+| Full guest kernel per user
+| Namespace and network policy
+| VM-backed Pod (guest kernel per Pod)
+
+| Startup
+| Slowest (VM boot)
+| Fastest (Pod scheduling)
+| Slower than containers (Kata VM boot, 900-second timeout)
+
+| Platform requirement
+| OpenShift Virtualization
+| OpenShift GitOps, Agent Sandbox controller
+| OpenShift sandboxed containers operator, KVM-capable workers
+
+| Best for
+| Strongest isolation, most tested path
+| No virtualization available, or faster starts needed
+| Container workspaces with VM-backed pod isolation
+|===
+
+All three backends use the same SAW-BOM profiles, governance policy, provider credentials, and tool-action policy.
+Switching backends does not change how you interact with your agent or which inference providers are available.
+
+For self-service workspace creation through Red Hat Developer Hub, see xref:user/self-service.adoc[Self-service portal].
+Your administrator chooses which backends are enabled for your cluster.

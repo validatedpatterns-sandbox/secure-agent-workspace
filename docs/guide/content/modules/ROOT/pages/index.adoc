@@ -1,0 +1,136 @@
+= Secure Agent Workspace
+
+// Sources:
+// saw:README.md:1-6
+// saw:README.md:9-15
+// saw:README.md:17-19
+// saw:README.md:60-73
+// saw:README.md:89-100
+// saw:README.md:456-461
+// saw:README.md:548-564
+// openshell:README.md:17
+// openshell:README.md:24
+// openshell:README.md:100
+// openshell:docs/about/architecture.mdx:18-24
+// openshell:docs/about/architecture.mdx:111-116
+// openshell:docs/kubernetes/openshift.mdx:30-39
+// openshell:docs/how-it-works/policies/overview.mdx:11-14
+// openshell:docs/how-it-works/gateways/authentication.mdx:143-158
+// openshift-docs:welcome/ocp-overview.adoc:12-24
+// saw:docs/bom-architecture.md:138-139
+// saw:docs/credential-isolation.md:1-15
+// saw:docs/governance-interceptor.md:160-195
+
+Organizations that want AI agents to read files, call APIs, and use credentials face credential leaks, lateral movement, and ungoverned actions in shared environments.
+Secure Agent Workspace (SAW) gives each user an isolated AI agent workspace on OpenShift, with identity, secrets management, governance, and GitOps built in.
+Administrators get a deployable platform that isolates every user.
+Data scientists get sign-in and agent access without managing infrastructure.
+
+== What the parts are
+
+SAW::
+SAW is a Red Hat Validated Pattern that deploys isolated AI agent workspaces on OpenShift.
+Each workspace runs an agent runtime with sandbox isolation, Keycloak-based sign-in, Vault-managed secrets, and a fail-closed governance service.
+Argo CD keeps the entire platform, including user definitions, in Git.
+
+OpenShell::
+OpenShell is the safe, private runtime for fleets of autonomous AI agents.
+It is a CNCF project, licensed under Apache 2.0.
+Each agent runs in an isolated sandbox where kernel controls confine file access, system calls, and network connections.
+A gateway manages sandbox lifecycles.
+A supervisor sits on the trusted side of the sandbox boundary, enforcing policy, supplying credentials, and connecting the sandbox back to the gateway.
+
+OpenShift::
+OpenShift is Red Hat's Kubernetes container platform.
+SAW uses OpenShift Virtualization for VM workspaces and OVN-Kubernetes for network policy enforcement.
+SAW uses these capabilities to run one isolated workspace per user.
+
+== How they fit together
+
+image::saw-architecture.svg["SAW architecture showing the OpenShell gateway, supervisor, and sandbox inside an OpenShift cluster with Keycloak, Vault, and Argo CD",role=expand]
+
+SAW integrates OpenShell on OpenShift through Argo CD.
+The Validated Pattern deploys operators, Vault, External Secrets, Keycloak, a governance service, and a self-service portal from a Git fork.
+
+[cols="1,2,2",options="header"]
+|===
+| Layer | Technology | Purpose
+
+| Isolation
+| OpenShift Virtualization, or pods (optionally Kata)
+| One boundary per user
+
+| Identity
+| Red Hat Build of Keycloak
+| OIDC sign-in for the CLI and web UIs
+
+| Agent runtime
+| NVIDIA OpenShell with OpenClaw or NemoClaw
+| Sandboxes and gateway; SAW supports a standalone OpenClaw agent and a NemoClaw-managed agent with inference routing
+
+| Secrets
+| Vault + External Secrets
+| In default proxy mode, provider keys stay outside the sandbox
+
+| Governance
+| OpenShell governance interceptor, or APF
+| Fail-closed evaluation of bound control-plane RPCs
+
+| GitOps
+| Argo CD (Validated Patterns)
+| Everything, including users, comes from Git
+|===
+
+OpenShell can run as a standalone runtime or in a Kubernetes deployment, with gateway authentication and policy controls.
+SAW packages OpenShell into an OpenShift Validated Pattern with per-user workspaces, Keycloak sign-in, Vault-backed secrets, governance, and GitOps.
+Choose SAW when you want those pieces deployed and managed together through the pattern's GitOps workflow.
+
+== Ways to run it
+
+SAW supports two deployment paths.
+
+Full installation::
+Argo CD deploys the complete platform from your Git fork, with all operators, identity, secrets, and governance.
+See xref:admin/installation.adoc[Installation].
+
+Quickstart without GitOps::
+A single VM workspace deployed with Make, without Argo CD.
+This path requires the OpenShift Virtualization and Red Hat Build of Keycloak operators.
+See xref:admin/quickstart.adoc[Quickstart].
+
+A workspace runs on one of three backends:
+
+[cols="1,1,2",options="header"]
+|===
+| Backend | Runs as | Use it when
+
+| VM (default)
+| One OpenShift Virtualization VM per user
+| You want the strongest isolation and the most tested path
+
+| Container
+| Pods in per-user namespaces
+| You do not have virtualization or want faster starts
+
+| Kata
+| Container workspaces in OpenShift sandboxed containers
+| You want container workspaces with VM-backed pod isolation
+|===
+
+== Status and limits
+
+SAW is a Red Hat Validated Pattern.
+It requires OpenShift 4.22+ on x86_64 or arm64 with OVN-Kubernetes.
+
+Each VM workspace needs 4 CPU cores, 8 GiB of memory, and 40 GiB of storage.
+The platform itself needs 8 CPU cores, 16 GiB of memory, and 50 GiB of storage.
+
+== Where to go next
+
+Administrators::
+Start with xref:admin/index.adoc[the Admin guide] to set up the cluster, deploy SAW, and manage users.
+
+Users::
+Start with xref:user/index.adoc[the User guide] to sign in, create a workspace, and run agents.
+
+include::ROOT:partial$baseline-note.adoc[]

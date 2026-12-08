@@ -1,0 +1,30 @@
+= User guide
+
+// Sources:
+// saw:README.md:37-39
+// saw:README.md:302-304
+// saw:README.md:306-330
+// saw:README.md:350-358
+// saw:docs/bom-architecture.md:130-140
+// openshell:docs/about/architecture.mdx:18-24
+
+Secure Agent Workspace gives each user an isolated workspace on an OpenShift platform managed by an administrator.
+The workspace runs NVIDIA OpenShell, which provides the sandbox and gateway for an AI agent.
+SAW supports OpenClaw, a standalone agent, and NemoClaw, a NemoClaw-managed agent with inference routing.
+Both expose browser, terminal, and GUI workflows through the OpenClaw gateway.
+This section shows how to sign in, connect to a sandbox, and choose an inference provider.
+
+xref:user/getting-started.adoc[Getting started]::
+Sign in to your workspace, configure the OpenShell CLI, and verify that your sandboxes are running.
+
+xref:user/using-agents.adoc[Using agents]::
+Open an agent through the browser UI, terminal UI, GUI, or a direct shell session in the sandbox.
+
+xref:user/inference-providers.adoc[Inference providers]::
+Choose between NVIDIA Build, Gemini, Anthropic, OpenAI, OpenRouter, Ollama, or a custom endpoint for your agent.
+
+xref:user/self-service.adoc[Self-service portal]::
+Create and delete your own workspaces through Red Hat Developer Hub.
+
+xref:user/workspace-backends.adoc[Workspace backends]::
+Understand the differences between VM, container, and Kata workspace backends.

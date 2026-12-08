@@ -1,0 +1,124 @@
+= Installation
+
+// Sources:
+// saw:README.md:113-164
+// saw:docs/deployment-guide.md:64-247
+
+Argo CD deploys Secure Agent Workspace from a Git repository that you control.
+The installation creates the platform operators, Vault, Keycloak, the governance layer, and the golden VM image.
+Complete the xref:admin/prerequisites.adoc[Prerequisites] before you begin.
+
+Run `./pattern.sh` from a host that can run the Validated Patterns utility image natively (for example, an x86_64 Linux machine with Podman).
+
+== Install SAW
+
+. **Fork and clone the repository.**
++
+Argo CD deploys from your fork, because users and settings are files in it.
+https://github.com/validatedpatterns-sandbox/secure-agent-workspace/fork[Fork the repository], then clone it.
++
+[source,bash,subs="attributes+"]
+----
+git clone https://github.com/<your-github-user>/secure-agent-workspace.git
+cd secure-agent-workspace
+----
++
+Replace `<your-github-user>` with your GitHub username.
+
+. **Log in to the cluster.**
++
+[source,bash]
+----
+oc login --server=https://api.<cluster>:6443 -u <admin-user>
+----
++
+Replace `<cluster>` with your cluster domain and `<admin-user>` with a cluster-admin account.
++
+Check: the login succeeds and the current project is displayed.
++
+[source,bash]
+----
+oc whoami
+----
+// expect: exit 0
+
+. **Prepare the cluster.**
++
+[source,bash]
+----
+make saw-init
+----
++
+This command creates your SSH keys and `~/values-secret.yaml`, mirrors the VM image, and checks storage, the OIDC certificate, and the container prerequisites.
+It is safe to run again.
++
+Check: the target completes without errors.
++
+[source,bash]
+----
+echo $?
+----
+// expect: contains "0"
+
+. **Add your API keys.**
++
+Put each key in a file, one line with no trailing newline:
++
+* `~/.nvidia-api-key` is used by the default profile.
+* `~/.brave-api-key` is optional, for web search.
++
+`~/values-secret.yaml` already points at these files.
+
+. **Deploy the pattern.**
++
+[source,bash]
+----
+./pattern.sh make install
+----
++
+Without a Brave key, add `WEB_SEARCH_ENABLED=false`:
++
+[source,bash]
+----
+WEB_SEARCH_ENABLED=false ./pattern.sh make install
+----
++
+Argo CD follows the branch you install from, so keep it pushed.
+To use a branch other than the one checked out, set `TARGET_BRANCH` and `TARGET_ORIGIN`.
++
+Check: Argo CD reports the applications as healthy and synced.
++
+[source,bash]
+----
+oc get applications -n vp-gitops
+----
+// expect: contains "Healthy"
+
+== What happens during deployment
+
+The pattern deploys in five phases.
+You do not need to trigger each phase separately; the commands above start the entire sequence.
+
+Golden VM image::
+The `openshell-gateway-image` BuildConfig creates a Fedora 44 qcow2 image with Podman, Node.js, Python3, cloud-init, openssh, qemu-guest-agent, and the OpenShell gateway systemd service.
+The image is pushed to an internal ImageStream.
+
+Keycloak and OIDC::
+The RHBK operator deploys Keycloak.
+A `KeycloakRealmImport` creates the `openshell` realm with two public clients (`openshell-cli` for CLI login and `openshell-dashboard` for the web UI), realm roles, and token mappers.
+
+Secrets::
+ExternalSecret custom resources pull SSH keys, inference provider credentials, and web-search credentials from Vault into each workspace namespace.
+
+Governance policy::
+The `governance-policy` chart creates ConfigMaps for the sandbox policy and the agent profiles.
+The `governance-interceptor` chart deploys the gRPC interceptor that serves them.
+
+VM boot::
+Each VM boots from a disk imported from the golden image.
+The in-guest `saw-install` unit pulls each BOM component by digest, and `saw-apply` reads the mounted profiles and provider metadata to create workspaces, providers, and sandboxes.
+
+== Next steps
+
+No user workspace exists yet.
+Continue to xref:admin/user-management.adoc[User management] to add your first user.

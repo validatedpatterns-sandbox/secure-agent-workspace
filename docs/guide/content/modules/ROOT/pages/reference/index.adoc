@@ -1,0 +1,26 @@
+= Reference
+
+// Sources:
+// saw:README.md:1-6
+// saw:README.md:60-73
+// saw:README.md:548-564
+// openshell:docs/about/architecture.mdx:18-24
+
+Secure Agent Workspace combines the OpenShell sandbox runtime with OpenShift services for per-user workspaces, identity, secrets, governance, and GitOps.
+These reference pages help administrators operate that deployment by looking up configuration, Make targets, security controls, and diagnostics.
+Use the admin guide for deployment and operating procedures; use this section when you need a specific setting or troubleshooting detail.
+
+xref:reference/configuration.adoc[Configuration]::
+Configuration files (`values-global.yaml`, `values-secret.yaml.template`, overrides) and their key settings.
+
+xref:reference/bom-profiles.adoc[SAW-BOM profiles]::
+The four SAW-BOM profiles (`data-science`, `custom-inference`, `personal-assistant`, `ci-nvidia`) and how to create a custom profile.
+
+xref:reference/make-targets.adoc[Make targets]::
+Every Make target grouped by function: setup, user management, workspace operations, governance, monitoring, testing, and cleanup.
+
+xref:reference/security.adoc[Security model]::
+The seven security layers, from workspace isolation through fail-closed governance to OCSF audit events, and how they compose.
+
+xref:reference/troubleshooting.adoc[Troubleshooting]::
+Common issues listed by symptom, diagnostic commands, and fixes with links to the pages that cover each topic.

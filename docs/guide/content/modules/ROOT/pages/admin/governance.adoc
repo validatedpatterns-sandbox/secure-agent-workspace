@@ -1,0 +1,223 @@
+= Governance
+
+// Sources:
+// saw:docs/governance-interceptor.md:1-8
+// saw:docs/governance-interceptor.md:49-66
+// saw:docs/governance-interceptor.md:69-96
+// saw:docs/governance-interceptor.md:98-131
+// saw:docs/governance-interceptor.md:139-154
+// saw:docs/governance-interceptor.md:162-191
+// saw:docs/governance-interceptor.md:235-248
+// saw:docs/governance-interceptor.md:252-300
+// saw:docs/deployment-guide.md:539-547
+// openshell:docs/how-it-works/policies/overview.mdx:14-33
+// openshell:docs/how-it-works/policies/overview.mdx:58-63
+
+The governance interceptor enforces administrator-controlled policies on selected OpenShell control-plane operations.
+It runs as a Kubernetes Pod and evaluates explicitly bound gRPC calls from the gateway, including sandbox creation and provider attachment.
+The gateway operates in fail-closed mode: if the interceptor is unreachable, all intercepted operations are denied.
+
+The architecture separates policy data from the interceptor application.
+Administrators add or remove provider profiles by dropping YAML files into the `charts/governance-policy/profiles/` directory and pushing to Git.
+Argo CD syncs the change, the interceptor reloads in place, and the gateway enforces the new rules without a restart.
+
+image::governance-flow.svg["Governance flow showing the interceptor between sandbox and gateway",role=expand]
+
+== How the interceptor works
+
+The governance interceptor implements the `GatewayInterceptor` gRPC service with three RPCs.
+
+Describe::
+Called by the gateway at startup and on refresh.
+The interceptor returns a manifest declaring which RPCs it intercepts and the phases it operates in.
+
+Evaluate::
+Called on every intercepted gRPC request.
+The interceptor receives the operation payload and returns an allow or deny decision, with optional patches.
+
+SnapshotProviderProfiles::
+Called by the gateway to retrieve the current set of provider profiles.
+The interceptor returns the profiles it has loaded from the governance-policy chart.
+
+The interceptor binds to these gateway operations:
+
+[cols="1,2",options="header"]
+|===
+| Operation | Phases
+
+| `CreateSandbox`
+| `modify_operation`, `validate`
+
+| `CreateProvider`
+| `validate`
+
+| `UpdateConfig`
+| `validate`
+
+| `SubmitPolicyAnalysis`
+| `validate`
+|===
+
+For `CreateSandbox`, the `modify_operation` phase injects the signed sandbox policy (filesystem rules, landlock configuration, process constraints) as patches to the request.
+The `validate` phase verifies that the sandbox configuration meets governance requirements.
+
+For `CreateProvider`, the interceptor checks whether the provider type matches an approved profile.
+If no loaded profile matches, the request is denied.
+
+The gateway configuration in `gateway.toml` sets `failure_policy = "fail_closed"` and `binding_policy = "allowlist"`.
+The fail-closed policy means that when the interceptor is unreachable, all bound operations are denied rather than allowed.
+The allowlist binding policy means only the explicitly listed RPCs are intercepted.
+
+== Policy data and profiles
+
+The governance layer uses two Helm charts.
+
+governance-policy chart::
+Contains only policy data, with no application code.
+It holds `policy.yaml` (sandbox filesystem and process policy) and the `profiles/` directory.
+A Helm glob template (`+{{ .Files.Glob "profiles/*.yaml" }}+`) auto-discovers every profile file, so adding a provider requires no `values.yaml` edit.
+
+governance-interceptor chart::
+Contains the interceptor application Deployment.
+It mounts both ConfigMaps as directory volumes (not subPath, which allows kubelet auto-sync) and exposes a gRPC service on port 18081.
+
+The chart creates two ConfigMaps:
+
+[cols="1,1,1",options="header"]
+|===
+| ConfigMap | Content | Mount path
+
+| `governance-interceptor-policy`
+| `policy.yaml` (sandbox policy)
+| `/config/policy/`
+
+| `governance-interceptor-profiles`
+| All `profiles/*.yaml` files
+| `/config/profiles/`
+|===
+
+=== Profile format
+
+Each provider profile is a YAML file in `charts/governance-policy/profiles/`.
+The filename is the profile ID on the gateway.
+Profiles use the OpenShell provider profile schema.
+
+[source,yaml]
+----
+id: github
+display_name: GitHub
+description: GitHub API and Git operations
+category: source_control
+endpoints:
+  - host: api.github.com
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    access: read-write
+binaries: [/usr/bin/gh, /usr/local/bin/gh]
+----
+
+Set `id` to match the filename.
+The interceptor overwrites it from the filename, but the OpenShell parser requires the field, so the same file also works with `openshell provider profile import -f <file>`.
+
+== Where the active policy comes from
+
+Every sandbox runs under a policy, even when the administrator does not supply one.
+When more than one policy is available, the gateway uses the first applicable source in this order:
+
+. A global policy, applied by a gateway administrator to every sandbox.
+. The sandbox's saved policy (at creation, `--policy` takes precedence over `OPENSHELL_SANDBOX_POLICY`; later changes update the saved policy).
+. A policy included in the sandbox image.
+. The restrictive default policy.
+
+An invalid image policy blocks the sandbox from starting.
+The gateway does not skip it and fall back to the default.
+
+== Manage profiles
+
+Profile management uses `make` targets that edit `charts/governance-policy/profiles/`, commit, push, and wait for Argo CD to sync.
+
+=== List profiles
+
+List the profiles stored in the repository:
+
+[source,bash]
+----
+make governance-profile-list
+----
+
+To query the profiles active on a specific gateway, set `OPENSHELL_SAW_NAME`:
+
+[source,bash]
+----
+make governance-profile-list OPENSHELL_SAW_NAME=<name>
+----
+
+Replace `<name>` with the workspace name.
+
+=== Add a shipped profile
+
+Restore a previously removed profile from the repository:
+
+[source,bash]
+----
+make governance-profile-add OPENSHELL_SAW_NAME=<name> PROFILE_NAME=github
+----
+
+=== Remove a profile
+
+[source,bash]
+----
+make governance-profile-remove OPENSHELL_SAW_NAME=<name> PROFILE_NAME=github
+----
+
+=== Create a custom profile
+
+Create a profile from your own YAML file:
+
+[source,bash]
+----
+make governance-profile-create OPENSHELL_SAW_NAME=<name> \
+  PROFILE_NAME=jira PROFILE_FILE=/path/to/jira.yaml
+----
+
+Each profile must list every external endpoint host in `charts/openshell-saw/values.yaml` under `egress.allow` (or `egress.extraAllow` for site-specific hosts).
+An in-cluster endpoint also needs `networkPolicy.extraEgress` for its namespace, Pods, and port.
+
+=== Run the demo
+
+The demo target exercises the full governance flow on a workspace:
+
+[source,bash]
+----
+make governance-demo OPENSHELL_SAW_NAME=<name>
+----
+
+== Profile propagation
+
+When you push a profile change, the following sequence runs:
+
+. Argo CD detects the commit and syncs the `governance-policy` application.
+. The ConfigMap is updated with the new or removed profile.
+. Kubelet syncs the mounted ConfigMap volume into the interceptor Pod (approximately 60 seconds).
+. The interceptor's file watcher detects the change and reloads policy in place.
+. The interceptor pushes the updated manifest to the gateway.
+. The gateway enforces the updated profile set without a restart.
+
+Typical end-to-end propagation takes 15 to 60 seconds.
+
+=== Quickstart path
+
+On the quickstart path, `governance-policy` is installed with Helm rather than Argo CD, so a Git push does not change the cluster.
+Edit the profiles under `charts/governance-policy/profiles/` and re-apply the chart:
+
+[source,bash]
+----
+helm upgrade --install governance-policy charts/governance-policy \
+  --namespace openshell-agents
+----
+
+== Audit trail
+
+Every interceptor decision is logged by the gateway.
+The log entry includes the interceptor name, the binding, the phase, the service and method, and the allow or deny decision.

@@ -1,0 +1,193 @@
+= Day-2 operations
+
+// Sources:
+// saw:README.md:507-540
+// saw:README.md:60-63
+// saw:docs/deployment-guide.md:526-529
+// saw:docs/deployment-guide.md:694-695
+// saw:docs/deployment-guide.md:847-858
+// saw:docs/deployment-guide.md:874-900
+// saw:Makefile-quickstart:450-463
+// saw:Makefile-quickstart:570-592
+// saw:Makefile-quickstart:614
+// saw:Makefile-quickstart:687-688
+
+After the initial installation, you manage the deployment through the same Git repository and Make targets.
+This page covers the ongoing tasks: monitoring workspace health, applying upgrades, running tests, and uninstalling.
+
+== Monitoring
+
+SAW provides Make targets that report on workspace and platform status.
+Run them from the repository root with `oc` logged in as a cluster-admin.
+
+=== List workspaces
+
+`make saw-list` shows every SAW virtual machine across all workspace namespaces.
+It does not require `OPENSHELL_SAW_NAME`.
+
+[source,bash]
+----
+make saw-list
+----
+
+=== Check workspace status
+
+`make saw-status` shows the installation status of a single workspace.
+Set `OPENSHELL_SAW_NAME` to identify the workspace.
+
+[source,bash]
+----
+make saw-status OPENSHELL_SAW_NAME=<name>
+----
+
+Replace `<name>` with the workspace owner's name.
+The output shows the install status of the workspace.
+
+=== Follow workspace logs
+
+`make saw-logs` streams the VM installer log for a workspace.
+
+[source,bash]
+----
+make saw-logs OPENSHELL_SAW_NAME=<name>
+----
+
+The log streams until the installer finishes.
+
+=== Platform status
+
+`make status` shows the state of all SAW resources across every workspace namespace and the platform namespace.
+It does not require `OPENSHELL_SAW_NAME`.
+
+[source,bash]
+----
+make status
+----
+
+== Upgrading
+
+Argo CD deploys the platform from your fork.
+To apply an upstream release, pull the changes into your fork and push.
+Argo CD detects the new commits and syncs the cluster.
+
+. Add the upstream repository as a remote (once).
++
+[source,bash]
+----
+git remote add upstream https://github.com/validatedpatterns-sandbox/secure-agent-workspace.git
+----
+
+. Fetch and merge the upstream changes.
++
+[source,bash]
+----
+git fetch upstream main
+git merge upstream/main
+----
+
+. Resolve any conflicts in your site-specific files (for example, `overrides/saw-users.yaml` or values files), then push.
++
+[source,bash]
+----
+git push
+----
+
+Argo CD picks up the push and syncs each application.
+Watch `make status` until all applications report Synced and Healthy.
+
+[WARNING]
+====
+Review upstream release notes before merging.
+Some releases require additional steps, such as the xref:admin/network-security.adoc[NetworkPolicy upgrade procedure].
+====
+
+== Testing
+
+SAW includes offline and live tests that you can run before and after changes.
+
+=== Offline tests
+
+These tests run without a cluster connection.
+
+. Lint all charts and check shell syntax.
++
+[source,bash]
+----
+make lint
+----
++
+Check: the target exits successfully.
++
+[source,bash]
+----
+echo $?
+----
+// expect: contains "0"
+
+. Run the local Python test suite (installer, chart, script, portal, and CLI tests).
++
+[source,bash]
+----
+make test
+----
++
+Check: all tests pass.
++
+[source,bash]
+----
+echo $?
+----
+// expect: contains "0"
+
+=== End-to-end workspace test
+
+To verify a deployed workspace end to end, run `make e2e-workspace` with `oc` logged in as a cluster-admin.
+This check covers Argo CD health, the sandbox, one inference turn through the user's provider, the tool-gate audit log, and the OCSF export.
+
+[source,bash]
+----
+make e2e-workspace OPENSHELL_SAW_NAME=<name> DEPLOYMENT_MODE=<mode>
+----
+
+Replace `<name>` with the workspace owner and `<mode>` with `container`, `kata`, or `vm`.
+
+== Uninstalling
+
+Remove all workspaces before you remove the platform, while Keycloak, the portal, and Argo CD are still running.
+
+=== Remove workspaces
+
+Remove workspaces by their creation method:
+
+* Portal workspaces: use **Delete my agent workspace** in Developer Hub.
+* Git users: remove the entry from `overrides/saw-users.yaml`, commit, and push.
+For VM workspaces, set `pruneOnRemove: true` in the entry first.
+* Quickstart workspaces: run `make saw-delete`.
+
+Wait for each workspace Application and its runtime namespace to disappear before continuing.
+
+=== Remove the platform
+
+For a full (Validated Pattern) installation:
+
+[source,bash]
+----
+./pattern.sh make pattern-uninstall
+----
+
+The command drains the Pattern-owned applications, waits for foreground deletion, then removes operators and webhooks.
+
+For a quickstart installation:
+
+[source,bash]
+----
+make quickstart-delete
+----
+
+[CAUTION]
+====
+Uninstalling the platform is irreversible.
+Confirm that all workspaces are removed and that you no longer need the deployment before running the uninstall command.
+====
+
+For reinstall checks and troubleshooting, see the deployment guide's uninstall and reinstall section.

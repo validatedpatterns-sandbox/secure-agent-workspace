@@ -1,0 +1,253 @@
+= Security model
+
+// Sources:
+// saw:README.md:548-564
+// saw:docs/governance-interceptor.md:160-195
+// openshell:docs/how-it-works/gateways/authentication.mdx:143-158
+// openshell:docs/security/best-practices.mdx:12-13
+// openshell:docs/security/best-practices.mdx:28-34
+// openshell:docs/about/architecture.mdx:15
+// saw:docs/deployment-guide.md:79-82,88
+// saw:docs/credential-isolation.md:1-15,108-118
+// saw:charts/openshell-saw/values.yaml:341-349,391-401
+// openshell:docs/extensibility/gateway-interceptors.mdx:83,132-133
+// openshell:docs/observability/overview.mdx:83-95
+// openshell:docs/observability/ocsf-json-export.mdx:10-11,422-436
+
+SAW protects agent workspaces through seven layers of security.
+Each layer addresses a different attack surface, and the layers compose so that a failure in one does not compromise the others.
+
+== The seven layers
+
+The following table summarizes each layer, what it protects, and where to find configuration details.
+
+[cols="1,2,2,2"]
+|===
+| Layer | Purpose | Mechanism | Guide reference
+
+| 1. Isolation
+| Prevents one user's agent from accessing another user's data or processes.
+| Each user gets their own VM or set of namespaces. No agent process is shared.
+| xref:architecture.adoc[Architecture]
+
+| 2. Sign-in
+| Authenticates users before they can reach any workspace resource.
+| Keycloak OIDC for the CLI and every web UI. The gateway validates tokens through a TLS passthrough route.
+| xref:admin/user-management.adoc[User management]
+
+| 3. Owner-only access
+| Restricts web UI access to the workspace owner.
+| Web UIs admit only the owner and explicit support users. The gateway checks workspace membership.
+| xref:admin/user-management.adoc[User management]
+
+| 4. Keys outside the sandbox
+| Keeps provider API keys away from agent processes in default proxy mode.
+| In default proxy mode, provider keys come from Vault through External Secrets. The VM receives only non-secret markers, and the credential proxy injects real keys into outbound requests. Direct mode mounts full provider Secrets into the VM; VM root can read them.
+| xref:admin/credentials.adoc[Credential management]
+
+| 5. Network
+| Limits which external hosts the sandbox can reach.
+| Default-deny NetworkPolicy, plus an OVN-Kubernetes EgressFirewall that allows only listed hosts.
+| xref:admin/network-security.adoc[Network security]
+
+| 6. Governance
+| Enforces organizational policies on sandbox creation and provider attachment.
+| The gateway's fail-closed interceptor evaluates explicitly bound control-plane RPCs, such as sandbox creation and provider attachment. A separate tool gate can enforce tool-call policy inside supported sandboxes.
+| xref:admin/governance.adoc[Governance]
+
+| 7. Audit
+| Records security-relevant activity for compliance and incident response.
+| Container gateways and sandboxes export OCSF events to an OpenTelemetry collector (best-effort). Signed tool-call receipts are an option.
+| (this section, below)
+|===
+
+== How the layers compose
+
+The seven layers form a defense-in-depth stack.
+Isolation (layer 1) is the outermost boundary: each user's workspace is a separate VM or namespace set, so a compromised agent cannot reach another user's resources.
+Sign-in (layer 2) and owner-only access (layer 3) ensure that only authenticated, authorized users can reach a workspace at all.
+
+In the default proxy credential mode, keys outside the sandbox (layer 4) prevent the agent from reading provider credentials, even if it gains root in its VM.
+Direct credential mode mounts full provider Secrets into the VM, where VM root can read them.
+Network controls (layer 5) restrict which external hosts the sandbox can contact, limiting data exfiltration paths.
+Governance (layer 6) evaluates the control-plane RPCs explicitly bound to the interceptor.
+If the governance service fails, intercepted operations are denied.
+Tool-call policy is enforced separately inside supported sandboxes.
+Audit (layer 7) records available security-relevant events.
+Event export is best-effort, and administrators can use the records to support detection and investigation.
+
+No single layer is sufficient on its own.
+A network bypass, for example, does not expose provider keys (layer 4 still applies), and a governance misconfiguration does not weaken the network fence (layer 5 is enforced independently).
+
+== OpenShell's four enforcement layers
+
+Inside each sandbox, OpenShell enforces security across four layers: network, filesystem, process, and provider credentials.
+These layers form the sandbox boundary that the seven SAW layers build on.
+
+[cols="1,2,2,1"]
+|===
+| Layer | What it protects | Enforcement point | Changeable at runtime
+
+| Network
+| Unauthorized outbound connections and data exfiltration.
+| CONNECT proxy + OPA policy engine
+| Yes
+
+| Filesystem
+| System binary tampering, credential theft, config manipulation.
+| Landlock LSM (kernel level)
+| No (requires sandbox re-creation)
+
+| Process
+| Privilege escalation, fork bombs, dangerous syscalls.
+| Seccomp BPF + non-root identity without Linux capabilities
+| No (requires sandbox re-creation)
+
+| Provider credentials
+| Credential exposure and unauthorized service access.
+| Network policy plus profile endpoint binding and proxy substitution
+| Yes
+|===
+
+OpenShell supplies credential placeholders to agents and adds real credentials only to requests bound for approved endpoints.
+Kernel controls confine which files each agent can access and which system calls it can make, and every network connection passes through a policy check before it leaves the sandbox.
+
+== Keycloak OIDC sign-in
+
+Keycloak provides OIDC authentication for all SAW components.
+The deployment creates an `openshell` realm with two public clients:
+
+`openshell-cli`:: Public client with PKCE (S256) and device code flow.
+`openshell-dashboard`:: Public client with PKCE, with redirect URIs registered by the redirect registrar or an administrator.
+
+The realm defines two roles:
+
+`openshell-user`:: Standard user access.
+`openshell-admin`:: Administrative access.
+
+Token mappers include realm roles in access tokens.
+An audience mapper ensures that dashboard tokens are accepted by the gateway.
+
+No demo users exist in production, and self-registration is off.
+
+== Credential proxy
+
+SAW supports two credential modes:
+
+Proxy mode (default)::
+Provider API keys stay in the namespace credential proxy, outside the VM.
+The VM receives only metadata, markers, and the public proxy CA certificate.
+The gateway, supervisor, and agents may store a marker but never receive the provider's key.
+
+Direct mode::
+Full provider Secrets are mounted into the VM.
+VM root can read those keys.
+No proxy Deployment or Service is needed.
+
+The credential proxy boundary addresses an attacker with root in a user's VM.
+VM root can still use a key while it controls the VM (by sending a marker to an endpoint bound to that key) but cannot read the key from VM disks or the gateway database.
+
+For configuration and rotation procedures, see xref:admin/credentials.adoc[Credential management].
+
+== Governance: fail-closed enforcement
+
+The governance interceptor is a Kubernetes pod that evaluates gRPC calls from the OpenShell gateway before the gateway handles them.
+It runs with `failurePolicy: "fail_closed"`, meaning that if the governance service is unreachable or returns an error, the operation is rejected.
+
+The interceptor evaluates four RPCs:
+
+[cols="1,2"]
+|===
+| RPC | Phases
+
+| `CreateSandbox`
+| `modify_operation`, `validate`
+
+| `CreateProvider`
+| `validate`
+
+| `UpdateConfig`
+| `validate`
+
+| `SubmitPolicyAnalysis`
+| `validate`
+|===
+
+A valid deny result during `modify_operation` or `validate` always rejects the operation.
+This is not an interceptor failure and does not follow the failure policy.
+
+Policy data (sandbox filesystem rules, Landlock configuration, process constraints) and provider profiles live in Git-managed ConfigMaps.
+The interceptor's file watcher reloads them in place when Kubernetes syncs a ConfigMap change.
+
+For profile management and propagation, see xref:admin/governance.adoc[Governance].
+
+== OCSF audit events
+
+OpenShell gateways and sandbox supervisors emit security events using the Open Cybersecurity Schema Framework (OCSF).
+Collection is best-effort, not a guarantee of complete audit history.
+
+OCSF events are available in three forms:
+
+Shorthand logs::
+Always on.
+Each event appears as a one-line summary in the gateway console, in the sandbox log stream, and in the supervisor's log file.
+JSONL files:: Full OCSF records, one JSON object per line, for a log shipper to collect.
+OTLP log export:: Each OCSF event sent as an OTLP log record containing the full JSON event.
+
+The following OCSF event classes are emitted:
+
+[cols="1,2,1"]
+|===
+| `class_uid` | Class | Shorthand prefix
+
+| 0
+| Base Event
+| `EVENT`
+
+| 1007
+| Process Activity
+| `PROC:`
+
+| 2004
+| Detection Finding
+| `FINDING:`
+
+| 3002
+| Authentication
+| `AUTH:`
+
+| 4001
+| Network Activity
+| `NET:`
+
+| 4002
+| HTTP Activity
+| `HTTP:`
+
+| 4007
+| SSH Activity
+| `SSH:`
+
+| 5019
+| Device Config State Change
+| `CONFIG:`
+
+| 6002
+| Application Lifecycle
+| `LIFECYCLE:`
+
+| 6003
+| API Activity
+| `API:`
+|===
+
+Events use OCSF v1.8.0.
+Sandbox supervisors identify the sandbox under `device.container` in each record.
+Gateway-produced records use `unmapped.sandbox_id` and `unmapped.sandbox_name` for sandbox attribution.
+
+[NOTE]
+====
+The SAW README describes signed tool-call receipts as an option.
+In the OpenShell sources at the pinned baseline, the request ID (`x-openshell-request-id` response header) serves as a join key across OCSF records for inspected HTTP requests.
+It is a correlation identifier, not proof of identity or authorization.
+====

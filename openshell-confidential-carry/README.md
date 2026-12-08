@@ -50,3 +50,9 @@ For native `kata-cc` supervisors, the driver pins VM RAM to 2048 MiB and sets
 matching 3 GiB pod memory request/limit, plus the RuntimeClass overhead. This
 prevents scheduling from ignoring SNP/TDX's committed VM memory. The cloud
 peer-pod memory settings are unchanged.
+
+The native driver places the supervisor's `run` and `logs` temporary volumes in
+guest memory with `emptyDir.medium: Memory`. Kata creates guest tmpfs volumes;
+their contents count against guest RAM and vanish with the VM. Substituted or
+duplicate temporary volumes are rejected. Bootstrap identity mounts keep their
+existing source, and Azure keeps its existing volume configuration.

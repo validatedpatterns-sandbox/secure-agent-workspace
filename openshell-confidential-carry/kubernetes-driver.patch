@@ -189,14 +189,14 @@ index 9f2b1806..a373693d 100644
              allowed_pod_labels: args.allowed_pod_labels,
              sa_token_ttl_secs: args.sa_token_ttl_secs,
 diff --git a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
-index 807a021f..01ea7177 100644
+index 807a021f..84117558 100644
 --- a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
 +++ b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
-@@ -645,6 +645,80 @@ pub fn supervisor_pod(
+@@ -645,6 +645,181 @@ pub fn supervisor_pod(
      })
  }
  
-+/// Reserve the pinned native TEE VM RAM plus QEMU/guest overhead.
++/// Reserve native TEE VM RAM and keep its writable temporary files in guest memory.
 +/// Called only for explicitly confidential dedicated supervisors.
 +pub fn configure_confidential_memory(pod: &mut Pod) -> Result<(), String> {
 +    let Some(spec) = pod.spec.as_mut() else {
@@ -208,12 +208,35 @@ index 807a021f..01ea7177 100644
 +    if spec.containers.len() != 1 {
 +        return Err("confidential supervisor requires one container".into());
 +    }
++    let volumes = spec
++        .volumes
++        .as_mut()
++        .ok_or("confidential supervisor volumes missing")?;
++    for name in ["run", "logs"] {
++        let matching: Vec<_> = volumes.iter().filter(|volume| volume.name == name).collect();
++        let expected = Volume {
++            name: name.into(),
++            empty_dir: Some(EmptyDirVolumeSource::default()),
++            ..Default::default()
++        };
++        if matching.len() != 1 || *matching[0] != expected {
++            return Err("confidential supervisor temporary volume is not approved".into());
++        }
++    }
 +    let annotations = pod.metadata.annotations.get_or_insert_default();
 +    let key = "io.katacontainers.config.hypervisor.default_memory";
 +    if annotations.contains_key(key) {
 +        return Err("confidential supervisor memory override is not approved".into());
 +    }
 +    annotations.insert(key.into(), "2048".into());
++    // Kata maps medium=Memory to tmpfs inside the confidential VM, rather than
++    // sharing host memory or relying on CDH's encrypted block-volume tools.
++    for volume in volumes
++        .iter_mut()
++        .filter(|volume| matches!(volume.name.as_str(), "run" | "logs"))
++    {
++        volume.empty_dir.as_mut().unwrap().medium = Some("Memory".into());
++    }
 +    use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 +    spec.containers[0].resources = Some(k8s_openapi::api::core::v1::ResourceRequirements {
 +        requests: Some(BTreeMap::from([
@@ -230,16 +253,21 @@ index 807a021f..01ea7177 100644
 +mod confidential_memory_tests {
 +    use super::*;
 +
-+    #[test]
-+    fn native_vm_reservation_covers_pinned_ram_and_overhead() {
-+        let mut pod = Pod {
++    fn native_pod() -> Pod {
++        Pod {
 +            spec: Some(PodSpec {
 +                runtime_class_name: Some("kata-cc".into()),
 +                containers: vec![Container::default()],
++                volumes: Some(vec![empty_dir_volume("run"), empty_dir_volume("logs")]),
 +                ..Default::default()
 +            }),
 +            ..Default::default()
-+        };
++        }
++    }
++
++    #[test]
++    fn native_vm_reservation_covers_pinned_ram_and_overhead() {
++        let mut pod = native_pod();
 +        configure_confidential_memory(&mut pod).unwrap();
 +        assert_eq!(
 +            pod.metadata.annotations.as_ref().unwrap()["io.katacontainers.config.hypervisor.default_memory"],
@@ -252,6 +280,79 @@ index 807a021f..01ea7177 100644
 +        assert_eq!(resources.requests.as_ref().unwrap()["memory"].0, "3Gi");
 +        assert_eq!(resources.limits.as_ref().unwrap()["memory"].0, "3Gi");
 +        assert!(configure_confidential_memory(&mut pod).is_err());
++    }
++
++    #[test]
++    fn native_temporary_files_stay_in_guest_memory() {
++        let mut pod = native_pod();
++        let bootstrap = Volume {
++            name: "bootstrap".into(),
++            secret: Some(SecretVolumeSource {
++                secret_name: Some("bootstrap-identity".into()),
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        pod.spec
++            .as_mut()
++            .unwrap()
++            .volumes
++            .as_mut()
++            .unwrap()
++            .push(bootstrap.clone());
++        configure_confidential_memory(&mut pod).unwrap();
++        let volumes = pod.spec.unwrap().volumes.unwrap();
++        for volume in volumes.iter().filter(|v| matches!(v.name.as_str(), "run" | "logs")) {
++            assert_eq!(
++                volume.empty_dir.as_ref().unwrap().medium.as_deref(),
++                Some("Memory")
++            );
++            assert!(volume.host_path.is_none());
++        }
++        assert_eq!(
++            volumes.iter().find(|v| v.name == "bootstrap"),
++            Some(&bootstrap)
++        );
++    }
++
++    #[test]
++    fn native_temporary_volume_changes_fail_closed() {
++        for change in [
++            "missing",
++            "duplicate",
++            "host-path",
++            "multiple-sources",
++            "changed-medium",
++        ] {
++            let mut pod = native_pod();
++            let volumes = pod.spec.as_mut().unwrap().volumes.as_mut().unwrap();
++            match change {
++                "missing" => {
++                    volumes.pop();
++                }
++                "duplicate" => volumes.push(empty_dir_volume("run")),
++                "host-path" | "multiple-sources" => {
++                    volumes[0].host_path = Some(k8s_openapi::api::core::v1::HostPathVolumeSource {
++                        path: "/tmp/host".into(),
++                        ..Default::default()
++                    });
++                    if change == "host-path" {
++                        volumes[0].empty_dir = None;
++                    }
++                }
++                _ => volumes[0].empty_dir.as_mut().unwrap().medium = Some("HugePages".into()),
++            }
++            assert!(configure_confidential_memory(&mut pod).is_err(), "{change}");
++        }
++    }
++
++    #[test]
++    fn ordinary_runtime_volumes_are_unchanged() {
++        let mut pod = native_pod();
++        pod.spec.as_mut().unwrap().runtime_class_name = Some("kata".into());
++        let before = serde_json::to_value(&pod).unwrap();
++        configure_confidential_memory(&mut pod).unwrap();
++        assert_eq!(serde_json::to_value(&pod).unwrap(), before);
 +    }
 +
 +    #[test]

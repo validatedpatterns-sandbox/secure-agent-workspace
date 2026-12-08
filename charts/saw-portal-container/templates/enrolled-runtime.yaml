@@ -22,7 +22,9 @@ data:
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: portal-ledger, namespace: {{ $ctl }}}
+# WaitForFirstConsumer storage binds only after the controller Pod schedules.
+# Apply the ledger alongside its consumer's Application to avoid a wave deadlock.
+metadata: {name: portal-ledger, namespace: {{ $ctl }}, annotations: {argocd.argoproj.io/sync-wave: '3'}}
 spec:
   {{- with $site.stack.audit.values.storageClass }}
   storageClassName: {{ . }}

@@ -228,7 +228,7 @@ save_token() {
   chmod 600 "${OIDC_TOKEN_FILE}"
 
   local username
-  username="$(decode_jwt_claim "preferred_username" 2>/dev/null || decode_jwt_claim "sub" 2>/dev/null || echo "unknown")"
+  username="$(decode_jwt_payload 2>/dev/null | jq -er '.preferred_username // .sub // "unknown"' || echo "unknown")"
   local expires_in
   expires_in="$(echo "${response}" | jq -r '.expires_in // 0')"
   echo ""
@@ -292,21 +292,7 @@ get_valid_token() {
 # --- JWT decode ---
 
 decode_jwt_payload() {
-  [[ -f "${OIDC_TOKEN_FILE}" ]] || die "No token file found."
-  local token
-  token="$(jq -r '.access_token // empty' "${OIDC_TOKEN_FILE}")"
-  [[ -n "${token}" ]] || die "No access token in token file."
-  local payload
-  payload="$(echo "${token}" | cut -d. -f2)"
-  local pad=$((4 - ${#payload} % 4))
-  if (( pad < 4 )); then
-    payload="${payload}$(printf '=%.0s' $(seq 1 $pad))"
-  fi
-  echo "${payload}" | tr '_-' '/+' | base64 -d 2>/dev/null
-}
-
-decode_jwt_claim() {
-  decode_jwt_payload | jq -r ".${1} // empty"
+  python3 "${SCRIPT_DIR}/../cli/src/openshell_saw/token_claims.py" "${OIDC_TOKEN_DIR}"
 }
 
 # --- Actions ---
@@ -404,6 +390,43 @@ do_logout() {
   fi
 }
 
+do_gateway_logout() {
+  command -v openshell >/dev/null 2>&1 || die "openshell CLI is required to clear gateway credentials."
+
+  local registrations names name failed=0
+  registrations="$(openshell gateway list -o json)"
+  names="$(jq -r --arg selected "${OPENSHELL_SAW_NAME:-}" '
+    if type != "array" then error("expected a gateway list") else
+      [.[] | select($selected == "" or .name == $selected) |
+        .name | select(type == "string" and length > 0)] | .[]
+    end' <<<"${registrations}")"
+  while IFS= read -r name; do
+    [[ -n "${name}" ]] || continue
+    if openshell gateway logout "${name}"; then
+      echo "Cleared local gateway credentials for ${name}."
+    else
+      echo "Error: could not clear local gateway credentials for ${name}." >&2
+      failed=1
+    fi
+  done <<<"${names}"
+  (( failed == 0 )) || return 1
+  echo "Local gateway credential cleanup complete."
+}
+
+do_logout_all() {
+  local rc=0 gateway_rc
+  # Separate processes preserve errexit in each action and allow both attempts.
+  "$0" logout || rc=$?
+  "$0" gateway-logout || {
+    gateway_rc=$?
+    if (( rc == 0 )); then rc="${gateway_rc}"; fi
+  }
+  if (( rc != 0 )); then
+    echo "Error: logout could not confirm all remote revocations or local cleanup." >&2
+  fi
+  return "${rc}"
+}
+
 do_token() {
   get_valid_token
 }
@@ -412,10 +435,12 @@ do_token() {
 
 ACTION="${1:-login}"
 case "${ACTION}" in
-  login)   do_login ;;
-  whoami)  do_whoami ;;
-  logout)  do_logout ;;
-  refresh) do_refresh ;;
-  token)   do_token ;;
-  *)       die "Unknown action: ${ACTION}. Use: login, whoami, logout, refresh, token" ;;
+  login)          do_login ;;
+  whoami)         do_whoami ;;
+  logout)         do_logout ;;
+  gateway-logout) do_gateway_logout ;;
+  logout-all)     do_logout_all ;;
+  refresh)        do_refresh ;;
+  token)          do_token ;;
+  *)              die "Unknown action: ${ACTION}. Use: login, whoami, logout, gateway-logout, logout-all, refresh, token" ;;
 esac

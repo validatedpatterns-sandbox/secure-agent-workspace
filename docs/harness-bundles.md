@@ -215,8 +215,24 @@ where the base policy names the same tool, the base rule decides. They are
 part of the gate policy whose hash the gate checks, so changing them changes
 the bundle digest and the gate, like any other edit to the bundle.
 
-Container workspaces apply these rules today. VM workspaces still take their
-tool actions from the base `tool-actions.yaml` only.
+Container and VM workspaces both apply these rules, so a bundle adds tools
+without a change to the installer or the base `tool-actions.yaml`.
+
+#### Directories the bundle writes (`spec.stateDirs`)
+
+The bundle is mounted read-only. A bundle that keeps files (state, output)
+names the directories under `/sandbox` it writes:
+
+```yaml
+spec:
+  stateDirs: [briefing]     # /sandbox/briefing
+```
+
+A container workspace mounts each one from the user's workspace volume, so
+it survives a restart; in a VM `/sandbox` is already the sandbox's own
+writable disk. Names are lowercase letters, digits and `-`, and cannot be
+`harness`, `workspace` or `trusted`. Nothing else in `/sandbox` is kept by a
+container workspace except `/sandbox/workspace`.
 
 ### Tool plugins (`plugins/<id>/`)
 

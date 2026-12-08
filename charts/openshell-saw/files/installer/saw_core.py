@@ -1470,6 +1470,9 @@ HARNESS_TOOL_ACTIONS = ("allow", "approval")
 HARNESS_PART = r"[A-Za-z0-9_-]{1,64}"
 HARNESS_TOOL_RE = re.compile(rf"{HARNESS_PART}__{HARNESS_PART}")
 HARNESS_RULE_ID_RE = re.compile(rf"harness-{HARNESS_PART}-{HARNESS_PART}")
+# spec.stateDirs: a bundle's own writable directories, /sandbox/<name>.
+HARNESS_STATE_DIR_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+HARNESS_RESERVED_DIRS = frozenset({"harness", "workspace", "trusted"})
 
 
 def harness_tool_rules(info):
@@ -1515,6 +1518,9 @@ def describe_harness_tree(files, inline=False, *, warn=lambda _: None):
        governance           [{kind, name, governanceProfile, hosts}] to check
                             against the gateway's catalog and the sandbox's
                             providers
+       stateDirs            spec.stateDirs: directories under /sandbox the
+                            bundle writes and keeps (a container workspace
+                            mounts each from its retained volume)
 
     Keys never travel in a bundle. A plugin or MCP server that calls a
     service names the provider profile (governanceProfile) that governs it;
@@ -1543,6 +1549,13 @@ def describe_harness_tree(files, inline=False, *, warn=lambda _: None):
             warn(f"WARN: harness '{name}': plugin '{plugin}' has no entry in harness.yaml "
                 "spec.plugins; its egress, if any, is enforced at runtime by the sandbox "
                 "proxy, not checked here")
+    state_dirs = spec.get("stateDirs") or []
+    if (not isinstance(state_dirs, list) or len(set(state_dirs)) != len(state_dirs)
+            or not all(isinstance(d, str) and HARNESS_STATE_DIR_RE.fullmatch(d)
+                       and d not in HARNESS_RESERVED_DIRS for d in state_dirs)):
+        raise InstallerError(
+            f"harness '{name}': spec.stateDirs must be distinct directory names under /sandbox "
+            "(lowercase letters, digits and '-'), not " + ", ".join(sorted(HARNESS_RESERVED_DIRS)))
     governance = []
     for item in spec.get("plugins") or []:
         if item.get("governanceProfile"):
@@ -1664,6 +1677,7 @@ def describe_harness_tree(files, inline=False, *, warn=lambda _: None):
         "pluginDirs": plugin_dirs,
         "governance": governance,
         "toolRules": tool_rules,
+        "stateDirs": list(state_dirs),
     }
 
 

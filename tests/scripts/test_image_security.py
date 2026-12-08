@@ -59,14 +59,14 @@ def test_old_version_input_stops_mirror_before_cluster_work(tmp_path, script, ve
 
 
 @pytest.mark.parametrize("from_command_line", [False, True])
-def test_copy_images_rejects_old_version_input(tmp_path, from_command_line):
+def test_images_mirror_rejects_old_version_input(tmp_path, from_command_line):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     calls = tmp_path / "oc-calls"
     executable(bindir / "oc", 'printf "%s\\n" "$*" >> "$CALLS"\n')
     env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", CALLS=str(calls))
     env.pop("OPENSHELL_VERSION", None)
-    args = ["make", "-s", "copy-images"]
+    args = ["make", "-s", "images-mirror"]
     if from_command_line:
         args.append("OPENSHELL_VERSION=v0.1.6")
     else:

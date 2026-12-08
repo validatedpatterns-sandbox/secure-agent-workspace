@@ -217,7 +217,7 @@ def test_summary_lists_enabled_sandbox_ui_routes(run):
                               SANDBOX_UI_VALUES=ui, FAKE_APPS_DOMAIN="apps.example.test")
     assert result.returncode == 0, result.stderr
     assert "make sandbox-ui" in result.stdout
-    assert "make openclaw-gui" in result.stdout
+    assert "make saw-gui" in result.stdout
 
 
 def test_custom_endpoint_and_profile(run):
@@ -421,6 +421,38 @@ def test_tag_only_proxy_image_fails_before_cluster_work(run):
     assert result.returncode != 0
     assert "must be repo@sha256:<digest>" in result.stderr
     assert commands == ""
+
+
+@pytest.mark.parametrize("supplied_subject", ["", "different"])
+def test_cached_owner_subject_is_used_or_checked(run, tmp_path, supplied_subject):
+    directory = tmp_path / "oidc"
+    directory.mkdir()
+    payload = base64.urlsafe_b64encode(b'{"preferred_username":"alice","sub":"alice-id"}').rstrip(b"=")
+    (directory / "token.json").write_text(json.dumps({"access_token": f"h.{payload.decode()}.s"}))
+    result, commands, _ = run.invoke(PROVIDER="build", MODEL="m", OWNER_SUBJECT=supplied_subject,
+                                     OIDC_ISSUER="https://id.example/realm")
+    if supplied_subject:
+        assert result.returncode != 0
+        assert "OWNER_SUBJECT does not match" in result.stderr
+        assert "helm upgrade" not in commands
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "accessControl.ownerSubject=alice-id" in _saw_helm(commands)
+
+
+@pytest.mark.parametrize("claim", ["preferred_username", "sub"])
+def test_missing_cached_owner_claim_reports_login_fix(run, tmp_path, claim):
+    directory = tmp_path / "oidc"
+    directory.mkdir()
+    claims = {"preferred_username": "alice", "sub": "alice-id"}
+    del claims[claim]
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    (directory / "token.json").write_text(json.dumps({"access_token": f"h.{payload}.s"}))
+
+    result, commands, _ = run.invoke(PROVIDER="build", MODEL="m")
+    assert result.returncode == 1
+    assert f"the OIDC token has no {claim}. Run 'make login'." in result.stderr
+    assert commands.splitlines() == ["oc whoami", "oc get namespace saw-cinf -o name --ignore-not-found"]
 
 
 def test_missing_login_token_fails_before_cluster_write(tmp_path):

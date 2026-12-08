@@ -2,8 +2,10 @@ set -eu
 umask 077
 export HOME=/sandbox/workspace OPENCLAW_HOME=/sandbox/workspace
 export OPENCLAW_CONFIG_PATH=/sandbox/workspace/.openclaw/openclaw.json
-export TMPDIR=/sandbox/workspace/.openclaw/state SQLITE_TMPDIR=/sandbox/workspace/.openclaw/state
-mkdir -p "$TMPDIR"
+mkdir -p "$(dirname "$OPENCLAW_CONFIG_PATH")"
+# OpenClaw rejects writable ancestors without sticky protection.
+scratch=$(mktemp -d /tmp/saw-openclaw.XXXXXX)
+export TMPDIR="$scratch" SQLITE_TMPDIR="$scratch"
 # Only the stock gateway's injected placeholder is visible here. Keep its
 # environment reference in the config so the supervisor can rotate it.
 node - "$1" <<'JS'
@@ -33,8 +35,10 @@ for (const [path, empty] of Object.entries({
 // directly loses its metadata and triggers restoration of the previous backup.
 const batch = target + '.saw-managed';
 const tmp = batch + '.' + crypto.randomUUID();
-fs.writeFileSync(tmp, JSON.stringify(Object.entries(config).map(([path, value]) => ({path, value}))),
-                 {flag: 'wx', mode: 0o600});
+const settings = Object.entries(config).map(([path, value]) => ({path, value}));
+// The default logger resolves a separate temp root under the workspace state directory.
+settings.push({path: 'logging.file', value: process.env.TMPDIR + '/openclaw-gateway.log'});
+fs.writeFileSync(tmp, JSON.stringify(settings), {flag: 'wx', mode: 0o600});
 fs.renameSync(tmp, batch);
 JS
 openclaw config set --batch-file "$OPENCLAW_CONFIG_PATH.saw-managed"

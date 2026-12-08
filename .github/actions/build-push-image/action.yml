@@ -32,9 +32,8 @@ inputs:
     default: ""
   publish:
     description: >-
-      'true' also publishes from a branch (a manual run), tagged only
-      :sha-<commit>; :latest and extra_tag move only from main.
-      Empty -> publish only on main.
+      'true' publishes and 'false' validates without pushing. When omitted,
+      non-PR builds on main publish. Only main publishes :latest and extra_tag.
     required: false
     default: ""
   platform:
@@ -61,7 +60,8 @@ runs:
         owner=${OWNER,,}
         echo "owner=$owner" >> "$GITHUB_OUTPUT"
         publish=false
-        if [ "$PUBLISH" = true ] || { [ "$EVENT" != pull_request ] && [ "$REF" = refs/heads/main ]; }; then
+        if [ "$PUBLISH" = true ] ||
+           { [ -z "$PUBLISH" ] && [ "$EVENT" != pull_request ] && [ "$REF" = refs/heads/main ]; }; then
           publish=true
         fi
         echo "publish=$publish" >> "$GITHUB_OUTPUT"

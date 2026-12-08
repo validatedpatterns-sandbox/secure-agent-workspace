@@ -2,7 +2,7 @@
 # Live E2E for the SAW-BOM harness bundle (PR #53 follow-up).
 #
 # Verifies, against a real gateway VM, what the offline installer tests
-# (make test-installer) can only model with fakes:
+# (make test) can only model with fakes:
 #   H1  bundle mounted read-only at /sandbox/harness
 #   H2  volume content == applied source (audit: status.json appliedRevision)
 #   H3  OpenClaw loads the bundle (MCP servers, plugins, skills)

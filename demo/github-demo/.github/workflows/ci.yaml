@@ -1,0 +1,91 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-dev.txt
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          pytest -q -rf 2>&1 | tee /tmp/pytest.log
+      - name: Annotate failures
+        if: failure()
+        run: |
+          # Annotations are readable through the REST API (the agent cannot
+          # reach raw job logs).
+          grep -E '^(FAILED|ERROR) ' /tmp/pytest.log | head -20 | while read -r line; do
+            echo "::error title=unit test::${line}"
+          done
+
+  deploy-kind:
+    name: Deploy to kind and run e2e
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build image
+        run: docker build -f Containerfile -t github-demo:ci .
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: github-demo
+
+      - name: Load image into kind
+        run: kind load docker-image github-demo:ci --name github-demo
+
+      - name: Deploy
+        run: |
+          kubectl apply -k deploy/k8s
+          kubectl -n github-demo rollout status deployment/kudos --timeout=180s
+
+      - name: Run e2e tests
+        run: |
+          kubectl -n github-demo port-forward service/kudos 8080:80 >/tmp/port-forward.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/healthz && break
+            sleep 2
+          done
+          pip install -r requirements-dev.txt
+          set -o pipefail
+          BASE_URL=http://127.0.0.1:8080 pytest -q -rf tests/e2e 2>&1 | tee /tmp/e2e.log
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n github-demo get all -o wide || true
+          kubectl -n github-demo describe deployment/kudos || true
+          kubectl -n github-demo logs deployment/kudos --tail=200 || true
+          cat /tmp/port-forward.log || true
+          # The same facts as annotations, for readers without log access.
+          grep -E '^(FAILED|ERROR) ' /tmp/e2e.log 2>/dev/null | head -20 | while read -r line; do
+            echo "::error title=e2e test::${line}"
+          done
+          kubectl -n github-demo get pods -o wide 2>&1 | tail -n 5 | while read -r line; do
+            echo "::error title=pods::${line}"
+          done
+          kubectl -n github-demo logs deployment/kudos --tail=10 2>&1 | while read -r line; do
+            echo "::error title=app log::${line}"
+          done

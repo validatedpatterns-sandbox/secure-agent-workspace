@@ -32,7 +32,7 @@ def test_container_make_dispatch_never_calls_vm_operations(tmp_path, target, act
     marker = tmp_path / "called"
     (scripts / "container-workspace.py").write_text(
         'import os,sys\nfrom pathlib import Path\nPath(os.environ["MARKER"]).write_text(sys.argv[1])\n')
-    for filename in ("sandbox-pre-delete.sh", "openshell-saw-create.sh", "saw-delete.sh"):
+    for filename in ("openshell-saw-create.sh", "saw-delete.sh"):
         executable(scripts / filename, "exit 99\n")
     # saw-create checks the cluster first; the real saw-init.sh needs one.
     executable(scripts / "saw-init.sh", 'touch "$MARKER.init"\n')
@@ -56,28 +56,43 @@ def test_help_lists_public_targets_once_without_make_warnings():
     assert not result.stderr
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
     targets = (
-        "pattern-install pattern-uninstall uninstall pre-uninstall lint test test-deployment "
-        "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build gateway-build "
-        "gateway-build-podman gateway-build-docker images-mirror keycloak-deploy "
+        "pattern-install uninstall pre-uninstall lint test test-deployment "
+        "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build "
+        "gateway-build-podman images-mirror keycloak-deploy "
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "
         "saw-create saw-configure saw-list saw-logs saw-status saw-restart saw-restart-pending "
         "saw-vm-ssh saw-ssh saw-tui saw-gui saw-delete quickstart-delete "
+        "governance-interceptor-build governance-interceptor-build-local "
         "governance-deploy governance-delete governance-profile-list "
         "governance-profile-add governance-profile-remove governance-profile-create "
         "status check-oidc-ca catalog catalog-check git-hooks "
-        "test-credential-proxy credential-proxy-image credential-proxy-build "
+        "test-credential-proxy credential-proxy-build kata-worker-check "
         "credential-proxy-pin credential-proxy-pin-check test-credential-isolation"
     ).split()
     for target in targets:
         assert len(re.findall(rf"^  {target}\s", plain, re.MULTILINE)) == 1
-    for old, new in (
-        ("openshell-saw-create", "saw-create"),
-        ("generate-keys", "ssh-key-generate"),
-        ("copy-images", "images-mirror"),
-        ("keycloak", "keycloak-deploy"),
-        ("governance-create-profile", "governance-profile-create"),
-    ):
-        assert re.search(rf"^  {old}\s+use {new}$", plain, re.MULTILINE)
+    assert "Deprecated aliases" not in plain
+    validation_help = plain.split("\nValidation\n", 1)[1].split("\n\n", 1)[0]
+    for target in ("test-credential-proxy", "test-credential-isolation", "kata-worker-check"):
+        assert re.search(rf"^  {target} +", validation_help, re.MULTILINE)
+    assert "Retired targets" not in plain
+
+
+@pytest.mark.parametrize("target", ["saw-tui", "saw-gui"])
+def test_ui_targets_check_gateway_ca_before_launch(tmp_path, target):
+    (tmp_path / "check-saw-name.sh").symlink_to(ROOT / "scripts/check-saw-name.sh")
+    executable(tmp_path / f"{target}.sh",
+               'echo "$SANDBOX_NAME $WORKSPACE $GUI_PORT"')
+    args = [target, f"SCRIPTS_DIR={tmp_path}", f"HOME={tmp_path}",
+            "OPENSHELL_SAW_NAME=alice", "SANDBOX_NAME=notebook", "WORKSPACE=research", "GUI_PORT=18790"]
+    missing = run_make(*args)
+    assert missing.returncode != 0 and "Gateway CA certificate not found" in missing.stdout
+    ca = tmp_path / ".config/openshell/gateways/alice/mtls/ca.crt"
+    ca.parent.mkdir(parents=True)
+    ca.touch()
+    result = run_make(*args)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "notebook research 18790"
 
 
 def test_name_validation_stops_before_cluster_work():
@@ -95,14 +110,47 @@ def test_credential_isolation_offline_render():
     assert "credential mode direct" in result.stdout
 
 
-def test_invalid_runtime_stops_before_build():
-    result = run_make("gateway-build", "CONTAINER_RUNTIME=invalid")
-    assert result.returncode != 0
-    assert "podman or docker" in result.stderr
+@pytest.mark.parametrize("namespace,fail_first", [("", False), ("custom", False), ("custom", True)])
+def test_governance_delete_release_order(tmp_path, namespace, fail_first):
+    expected_ns = namespace or "openshell-agents"
+    log = tmp_path / "uninstalls"
+    executable(tmp_path / "oc", """[[ "$*" == "get namespaces -o json" ]]
+echo '{"items":[{"metadata":{"name":"openshell-agents"}},{"metadata":{"name":"custom"}}]}'
+""")
+    executable(tmp_path / "helm", """case "$1" in
+  list) echo '[{"name":"governance-policy"},{"name":"governance-interceptor"}]' ;;
+  uninstall) echo "$*" >> "$CALLS"; [[ "$FAIL_FIRST" == 0 ]] ;;
+  *) exit 99 ;;
+esac
+""")
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}",
+               CALLS=str(log), FAIL_FIRST=str(int(fail_first)))
+    result = run_make("governance-delete", f"NS={namespace}", env=env)
+    assert (result.returncode != 0) == fail_first, result.stderr
+    expected = [f"uninstall governance-interceptor -n {expected_ns}"]
+    if not fail_first:
+        expected.append(f"uninstall governance-policy -n {expected_ns}")
+    assert log.read_text().splitlines() == expected
+
+
+def test_invalid_runtime_stops_before_build(tmp_path):
+    for command in ("oc", "helm"):
+        executable(tmp_path / command, 'touch "$CALLS"\n')
+    calls = tmp_path / "calls"
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", CALLS=str(calls))
+    for runtime in ("invalid", "docker"):
+        result = run_make("gateway-build-podman", f"CONTAINER_RUNTIME={runtime}", "PUSH_IMAGE_REPO=", env=env)
+        assert result.returncode != 0
+        assert "CONTAINER_RUNTIME=podman only" in result.stderr
+        assert not calls.exists()
 
 
 @pytest.mark.parametrize("cdi", [True, False])
-def test_gpu_build_only_changes_its_own_golden_objects(tmp_path, cdi):
+@pytest.mark.parametrize("gpu,image", [
+    ("true", "openshell-gateway-gpu"),
+    ("false", "openshell-gateway"),
+])
+def test_gateway_build_only_changes_its_own_golden_objects(tmp_path, cdi, gpu, image):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "calls"
@@ -119,40 +167,20 @@ esac
                HAS_CDI=str(cdi).lower())
     env.pop("IMAGE_REPO", None)
     env.pop("PUSH_IMAGE_REPO", None)
-    result = run_make("gateway-build-podman", "GATEWAY_GPU=true", env=env)
+    result = run_make("gateway-build-podman", f"GATEWAY_GPU={gpu}", "CONTAINER_RUNTIME=podman", env=env)
     assert result.returncode == 0, result.stderr
+    assert "deprecated" not in result.stderr
     calls = log.read_text()
-    assert "start-build openshell-gateway-gpu -n openshell-agents --follow --wait" in calls
-    assert "helm upgrade --install openshell-gateway-gpu-image" in calls
-    assert "--set gpu.enabled=true" in calls
-    assert not re.search(r"(?:^|\s)openshell-gateway(?:-golden|-image)?(?:\s|$)", calls)
-    assert ("delete dv openshell-gateway-gpu-golden" in calls) == cdi
-    assert ("delete datasource openshell-gateway-gpu" in calls) == cdi
+    assert f"start-build {image} -n openshell-agents --follow --wait" in calls
+    assert f"helm upgrade --install {image}-image " in calls
+    assert "--set containerRuntime=podman" in calls
+    assert ("--set gpu.enabled=true" in calls) == (image == "openshell-gateway-gpu")
+    assert "--set gpu.enabled=" in calls
+    for other in {"openshell-gateway", "openshell-gateway-gpu"} - {image}:
+        assert not re.search(rf"(?:^|[=\\s]){other}(?:-golden|-image)?(?:\\s|$)", calls)
+    assert (f"delete dv {image}-golden" in calls) == cdi
+    assert (f"delete datasource {image}" in calls) == cdi
     assert ("--set goldenImage.enabled=false" in calls) == (not cdi)
-
-
-def test_alias_warns_and_forwards_to_canonical_target(tmp_path):
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    marker = tmp_path / "called"
-    executable(scripts / "generate-keys.sh", 'printf called > "$MARKER"\n')
-    env = dict(os.environ, MARKER=str(marker))
-    result = run_make("generate-keys", f"SCRIPTS_DIR={scripts}", env=env)
-    assert result.returncode == 0, result.stderr
-    assert "deprecated. Use ssh-key-generate" in result.stderr
-    assert marker.read_text() == "called"
-
-
-def test_saw_list_alias_warns_and_forwards(tmp_path):
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    marker = tmp_path / "called"
-    executable(scripts / "saw-list.sh", 'printf listed > "$MARKER"\n')
-    result = run_make("openshell-saw-list", f"SCRIPTS_DIR={scripts}",
-                      env=dict(os.environ, MARKER=str(marker)))
-    assert result.returncode == 0, result.stderr
-    assert "deprecated. Use saw-list" in result.stderr
-    assert marker.read_text() == "listed"
 
 
 def test_profile_path_with_spaces_is_one_argument(tmp_path):
@@ -249,7 +277,7 @@ def test_default_python_suite_includes_offline_kubernetes_runtime():
     # the environment and recursive MAKEFLAGS. Inspect the fresh default here.
     env = {key: value for key, value in os.environ.items()
            if key not in {"MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "TEST_PATHS", "PYTEST_ARGS"}}
-    result = run_make("--dry-run", "test-installer", "PYTHON=python3", env=env)
+    result = run_make("--dry-run", "test", "PYTHON=python3", env=env)
     assert result.returncode == 0, result.stderr
     assert "tests/kubernetes_runtime" in result.stdout
     assert "test-stock-protobuf.py" not in result.stdout  # optional explicit SDK environment
@@ -393,8 +421,6 @@ def test_both_prereq_modes_require_uv_before_cluster_calls(tmp_path):
 
 
 def test_logout_clears_gateway_when_oidc_revocation_fails(tmp_path):
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
     bindir = tmp_path / "bin"
     bindir.mkdir()
     creds = tmp_path / "credentials"
@@ -402,9 +428,11 @@ def test_logout_clears_gateway_when_oidc_revocation_fails(tmp_path):
     for name in ("alice", "bob"):
         (creds / name).write_text("stored credential")
     log = tmp_path / "logout.log"
-    executable(scripts / "oidc-login.sh", 'echo oidc >> "$LOGOUT_LOG"\nexit 7\n')
-    (scripts / "openshell-saw-logout.sh").symlink_to(
-        ROOT / "scripts/openshell-saw-logout.sh")
+    token_dir = tmp_path / "oidc"
+    token_dir.mkdir()
+    token = token_dir / "token.json"
+    token.write_text('{"issuer_url":"https://login.example.test","refresh_token":"fake"}')
+    executable(bindir / "curl", 'echo oidc >> "$LOGOUT_LOG"\nexit 7\n')
     executable(bindir / "openshell", '''
 if [[ "$*" == 'gateway list -o json' ]]; then
   printf '%s\\n' '[{"name":"alice"},{"name":"bob"}]'
@@ -417,10 +445,12 @@ else
 fi
 ''')
     env = dict(os.environ, LOGOUT_LOG=str(log), CREDENTIALS_DIR=str(creds),
+               OIDC_TOKEN_DIR=str(token_dir), OIDC_CA_BUNDLE="",
                OPENSHELL_SAW_NAME="", PATH=f"{bindir}:{os.environ['PATH']}")
-    result = run_make("logout", f"SCRIPTS_DIR={scripts}", env=env)
+    result = run_make("logout", env=env)
     assert result.returncode != 0
     assert log.read_text().splitlines() == ["oidc", "gateway:alice", "gateway:bob"]
+    assert not token.exists()
     assert list(creds.iterdir()) == []
     assert "revocations or local cleanup" in result.stderr
 
@@ -443,10 +473,28 @@ fi
 ''')
     env = dict(os.environ, CREDENTIALS_DIR=str(creds), OPENSHELL_SAW_NAME="alice",
                PATH=f"{bindir}:{os.environ['PATH']}")
-    result = subprocess.run(["bash", str(ROOT / "scripts/openshell-saw-logout.sh")],
+    result = subprocess.run(["bash", str(ROOT / "scripts/oidc-login.sh"), "gateway-logout"],
                             cwd=ROOT, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert sorted(path.name for path in creds.iterdir()) == ["bob"]
+
+
+@pytest.mark.parametrize("failure", ["", "keycloak", "openshell-gateway-docker-image"])
+def test_quickstart_delete_stops_after_the_first_failure(tmp_path, failure):
+    log = tmp_path / "calls"
+    executable(tmp_path / "keycloak-delete.sh", 'echo keycloak >> "$CALLS"\n[[ "$FAIL_AT" != keycloak ]]\n')
+    executable(tmp_path / "helm-uninstall-if-present.sh",
+               'echo "$1 $2" >> "$CALLS"\n[[ "$FAIL_AT" != "$1" ]]\n')
+    env = dict(os.environ, CALLS=str(log), FAIL_AT=failure)
+    result = run_make("quickstart-delete", f"SCRIPTS_DIR={tmp_path}", "BUILD_NS=build-test", env=env)
+    expected = ["keycloak", "openshell-gateway-image build-test", "openshell-gateway-docker-image build-test",
+                "nemoclaw-imagestream build-test", "nemoclaw-cli-imagestream build-test",
+                "governance-interceptor-image build-test"]
+    if failure:
+        stop = next(index for index, call in enumerate(expected) if call.split()[0] == failure)
+        expected = expected[:stop + 1]
+    assert (result.returncode == 0) == (not failure), result.stderr
+    assert log.read_text().splitlines() == expected
 
 
 @pytest.mark.parametrize("tag", ["latest", "sha-review"])
@@ -486,17 +534,13 @@ esac
         destinations += " and openshell-gateway:latest"
     assert log.read_text().splitlines() == expected
     assert f"Mirrored openshell-gateway:{tag} as {destinations}." in result.stdout
+    assert "deprecated" not in result.stderr
     log.unlink()
     result = run_make("images-mirror", "IMAGE_TAG=sha-missing", env=dict(env, FAIL_MIRROR="1"))
     assert result.returncode != 0
     assert len(log.read_text().splitlines()) == 1
     assert ":latest" not in log.read_text()
     assert "image mirror failed for ghcr.io/validatedpatterns-sandbox/openshell-gateway:sha-missing" in result.stderr
-    log.unlink()
-    result = run_make("copy-images", "IMAGE_TAG=sha-missing", env=dict(env, FAIL_MIRROR="1"))
-    assert result.returncode != 0
-    assert len(log.read_text().splitlines()) == 1
-    assert ":latest" not in log.read_text()
 
 
 def test_in_cluster_mirror_copies_the_entire_manifest_list():
@@ -530,7 +574,6 @@ exit "${DOCKER_STATUS:-0}"
 
 
 @pytest.mark.parametrize("target", ["sandbox-build", "cli-build", "gateway-build-podman",
-                                    "gateway-build-docker", "gateway-build", "build-nemoclaw",
                                     "governance-interceptor-build"])
 @pytest.mark.parametrize("repo", [None, "ghcr.io/validatedpatterns-sandbox", "ghcr.io/VALIDATEDPATTERNS-SANDBOX/", "ghcr.io/example"])
 def test_manual_builds_keep_images_local_unless_safe_destination_is_explicit(tmp_path, target, repo):
@@ -557,7 +600,7 @@ esac
     env.pop("IMAGE_REPO", None)
     env.pop("PUSH_IMAGE_REPO", None)
     args = [target, f"SCRIPTS_DIR={scripts}"]
-    if target in ("sandbox-build", "build-nemoclaw"):
+    if target == "sandbox-build":
         args.append("BUILD_ARCH=amd64")
     if repo is not None:
         args.append(f"IMAGE_REPO={repo}")
@@ -721,6 +764,80 @@ PENDING_VMS = """{"items": [
 ]}"""
 
 
+def test_saw_list_includes_manual_and_pattern_vms(tmp_path):
+    env = fake_cluster(tmp_path, PENDING_VMS)
+    executable(tmp_path / "bin/helm", """[[ "$*" == 'list -A -o json' ]]
+echo '[{"name":"alice","namespace":"saw-alice","chart":"openshell-saw-1","status":"deployed","updated":"today"}]'
+""")
+    result = run_make("saw-list", env=env)
+    assert result.returncode == 0, result.stderr
+    assert [line.split()[:3] for line in result.stdout.splitlines()[1:]] == [
+        ["alice", "saw-alice", "deployed"], ["bob", "saw-bob", "Pattern"]]
+
+
+@pytest.mark.parametrize("script,first_phase,second_phase", [
+    ("saw-delete.sh", "pre-delete", "delete"),
+    ("pattern-operator-cleanup.sh", "mark", "cleanup"),
+    ("pattern-pipelines-cleanup.sh", "mark", "cleanup"),
+])
+def test_teardown_phase_rejects_invalid_arguments_before_cluster_calls(
+        tmp_path, script, first_phase, second_phase):
+    marker = tmp_path / "called"
+    for tool in ("oc", "helm"):
+        executable(tmp_path / tool, 'touch "$MARKER"; exit 99')
+    env = dict(os.environ, MARKER=str(marker), PATH=f"{tmp_path}:{os.environ['PATH']}")
+    env.pop("OPENSHELL_SAW_NAME", None)
+    for args in ([], ["typo"], [first_phase, "extra"], [second_phase, "extra"]):
+        result = subprocess.run([ROOT / "scripts" / script, *args],
+                                env=env, capture_output=True, text=True)
+        assert result.returncode == 2, result.stderr
+        assert f"Usage: {script} {first_phase}|{second_phase}" in result.stderr
+        assert not marker.exists()
+
+
+@pytest.mark.parametrize("ownership", ["true", "false", "absent", "api-error"])
+@pytest.mark.parametrize("target", ["sandbox-pre-delete", "saw-delete"])
+def test_saw_delete_scopes_helm_and_namespace_cleanup(tmp_path, ownership, target):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "calls"
+    executable(bindir / "oc", """echo "oc $*" >> "$CALLS"
+case "$*" in
+  'get namespaces -o json')
+    case "$OWNERSHIP" in
+      absent) echo '{"items":[]}' ;;
+      api-error) exit 17 ;;
+      *) printf '{"items":[{"metadata":{"name":"saw-alice","labels":{"openshell.pattern/saw":"%s"}}}]}' "$OWNERSHIP" ;;
+    esac ;;
+  'api-resources -o name') printf 'virtualmachines.kubevirt.io\\ndatavolumes.cdi.kubevirt.io\\n' ;;
+  'delete '*) ;;
+  *) exit 99 ;;
+esac
+""")
+    executable(bindir / "helm", """echo "helm $*" >> "$CALLS"
+case "$*" in
+  'list -n saw-alice -o json') echo '[{"name":"alice"}]' ;;
+  'uninstall alice -n saw-alice') ;;
+  *) exit 99 ;;
+esac
+""")
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OWNERSHIP=ownership, CALLS=str(log))
+    env.pop("SAW_NS", None)  # Let the nested Make derive the namespace from alice.
+    result = run_make(target, "OPENSHELL_SAW_NAME=alice", "DEPLOYMENT_MODE=vm", env=env)
+    assert (result.returncode == 0) == (ownership != "api-error"), result.stderr
+    mutations = [line for line in log.read_text().splitlines()
+                 if line.startswith(("oc delete ", "helm uninstall "))]
+    expected = []
+    if ownership in ("true", "false"):
+        expected = ["oc delete vm alice -n saw-alice --wait=false --ignore-not-found=true",
+                    "oc delete dv alice-root -n saw-alice --wait=false --ignore-not-found=true"]
+        if target == "saw-delete":
+            expected.append("helm uninstall alice -n saw-alice")
+    if ownership == "true" and target == "saw-delete":
+        expected.append("oc delete namespace saw-alice --wait=false")
+    assert mutations == expected
+
+
 def test_saw_restart_pending_lists_without_confirm(tmp_path):
     """Switching the governance engine changes each VM's gateway.toml, but
     KubeVirt only marks running VMs RestartRequired (PR #52 review)."""
@@ -737,6 +854,7 @@ def test_saw_restart_pending_restarts_only_pending_vms(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     shutil.copy2(ROOT / "scripts/saw-restart-pending.sh", scripts)
+    (scripts / "lib").symlink_to(ROOT / "scripts/lib", target_is_directory=True)
     executable(scripts / "openshell-saw-restart.sh",
                'printf "%s %s\\n" "$SAW_NS" "$VM_NAME" >> "$RESTARTED"\n')
     env["RESTARTED"] = str(tmp_path / "restarted")
@@ -908,3 +1026,22 @@ def test_storage_check_hpp_class_uses_the_csi_provisioner(tmp_path):
     # storagePools (not legacy pathConfig) deploys only the CSI driver, named with a dot.
     assert "provisioner: kubevirt.io.hostpath-provisioner" in text
     assert "- name: saw-hpp" in text and "storagePool: saw-hpp" in text
+
+
+@pytest.mark.parametrize("target", [
+    "check-prereqs", "generate-keys", "build-nemoclaw", "build-nemoclaw-cli",
+    "build-gateway-podman", "build-governance-interceptor",
+    "build-governance-interceptor-local", "copy-images", "keycloak", "delete-keycloak",
+    "delete-all", "openshell-saw-create", "openshell-saw-configure-gateway",
+    "openshell-saw-list", "openshell-saw-logs", "openshell-saw-status", "openshell-saw-vm-ssh",
+    "openshell-saw-restart", "openshell-saw-ssh", "openshell-saw-tui", "openshell-saw-gui",
+    "openshell-saw-delete", "governance-list-profiles", "governance-add-profile",
+    "governance-remove-profile", "governance-create-profile", "pattern-uninstall",
+    "nemoclaw-tui", "openclaw-tui", "nemoclaw-gui", "openclaw-gui", "test-installer",
+    "test-tool-gate", "keycloak-issuer", "credential-proxy-image", "gateway-build",
+    "gateway-build-docker", "build-gateway-docker", "clean-stale-operators",
+])
+def test_retired_target_was_removed(target):
+    result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))
+    assert result.returncode != 0
+    assert "No rule to make target" in result.stderr

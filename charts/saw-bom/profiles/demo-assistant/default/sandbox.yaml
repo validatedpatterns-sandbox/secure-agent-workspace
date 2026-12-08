@@ -1,0 +1,40 @@
+apiVersion: saw.redhat.com/v1alpha1
+kind: Sandboxes
+metadata: {}
+spec:
+  sandboxes:
+    - name: notebook
+      type: openclaw
+      enabled: true
+      # The same OpenClaw image as the custom-inference profile.
+      image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
+      providers:
+        - custom-inference
+        - mailpit
+        - mattermost
+        - calendar
+      harnessRef:
+        name: demo-assistant
+      harnessRequired: true
+      ui:
+        route: true
+      # How the agent reaches its model: the `custom` provider's credential,
+      # the OpenAI protocol (stated: the installer cannot infer it for a
+      # deployment's own profile type), and the endpoint and model from the
+      # `inference` Secret (the RHDH form asks for both). The provider's
+      # profile must name the endpoint's host (docs/custom-inference.md).
+      inference:
+        providerRef: custom-inference
+        protocol: openai
+        baseUrl:
+          secretKeyRef:
+            name: inference
+            key: url
+          title: Endpoint base URL (OpenAI-compatible, ending in /v1)
+        model:
+          secretKeyRef:
+            name: inference
+            key: model
+          title: Model
+        # Self-hosted models can take longer than the agent's default.
+        timeoutSeconds: "300"

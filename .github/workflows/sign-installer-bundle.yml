@@ -46,7 +46,7 @@ jobs:
             --bundle bundle.sigstore.json /tmp/installer-manifest.txt
           echo "Signed the manifest covering installer-bom.yaml, apply_bom.py, setup-dashboard.sh,"
           echo "and every provider-profile-*.yaml. The private key was not written to the workspace."
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bundle.sigstore.json
           path: bundle.sigstore.json

@@ -81,7 +81,7 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.head_ref || github.ref }}
           token: ${{ secrets.CATALOG_PUSH_TOKEN || github.token }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install PyYAML
@@ -120,7 +120,7 @@ jobs:
           exit 1
       - name: Attach the regenerated files
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: profile-catalog-patch
           path: profile-catalog.patch

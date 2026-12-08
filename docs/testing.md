@@ -1,6 +1,6 @@
 # Writing and running tests
 
-`make test` and `make test-installer` run the same complete pytest suite.
+`make test` runs the complete pytest suite.
 This includes installer, chart, script, portal, credential-proxy binary, and
 CLI tests. Node tool-gate checks are part of this suite and run in CI.
 These tests need no cluster or real provider keys.
@@ -31,9 +31,8 @@ Run these commands from the repository root:
 # Install the locked local dependencies.
 uv sync --locked
 
-# Complete suite, serial by default. Use either supported target.
+# Complete suite, serial by default.
 make test
-make test-installer
 
 # One file.
 make test TEST_PATHS=tests/installer/test_profiles.py

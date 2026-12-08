@@ -4,15 +4,20 @@ name: Build and push openshell-sandbox carry image
 # warm-up fix (openshell-sandbox-carry/). Remove with that directory.
 
 on:
-  # A push of the carry publishes it: workflow_dispatch only works once the
-  # workflow is on the default branch.
   push:
+    branches: [main]
     paths:
       - .github/workflows/build-openshell-sandbox-carry.yml
+      - .github/actions/build-push-image/**
+      - .github/actions/merge-image/**
+      - .github/actions/verify-public-image/**
       - openshell-sandbox-carry/**
   pull_request:
     paths:
       - .github/workflows/build-openshell-sandbox-carry.yml
+      - .github/actions/build-push-image/**
+      - .github/actions/merge-image/**
+      - .github/actions/verify-public-image/**
       - openshell-sandbox-carry/**
   workflow_dispatch:
     inputs:
@@ -51,11 +56,11 @@ jobs:
           cache_scope: saw-openshell-sandbox
           extra_tag: v0.1.10-rhaiv.0-auxv
           platform: ${{ matrix.platform }}
-          publish: ${{ (github.event_name == 'push' || inputs.publish) && 'true' || '' }}
-          registry_token: ${{ (github.event_name == 'push' || inputs.publish) && secrets.GITHUB_TOKEN || '' }}
+          publish: ${{ github.job == 'publish' && 'true' || 'false' }}
+          registry_token: ${{ github.job == 'publish' && secrets.GITHUB_TOKEN || '' }}
 
   publish:
-    if: github.event_name == 'push' || inputs.publish
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     permissions: {contents: read, packages: write}
     strategy: *platforms
     runs-on: ${{ matrix.runner }}
@@ -64,7 +69,6 @@ jobs:
   merge:
     needs: publish
     permissions: {contents: read, packages: write}
-    if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

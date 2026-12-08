@@ -308,6 +308,10 @@ an enabled workspace). pattern-secrets syncs only these.
 {{- $profiles = $user.profiles -}}
 {{- end -}}
 {{- $bomValues := dict "profiles" $profiles -}}
+{{- if has "demo-assistant" $profiles -}}
+{{- /* The demo assistant reads only this owner's sources (demo/README.md). */ -}}
+{{- $_ := set $bomValues "demoAssistant" (dict "clusterDomain" $root.Values.global.clusterDomain "demoId" $user.name "tenantUser" $user.name) -}}
+{{- end -}}
 {{- $imageOverrides := deepCopy ($root.Values.defaults.imageOverrides | default dict) -}}
 {{- range $name, $image := ($user.imageOverrides | default dict) -}}
 {{- $_ := set $imageOverrides $name $image -}}

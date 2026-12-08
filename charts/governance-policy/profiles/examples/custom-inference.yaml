@@ -40,6 +40,9 @@ binaries:
   - /usr/bin/node
   - /usr/bin/node-*
   - /usr/local/bin/node
+  # opencode (images/saw-opencode, demo-developer profile).
+  - /usr/local/lib/opencode/node_modules/opencode-linux-x64/bin/opencode
+  - /usr/local/lib/opencode/node_modules/opencode-linux-arm64/bin/opencode
   # opencode in the OpenShell community base image (the native binary;
   # /usr/local/bin/opencode links to it).
   - /usr/lib/node_modules/opencode-ai/bin/.opencode

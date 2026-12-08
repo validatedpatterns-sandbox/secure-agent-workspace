@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs OpenShell Dashboard + oauth2-proxy inside the VM via the configured
-# container runtime (docker or podman), managed as `systemctl --user` services.
+# container runtime, managed as `systemctl --user` services. SAW VMs use Podman.
 # Requires OIDC to be configured on the gateway (the dashboard's gRPC client
 # has no mTLS support).
 set -euo pipefail

@@ -34,12 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        container_runtime: [docker, podman]
         platform: [linux/amd64, linux/arm64]
-        # Docker is the legacy VM runtime; ARM clusters use the Podman disk.
-        exclude:
-          - container_runtime: docker
-            platform: linux/arm64
 
     steps:
       - uses: actions/checkout@v4
@@ -97,7 +92,7 @@ jobs:
 
       - name: Cache Fedora Cloud base image
         id: fedora-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: fedora-base.qcow2
           key: fedora-cloud-${{ steps.params.outputs.fedora_cache_key }}
@@ -150,24 +145,12 @@ jobs:
           WantedBy=multi-user.target
           UNIT
 
-          # Auto-detects docker vs podman at first boot based on what's installed
           cat > /tmp/openshell-files/openshell-gateway-user-setup.sh <<'SETUP'
           #!/usr/bin/env bash
           set -euo pipefail
           USER_NAME="cloud-user"
           USER_UID="$(id -u "${USER_NAME}")"
           USER_HOME="$(getent passwd "${USER_NAME}" | cut -d: -f6)"
-
-          if command -v docker &>/dev/null && systemctl is-enabled docker.service &>/dev/null 2>&1; then
-            CONTAINER_RUNTIME=docker
-          else
-            CONTAINER_RUNTIME=podman
-          fi
-
-          if [[ "${CONTAINER_RUNTIME}" == "docker" ]]; then
-            systemctl start docker.service
-            systemctl is-active docker.service || { echo "Docker daemon failed to start" >&2; exit 1; }
-          fi
 
           systemctl start "user@${USER_UID}.service"
           for _ in $(seq 1 90); do
@@ -191,16 +174,14 @@ jobs:
 
           run_user daemon-reload
 
-          if [[ "${CONTAINER_RUNTIME}" == "podman" ]]; then
-            run_user enable podman.socket || true
-            run_user start podman.socket || true
-            for _ in $(seq 1 15); do
-              if [[ -S "/run/user/${USER_UID}/podman/podman.sock" ]]; then break; fi
-              sleep 1
-            done
-            if [[ ! -S "/run/user/${USER_UID}/podman/podman.sock" ]]; then
-              echo "WARNING: Podman socket not found after 15s — gateway may fail to start" >&2
-            fi
+          run_user enable podman.socket || true
+          run_user start podman.socket || true
+          for _ in $(seq 1 15); do
+            if [[ -S "/run/user/${USER_UID}/podman/podman.sock" ]]; then break; fi
+            sleep 1
+          done
+          if [[ ! -S "/run/user/${USER_UID}/podman/podman.sock" ]]; then
+            echo "WARNING: Podman socket not found after 15s — gateway may fail to start" >&2
           fi
 
           if [[ -x /usr/local/bin/openshell-gateway ]]; then
@@ -227,18 +208,13 @@ jobs:
           cp /etc/openshell/gateway.env "${USER_HOME}/.config/openshell/gateway.env"
 
           if ! grep -q 'OPENSHELL_GRPC_ENDPOINT' "${USER_HOME}/.config/openshell/gateway.env"; then
-            if [[ "${CONTAINER_RUNTIME}" == "docker" ]]; then
-              RUNTIME_GW="$(docker network inspect bridge \
-                --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo '172.17.0.1')"
-            else
-              RUNTIME_GW="$(podman network inspect podman \
-                --format '{{(index .Subnets 0).Gateway}}' 2>/dev/null || echo '10.88.0.1')"
-              PODMAN_SOCK="/run/user/${USER_UID}/podman/podman.sock"
-            fi
+            RUNTIME_GW="$(podman network inspect podman \
+              --format '{{(index .Subnets 0).Gateway}}' 2>/dev/null || echo '10.88.0.1')"
+            PODMAN_SOCK="/run/user/${USER_UID}/podman/podman.sock"
             {
               echo "OPENSHELL_GRPC_ENDPOINT=https://${RUNTIME_GW}:17670"
               echo "OPENSHELL_SSH_GATEWAY_HOST=${RUNTIME_GW}"
-              [[ "${CONTAINER_RUNTIME}" == "podman" ]] && echo "OPENSHELL_PODMAN_SOCKET=${PODMAN_SOCK}" || true
+              echo "OPENSHELL_PODMAN_SOCKET=${PODMAN_SOCK}"
             } >> "${USER_HOME}/.config/openshell/gateway.env"
           fi
 
@@ -283,7 +259,7 @@ jobs:
             sudo -u "${USER_NAME}" \
               XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR}" \
               DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS}" \
-              ${CONTAINER_RUNTIME} pull "${SANDBOX_IMAGE}" || true
+              podman pull "${SANDBOX_IMAGE}" || true
           fi
 
           echo "OpenShell gateway user setup complete."
@@ -291,95 +267,7 @@ jobs:
 
           chmod +x /tmp/openshell-files/openshell-gateway-user-setup.sh
 
-      - name: Customize guest image (docker runtime)
-        if: matrix.container_runtime == 'docker'
-        env:
-          LIBGUESTFS_BACKEND: direct
-          GUEST: /tmp/guest
-          COSIGN_URL: ${{ steps.params.outputs.cosign_url }}
-          COSIGN_SHA256: ${{ steps.params.outputs.cosign_sha256 }}
-          SIGNING_FLOOR: ${{ steps.params.outputs.signing_floor }}
-        run: |
-          cp fedora-base.qcow2 base.qcow2
-
-          # Mount the disk via FUSE. libguestfs runs its QEMU appliance locally;
-          # all image customization commands run on the host.
-          sudo mkdir -p "${GUEST}"
-          guestfs_env=(LIBGUESTFS_BACKEND=direct)
-          if [[ "${{ matrix.platform }}" == linux/arm64 ]]; then
-            guestfs_env+=(LIBGUESTFS_BACKEND_SETTINGS=force_tcg LIBGUESTFS_DEBUG=1)
-          fi
-          sudo env "${guestfs_env[@]}" guestmount -a base.qcow2 -i --rw "${GUEST}"
-
-          # Bind-mount host pseudo-filesystems so dnf scriptlets work
-          sudo mount -t proc  proc     "${GUEST}/proc"
-          sudo mount -t sysfs sys      "${GUEST}/sys"
-          sudo mount --bind   /dev     "${GUEST}/dev"
-          sudo mount --bind   /dev/pts "${GUEST}/dev/pts"
-
-          # Use 8.8.8.8 inside the chroot (chroot uses host network stack)
-          echo "nameserver 8.8.8.8" | sudo tee "${GUEST}/etc/resolv.conf"
-
-          # Install base packages
-          sudo chroot "${GUEST}" dnf install -y \
-            curl jq qemu-guest-agent openssh-clients openssh-server \
-            binutils nodejs cloud-init python3-pip
-
-          # Remove Podman, add Docker CE repo, install Docker CE
-          sudo chroot "${GUEST}" dnf remove -y \
-            podman podman-docker containers-common 2>/dev/null || true
-          sudo chroot "${GUEST}" dnf clean all
-          sudo curl -fsSL 'https://download.docker.com/linux/fedora/docker-ce.repo' \
-            -o "${GUEST}/etc/yum.repos.d/docker-ce.repo"
-          sudo chroot "${GUEST}" dnf install -y \
-            docker-ce docker-ce-cli containerd.io
-
-          # Create cloud-user with docker group
-          sudo chroot "${GUEST}" useradd -m -G wheel,docker \
-            cloud-user 2>/dev/null || true
-          printf 'cloud-user ALL=(ALL) NOPASSWD:ALL\n' | \
-            sudo tee "${GUEST}/etc/sudoers.d/cloud-user"
-          sudo chmod 440 "${GUEST}/etc/sudoers.d/cloud-user"
-          sudo mkdir -p "${GUEST}/var/lib/systemd/linger"
-          sudo touch "${GUEST}/var/lib/systemd/linger/cloud-user"
-
-          # Enable docker service
-          sudo systemctl --root="${GUEST}" enable docker
-
-          # Copy systemd units and setup script
-          sudo mkdir -p "${GUEST}/usr/lib/systemd/user"
-          sudo cp /tmp/openshell-files/openshell-gateway.service \
-            "${GUEST}/usr/lib/systemd/user/"
-          sudo cp /tmp/openshell-files/openshell-gateway-setup.service \
-            "${GUEST}/etc/systemd/system/"
-          sudo mkdir -p "${GUEST}/usr/local/sbin"
-          sudo cp /tmp/openshell-files/openshell-gateway-user-setup.sh \
-            "${GUEST}/usr/local/sbin/"
-          sudo chmod 755 \
-            "${GUEST}/usr/local/sbin/openshell-gateway-user-setup.sh"
-          sudo systemctl --root="${GUEST}" \
-            enable openshell-gateway-setup.service
-
-          # /etc/openshell config dir
-          sudo mkdir -p "${GUEST}/etc/openshell"
-          sudo chmod 750 "${GUEST}/etc/openshell"
-
-          # Trigger SELinux relabel on first boot
-          sudo touch "${GUEST}/.autorelabel"
-
-          # Clean cloud-init state
-          sudo rm -rf "${GUEST}/var/lib/cloud" || true
-
-          sudo --preserve-env=COSIGN_URL,COSIGN_SHA256,SIGNING_FLOOR \
-            bash scripts/install-gateway-verification.sh "${GUEST}"
-
-          # Tear down chroot mounts and unmount image
-          sudo umount "${GUEST}/dev/pts" "${GUEST}/dev" \
-                      "${GUEST}/sys"     "${GUEST}/proc" || true
-          sudo guestunmount "${GUEST}"
-
-      - name: Customize guest image (podman runtime)
-        if: matrix.container_runtime == 'podman'
+      - name: Customize guest image (Podman runtime)
         env:
           LIBGUESTFS_BACKEND: direct
           GUEST: /tmp/guest
@@ -455,11 +343,11 @@ jobs:
 
       - uses: ./.github/actions/build-push-image
         with:
-          image_name: ${{ matrix.container_runtime == 'docker' && 'openshell-gateway-docker' || 'openshell-gateway' }}
+          image_name: openshell-gateway
           context: .
           dockerfile: image-builder-charts/helm/openshell-gateway-image/Dockerfile
-          platform: ${{ matrix.container_runtime == 'podman' && matrix.platform || '' }}
-          cache_scope: openshell-gateway-${{ matrix.container_runtime }}
+          platform: ${{ matrix.platform }}
+          cache_scope: openshell-gateway
           registry_token: ${{ secrets.GITHUB_TOKEN }}
 
   merge:

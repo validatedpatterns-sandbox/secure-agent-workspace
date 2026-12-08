@@ -37,7 +37,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && !inputs.publish)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.publish)
     strategy: &platforms
       fail-fast: false
       matrix:
@@ -73,14 +73,14 @@ jobs:
           dockerfile: images/saw-openclaw/Containerfile
           cache_scope: saw-openclaw
           platform: ${{ matrix.platform }}
-          publish: ${{ inputs.publish && 'true' || '' }}
+          publish: ${{ github.job == 'publish' && 'true' || 'false' }}
           build_args: |
             SOURCE_IMAGE=${{ steps.source.outputs.image }}
             IMAGE_USER=${{ steps.source.outputs.user }}
-          registry_token: ${{ ((github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || inputs.publish) && secrets.GITHUB_TOKEN || '' }}
+          registry_token: ${{ github.job == 'publish' && secrets.GITHUB_TOKEN || '' }}
 
   publish:
-    if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || inputs.publish
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     permissions: {contents: read, packages: write}
     strategy: *platforms
     runs-on: ${{ matrix.runner }}
@@ -89,7 +89,6 @@ jobs:
   merge:
     needs: publish
     permissions: {contents: read, packages: write}
-    if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || inputs.publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

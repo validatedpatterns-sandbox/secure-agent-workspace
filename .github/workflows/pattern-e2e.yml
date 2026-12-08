@@ -152,7 +152,7 @@ jobs:
           if [[ -d "$RUNNER_TEMP/pattern-e2e-auth" ]]; then
             rm -r "$RUNNER_TEMP/pattern-e2e-auth"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pattern-e2e-results

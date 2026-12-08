@@ -125,7 +125,7 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:
           name: apf-digest-${{ matrix.image }}-${{ matrix.platform.arch }}
@@ -166,7 +166,7 @@ jobs:
           helm lint "$chart"
           helm package "$chart" --version "$APF_CHART_VERSION-saw.$APF_SHA"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apf-chart
           path: apf-${{ env.APF_CHART_VERSION }}-saw.${{ env.APF_SHA }}.tgz

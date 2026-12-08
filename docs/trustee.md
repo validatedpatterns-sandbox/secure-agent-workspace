@@ -131,7 +131,9 @@ trustee:
     useForKBS: false
     schedule: '* * * * *'
     apiServerEndpoints:
-      - {cidr: 192.0.2.10/32, port: 6443} # Replace with a cluster API address.
+      # EXAMPLES ONLY: replace with this cluster's Service and backend IPs.
+      - {cidr: 192.0.2.10/32, port: 443}
+      - {cidr: 198.51.100.20/32, port: 6443}
 ```
 
 1. Sync the Application. The chart creates `saw-trustee-internal` as a
@@ -147,13 +149,20 @@ trustee:
    covers the internal Service name. Clients that use a public route
    hostname need a certificate for that hostname.
 3. Set `useForKBS: true` and sync again. A non-empty API endpoint allowlist is
-   required. Use only the cluster API Service address on port 443 or the API
-   endpoint on port 6443, with a single-host `/32` or `/128` CIDR. This rule
-   gives the checker access to the Kubernetes API. It does not open KBS
-   ingress. The checker has a separate ServiceAccount. It can read the named
-   TrusteeConfig, KbsConfig, and generated KBS ConfigMap. It cannot read Secrets
-   through the API. Its Secret volume contains only `tls.crt`; it does not
-   mount `tls.key`.
+   required. Add both the Kubernetes API Service address on port 443 and each
+   API backend address on its EndpointSlice target port. Use single-host `/32`
+   or `/128` CIDRs. The Service address alone timed out on the tested
+   OpenShift OVN cluster because NetworkPolicy can apply before or after
+   Service translation. Check the cluster's EndpointSlices and keep the list
+   current. This rule gives the checker access to the Kubernetes API. It does
+   not open KBS ingress. The checker has a separate ServiceAccount. It can
+   read the named TrusteeConfig, KbsConfig, and generated KBS ConfigMap. It
+   cannot read Secrets through the API. Its Secret volume contains only
+   `tls.crt`; it does not mount `tls.key`.
+
+   To find the backend addresses and target port, inspect the `kubernetes`
+   Service's EndpointSlices in the `default` namespace. See the API egress
+   steps in [the credential bridge guide](trustee-credential-bridge.md#restrict-bridge-egress-to-this-clusters-api).
 
    The checker runs at the configured schedule. It verifies that the live
    Restricted TrusteeConfig selects the expected Secret and that the generated

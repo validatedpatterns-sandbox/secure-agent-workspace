@@ -132,7 +132,11 @@ def test_internal_tls_rollout_is_gated_and_has_only_named_read_patch_access():
         "--set", "trustee.internalTLS.enabled=true",
         "--set", "trustee.internalTLS.useForKBS=true",
         "--set", "trustee.internalTLS.apiServerEndpoints[0].cidr=192.0.2.20/32",
-        "--set", "trustee.internalTLS.apiServerEndpoints[0].port=6443",
+        "--set", "trustee.internalTLS.apiServerEndpoints[0].port=443",
+        "--set", "trustee.internalTLS.apiServerEndpoints[1].cidr=198.51.100.20/32",
+        "--set", "trustee.internalTLS.apiServerEndpoints[1].port=6443",
+        "--set", "trustee.internalTLS.apiServerEndpoints[2].cidr=198.51.100.21/32",
+        "--set", "trustee.internalTLS.apiServerEndpoints[2].port=6443",
     )
     assert result.returncode == 0, result.stderr
     sa, = [x for x in docs if x["kind"] == "ServiceAccount"
@@ -155,8 +159,14 @@ def test_internal_tls_rollout_is_gated_and_has_only_named_read_patch_access():
         "podSelector": {"matchLabels": {"saw.redhat.com/trustee-tls-rollout": "saw-trustee"}},
         "policyTypes": ["Ingress", "Egress"],
         "ingress": [],
-        "egress": [{"to": [{"ipBlock": {"cidr": "192.0.2.20/32"}}],
-                    "ports": [{"protocol": "TCP", "port": 6443}] }],
+        "egress": [
+            {"to": [{"ipBlock": {"cidr": "192.0.2.20/32"}}],
+             "ports": [{"protocol": "TCP", "port": 443}]},
+            {"to": [{"ipBlock": {"cidr": "198.51.100.20/32"}}],
+             "ports": [{"protocol": "TCP", "port": 6443}]},
+            {"to": [{"ipBlock": {"cidr": "198.51.100.21/32"}}],
+             "ports": [{"protocol": "TCP", "port": 6443}]},
+        ],
     }
     cron, = [x for x in docs if x["kind"] == "CronJob"
              and x["metadata"]["name"] == "saw-trustee-tls-rollout"]

@@ -148,12 +148,19 @@ allow if {
 
 
 def rvps(values, bindings, expires, hardware):
+    expiry = datetime.fromisoformat(expires.replace("Z", "+00:00"))
+    if expiry.tzinfo is None:
+        raise BridgeError("RVPS expiration requires an explicit timezone")
+    # Trustee 1.2's ReferenceValue deserializer accepts whole-second UTC Z
+    # timestamps only. RFC3339 offsets/fractions in an approved bundle must
+    # be normalized here; dropping fractions expires at most one second early.
+    rvps_expiry = expiry.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     values = dict(values, init_data=sorted({b["initData"] for b in bindings}))
     if hardware == "azure-peerpods":
         values["snp_pcr08"] = values["init_data"]
     result = {}
     for name, items in values.items():
-        entry = {"version": "0.1.0", "name": name, "expiration": expires, "value": items}
+        entry = {"version": "0.1.0", "name": name, "expiration": rvps_expiry, "value": items}
         result[name] = base64.urlsafe_b64encode(canonical(entry).encode()).decode()
     return canonical(result)
 

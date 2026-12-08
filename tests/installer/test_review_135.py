@@ -47,8 +47,8 @@ def test_an_existing_sandbox_is_held_to_the_env_rules_too(ab, fake_env, config, 
     profiles = _profiles(ab, sandbox, github)
     _secret(tmp_path, "gh", token="ghp-x")
     creds = resolve(ab, profiles, tmp_path)
-    docs = {"github": GH_PROFILE}
-    ab.ProfileApplier(ab.Shell(), config, creds, provider_profile_docs=docs).apply(profiles)
+    fake_env.serve_profiles({"github": GH_PROFILE})
+    ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
     assert "default/tools" in fake_env.openshell_state()["sandboxes"]
 
     # The sandbox exists; a later apply adds GH_TOKEN to its env.
@@ -56,11 +56,12 @@ def test_an_existing_sandbox_is_held_to_the_env_rules_too(ab, fake_env, config, 
     creds = resolve(ab, profiles, tmp_path)
     before = len(fake_env.openshell_calls())
     with pytest.raises(ab.InstallerError, match="credential variable of provider 'gh'"):
-        ab.ProfileApplier(ab.Shell(), config, creds, provider_profile_docs=docs).apply(profiles)
+        ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
     # Refused before anything on the gateway changed: only the local gateway
     # entry (CLI configuration) and a read came first.
     later = [" ".join(c[:2]) for c in fake_env.openshell_calls()[before:]]
-    assert set(later) <= {"gateway remove", "gateway add", "gateway select", "workspace list"}, later
+    assert set(later) <= {"gateway remove", "gateway add", "gateway select", "workspace list",
+                          "provider list-profiles"}, later
 
 
 def test_a_named_credential_must_exist_in_the_profile(ab, fake_env, config, tmp_path):
@@ -71,8 +72,8 @@ def test_a_named_credential_must_exist_in_the_profile(ab, fake_env, config, tmp_
     creds = resolve(ab, profiles, tmp_path)
     with pytest.raises(ab.InstallerError, match="credential 'token' is not one the 'github' "
                                                 "profile declares \\(api_token\\)"):
-        ab.ProfileApplier(ab.Shell(), config, creds,
-                          provider_profile_docs={"github": GH_PROFILE}).apply(profiles)
+        fake_env.serve_profiles({"github": GH_PROFILE})
+        ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
     # Refused before anything on the gateway changed (the local gateway
     # entry is registered first; that is CLI configuration, not the gateway).
     calls = [" ".join(c[:2]) for c in fake_env.openshell_calls()]
@@ -760,14 +761,13 @@ def test_a_custom_profile_type_onboards_through_the_inference_block(ab, fake_env
         "baseUrl": {"secretKeyRef": {"name": "vllm", "key": "url"}}, "model": "llama-3.1-8b",
         "timeoutSeconds": "300"})
     profiles = _profiles(ab, sandbox, vllm)
-    ab.validate_profiles(profiles, known_profiles={"vllm-prod"})
     _secret(tmp_path, "vllm", api_key="vk", url="https://vllm.models.example/v1")
     creds = resolve(ab, profiles, tmp_path)
     assert sandbox.inference_values == {"providerRef": "internal-llm", "protocol": "openai",
                                         "baseUrl": "https://vllm.models.example/v1",
                                         "model": "llama-3.1-8b", "timeoutSeconds": 300}
-    ab.ProfileApplier(ab.Shell(), config, creds,
-                      provider_profile_docs={"vllm-prod": VLLM_PROFILE}).apply(profiles)
+    fake_env.serve_profiles({"vllm-prod": VLLM_PROFILE})
+    ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
     state = fake_env.openshell_state()
     # The credential went through the profile's env var...
     assert state["providers"]["default/internal-llm"]["credential"] == "VLLM_API_KEY=" + marker("vllm")

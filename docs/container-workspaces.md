@@ -155,8 +155,9 @@ Policies protect different boundaries:
   Supervisors may reach public HTTPS (`network.publicHTTPS`). Before creating a
   credentialed provider, nothing is compared with a copy in the runtime
   image or checked again: the gateway takes its profiles from the governance interceptor (the
-  pattern's governed profiles and the deployment's own in
-  `overrides/governance-profiles`, the same ones VM workspaces use), the
+  `governance-policy` chart's shipped profiles and the deployment's own
+  `deploymentProfiles`, in one ConfigMap the reviewed boundary pins, the
+  same ones VM workspaces use), the
   interceptor refuses providers that do not use a vended profile, and the
   supervisor enforces it. One governance interceptor serves every gateway,
   VM and container alike, and the controller trusts it as the VM installer

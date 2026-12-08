@@ -365,7 +365,7 @@ def compile_profile_files(files, config, gateway_profiles=None):
         documents, raw_harness, index = shared.split_bom_files(files)
         bundles = harness.read_bundles(raw_harness, index)
         profiles = shared.parse_profiles(documents, strict=True, document_check=_check_document_capabilities)
-        shared.validate_profiles(profiles, governed=True)
+        shared.validate_profiles(profiles)
     except shared.InstallerError:
         # Parser errors may contain input snippets. The controller publishes
         # status; do not accidentally turn that into a profile/secret echo.

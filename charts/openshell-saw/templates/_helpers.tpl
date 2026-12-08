@@ -335,13 +335,11 @@ version = 2
 
 [openshell.gateway]
 compute_driver = "podman"
-{{- if .Values.governance.enabled }}
 # Only the governance interceptor vends provider profiles; imported
 # profiles are not used.
 provider_profile_sources = [
   { type = "interceptor", name = "governance" },
 ]
-{{- end }}
 {{- if $oidcIssuer }}
 
 [openshell.gateway.oidc]
@@ -375,7 +373,6 @@ https_proxy = {{ printf "http://%s-credential-proxy.%s.svc.cluster.local:3128" (
 proxy_ca_bundle = "/home/cloud-user/.config/openshell/credential-proxy-ca.pem"
 proxy_connect_by_hostname = true
 {{- end }}
-{{- if .Values.governance.enabled }}
 
 {{- $engine := include "openshell-sandbox.governanceEngine" . }}
 
@@ -392,7 +389,6 @@ timeout        = {{ .Values.governance.timeout | quote }}
 [[openshell.gateway.interceptors.bindings]]
 rpc = {{ printf "openshell.v1.OpenShell/%s" .rpc | quote }}
 phases = [{{ range $i, $p := .phases }}{{ if $i }}, {{ end }}{{ $p | quote }}{{ end }}]
-{{- end }}
 {{- end }}
 {{- end }}
 

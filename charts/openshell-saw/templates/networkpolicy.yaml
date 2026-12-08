@@ -95,7 +95,7 @@ spec:
         - {protocol: TCP, port: 3128}
         - {protocol: TCP, port: 8081}
     {{- end }}
-    {{- if and .Values.governance.enabled $np.allow.governanceInterceptor }}
+    {{- if $np.allow.governanceInterceptor }}
     - to:
         - namespaceSelector:
             matchLabels:

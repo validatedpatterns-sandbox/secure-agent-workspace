@@ -102,8 +102,8 @@ def test_allowlist_has_no_unexplained_reverse_drift():
 
 @pytest.mark.ci_external
 def test_installer_profile_copies_mirror_governance_policy():
-    """The installer ships every governance profile (the gateway's catalog
-    with governance off), as exact copies kept by scripts/saw-profile-catalog.py
+    """The credential proxy's copy of every shipped profile (the hosts it binds
+    each key to at render time), as exact copies kept by scripts/saw-profile-catalog.py
     (`make catalog`; the pre-commit hook and the Profile catalog workflow run
     it). A hand-maintained subset left github and web-search out (found in
     review)."""
@@ -117,90 +117,123 @@ def test_installer_profile_copies_mirror_governance_policy():
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
-def test_profile_configmap_keys_match_files():
+def test_one_configmap_serves_the_shipped_and_the_deployment_profiles():
+    """The governance-policy chart is the only place a profile is defined:
+    profiles/*.yaml and the deploymentProfiles value, in one ConfigMap."""
     result = run_helm([HELM, "template", "policy-test", str(POLICY_CHART)],
-                            capture_output=True, text=True)
+                      capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     config = next(doc for doc in yaml.safe_load_all(result.stdout)
                   if doc and doc["kind"] == "ConfigMap"
                   and doc["metadata"]["name"] == "governance-interceptor-profiles")
-    expected = {path.name for path in PROFILES.glob("*.yaml")}
-    assert set(config["data"]) == expected, (
-        "charts/governance-policy/templates/configmap.yaml must include exactly "
-        f"charts/governance-policy/profiles/*.yaml: expected {sorted(expected)}, "
-        f"got {sorted(config['data'])}")
-
-
-# --- a deployment's own profiles (overrides/governance-profiles) -------------
-
-EXTRA_DIR = ROOT / "overrides/governance-profiles"
-INTERCEPTOR_DEPLOYMENT = ROOT / "charts/governance-interceptor/templates/deployment.yaml"
-
-
-def extra_profiles():
-    """The profiles a deployment publishes through its kustomization."""
-    kustomization = yaml.safe_load((EXTRA_DIR / "kustomization.yaml").read_text()) or {}
-    gens = kustomization.get("configMapGenerator") or []
-    files = []
-    for gen in gens:
-        assert gen["name"] == "governance-interceptor-extra-profiles"
-        files += gen.get("files") or []
-    files = files or [p.name for p in EXTRA_DIR.glob("*.yaml") if p.name != "kustomization.yaml"]
-    return {name: yaml.safe_load((EXTRA_DIR / name).read_text()) for name in files}
+    values = yaml.safe_load((POLICY_CHART / "values.yaml").read_text())
+    expected = ({path.name for path in PROFILES.glob("*.yaml")}
+                | {f"{pid}.yaml" for pid in values["deploymentProfiles"]})
+    assert set(config["data"]) == expected
+    served = yaml.safe_load(config["data"]["custom-inference.yaml"])
+    assert served == values["deploymentProfiles"]["custom-inference"]
 
 
 @pytest.mark.ci_external
-def test_the_shipped_kustomization_publishes_the_custom_inference_profile():
-    kustomization = yaml.safe_load((EXTRA_DIR / "kustomization.yaml").read_text()) or {}
-    generator, = kustomization["configMapGenerator"]
-    assert generator["name"] == "governance-interceptor-extra-profiles"
-    # custom-inference first; a deployment adds its own profiles after it.
-    assert generator["files"][0] == "custom-inference.yaml"
-    assert all((EXTRA_DIR / name).is_file() for name in generator["files"])
-
-
-@pytest.mark.ci_external
-def test_extra_profiles_are_complete_and_do_not_shadow_shipped_ones():
+def test_deployment_profiles_are_complete_and_do_not_shadow_shipped_ones():
     shipped = {p.stem for p in PROFILES.glob("*.yaml")}
-    for name, doc in extra_profiles().items():
-        assert doc["id"] == Path(name).stem, f"{name}: the file is named after its id"
-        assert doc["id"] not in shipped, f"{name}: a shipped profile has this id"
+    values = yaml.safe_load((POLICY_CHART / "values.yaml").read_text())
+    overrides = yaml.safe_load((ROOT / "overrides/governance-profiles.yaml").read_text())
+    new = {pid: doc for pid, doc in overrides["deploymentProfiles"].items()
+           if pid not in values["deploymentProfiles"]}
+    for pid, doc in {**values["deploymentProfiles"], **new}.items():
+        assert doc["id"] == pid and pid not in shipped, pid
         assert doc["endpoints"] and all(
-            {"host", "port", "protocol", "enforcement"} <= set(e) for e in doc["endpoints"]), name
+            {"host", "port", "protocol", "enforcement"} <= set(e) for e in doc["endpoints"]), pid
         assert all(c.get("env_vars") for c in doc["credentials"]), (
-            f"{name}: each credential needs env_vars (the installer passes the key through it)")
+            f"{pid}: each credential needs env_vars (the installer passes the key through it)")
+    # The default stays a placeholder: no real host ships with the chart.
+    assert values["deploymentProfiles"]["custom-inference"]["endpoints"][0]["host"] == \
+        "api.inference.example.com"
 
 
 @pytest.mark.ci_external
-def test_the_interceptor_mounts_the_extra_profiles_next_to_the_shipped_ones():
-    text = INTERCEPTOR_DEPLOYMENT.read_text()
-    assert "projected:" in text and "governance-interceptor-profiles" in text
-    assert "{{ .Values.extraProfilesConfigMap }}" in text and "optional: true" in text
-    values = yaml.safe_load((ROOT / "charts/governance-interceptor/values.yaml").read_text())
-    assert values["extraProfilesConfigMap"] == "governance-interceptor-extra-profiles"
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+@pytest.mark.parametrize("args, error", [
+    (["--set", "deploymentProfiles.slack.id=slack",
+      "--set", "deploymentProfiles.slack.endpoints[0].host=x"], "a shipped profile has this id"),
+    (["--set", "deploymentProfiles.mine.id=other",
+      "--set", "deploymentProfiles.mine.endpoints[0].host=x"], 'its id must be "mine"'),
+    (["--set", "deploymentProfiles.mine.id=mine"], "endpoints are required"),
+    (["--set", "deploymentProfiles.Bad.id=Bad",
+      "--set", "deploymentProfiles.Bad.endpoints[0].host=x"], "not a valid profile id"),
+    # A host alone: port, protocol and enforcement are required too.
+    (["--set", "deploymentProfiles.mine.id=mine",
+      "--set", "deploymentProfiles.mine.endpoints[0].host=x"],
+     "deploymentProfiles.mine.endpoints[0]: port is required"),
+    (["--set", "deploymentProfiles.mine.id=mine",
+      "--set", "deploymentProfiles.mine.endpoints[0].host=x",
+      "--set", "deploymentProfiles.mine.endpoints[0].port=443",
+      "--set", "deploymentProfiles.mine.endpoints[0].protocol=rest"],
+     "deploymentProfiles.mine.endpoints[0]: enforcement is required"),
+    # 20 characters: the installer allows 19 (OPENSHELL_NAME_LIMIT).
+    (["--set", "deploymentProfiles.production-inference.id=production-inference",
+      "--set", "deploymentProfiles.production-inference.endpoints[0].host=x"],
+     '"production-inference" is 20 characters; a profile id is at most 19'),
+])
+def test_a_bad_deployment_profile_fails_the_render(args, error):
+    result = run_helm([HELM, "template", "policy-test", str(POLICY_CHART), *args],
+                      capture_output=True, text=True)
+    assert result.returncode != 0 and error in result.stderr
 
 
 @pytest.mark.ci_external
-def test_the_pattern_deploys_the_extra_profiles_directory():
-    apps = yaml.safe_load((ROOT / "values-prod.yaml").read_text())["clusterGroup"]["applications"]
-    app = apps["governance-extra-profiles"]
-    assert app["path"] == "overrides/governance-profiles" and app["kustomize"] is True
-    assert app["namespace"] == "openshell-agents"
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+def test_a_profile_id_at_the_installer_limit_renders():
+    pid = "prod-inference-1234"
+    assert len(pid) == 19
+    endpoint = f"deploymentProfiles.{pid}.endpoints[0]"
+    result = run_helm([HELM, "template", "policy-test", str(POLICY_CHART),
+                       "--set", f"deploymentProfiles.{pid}.id={pid}",
+                       "--set", f"{endpoint}.host=x", "--set", f"{endpoint}.port=443",
+                       "--set", f"{endpoint}.protocol=rest", "--set", f"{endpoint}.enforcement=enforce"],
+                      capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert f"{pid}.yaml:" in result.stdout
 
 
-EXAMPLES = PROFILES / "examples"
-
-
-@pytest.mark.ci_external
-def test_the_chart_example_profile_is_not_vended_but_is_what_overrides_copies():
-    example = yaml.safe_load((EXAMPLES / "custom-inference.yaml").read_text())
-    assert example["id"] == "custom-inference" and example["endpoints"][0]["host"]
-    # Not part of the shipped catalog: the template globs profiles/*.yaml only.
-    assert "examples" not in {p.parent.name for p in PROFILES.glob("*.yaml")}
+def test_the_chart_id_limit_is_the_installers():
+    """Helm and the installer refuse the same ids, and every shipped profile
+    fits too."""
+    import re
+    core = (ROOT / "charts/openshell-saw/files/installer/saw_core.py").read_text()
+    limit = int(re.search(r"^OPENSHELL_NAME_LIMIT = (\d+)$", core, re.M).group(1))
     template = (POLICY_CHART / "templates/configmap.yaml").read_text()
-    assert 'Files.Glob "profiles/*.yaml"' in template
-    # The deployment copy differs from the example only in where it points.
-    copy = yaml.safe_load((EXTRA_DIR / "custom-inference.yaml").read_text())
-    strip = lambda d: {k: v for k, v in d.items() if k != "endpoints"}
-    assert strip(copy) == strip(example)
-    assert [sorted(e) for e in copy["endpoints"]] == [sorted(e) for e in example["endpoints"]]
+    assert f"{{{{- $idLimit := {limit} }}}}" in template
+    assert all(len(p.stem) <= limit for p in PROFILES.glob("*.yaml"))
+
+
+@pytest.mark.ci_external
+def test_nothing_else_defines_or_mounts_profiles():
+    """No overrides directory, no second ConfigMap, no extra application: the
+    deployment's own profiles are values of the governance-policy chart."""
+    assert not (ROOT / "overrides/governance-profiles").is_dir()
+    assert not (PROFILES / "examples").exists()
+    deployment = (ROOT / "charts/governance-interceptor/templates/deployment.yaml").read_text()
+    assert "governance-interceptor-profiles" in deployment and "projected:" not in deployment
+    apps = yaml.safe_load((ROOT / "values-prod.yaml").read_text())["clusterGroup"]["applications"]
+    assert "governance-extra-profiles" not in apps
+    assert apps["governance-policy"]["extraValueFiles"] == ["/overrides/governance-profiles.yaml"]
+    overrides = yaml.safe_load((ROOT / "overrides/governance-profiles.yaml").read_text())
+    assert set(overrides) == {"deploymentProfiles"}
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+def test_the_deployment_values_file_renders_with_the_chart():
+    """What Argo CD renders: the chart's values plus overrides/governance-profiles.yaml."""
+    result = run_helm([HELM, "template", "policy-test", str(POLICY_CHART),
+                       "-f", str(ROOT / "overrides/governance-profiles.yaml")],
+                      capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    served = next(d for d in docs if d["metadata"]["name"] == "governance-interceptor-profiles")["data"]
+    overrides = yaml.safe_load((ROOT / "overrides/governance-profiles.yaml").read_text())
+    for pid in overrides["deploymentProfiles"]:
+        assert yaml.safe_load(served[f"{pid}.yaml"])["id"] == pid
+    assert "custom-inference.yaml" in served

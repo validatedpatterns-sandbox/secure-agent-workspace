@@ -213,8 +213,20 @@ def test_no_enabled_profiles_still_revokes_old_owner(world):
     assert json.loads((world.state / "user" / "owner-memberships.json").read_text()) == {}
 
 
+def home_snapshot(home):
+    """Every path under home, with the bytes of each file (PR #202 review:
+    names alone would miss a client-CA bundle restored with other bytes)."""
+    return {str(p.relative_to(home)): (p.read_bytes() if p.is_file() else None)
+            for p in sorted(home.rglob("*"))}
+
+
 def test_dry_run_changes_nothing(world):
+    # Outside an admin session the gateway's client-CA bundle is its CA alone
+    # (a real apply checks that afterwards); the fixture starts with one open.
+    tls = world.home / ".local/state/openshell/tls"
+    (tls / "client-ca.pem").write_bytes((tls / "ca.crt").read_bytes())
     home_before = sorted(p.relative_to(world.home) for p in world.home.rglob("*"))
+    bytes_before = home_snapshot(world.home)
     result = world.run("install", "--dry-run")
     assert result.returncode == 0, result.stdout + result.stderr
     assert not world.state.exists() and not world.bin.exists() and not world.etc.exists()
@@ -223,8 +235,36 @@ def test_dry_run_changes_nothing(world):
     result = world.run("apply", "--dry-run")
     assert result.returncode == 0, result.stdout + result.stderr
     assert not world.state.exists()
-    assert world.fake.openshell_calls() == []
+    # Only the governance catalog read, which a dry run still checks against,
+    # and the admin gateway entry it needs, in the session's own config home.
+    calls = world.fake.openshell_env_calls()
+    assert calls and all(
+        c["args"][:2] in (["provider", "list-profiles"], ["workspace", "list"])
+        or (c["args"][:2] in (["gateway", "remove"], ["gateway", "add"]) and "saw-installer" in c["args"])
+        for c in calls), calls
+    assert {c["xdg"] for c in calls} == {calls[0]["xdg"]}
+    assert not calls[0]["xdg"].startswith(str(world.home))
     assert sorted(p.relative_to(world.home) for p in world.home.rglob("*")) == home_before
+    # The admin session added its CA to the gateway's client-CA bundle while
+    # open; the dry run leaves the bundle byte for byte as it was.
+    after = home_snapshot(world.home)
+    assert after == bytes_before
+
+
+def test_dry_run_reads_the_catalog_through_a_registered_gateway(world):
+    """PR #202 review: a dry run skipped gateway registration but still read
+    the catalog, so a keyed provider (nvidia) failed with "Unknown gateway
+    'saw-installer'". The fake CLI refuses that gateway unless it was added
+    in the same config home, as the real CLI does."""
+    assert world.run("install").returncode == 0
+    result = world.run("apply", "--dry-run")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Unknown gateway" not in result.stdout + result.stderr
+    assert "type 'nvidia' from the governance catalog" in result.stdout
+    reads = [c for c in world.fake.openshell_env_calls() if c["args"][:2] == ["provider", "list-profiles"]]
+    adds = [c for c in world.fake.openshell_env_calls()
+            if c["args"][:2] == ["gateway", "add"] and "saw-installer" in c["args"]]
+    assert reads and adds and {c["xdg"] for c in reads} <= {c["xdg"] for c in adds}
 
 
 def test_bad_config_is_reported(world):

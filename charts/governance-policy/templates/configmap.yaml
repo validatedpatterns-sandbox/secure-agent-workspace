@@ -1,4 +1,3 @@
-{{- if .Values.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -20,8 +19,43 @@ metadata:
     app.kubernetes.io/name: governance-policy
     app.kubernetes.io/instance: {{ .Release.Name }}
 data:
+{{- $shipped := dict }}
 {{- range $path, $_ := .Files.Glob "profiles/*.yaml" }}
+{{- $_ := set $shipped (trimSuffix ".yaml" (base $path)) true }}
   {{ base $path }}: |
 {{ $.Files.Get $path | indent 4 }}
 {{- end }}
+{{- /* The deployment's own profiles (deploymentProfiles), served the same way.
+     A profile id is the provider type and name in OpenShell, so it follows the
+     installer's rule (saw_core.py OPENSHELL_NAME_LIMIT): a DNS label of at
+     most 19 characters. Checked here so the error shows at render time. */}}
+{{- $idLimit := 19 }}
+{{- range $id, $profile := .Values.deploymentProfiles | default dict }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $id) }}
+{{- fail (printf "deploymentProfiles: %q is not a valid profile id (lowercase letters, digits, '-')" $id) }}
+{{- end }}
+{{- if gt (len $id) $idLimit }}
+{{- fail (printf "deploymentProfiles: %q is %d characters; a profile id is at most %d (it is the OpenShell provider type and name)" $id (len $id) $idLimit) }}
+{{- end }}
+{{- if hasKey $shipped $id }}
+{{- fail (printf "deploymentProfiles.%s: a shipped profile has this id; pick another id" $id) }}
+{{- end }}
+{{- if ne ($profile.id | default "") $id }}
+{{- fail (printf "deploymentProfiles.%s: its id must be %q" $id $id) }}
+{{- end }}
+{{- if not $profile.endpoints }}
+{{- fail (printf "deploymentProfiles.%s: endpoints are required" $id) }}
+{{- end }}
+{{- /* Every endpoint states how it is reached and enforced, as the shipped
+     profiles do: a host alone would be served without an explicit
+     enforcement. */}}
+{{- range $i, $endpoint := $profile.endpoints }}
+{{- range $field := list "host" "port" "protocol" "enforcement" }}
+{{- if not (hasKey $endpoint $field) }}
+{{- fail (printf "deploymentProfiles.%s.endpoints[%d]: %s is required (host, port, protocol, enforcement)" $id $i $field) }}
+{{- end }}
+{{- end }}
+{{- end }}
+  {{ $id }}.yaml: |
+{{ toYaml $profile | indent 4 }}
 {{- end }}

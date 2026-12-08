@@ -141,7 +141,7 @@ def test_provider_without_type_is_rejected(ab):
 @pytest.mark.parametrize("files, message", [
     (make_files(ws="a-very-long-workspace-name"), "at most 19"),
     (make_files(ws="Bad_Name"), "DNS label"),
-    (make_files(providers=[{**NVIDIA, "type": "made-up"}]), "unsupported type"),
+    (make_files(providers=[{**NVIDIA, "type": "made-up"}]), "must be named after its type 'made-up'"),
     (make_files(providers=[{**NVIDIA, "credentialSecret": ""}]), "no credentialSecret"),
     (make_files(providers=[{**NVIDIA, "credentialSecret": "Bad/Name"}]), "invalid credentialSecret"),
     (make_files(providers=[{**NVIDIA, "credentialSecretKey": "a b"}]), "invalid credentialSecretKey"),
@@ -164,7 +164,7 @@ def test_all_errors_are_reported_together(ab):
     files = make_files(ws="Bad_Name", providers=[{**NVIDIA, "type": "made-up"}])
     with pytest.raises(ab.InstallerError) as err:
         ab.validate_profiles(ab.parse_profiles(files))
-    assert "DNS label" in str(err.value) and "unsupported type" in str(err.value)
+    assert "DNS label" in str(err.value) and "must be named after its type" in str(err.value)
 
 
 def test_same_workspace_in_two_profiles_is_rejected(ab):

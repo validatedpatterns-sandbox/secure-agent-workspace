@@ -329,17 +329,18 @@ dashboard:
 # gateway keeps resource admission on and bind mounts off, so a caller can
 # only attach a podman volume labelled openshell.ai/sandbox-attachable for
 # its own workspace (the installer labels each harness volume that way);
-# image and host-path mounts stay refused. With governance enabled, the
-# interceptor additionally requires an mTLS admin and exactly the installer's
-# read-only harness volume/target. Keep governance fail-closed when enabling
-# this switch; without it the gateway switch applies to all callers.
+# image and host-path mounts stay refused. The governance interceptor
+# additionally requires an mTLS admin and exactly the installer's read-only
+# harness volume/target. Keep governance fail-closed when enabling this
+# switch.
 # Default off: set true only when a selected profile has a harnessRef
 # (e.g. saw-bom's harnessEnabled). The installer fails fast with a clear error
 # if a harnessRef is applied while this is off.
 allowDriverConfig: false
 
+# The governance interceptor is always on: it vends every provider profile
+# (the governance-policy chart) and checks the gateway's RPCs.
 governance:
-  enabled: true
   # Shared namespace where the governance-interceptor chart runs. SAWs live in
   # their own namespaces, so the default endpoint points here.
   namespace: "openshell-agents"

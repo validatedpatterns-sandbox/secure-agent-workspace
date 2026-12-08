@@ -73,6 +73,8 @@ def test_bundle_layout_matches_the_apf_chart(work):
     assert not [n for n in names if n.startswith(("./", "/"))]
     profiles = sorted(p.name for p in (work.POLICY_DIR / "profiles").glob("*.yaml")
                       if not work.unsupported(yaml.safe_load(p.read_text())))
+    values = yaml.safe_load((work.POLICY_DIR / "values.yaml").read_text())
+    profiles += [f"{pid}.yaml" for pid in values["deploymentProfiles"]]
     assert sorted(names) == sorted(["bundle.yaml", "sandbox/default-policy.yaml"]
                                    + [f"provider-profiles/{p}" for p in profiles])
 
@@ -331,6 +333,74 @@ def test_keygen_force_tightens_the_seed_permissions(work):
     work.SEED.chmod(0o644)
     work.cmd_keygen(Args(force=True))
     assert work.SEED.stat().st_mode & 0o777 == 0o600
+
+
+ENDPOINT = {"host": "x.example.com", "port": 443, "protocol": "rest", "enforcement": "enforce"}
+
+
+def test_the_deployment_values_file_is_signed_too(work):
+    """overrides/governance-profiles.yaml is merged over the chart's values as
+    Argo CD does (maps merge, lists replace), so the bundle carries what the
+    interceptor's ConfigMap serves."""
+    overrides = work.ROOT / "overrides" / "governance-profiles.yaml"
+    overrides.parent.mkdir(parents=True, exist_ok=True)
+    overrides.write_text(yaml.safe_dump({"deploymentProfiles": {
+        "custom-inference": {"endpoints": [dict(ENDPOINT, host="models.example.org")]},
+        "github-demo": {"id": "github-demo", "endpoints": [dict(ENDPOINT, host="api.github.com")]},
+    }}))
+    work.cmd_build(Args())
+    files = members(work)
+    custom = yaml.safe_load(files["provider-profiles/custom-inference.yaml"])
+    assert [e["host"] for e in custom["spec"]["endpoints"]] == ["models.example.org"]
+    assert custom["spec"]["credentials"], "the chart's credentials survive the merge"
+    assert "provider-profiles/github-demo.yaml" in files
+    assert work.verify(policy_dir=work.POLICY_DIR) == []
+
+
+def test_helm_merge_matches_helm(work):
+    base = {"a": {"b": 1, "c": [1, 2]}, "d": 1}
+    assert work.helm_merge(base, {"a": {"c": [3]}, "d": None}) == {"a": {"b": 1, "c": [3]}}
+
+
+def test_deployment_profiles_are_in_the_bundle(work):
+    """The ConfigMap serves profiles/*.yaml and deploymentProfiles; APF
+    serves the same set (custom-inference is the chart's default)."""
+    work.cmd_build(Args())
+    files = members(work)
+    values = yaml.safe_load((work.POLICY_DIR / "values.yaml").read_text())
+    for pid, profile in values["deploymentProfiles"].items():
+        doc = yaml.safe_load(files[f"provider-profiles/{pid}.yaml"])
+        assert doc["kind"] == "Provider" and doc["metadata"]["name"] == pid
+        assert doc["spec"]["type"] == pid
+        assert doc["spec"]["endpoints"] == profile["endpoints"]
+    assert work.verify(policy_dir=work.POLICY_DIR) == []
+
+
+def test_a_changed_deployment_profile_needs_a_re_signed_bundle(work):
+    work.cmd_build(Args())
+    path = work.POLICY_DIR / "values.yaml"
+    path.write_text(path.read_text().replace("api.inference.example.com", "models.example.org"))
+    assert work.verify(policy_dir=work.POLICY_DIR) != []
+    work.cmd_build(Args())
+    doc = yaml.safe_load(members(work)["provider-profiles/custom-inference.yaml"])
+    assert doc["spec"]["endpoints"][0]["host"] == "models.example.org"
+
+
+@pytest.mark.parametrize("profiles, error", [
+    ({"production-inference": {"id": "production-inference", "endpoints": [ENDPOINT]}},
+     "at most 19 characters"),
+    ({"slack": {"id": "slack", "endpoints": [ENDPOINT]}}, "a shipped profile has this id"),
+    ({"mine": {"id": "other", "endpoints": [ENDPOINT]}}, "its id must be 'mine'"),
+    ({"mine": {"id": "mine"}}, "endpoints are required"),
+    ({"mine": {"id": "mine", "endpoints": [{"host": "x"}]}}, r"endpoints\[0\]: port is required"),
+])
+def test_a_bad_deployment_profile_stops_the_build(work, profiles, error):
+    """The same rules as the chart's template, so a bundle never carries a
+    profile the ConfigMap would refuse."""
+    path = work.POLICY_DIR / "values.yaml"
+    path.write_text(yaml.safe_dump({"deploymentProfiles": profiles}))
+    with pytest.raises(SystemExit, match=error):
+        work.cmd_build(Args())
 
 
 def test_profile_ids_must_match_file_names(work):

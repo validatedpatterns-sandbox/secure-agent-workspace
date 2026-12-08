@@ -563,7 +563,7 @@ def test_duplicate_names_fail_at_render(tmp_path):
 
 @pytest.mark.ci_external
 def test_nineteen_character_name_is_accepted(tmp_path):
-    """The user name is the VM name, as with make openshell-saw-create."""
+    """The user name is the VM name, as with make saw-create."""
     name = "a" * 19
     route = f"{name}-dashboard-saw-{name}"
     assert len(route) == 53 and len(route) <= 63

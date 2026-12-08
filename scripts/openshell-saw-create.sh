@@ -158,50 +158,24 @@ if [[ "${inference_exists}" == false && ( -z "${PROVIDER}" || -z "${MODEL}" ) ]]
   echo "Error: PROVIDER and MODEL are required when the inference Secret is absent." >&2
   exit 1
 fi
-if [[ -z "${OWNER}" && ! -f "${OIDC_TOKEN_DIR}/token.json" ]]; then
-  echo "Error: no OIDC token found. Run 'make login' first." >&2
-  exit 1
-fi
-
-token_claim() {
-  local claim="$1" token payload
-  token="$(jq -er '.access_token' "${OIDC_TOKEN_DIR}/token.json")"
-  payload="$(cut -d. -f2 <<<"${token}" | tr '_-' '/+')"
-  case $(( ${#payload} % 4 )) in
-    2) payload+='==' ;;
-    3) payload+='=' ;;
-    1) echo "Error: invalid OIDC token format." >&2; return 1 ;;
-  esac
-  printf '%s' "${payload}" | openssl base64 -d -A | jq -er --arg claim "${claim}" '.[$claim]'
-}
-
-# --- Detect owner from OIDC token ---
-if [[ -z "${OWNER}" ]]; then
-  KC_USER="$(token_claim preferred_username)"
-
-  if [[ -z "${KC_USER}" ]]; then
-    echo "Error: Not authenticated. Run 'make login' to sign in before creating a sandbox."
+# The token's subject is the identity OpenShell uses for workspace membership.
+if [[ -f "${OIDC_TOKEN_DIR}/token.json" ]]; then
+  claims="$(python3 "$(dirname "$0")/../cli/src/openshell_saw/token_claims.py" "${OIDC_TOKEN_DIR}")"
+  token_user="$(jq -er '.preferred_username | strings | select(length > 0)' <<<"${claims}")" || {
+    echo "Error: the OIDC token has no preferred_username. Run 'make login'." >&2
     exit 1
+  }
+  token_subject="$(jq -er '.sub | strings | select(length > 0)' <<<"${claims}")" || {
+    echo "Error: the OIDC token has no sub. Run 'make login'." >&2
+    exit 1
+  }
+  if [[ -z "${OWNER}" ]]; then
+    printf "Logged in as '\033[1m%s\033[0m'\n" "${token_user}"
+    printf "Press Enter to set owner to '%s', or type a different owner: " "${token_user}"
+    read -r INPUT_OWNER
+    OWNER="${INPUT_OWNER:-${token_user}}"
+    OWNER_SUBJECT=""
   fi
-
-  # The token's subject is the identity OpenShell uses for workspace
-  # membership; the installer makes it admin of the SAW's workspaces.
-  OWNER_SUBJECT="$(token_claim sub)"
-  printf "Logged in as '\033[1m%s\033[0m'\n" "${KC_USER}"
-  printf "Press Enter to set owner to '%s', or type a different owner: " "${KC_USER}"
-  read -r INPUT_OWNER
-  if [[ -n "${INPUT_OWNER}" ]]; then
-    OWNER="${INPUT_OWNER}"
-    if [[ "${OWNER}" != "${KC_USER}" ]]; then
-      OWNER_SUBJECT=""
-    fi
-  else
-    OWNER="${KC_USER}"
-  fi
-fi
-if [[ -f "${OIDC_TOKEN_DIR}/token.json" && -n "${OWNER}" ]]; then
-  token_user="$(token_claim preferred_username)"
-  token_subject="$(token_claim sub)"
   if [[ "${OWNER}" == "${token_user}" ]]; then
     if [[ -n "${OWNER_SUBJECT}" && "${OWNER_SUBJECT}" != "${token_subject}" ]]; then
       echo "Error: OWNER_SUBJECT does not match the logged-in owner." >&2
@@ -209,6 +183,9 @@ if [[ -f "${OIDC_TOKEN_DIR}/token.json" && -n "${OWNER}" ]]; then
     fi
     OWNER_SUBJECT="${token_subject}"
   fi
+elif [[ -z "${OWNER}" ]]; then
+  echo "Error: no OIDC token found. Run 'make login' first." >&2
+  exit 1
 fi
 # --- Detect OIDC issuer (OIDC_ISSUER=none deploys without OIDC) ---
 local_keycloak=false
@@ -555,5 +532,5 @@ echo "  3. openshell sandbox list"
 if [[ "${ui_routes}" != '[]' ]]; then
   echo "  Sandbox UIs: make sandbox-ui SAW_NS=${quoted_ns}"
 fi
-echo "  OpenClaw UI, when enabled: make openclaw-gui OPENSHELL_SAW_NAME=${quoted_name} SAW_NS=${quoted_ns} SANDBOX_NAME=notebook"
+echo "  OpenClaw UI, when enabled: make saw-gui OPENSHELL_SAW_NAME=${quoted_name} SAW_NS=${quoted_ns} SANDBOX_NAME=notebook"
 echo "Shell on the VM (adds your SSH key on demand): make saw-vm-ssh OPENSHELL_SAW_NAME=${OPENSHELL_SAW_NAME} SAW_NS=${DEPLOY_NS}"

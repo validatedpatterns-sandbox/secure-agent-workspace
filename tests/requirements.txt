@@ -1,4 +1,4 @@
-# Test dependencies for `make test-installer` (the CLI tests import the
+# Test dependencies for `make test` (the CLI tests import the
 # repo's cli/src package directly; click and requests are its dependencies).
 pytest>=8
 pytest-xdist>=3.8,<4

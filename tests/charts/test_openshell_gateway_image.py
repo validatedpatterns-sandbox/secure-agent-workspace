@@ -74,23 +74,29 @@ def test_ci_picks_fedora_and_cosign_by_runner_architecture():
 
 
 @pytest.mark.ci_external
-def test_ci_builds_podman_on_both_architectures_and_docker_on_amd64():
+def test_ci_builds_podman_on_both_architectures():
     workflow = yaml.safe_load((ROOT / ".github/workflows/build-openshell-gateway.yml").read_text())
     build = workflow["jobs"]["build"]
     matrix = build["strategy"]["matrix"]
-    assert matrix["container_runtime"] == ["docker", "podman"]
+    assert "container_runtime" not in matrix
     assert matrix["platform"] == ["linux/amd64", "linux/arm64"]
-    excluded = {(e["container_runtime"], e["platform"]) for e in matrix["exclude"]}
-    combinations = {(runtime, platform) for runtime in matrix["container_runtime"]
-                    for platform in matrix["platform"]} - excluded
-    assert combinations == {("docker", "linux/amd64"), ("podman", "linux/amd64"),
-                            ("podman", "linux/arm64")}
     assert "ubuntu-24.04-arm" in build["runs-on"]
     push = next(s for s in build["steps"] if s.get("uses") == "./.github/actions/build-push-image")
-    assert push["with"]["platform"] == "${{ matrix.container_runtime == 'podman' && matrix.platform || '' }}"
-    assert "openshell-gateway-docker" in push["with"]["image_name"]
-    assert "openshell-gateway'" in push["with"]["image_name"]
+    assert push["with"]["platform"] == "${{ matrix.platform }}"
+    assert push["with"]["image_name"] == "openshell-gateway"
+    assert push["with"]["cache_scope"] == "openshell-gateway"
     assert workflow["jobs"]["merge"]["strategy"]["matrix"]["image_name"] == ["openshell-gateway"]
+    assert "build_args" not in push["with"]
+    assert 'LABEL org.opencontainers.image.description="Podman gateway disk for SAW VMs."' in (CHART / "Dockerfile").read_text()
+
+
+def test_chart_rejects_the_retired_docker_compatibility_runtime():
+    result = run_helm(
+        [HELM, "template", "gw-test", str(CHART), "--namespace", "openshell-agents",
+         "--set", "containerRuntime=docker"],
+        capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "containerRuntime must be podman" in result.stderr
 
 
 @pytest.mark.ci_external
@@ -226,11 +232,11 @@ def test_the_two_verify_bundle_copies_are_identical():
 
 
 @pytest.mark.ci_external
-def test_ci_installs_verification_tools_in_both_runtime_images():
+def test_ci_installs_verification_tools_in_the_podman_image():
     workflow = yaml.safe_load((ROOT / ".github/workflows/build-openshell-gateway.yml").read_text())
     customizers = [s for s in workflow["jobs"]["build"]["steps"]
                    if s.get("name", "").startswith("Customize guest image")]
-    assert len(customizers) == 2
+    assert len(customizers) == 1
     for step in customizers:
         assert "bash scripts/install-gateway-verification.sh" in step["run"]
         assert "SIGNING_FLOOR" in step["env"] and "COSIGN_SHA256" in step["env"]

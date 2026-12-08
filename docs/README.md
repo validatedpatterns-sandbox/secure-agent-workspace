@@ -43,7 +43,7 @@ Vault-to-KBS mappings, automatic reloads, and failure/retirement behavior.
 | [Harness bundles](harness-bundles.md) | Ship skills, MCP servers and tool plugins into a sandbox |
 | [Testing](testing.md) | Run tests, choose fixtures, control runtime, and select CI coverage |
 | [Custom inference](custom-inference.md) | Point a SAW at your own OpenAI-compatible server (vLLM, Ollama, …) |
-| [Container runtime](container-runtime.md) | Rootless podman (default) vs. docker (legacy) |
+| [Container runtime](container-runtime.md) | Podman gateway disks for SAW VMs |
 | [Container images](container-images.md) | CI-published images, mirroring, registries, retained Quay dependencies |
 | [arm64 clusters](arm64.md) | Run on arm64 (GB200 / Grace): multi-arch images, golden image and interceptor builds |
 | [Signing](signing.md) | What is signed and how — installer bundle, BOM components, APF policy, images |
@@ -64,7 +64,7 @@ Vault-to-KBS mappings, automatic reloads, and failure/retirement behavior.
 | Create a harness bundle (skills / MCP / tools) | [harness-bundles](harness-bundles.md) |
 | Use my own model server | [custom-inference](custom-inference.md) |
 | Build or mirror the container images | [container-images](container-images.md) |
-| Switch podman ↔ docker | [container-runtime](container-runtime.md) |
+| Build or select a supported gateway VM disk | [container-runtime](container-runtime.md) |
 | Apply a new installer / OpenShell version to a VM | [versioned-bom-installer → Upgrading](versioned-bom-installer.md#upgrading) |
 | Turn on signed policy, or switch governance engine | [apf](apf.md) + [governance-interceptor](governance-interceptor.md) |
 | Rotate a provider key, the proxy CA or gateway PKI | [credential-isolation → Migration and rotation](credential-isolation.md#rotation-operations) |

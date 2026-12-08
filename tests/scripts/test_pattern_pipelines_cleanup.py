@@ -13,7 +13,7 @@ TRACKING = (
 )
 
 
-def run_script(tmp_path, script, subscription, csv):
+def run_script(tmp_path, subscription, csv, mode):
     fixtures = tmp_path / "fixtures"
     fixtures.mkdir()
     for name, data in {
@@ -45,7 +45,7 @@ esac
     log = tmp_path / "oc.log"
     env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}",
                FIXTURES=str(fixtures), OC_LOG=str(log))
-    result = subprocess.run(["bash", str(ROOT / "scripts" / script)],
+    result = subprocess.run(["bash", str(ROOT / "scripts/pattern-pipelines-cleanup.sh"), mode],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     return log.read_text().splitlines() if log.exists() else []
@@ -75,24 +75,20 @@ def csv(marked=False):
 
 
 def test_mark_only_pattern_subscription(tmp_path):
-    calls = run_script(tmp_path, "pattern-pipelines-mark.sh",
-                       subscription(), csv())
+    calls = run_script(tmp_path, subscription(), csv(), "mark")
     assert len(calls) == 1
     assert calls[0].startswith(f"annotate csv {CSV_NAME} ")
 
 
 def test_do_not_mark_unowned_subscription(tmp_path):
-    assert run_script(tmp_path, "pattern-pipelines-mark.sh",
-                      subscription(tracked=False), csv()) == []
+    assert run_script(tmp_path, subscription(tracked=False), csv(), "mark") == []
 
 
 def test_cleanup_only_marked_csv_without_subscription(tmp_path):
-    calls = run_script(tmp_path, "pattern-pipelines-cleanup.sh", None,
-                       csv(marked=True))
+    calls = run_script(tmp_path, None, csv(marked=True), "cleanup")
     assert len(calls) == 1
     assert calls[0].startswith(f"delete csv {CSV_NAME} ")
 
 
 def test_keep_csv_while_subscription_exists(tmp_path):
-    assert run_script(tmp_path, "pattern-pipelines-cleanup.sh",
-                      subscription(), csv(marked=True)) == []
+    assert run_script(tmp_path, subscription(), csv(marked=True), "cleanup") == []

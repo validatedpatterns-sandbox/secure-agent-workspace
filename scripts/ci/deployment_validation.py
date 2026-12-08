@@ -26,7 +26,6 @@ OWN_IMAGES = {
     "nemoclaw-sandbox",
     "nemoclaw-cli",
     "openshell-gateway",
-    "openshell-gateway-docker",
     "governance-interceptor",
     "saw-credential-proxy",
     "saw-kubernetes-runtime",

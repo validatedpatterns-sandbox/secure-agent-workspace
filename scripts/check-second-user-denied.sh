@@ -18,14 +18,7 @@ if [[ ! -f "${token_file}" ]]; then
   exit 1
 fi
 token="$(jq -er '.access_token | select(type == "string" and length > 0)' "${token_file}")"
-payload="$(cut -d. -f2 <<<"${token}" | tr '_-' '/+')"
-case $(( ${#payload} % 4 )) in
-  2) payload+='==' ;;
-  3) payload+='=' ;;
-  0) ;;
-  *) echo "Error: invalid second-user token format." >&2; exit 1 ;;
-esac
-claims="$(printf '%s' "${payload}" | openssl base64 -d -A)"
+claims="$(printf '%s' "${token}" | python3 "$(dirname "$0")/../cli/src/openshell_saw/token_claims.py")"
 subject="$(jq -er '.sub | select(type == "string" and length > 0)' <<<"${claims}")"
 if [[ "${subject}" == "${TEST_OWNER_SUBJECT}" ]]; then
   echo "Error: the second-user token belongs to the owner." >&2

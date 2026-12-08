@@ -101,7 +101,7 @@ UI Route enabled. Use the documented CLI tunnel after `apply: Done`:
 
 ```bash
 make saw-configure OPENSHELL_SAW_NAME=erin SAW_NS=saw-erin
-make openclaw-gui OPENSHELL_SAW_NAME=erin SAW_NS=saw-erin \
+make saw-gui OPENSHELL_SAW_NAME=erin SAW_NS=saw-erin \
   WORKSPACE=default SANDBOX_NAME=notebook GUI_PORT=28789
 ```
 

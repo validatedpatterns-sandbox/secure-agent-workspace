@@ -38,14 +38,14 @@ vm.runInNewContext(process.argv[1], {
   require: name => name === 'node:fs' ? {
     writeFileSync: (path, data) => { written = data; }, renameSync: () => {}
   } : require(name),
-  process: {argv: ['node','-',process.argv[2]], env:{OPENCLAW_CONFIG_PATH:'/fixture/config'}}
+  process: {argv: ['node','-',process.argv[2]], env:{OPENCLAW_CONFIG_PATH:'/fixture/config', TMPDIR:'/tmp/saw-fixture'}}
 });
 console.log(written);
 """
     result = subprocess.run(["node", "-e", runner, javascript, model], capture_output=True, text=True, check=True)
     batch = json.loads(result.stdout)
     config = {operation["path"]: operation["value"] for operation in batch}
-    assert set(config) == {"gateway", "models", "agents", "tools", "plugins", "skills", "channels", "mcp"}
+    assert set(config) == {"gateway", "models", "agents", "tools", "plugins", "skills", "channels", "mcp", "logging.file"}
     assert all(set(operation) == {"path", "value"} for operation in batch)
     # Whole managed subtrees replace previous settings; the stock writer owns
     # metadata/backup publication and unrelated user configuration remains.

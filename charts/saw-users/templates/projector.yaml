@@ -351,5 +351,7 @@ spec:
       syncPolicy:
         automated: {prune: true, selfHeal: true}
         retry: {limit: 20, refresh: true}
-        syncOptions: [PrunePropagationPolicy=foreground, RespectIgnoreDifferences=true]
+        # Public trust bundles and measured initdata can exceed the 256 KiB
+        # last-applied annotation limit when embedded in child Applications.
+        syncOptions: [ServerSideApply=true, PrunePropagationPolicy=foreground, RespectIgnoreDifferences=true]
 {{- end }}{{- end }}

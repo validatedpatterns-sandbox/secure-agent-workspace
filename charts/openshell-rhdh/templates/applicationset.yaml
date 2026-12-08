@@ -80,7 +80,8 @@ spec:
           jqPathExpressions:
             - '.metadata.finalizers[]? | select(. == "pre-delete-finalizer.argocd.argoproj.io" or . == "pre-delete-finalizer.argocd.argoproj.io/cleanup")'
       syncPolicy:
-        syncOptions: [RespectIgnoreDifferences=true]
+        # Child Applications can embed large public trust bundles/initdata.
+        syncOptions: [ServerSideApply=true, RespectIgnoreDifferences=true]
         automated:
           prune: true
           selfHeal: true

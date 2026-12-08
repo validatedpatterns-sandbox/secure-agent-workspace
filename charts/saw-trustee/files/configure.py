@@ -22,6 +22,7 @@ REQUIRED = {
     "intel-tdx": {"mr_td", "rtmr_1", "rtmr_2", "xfam"},
     "azure-peerpods": {"snp_pcr03", "snp_pcr09", "snp_pcr11", "snp_pcr12"},
 }
+SNP_TCB_REFERENCES = {"snp_bootloader", "snp_microcode", "snp_snp_svn", "snp_tee_svn"}
 
 
 def canonical(value):
@@ -43,8 +44,16 @@ def validate_bundle(bundle, config, now=None):
         raise BridgeError("required firmware references are missing")
     for key, items in values.items():
         if (not re.fullmatch(r"[a-zA-Z0-9_]+", key) or not isinstance(items, list) or not items
-                or len(items) > 32 or any(not isinstance(i, str) or not i or len(i) > 256 for i in items)):
+                or len(items) > 32):
             raise BridgeError("invalid firmware reference value")
+        # The SNP verifier emits JSON numbers for these u8 fields; RVPS 1.2
+        # preserves JSON types. Strings such as "12" cannot match number 12.
+        if key in SNP_TCB_REFERENCES:
+            valid = all(type(item) is int and 0 <= item <= 255 for item in items)
+        else:
+            valid = all(isinstance(item, str) and item and len(item) <= 256 for item in items)
+        if not valid:
+            raise BridgeError("invalid firmware reference value type")
     approved = {r["name"]: r for r in config["resources"] if r["guestRole"] == "supervisor"}
     bindings = bundle["registrations"]
     if not isinstance(bindings, list) or not bindings or len(bindings) > 3:

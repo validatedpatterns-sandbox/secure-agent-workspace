@@ -51,9 +51,9 @@ def generate(directory):
         # fixture supplies independently selected references to the same policy.
         if hardware == "amd-snp":
             claims = {"measurement": "measurement", "policy_debug_allowed": False, "policy_migrate_ma": False,
-                      "reported_tcb_bootloader": "1", "reported_tcb_microcode": "2", "reported_tcb_snp": "3", "reported_tcb_tee": "0"}
-            refs = {"snp_launch_measurement": ["measurement"], "snp_bootloader": ["1"],
-                    "snp_microcode": ["2"], "snp_snp_svn": ["3"], "snp_tee_svn": ["0"]}
+                      "reported_tcb_bootloader": 1, "reported_tcb_microcode": 2, "reported_tcb_snp": 3, "reported_tcb_tee": 0}
+            refs = {"snp_launch_measurement": ["measurement"], "snp_bootloader": [1],
+                    "snp_microcode": [2], "snp_snp_svn": [3], "snp_tee_svn": [0]}
         elif hardware == "intel-tdx":
             body = {name: name for name in ("mr_td", "rtmr_1", "rtmr_2", "xfam")}
             claims = {"quote": {"body": body, "header": {"tee_type": "81000000", "vendor_id": "939a7233f79c4ca9940a0db3957f0607"}},
@@ -77,6 +77,12 @@ def generate(directory):
         changed = dict(cpu_input, init_data="foreign-initdata")
         cpu_tests.append("test_foreign_initdata if { not approved with input as " + json.dumps(changed) + " }")
         cpu_tests.append("test_empty_evidence if { not approved with input as {} }")
+        if hardware == "amd-snp":
+            for field in ("reported_tcb_bootloader", "reported_tcb_microcode", "reported_tcb_snp", "reported_tcb_tee"):
+                for variant, value in (("foreign", 255), ("string", str(claims[field]))):
+                    changed = json.loads(json.dumps(cpu_input))
+                    changed["snp"][field] = value
+                    cpu_tests.append("test_" + variant + "_" + field + " if { not approved with input as " + json.dumps(changed) + " }")
         (folder / "cpu_test.rego").write_text("package cpu_policy\nimport rego.v1\n" + "\n".join(cpu_tests) + "\n")
 
 

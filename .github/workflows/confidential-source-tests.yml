@@ -8,6 +8,11 @@ on:
       - openshell-gateway-carry/**
       - charts/saw-trustee/files/configure.py
       - scripts/ci/check_confidential_policies.py
+      - scripts/ci/check_native_guest_policy.py
+      - tools/confidential/native-policy.py
+      - tools/confidential/policy-assets/**
+      - tests/fixtures/confidential-native-policy/**
+      - tests/scripts/test_confidential_native_policy.py
   workflow_dispatch:
 permissions: {contents: read}
 jobs:
@@ -48,3 +53,7 @@ jobs:
           for hardware in amd-snp intel-tdx azure-peerpods; do
             docker run --rm -v "$RUNNER_TEMP/policies/$hardware:/policies:ro" openpolicyagent/opa:1.4.2-static test /policies
           done
+      - name: Test the native supervisor guest policy
+        run: |
+          python scripts/ci/check_native_guest_policy.py --output "$RUNNER_TEMP/native-policy"
+          docker run --rm -v "$RUNNER_TEMP/native-policy:/policies:ro" openpolicyagent/opa:1.4.2-static test /policies

@@ -1,0 +1,8 @@
+{
+  "pstate": {
+    "sandbox_name": "cc-test-supervisor",
+    "namespace": "saw-confidential-validation",
+    "network_namespace": "",
+    "p_container_0": "2f6e5f7000f78d2024cfa74f50137a84e88cd39259513c637dacf33d2f109b3c"
+  }
+}

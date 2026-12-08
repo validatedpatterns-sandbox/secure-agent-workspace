@@ -537,6 +537,17 @@ def test_gate_preparation_waits_for_the_relay_browser_proof():
     assert jobs and all(j["spec"]["activeDeadlineSeconds"] == 1800 for j in jobs)
 
 
+def test_ledger_can_bind_when_storage_waits_for_its_first_consumer():
+    resources = pull_grant_render("ghcr.io/example/saw-kubernetes-runtime@sha256:" + "b" * 64)
+    ledger, = [r for r in resources if r["kind"] == "PersistentVolumeClaim"
+               and r["metadata"]["name"] == "portal-ledger"]
+    controller, = [r for r in resources if r["kind"] == "Application"
+                   and r["spec"]["source"]["path"] == "charts/saw-kubernetes-controller"]
+    wave = lambda r: int(r["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", "0"))
+    # An earlier wave waits for PVC health before the controller can schedule.
+    assert wave(ledger) == wave(controller)
+
+
 def test_a_published_runtime_image_needs_no_build_namespace():
     """A registry image needs no ImageStream pull grant, so nothing is created
     in buildNamespace (which need not exist) and the charts are told none."""

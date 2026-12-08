@@ -5,6 +5,7 @@
 {{- $g := $c.gateway -}}
 {{- $gov := $c.governanceNamespace -}}
 {{- $name := printf "%s-reconciler" $g -}}
+{{- if and $c.confidential $c.credentialSecrets }}{{ fail "confidential controller must not read provider Secrets" }}{{ end -}}
 {{- $policy := printf "saw-%s-runtime" $n -}}
 {{- if or (eq $t $n) (ne $c.trustedNamespace $t) (not .Values.claimNames) (not .Values.trustedEgress) (not $c.approved) (not .Values.stateClaim) }}{{ fail "dedicated namespaces, approved boundary, retained claims and explicit egress required" }}{{ end -}}
 {{- if not (regexMatch "^.+@sha256:[0-9a-f]{64}$" .Values.image) }}{{ fail "controller image digest required" }}{{ end -}}
@@ -33,7 +34,7 @@ rules:
   - {apiGroups: [""], resources: [namespaces], resourceNames: [{{ $n }}], verbs: [get]}
   - {apiGroups: [""], resources: [nodes], verbs: [list]}
   {{- if eq $c.mode "kata" }}
-  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [{{ required "approved RuntimeClass name required" $c.workloadRuntimeClass | quote }}], verbs: [get]}
+  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [{{ required "approved RuntimeClass name required" $c.workloadRuntimeClass | quote }}{{ with $c.supervisorRuntimeClass }}, {{ . | quote }}{{ end }}], verbs: [get]}
   - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [{{ $policy }}-kata], verbs: [get]}
   {{- end }}
   - {apiGroups: [policy.networking.k8s.io], resources: [adminnetworkpolicies], verbs: [list]}

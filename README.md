@@ -111,6 +111,8 @@ More detail: [deployment guide](docs/deployment-guide.md),
   to false and does not activate confidential workspaces by itself.
   A separately enabled [credential bridge](docs/trustee-credential-bridge.md)
   stages registration-specific Vault values without opening guest access.
+  The [confidential supervisor guide](docs/confidential-supervisor.md) covers
+  optional SNP, TDX and Azure profiles, measurement approval and qualification.
 
 ## Installation
 

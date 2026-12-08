@@ -1,0 +1,273 @@
+# Optional confidential supervisor credentials
+
+This path is for the OpenShell **supervisor**. Agent workloads continue using
+`saw-kata`. It does not configure GPU attestation, GPU passthrough, confidential
+inference, or the complete CoCo pattern.
+
+The hardware implementation is under qualification. A running confidential
+canary and passing source tests do not establish attestation-gated SAW operation.
+Do not enable provider release until the positive and negative tests below pass
+on the exact deployed artifacts. The default installation remains unchanged.
+
+## Select the installation
+
+```sh
+make saw-init INSTALL_WITH_TRUSTEE=true CONFIDENTIAL_HARDWARE=amd-snp
+```
+
+Use the same parameters for `make install`. Choose `amd-snp`, `intel-tdx`, or
+`azure-peerpods`; use `CONFIDENTIAL_AIRGAP=true` for disconnected verification.
+The equivalent shared values are:
+
+```yaml
+global:
+  confidential:
+    enabled: true
+    hardware: amd-snp
+    airgap: false
+```
+
+An empty hardware value retains the earlier Trustee foundation-only mode for
+existing installations. A new command-line opt-in requires an explicit profile.
+Installing Trustee does not silently convert existing registrations.
+
+`values-prod.yaml` selects the foundation overlay and then the hardware overlay.
+Each child receives the typed global settings in both Argo source modes. Native
+profiles enable NFD rules, vsock and the OSC confidential feature. TDX alone adds
+the Intel operators, quote generation and TDX kernel configuration. Operator
+InstallPlans remain manual. Reuse compatible installed operators and NFD
+instances; a leftover CRD alone is insufficient.
+
+Start with OpenShift 4.22+, OSC 1.13 and Trustee 1.2, and verify the vendor's
+compatibility guidance for the actual patch releases. Native nodes must be
+physical AMD SEV-SNP or Intel TDX systems with the required BIOS, firmware and
+virtualization settings. AMD requires SEV, SEV-ES, SEV-SNP, `/dev/kvm`, `/dev/sev`
+and vsock; TDX requires its firmware/module support, SGX provisioning and QGS.
+Review capacity, TEE IDs, committed guest memory and RuntimeClass overhead.
+
+Use `overrides/confidential-single-node.example.yaml` for a deliberately selected
+single-node master pool, and set `bareMetal.nfd.createInstance=false` when
+reusing NFD. Do not use a worker-only selector on such a cluster. MachineConfig
+changes can reboot the node and interrupt its API and workloads. Obtain the
+cluster owner's maintenance approval first. **On NVIDIA-managed clusters, any
+future OpenShift upgrade or channel change requires explicit NVIDIA approval.**
+Setup never performs that upgrade or approves unrelated operator updates.
+
+```sh
+INSTALL_WITH_TRUSTEE=true CONFIDENTIAL_HARDWARE=amd-snp \
+  python3 scripts/confidential-preflight.py
+# After the operator has reconciled the node:
+INSTALL_WITH_TRUSTEE=true CONFIDENTIAL_HARDWARE=amd-snp \
+  python3 scripts/confidential-preflight.py --ready
+oc get nodes,mcp
+oc get kataconfig,runtimeclass
+```
+
+These checks establish prerequisites, not attestation. The operator must create
+`kata-cc` with a genuine SNP/TDX handler on native hardware, or `kata-remote` on
+Azure. SAW does not create an ordinary runtime with a confidential-looking name.
+
+## Trustee, TLS and credential storage
+
+Keep the [Restricted Trustee foundation](trustee.md) and
+[registration-specific bridge](trustee-credential-bridge.md). Provider values
+follow Vault → ESO → staging Secret in the trusted Trustee namespace → KBS →
+attested CDH → supervisor memory. No provider value belongs in the gateway,
+workspace/controller Secrets, agent environment or generated profile files.
+Bootstrap mTLS certificates are separate infrastructure identities.
+
+The hardware overlays request OpenShift service-ca TLS. The KBS origin is
+`https://saw-trustee-kbs.trustee-operator-system.svc`; use the injected
+`saw-trustee-service-ca` bundle in measured initdata. The token broker receives
+a separate ECDSA P-256 key pair. Create it through your certificate process or
+`scripts/trustee-token-key.py`; the command never writes private material to
+Git or argv and never replaces an existing key. Service-ca RSA keys cannot be
+used for this signer. External Trustee sites may use existing approved TLS
+Secrets instead. Do not disable certificate verification or use an arbitrary
+edge Route as a substitute for the measured KBS origin.
+
+Trustee 1.2.1 preserves the contents of its generated HTTPS and signer copies.
+Service-ca renewal or changing a source Secret alone is insufficient to rotate
+those existing copies. Monitor both source and generated certificate expiry. Follow
+the operator's rotation procedure in a maintenance window; verify both generated
+copies, the KBS rollout and token verification before reopening access. Never
+delete shared signer material as a routine reconciliation step.
+
+The credential bridge keeps its existing SecretStore source checks, exact Vault
+ACLs, API-only egress, three-resource limit and metadata-only Secret reads. The
+separate configuration job has no permission to read provider resources. Its
+only Secret read is the public reference bundle. Each job's RBAC is empty and
+its schedule suspended until explicitly enabled.
+
+## Collect reference values and collateral
+
+Use the pinned subset in `tools/confidential`, adapted from
+[CoCo c39c7ab1](https://github.com/validatedpatterns/coco-pattern/tree/c39c7ab123eebc73d0cc6cc6998a322102228a8d).
+The full CoCo pattern is not a dependency. Install its hash-locked Python tool
+requirements into an isolated environment, with `--require-hashes`.
+
+Run `collect_firmware_refvals.py --help` and supply the exact platform, TEE,
+OpenShift and OSC versions, output path and pull-secret file. On TDX, supply the
+actual CPU's XFAM features instead of accepting a different laboratory CPU's
+defaults. Record the release image digest, tool versions, firmware and image
+digests. Recalculate references after artifact, firmware or runtime changes.
+
+Native SNP uses launch measurements and reported TCB values. Native TDX uses
+MRTD, RTMR1/2 and XFAM. Azure uses the selected guest's vTPM PCR03/08/09/11/12.
+Do not invent PCR claims for an evidence format that does not contain them, or
+automatically approve values observed in an untrusted guest.
+
+For offline SNP, `tools/confidential/snp-vcek.py` provides `collect`, `download`
+and `package` commands. Select nodes explicitly and supply the approved chip
+count, including all relevant sockets. Collection fails if the host tool cannot
+return every required chip; there is no all-node fallback. Download requires
+independently verified AMD ARK/ASK files. Packaging checks chain signatures,
+chip IDs, TCB extensions and certificate hashes. Import its public certificate
+JSON into Vault. The generated `snpVcekSecrets` values use Base64 decoding in
+ESO and mount a separate cache per hardware ID. Trustee independently verifies
+the report, certificate chain, chip ID and TCB at release time.
+
+Connected TDX uses Intel PCS. Offline TDX also needs the quote-generation
+platform's PCK provisioning; use `tools/confidential/dcap-pck.py --help` for its
+connected export and offline import workflow. Separately export the verifier's
+`platform_collaterals.json`, import it into Vault and mount it into Trustee's
+file backend. A successful QGS provisioning step alone does not prove offline
+verification. Test expiry, tampering, wrong-platform bundles and refresh with
+external services blocked.
+
+## Generate initdata and approve a registration
+
+Generate and review a guest policy for the actual admitted supervisor image,
+command, environment, volumes and CRI-O requests. Bind the public bootstrap
+configuration, owner/registration, provider endpoint and KBS URI into that
+policy. Deny arbitrary exec, policy replacement and unrestricted container/file
+injection. Validate against requests from the target runtime; a fixture from a
+different OpenShift release is insufficient.
+
+```sh
+python3 scripts/confidential-initdata.py --hardware amd-snp \
+  --kbs-url https://saw-trustee-kbs.trustee-operator-system.svc \
+  --ca /approved/service-ca.pem --policy /approved/policy.rego \
+  --policy-sha256 APPROVED_POLICY_SHA256 --output /new/public-initdata
+```
+
+The generator emits deterministic TOML, a gzip/base64 annotation, the SHA-256
+digest and the PCR08 extension. It rejects the prototype's unrestricted policy
+defaults. This guard does not replace review and executable guest-policy tests.
+Private image pulls require separate guest registry authorization; host pull
+credentials and mirror rules are not automatically inherited by a guest.
+
+Approve each supervisor's resource using the existing PR2 identity:
+`[installationID, owner.issuer, owner.subject, registrationID, supervisor, inference]`.
+Its resource is `default/saw-cc-<56 hex>/value`. Do not use one shared
+`default/saw/<key>` resource for different registrations.
+
+An approved reference bundle contains `schemaVersion: 1`, `hardware`,
+`releaseImage` with digest, `sourceRevision`, `expires`, `referenceValues` and
+`registrations`. Each registration records the exact `resource`,
+`registrationID`, immutable `owner`, `initdataSHA256` and platform-specific
+`initData`. Use `scripts/confidential-reference-bundle.py --help` to assemble
+reviewed outputs. It rejects partial, expired and mismatched approvals and
+prints the independent `referenceSHA256` to put in reviewed chart values.
+Store the bundle under Vault property `bundle.json`.
+
+Set `trustee.configuration.enabled=true` only with that reviewed digest and an
+enabled bridge. The configuration job validates ownership and Restricted TLS,
+keeps provider membership/reload checkpoints intact, and configures CPU policy,
+resource authorization and RVPS. It permits no degraded hardware or missing
+claim fallback. Authorization requires affirmative CPU claims, the selected TEE,
+the exact measured initdata, exact resource path and an unexpired registration.
+Different registrations must have different measured initdata. The resource
+policy ConfigMap retains a bounded digest history, including retired bindings,
+to reject later reassignment of an old guest's measured identity. Preserve this
+history during backup/restore; resetting it requires explicit retirement review.
+
+The bootstrap NetworkPolicy stays deny-all. After configuration, use
+`scripts/trustee-workload-access.py --config /approved/config.json --cidr
+SOURCE_IP/32 --output /new/workload-access.json` with the reviewed public
+configuration-job inputs. This read-only check requires the exact approved
+policy/reference contents, operator ownership, completed Deployment rollout
+and matching ConfigMap versions before producing a separate narrow allowance.
+Review and apply that manifest in the target cluster. The configuration job
+does not have permission to open workload ingress. Remove this allowance before
+changing approvals, disabling configuration or retiring the installation.
+Verify the actual OVN traffic source for native guests and peer pods; labels
+are network selectors, not attested identity. Never replace or delete bootstrap
+denial just to make a canary succeed.
+
+## Runtime contract and images
+
+A confidential site supplies a public `confidential` approval with `hardware`,
+the reviewed `runtimeClass: {name, uid, sha256}`, `ownerIssuer`, `registrationID`,
+`initdataSHA256`, and one static inference binding
+`{secret, key, type, uri}`. The secret/key identify the BOM slot; they do not
+authorize a Kubernetes Secret read. Supported native resolver profiles are
+`nvidia`, `openai` and `custom-inference`, using static Authorization bearer
+credentials. Refresh-token and file-based providers are rejected.
+
+The site also supplies `confidentialSupervisors`, keyed by `workspace/sandbox`,
+with each approved `image` digest, `init_data` annotation and public
+`bootstrap_json`. The bootstrap follows the shared schema v2 contract in
+`openshell-confidential-carry/native-credentials.rs`: registration-scoped raw
+resource bindings and exact provider-profile hosts, ports and paths. It contains
+no provider value. See its executable fixtures for the full format.
+
+The compiler checks the PR2 resource identity. The controller sends only its
+`kbs:///` URI to OpenShell and has no provider-Secret permissions. Enrollment
+and reconciliation pin the confidential RuntimeClass identity and placement.
+Admission pins the supervisor image, command, bootstrap and initdata. The
+workload keeps its ordinary class and placeholder-based configuration, including
+OpenCode's retained HOME and fixed-model/no-tool-gate behavior.
+
+Build the gateway and supervisor carries from the pinned downstream source.
+`openshell-gateway-carry/Dockerfile` requires authenticated access to the upstream
+Red Hat Rust builder; use a scoped registry login, never a token in build args.
+`openshell-supervisor-carry/Dockerfile` consumes the same canonical resolver
+tested by the isolated and full-source suites. Publish and select immutable
+digests only after image and hardware qualification. The default image values
+are not changed to an unqualified build.
+
+The supervisor fetches only from guest-loopback CDH, disables proxies/redirects,
+bounds time and response sizes, checks URI/endpoint/header placement, commits
+the complete credential set together, and fails startup on denial. Errors never
+include response bodies or values. No resolver is installed in the gateway's
+shared client library or the ordinary agent workload.
+
+## Qualification and lifecycle
+
+Run default-off and all-profile chart tests, the parent/child render check in
+both source modes, the full Python suites, native Rust tests and generated OPA
+tests. Run `make lint-static`. The source workflow also applies both carries to
+the exact downstream revision and tests the real driver/supervisor integration.
+
+On each real hardware target:
+
+1. Run a credential-free pinned canary. Verify the genuine runtime, node/pool
+   recovery, guest pulls, vsock, TLS and forbidden operations.
+2. Use two owner/registration-specific synthetic resources. Prove successful
+   attested delivery through CDH without printing the value.
+3. With fresh guests/sessions, test wrong measurements, initdata, registration,
+   resource, role, evidence type, TLS and unavailable CDH. Identify actual policy
+   denial; a network failure is not attestation-policy proof.
+4. Verify raw keys, legacy Secrets and alternate refresh paths cannot rescue
+   denied startup. Check gateway state, Secrets, agent config and logs for leaks.
+5. Install the normal SAW/GitOps prerequisites and perform a real authorized
+   provider request through the confidential supervisor. Repeat the generic
+   OpenCode and ordinary VM/Container/Kata regressions.
+6. Rotate in Vault, wait for natural ESO/bridge/KBS convergence, and replace the
+   supervisor normally. Prove it uses the new value and preserves workspace data.
+7. Revoke a mapping and prove fresh release is refused. Revoke the provider key
+   and terminate old sessions when invalidating material already in memory.
+
+Same-process key refresh is not part of this implementation: a successful
+release is cached until controlled supervisor replacement. Revocation cannot
+erase a key already released into a running process.
+
+Before disabling, retire confidential registrations, close workload allowances,
+detach resources and revoke permissions. Do not automatically uninstall shared
+operators or delete node MachineConfigs; reversal may require maintenance and
+reboots. Qualify SNP, connected TDX, offline TDX and Azure independently. An AMD
+cluster cannot satisfy TDX acceptance or replace Hadar's ARO regression run.
+
+Vendor references: [bare-metal configuration](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.13/html/deploying_confidential_containers_on_bare-metal_servers/configure-cc-overview_metal-cc)
+and [disconnected Trustee](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.13/html/deploying_red_hat_build_of_trustee_for_workloads_running_on_bare-metal_servers_in_a_disconnected_environment/configure-trustee-overview_metal-trustee-disconnected).

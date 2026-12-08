@@ -1,0 +1,20 @@
+{{- if and .Values.global.confidential.enabled .Values.trustee.tls.serviceCA }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.trustee.name }}-kbs
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: {{ .Values.trustee.httpsSecretName | quote }}
+spec:
+  selector: {app: kbs}
+  ports: [{name: https, port: 443, targetPort: 8080}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.trustee.name }}-service-ca
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: 'true'
+{{- end }}

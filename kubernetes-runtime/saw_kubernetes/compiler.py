@@ -374,7 +374,7 @@ def compile_profile_files(files, config, gateway_profiles=None):
     # accepted: enrollments published before it was removed still carry it.
     mapping(config, {"ownerID", "namespace", "namespaceUID", "ownerSubject", "mode",
                      "workloadRuntimeClass", "workloadRuntimeClassUID", "workloadRuntimeClassDigest", "bindings",
-                     "approvedCredentialFreeProviders", "gatewayVersion", "retiredSandboxes", "modelInputs", "credentialBindings", "customInferenceURL"},
+                     "approvedCredentialFreeProviders", "gatewayVersion", "retiredSandboxes", "modelInputs", "credentialBindings", "customInferenceURL", "confidential"},
             {"ownerID", "namespace", "namespaceUID", "ownerSubject", "mode", "bindings",
              "gatewayVersion"}, "administrator configuration")
     try:
@@ -407,6 +407,11 @@ def compile_profile_files(files, config, gateway_profiles=None):
         runtime_ref["sha256"] = sha
     else:
         raise ContractError("this adapter only accepts container or kata")
+    from .confidential import credential_bindings, ConfidentialError
+    try:
+        confidential = credential_bindings(config)
+    except (ConfidentialError, KeyError, TypeError, AttributeError):
+        raise ContractError("invalid confidential credential approval") from None
     bindings = config["bindings"]
     if not isinstance(bindings, dict):
         raise ContractError("bindings must be an object")
@@ -436,7 +441,13 @@ def compile_profile_files(files, config, gateway_profiles=None):
                     ref["refresh"] = provider.refresh_strategy
                 if ref not in config.get("credentialBindings", []):
                     raise ContractError("provider credential is not one the site approved")
-                entry["credentialRef"] = {"secret": ref["secret"], "key": ref["key"]}
+                if confidential:
+                    approved = confidential.get((ref["secret"], ref["key"], ref["type"]))
+                    if approved is None or provider.refresh_strategy:
+                        raise ContractError("confidential credentials require the approved static KBS binding")
+                    entry["confidentialCredentialRef"] = approved
+                else:
+                    entry["credentialRef"] = {"secret": ref["secret"], "key": ref["key"]}
                 if provider.refresh_strategy:
                     # OpenShell refreshes the access token from this material
                     # (in the same Secret) once the reconciler configures it.
@@ -465,7 +476,7 @@ def compile_profile_files(files, config, gateway_profiles=None):
                 setup_env = {"SAW_WORKSPACE": ws_name, "SAW_SANDBOX": sandbox.name}
                 if sandbox.inference:
                     inference_provider, info = _compatible_inference(workspace, sandbox, config)
-                    if not any(p["metadata"]["name"] == inference_provider.name and p.get("credentialRef")
+                    if not any(p["metadata"]["name"] == inference_provider.name and (p.get("credentialRef") or p.get("confidentialCredentialRef"))
                                for p in providers):
                         raise ContractError("setup inference requires an explicitly bound credential")
                     kind = inference_provider.type
@@ -477,7 +488,7 @@ def compile_profile_files(files, config, gateway_profiles=None):
                 command = ["sh", "-c", shared.setup_script(sandbox.setup, setup_env, home=GENERIC_HOME)]
             if sandbox.type in ("openclaw", "nemoclaw"):
                 inference_provider, info = _compatible_inference(workspace, sandbox, config)
-                if not any(p["metadata"]["name"] == inference_provider.name and p.get("credentialRef")
+                if not any(p["metadata"]["name"] == inference_provider.name and (p.get("credentialRef") or p.get("confidentialCredentialRef"))
                            for p in providers):
                     raise ContractError("agent requires an explicitly bound inference credential")
                 kind = inference_provider.type
@@ -631,6 +642,9 @@ exec openclaw gateway""")
             "workspaces": sorted(workspaces, key=lambda w: w["name"])}
     if any(p["type"] == "custom-inference" for w in workspaces for p in w["providers"]):
         plan["customInferenceURL"] = config["customInferenceURL"]
+    if confidential:
+        plan["confidential"] = config["confidential"]
+        plan["requestedPlacement"]["supervisor"] = "confidential"
     retired = config.get("retiredSandboxes", {})
     if not isinstance(retired, dict):
         raise ContractError("retiredSandboxes must map workspace/sandbox names to retained IDs")

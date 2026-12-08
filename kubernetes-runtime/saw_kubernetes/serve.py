@@ -28,7 +28,7 @@ def main():
         if not NAME.fullmatch(name):
             raise ContractError("invalid resource name")
         if (kind == "runtimeclass" and namespace is None and config["mode"] == "kata"
-                and name == config["workloadRuntimeClass"]):
+                and name in (config["workloadRuntimeClass"], config.get("supervisorRuntimeClass"))):
             return get("/apis/node.k8s.io/v1/runtimeclasses/" + name)
         if kind == "namespace" and name == scope.namespace:
             return get("/api/v1/namespaces/" + name)
@@ -39,6 +39,8 @@ def main():
     def boundary(plan):
         verify(config, plan, get)
 
+    if config.get("confidential") and config.get("credentialSecrets"):
+        raise ContractError("confidential controllers cannot read provider Secrets")
     allowed = set(config.get("credentialSecrets", []))
     def read_credential(secret, key):
         """A provider credential for OpenShell, from this workspace's own Secrets only."""

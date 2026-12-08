@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Generate executable OPA allow/deny tests for the actual Trustee policies."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "charts/saw-trustee/files"))
+import configure
+
+
+def generate(directory):
+    for hardware, evidence_name in (("amd-snp", "snp"), ("intel-tdx", "tdx"), ("azure-peerpods", "az-snp-vtpm")):
+        folder = directory / hardware
+        folder.mkdir(parents=True, exist_ok=True)
+        binding = {"resource": "saw-cc-" + "a" * 56, "initData": "b" * 64}
+        (folder / "resource.rego").write_text(configure.resource_policy(hardware, [binding], "2099-01-01T00:00:00Z"))
+        evidence = {"init_data": binding["initData"], evidence_name: {"verified": True}}
+        token = {"submods": {"cpu0": {"ear.trustworthiness-vector": {
+            "executables": 3, "hardware": 2, "configuration": 2}, "ear.veraison.annotated-evidence": evidence}}}
+        data = {"plugin": "resource", "resource-path": ["default", binding["resource"], "value"]}
+        tests = []
+        def case(name, value, allowed=False, context=None):
+            tests.append("test_" + name + " if { " + ("" if allowed else "not ") +
+                         "allow with input as " + json.dumps(value) + " with data.plugin as " +
+                         json.dumps((context or data)["plugin"]) + " with data[\"resource-path\"] as " +
+                         json.dumps((context or data)["resource-path"]) + " }")
+        clone = lambda: json.loads(json.dumps(token))
+        case("approved", token, True)
+        case("missing_submods", {})
+        case("empty_submods", {"submods": {}})
+        for claim in ("executables", "hardware", "configuration"):
+            changed = clone(); del changed["submods"]["cpu0"]["ear.trustworthiness-vector"][claim]
+            case("missing_" + claim, changed)
+            changed = clone(); changed["submods"]["cpu0"]["ear.trustworthiness-vector"][claim] = 97
+            case("failing_" + claim, changed)
+        changed = clone(); changed["submods"]["cpu0"]["ear.veraison.annotated-evidence"]["init_data"] = "c" * 64
+        case("other_registration_initdata", changed)
+        changed = clone(); del changed["submods"]["cpu0"]["ear.veraison.annotated-evidence"][evidence_name]
+        case("missing_selected_evidence", changed)
+        changed = clone(); changed["submods"]["cpu1"] = changed["submods"]["cpu0"]
+        case("extra_submodule", changed)
+        case("foreign_resource", token, context={"plugin": "resource", "resource-path": ["default", "other", "value"]})
+        case("non_resource_plugin", token, context={"plugin": "other", "resource-path": data["resource-path"]})
+        tests.append('test_expired_approval if { not allow with input as ' + json.dumps(token) +
+                     ' with data.plugin as "resource" with data["resource-path"] as ' + json.dumps(data["resource-path"]) +
+                     ' with time.now_ns as 4102444800000000000 }')
+        (folder / "resource_test.rego").write_text("package policy\nimport rego.v1\n" + "\n".join(tests) + "\n")
+        # The production AS supplies query_reference_value. This executable
+        # fixture supplies independently selected references to the same policy.
+        if hardware == "amd-snp":
+            claims = {"measurement": "measurement", "policy_debug_allowed": False, "policy_migrate_ma": False,
+                      "reported_tcb_bootloader": "1", "reported_tcb_microcode": "2", "reported_tcb_snp": "3", "reported_tcb_tee": "0"}
+            refs = {"snp_launch_measurement": ["measurement"], "snp_bootloader": ["1"],
+                    "snp_microcode": ["2"], "snp_snp_svn": ["3"], "snp_tee_svn": ["0"]}
+        elif hardware == "intel-tdx":
+            body = {name: name for name in ("mr_td", "rtmr_1", "rtmr_2", "xfam")}
+            claims = {"quote": {"body": body, "header": {"tee_type": "81000000", "vendor_id": "939a7233f79c4ca9940a0db3957f0607"}},
+                      "td_attributes": {"debug": False}, "tcb_status": "UpToDate", "collateral_expiration_status": "0"}
+            refs = {key: [value] for key, value in body.items()}
+        else:
+            claims = {"tpm": {"pcr" + pcr: pcr for pcr in ("03", "08", "09", "11", "12")},
+                      "policy_debug_allowed": False, "policy_migrate_ma": False}
+            refs = {"snp_pcr" + pcr: [pcr] for pcr in ("03", "08", "09", "11", "12")}
+        cpu_input = {evidence_name: claims, "init_data": "approved-initdata"}
+        refs["init_data"] = [cpu_input["init_data"]]
+        cpu = configure.cpu_policy(hardware).replace("package policy", "package cpu_policy", 1)
+        cpu += "\nquery_reference_value(name) := " + json.dumps(refs) + "[name]\n"
+        (folder / "cpu.rego").write_text(cpu)
+        # Rego `with` belongs to each expression; use the common approved rule.
+        cpu_tests = ["test_approved_cpu if { approved with input as " + json.dumps(cpu_input) + " }"]
+        for field in claims:
+            changed = json.loads(json.dumps(cpu_input))
+            del changed[evidence_name][field]
+            cpu_tests.append("test_missing_" + field + " if { not approved with input as " + json.dumps(changed) + " }")
+        changed = dict(cpu_input, init_data="foreign-initdata")
+        cpu_tests.append("test_foreign_initdata if { not approved with input as " + json.dumps(changed) + " }")
+        cpu_tests.append("test_empty_evidence if { not approved with input as {} }")
+        (folder / "cpu_test.rego").write_text("package cpu_policy\nimport rego.v1\n" + "\n".join(cpu_tests) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    generate(args.output)
+
+
+if __name__ == "__main__":
+    main()

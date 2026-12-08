@@ -10,8 +10,10 @@
 {{- $gov := $s.governanceNamespace }}{{- $name := printf "enroll-%s" $r }}{{- $policy := printf "saw-%s-runtime" $n }}
 {{- $gatewayVersion := dig "stack" "gateway" "values" "kubernetes" "gateway" "version" .Values.driverDefaults.gatewayVersion $s -}}
 {{- $bootstrap := dict "registration" $r "installation" .Values.installationID "user" $g "subject" .Values.ownerSubject "governance" $gov "reference" ($a.reference | default dict) "autoApprove" $autoApprove "profileSHA256" ($s.selectedDigest | default $a.profileSHA256) "targets" $targets "gatewayVersion" $gatewayVersion "customInferenceURL" ($s.customInferenceURL | default "") "credentialBindings" ($s.credentialBindings | default list) "lifecycleVersion" ($s.lifecycleVersion | default 0) "modelInputs" ($s.modelInputs | default dict) "resources" $a.resources "domain" .Values.global.clusterDomain "auditReceipts" ($s.auditReceipts | default false) -}}
+{{- with $s.confidential }}{{- $_ := set $bootstrap "confidential" . }}{{- $_ := set $bootstrap "confidentialSupervisors" $s.confidentialSupervisors }}{{- end }}
 {{- $scripts := (.Files.Glob "files/*.py").AsConfig -}}
 {{- with $s.kataRuntimeClass }}{{- $_ := set $bootstrap "kataRuntimeClass" . }}{{- end }}
+{{- with $s.supervisorRuntimeClass }}{{- $_ := set $bootstrap "supervisorRuntimeClass" . }}{{- end }}
 {{- $revision := dict "chartVersion" .Chart.Version "image" $a.image "config" $bootstrap "scripts" $scripts | toJson | sha256sum | trunc 12 -}}
 {{- $scriptName := printf "bootstrap-%s" $revision -}}
 apiVersion: v1
@@ -28,7 +30,7 @@ rules:
   - {apiGroups: [kataconfiguration.openshift.io], resources: [kataconfigs], verbs: [list]}
   - {apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], resourceNames: [kataconfigs.kataconfiguration.openshift.io, sandboxes.agents.x-k8s.io, externalsecrets.external-secrets.io, adminnetworkpolicies.policy.networking.k8s.io], verbs: [get]}
 {{- with $s.kataRuntimeClass }}
-  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [{{ .name | quote }}], verbs: [get]}
+  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [{{ .name | quote }}{{ with $s.supervisorRuntimeClass }}, {{ . | quote }}{{ end }}], verbs: [get]}
   - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [{{ $policy }}-kata], verbs: [get]}
 {{- end }}
   - {apiGroups: [policy.networking.k8s.io], resources: [adminnetworkpolicies], verbs: [list]}

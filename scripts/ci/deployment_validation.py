@@ -85,6 +85,20 @@ def read_yaml(path: Path) -> dict[str, Any]:
 
 def chart_args(chart: Path, mode="proxy") -> list[str]:
     name = chart.name
+    if name in {"saw-kata", "saw-trustee"} and mode not in {"proxy", "direct"}:
+        hardware = mode.removesuffix("-offline")
+        flags = ["--namespace", "openshift-sandboxed-containers-operator" if name == "saw-kata" else "trustee-operator-system",
+                 "--set", "global.confidential.enabled=true", "--set-string", "global.confidential.hardware=" + hardware,
+                 "--set", "global.confidential.airgap=" + ("true" if mode.endswith("-offline") else "false")]
+        if name == "saw-trustee":
+            flags += ["-f", str(ROOT / "tests/fixtures/trustee-bridge-values.yaml"),
+                      "-f", str(ROOT / ("overrides/saw-trustee-" + {"amd-snp": "snp", "intel-tdx": "tdx", "azure-peerpods": "azure-peerpods"}[hardware] + ".yaml")),
+                      "--set", "trustee.configuration.enabled=true", "--set-string", "trustee.configuration.referenceSHA256=" + "a" * 64]
+        elif hardware == "azure-peerpods":
+            for key in ("resourceGroup", "region", "subnetID", "nsgID", "imageID"):
+                flags += ["--set-string", "peerPods.azure." + key + "=public-ci-fixture"]
+            flags += ["--set-string", "peerPods.initdata=H4sIpublicfixture"]
+        return flags
     if name == "openshell-saw":
         if mode == "direct":
             return ["-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
@@ -146,6 +160,9 @@ def render_charts(result: Validation, output_dir: Path) -> None:
     variants = [(path, mode) for path in charts()
                 if path.parent.name not in CONTAINER_CHILD_CHARTS
                 for mode in (["proxy", "direct"] if path.parent.name == "openshell-saw" else ["proxy"])]
+    for name in ("saw-kata", "saw-trustee"):
+        variants.extend((ROOT / "charts" / name / "Chart.yaml", hardware)
+                        for hardware in ("amd-snp", "amd-snp-offline", "intel-tdx", "intel-tdx-offline", "azure-peerpods"))
     pending = []
     for chart_file, mode in variants:
         chart = chart_file.parent
@@ -153,8 +170,8 @@ def render_charts(result: Validation, output_dir: Path) -> None:
         args = chart_args(chart, mode)
         if chart.name == "saw-portal-container":
             args = ["--namespace", "saw-alice", "-f", str(portal_input)]
-        if mode == "direct":
-            label += "-direct"
+        if mode != "proxy":
+            label += "-" + mode
         pending.append((chart, chart.name, label, args))
     covered = set()
     for chart, release, label, args in pending:

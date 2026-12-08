@@ -167,3 +167,11 @@ served OpenAPI v3 schemas from their CRD files:
 - [TrusteeConfig CRD](https://github.com/confidential-containers/trustee-operator/blob/0cde07204d23de9d64b7b214362126f41af23244/config/crd/bases/confidentialcontainers.org_trusteeconfigs.yaml)
 - [Tekton Pipeline CRD](https://github.com/tektoncd/pipeline/blob/592dfb840f02a0e9e2920f75b1737372ceb17c15/config/300-crds/300-pipeline.yaml)
 - [Tekton Task CRD](https://github.com/tektoncd/pipeline/blob/592dfb840f02a0e9e2920f75b1737372ceb17c15/config/300-crds/300-task.yaml)
+- [NFD instance CRD](https://github.com/openshift/cluster-nfd-operator/blob/3931a6191fa842897327f105a862f58f59db1a7d/manifests/stable/manifests/nfd.openshift.io_nodefeaturediscoveries.yaml)
+- [NFD rules CRD](https://github.com/openshift/cluster-nfd-operator/blob/3931a6191fa842897327f105a862f58f59db1a7d/config/crd/bases/nfd.openshift.io_nodefeaturerules.yaml)
+- [Intel SGX CRD](https://github.com/intel/intel-device-plugins-for-kubernetes/blob/c9259062b205a4c93fdb1e083057646b8a54a355/deployments/operator/crd/bases/deviceplugin.intel.com_sgxdeviceplugins.yaml)
+- [Intel TDX quote-generation CRD](https://github.com/intel/confidential-computing.tee.dcap.k8s.qgs/blob/4fc85a9d625c9b3d9866bf705189c7e2ae2c3ece/bin/operator/deployment/crd/tdxquotegenerationservice-crd.yaml)
+
+Confidential validation renders SNP, TDX and Azure overlays, including the
+offline native variants. Missing schemas fail validation. These checks do not
+replace hardware qualification or approval of the selected operator InstallPlans.

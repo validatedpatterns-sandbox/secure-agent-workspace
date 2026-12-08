@@ -50,6 +50,23 @@ site's relay settings and build namespace; fill what the site left to the
 defaults, and let the relay follow the enrollment revision. Returns JSON. */}}
 {{- define "portal.site" -}}
 {{- $site := include "portal.deepMerge" (dict "base" .Values.siteDefaults "over" (.Values.site | default dict)) | fromJson -}}
+{{- with $site.confidential -}}
+{{- $profile := .hardware -}}
+{{- $global := $.Values.global.confidential | default dict -}}
+{{- if or (not $global.enabled) (ne $global.hardware $profile) (not $site.kataRuntimeClass) -}}
+{{- fail "confidential site requires the selected hardware and Kata workload placement" -}}
+{{- end -}}
+{{- $runtime := ternary "kata-remote" "kata-cc" (eq $profile "azure-peerpods") -}}
+{{- if and $site.supervisorRuntimeClass (ne $site.supervisorRuntimeClass $runtime) }}{{ fail "supervisor RuntimeClass differs from selected hardware" }}{{ end -}}
+{{- $_ := set $site "supervisorRuntimeClass" $runtime -}}
+{{- $images := list -}}
+{{- range required "confidential launch approvals are required" $site.confidentialSupervisors -}}
+{{- $images = append $images .image -}}
+{{- end -}}
+{{- if ne (len (uniq $images)) 1 }}{{ fail "one pinned supervisor image is required per registration" }}{{ end -}}
+{{- $gateway := $site.stack.gateway.values.kubernetes -}}
+{{- $_ := set $gateway "supervisor" (mergeOverwrite ($gateway.supervisor | default dict) (dict "image" (first $images))) -}}
+{{- end -}}
 {{- if and (eq (int ($site.lifecycleVersion | default 0)) 1) (not ($site.auditReceipts | default false)) -}}
 {{- range $site.targets -}}
 {{- if .modelInput -}}{{ fail "model selection requires auditReceipts=true" }}{{- end -}}

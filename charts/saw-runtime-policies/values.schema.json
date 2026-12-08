@@ -23,7 +23,9 @@
         "kata"
       ]
     },
-    "workloadRuntimeClassName": {"type": "string"},
+    "workloadRuntimeClassName": {
+      "type": "string"
+    },
     "network": {
       "type": "object",
       "additionalProperties": false,
@@ -145,6 +147,39 @@
     },
     "forwarderImage": {
       "type": "string"
+    },
+    "supervisorRuntimeClassName": {
+      "type": "string"
+    },
+    "confidentialSupervisors": {
+      "type": "object",
+      "maxProperties": 32,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "image",
+          "init_data",
+          "bootstrap_json"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "pattern": "^.+@sha256:[a-f0-9]{64}$"
+          },
+          "init_data": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 262144,
+            "pattern": "^[A-Za-z0-9+/]+=*$"
+          },
+          "bootstrap_json": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536
+          }
+        }
+      }
     }
   },
   "required": [

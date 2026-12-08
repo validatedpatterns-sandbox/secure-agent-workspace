@@ -93,3 +93,28 @@ def test_kata_review_includes_sandbox_admission_and_gateway_placement(installati
     gateway["gateway.toml"] = '[openshell.drivers.kubernetes]\ndefault_runtime_class_name = "saw-kata"'
     with pytest.raises(BoundaryError, match="WrongWorkloadPlacement"):
         capture(config, resources.__getitem__)
+
+
+def test_kata_supervisor_may_run_in_its_own_approved_runtime(installation):
+    config, resources, _, _ = installation
+    config = dict(config, mode="kata", workloadRuntimeClass="saw-kata", supervisorRuntimeClass="kata-remote")
+    refs = objects(config)
+    for key in ("sandboxPlacement", "sandboxPlacementBinding"):
+        resources[refs[key][0]] = {"metadata": {"uid": key, "generation": 1}, "spec": {}}
+    resources[refs["sandboxPlacement"][0]]["status"] = {"observedGeneration": 1, "typeChecking": {}}
+    gateway = resources[refs["gatewayConfig"][0]]["data"]
+    gateway["gateway.toml"] = ('[openshell.drivers.kubernetes]\ndefault_runtime_class_name = "saw-kata"\n'
+                               'supervisor_runtime_class_name = "kata-remote"')
+    approved = capture(config, resources.__getitem__)
+    verify(approved, config, resources.__getitem__)
+    # The gateway must place the supervisor exactly where the enrollment approved.
+    gateway["gateway.toml"] = ('[openshell.drivers.kubernetes]\ndefault_runtime_class_name = "saw-kata"\n'
+                               'supervisor_runtime_class_name = "saw-kata"')
+    with pytest.raises(BoundaryError, match="WrongWorkloadPlacement"):
+        capture(config, resources.__getitem__)
+
+
+def test_container_mode_rejects_a_supervisor_runtime(installation):
+    config, resources, _, _ = installation
+    with pytest.raises(BoundaryError, match="WrongWorkloadPlacement"):
+        capture(dict(config, supervisorRuntimeClass="kata-remote"), resources.__getitem__)

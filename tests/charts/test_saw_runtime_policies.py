@@ -123,6 +123,28 @@ def packet_action(anp, *, ip, namespace="outside", labels=None, port=443, protoc
     return None
 
 
+def test_kata_supervisor_may_use_its_own_approved_runtime():
+    result = helm_template("--set", "mode=kata", "--set", "workloadRuntimeClassName=saw-kata",
+                           "--set", "supervisorRuntimeClassName=kata-remote")
+    assert result.returncode == 0, result.stderr
+    checks = [entry["expression"] for d in yaml.safe_load_all(result.stdout)
+              if d and d["kind"] == "ValidatingAdmissionPolicy"
+              and d["spec"]["matchConstraints"]["resourceRules"][0]["resources"][0] == "pods"
+              for entry in d["spec"]["validations"]]
+    assert any("variables.role != 'supervisor' || (has(object.spec.runtimeClassName) && "
+               'object.spec.runtimeClassName == "kata-remote")' in check for check in checks)
+    assert any("variables.role != 'workload' || (has(object.spec.runtimeClassName) && "
+               'object.spec.runtimeClassName == "saw-kata")' in check for check in checks)
+
+
+@pytest.mark.parametrize("args", [
+    ("--set", "supervisorRuntimeClassName=kata-remote"),
+    ("--set", "mode=kata", "--set", "workloadRuntimeClassName=saw-kata", "--set", "supervisorRuntimeClassName=bad/class"),
+])
+def test_supervisor_runtime_needs_kata_and_a_valid_name(args):
+    assert helm_template(*args).returncode != 0
+
+
 @pytest.mark.parametrize("packet,expected", [
     ({"ip": "192.0.2.10"}, "Pass"),
     ({"ip": "2001:db8::10"}, "Pass"),

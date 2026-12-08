@@ -91,6 +91,8 @@ PROXY_ERA_OBJECTS = frozenset({"proxy", "proxyNetwork", "proxyPolicy", "publicCA
 
 
 def verify(config, plan, get):
+    if config.get("confidential") != plan.get("confidential"):
+        raise BoundaryError("ChangedConfidentialApproval")
     if (config["namespace"], config["namespaceUID"], config["ownerID"], config["mode"]) != (
             plan["namespace"], plan["namespaceUID"], plan["ownerID"], plan["mode"]):
         raise BoundaryError("WrongInstallation")
@@ -109,14 +111,30 @@ def verify(config, plan, get):
             raise BoundaryError("ChangedBoundary:" + key)
         observed[key] = obj
     checks = ["validation", "secretGuard", "serviceGuard", "podDeleteGuard"]
+    if config.get("supervisorRuntimeClass") and config["mode"] != "kata":
+        raise BoundaryError("WrongWorkloadPlacement")
     if config["mode"] == "kata":
         import tomllib
         driver = tomllib.loads(observed["gatewayConfig"]["data"]["gateway.toml"])["openshell"]["drivers"]["kubernetes"]
         runtime = config.get("workloadRuntimeClass")
-        if (not runtime or plan.get("runtimeClass", {}).get("name", runtime) != runtime
+        # The supervisor may run in its own approved class (a confidential peer
+        # pod, which can attest); otherwise it shares the workload's.
+        supervisor = config.get("supervisorRuntimeClass") or runtime
+        if (not runtime or not isinstance(supervisor, str)
+                or plan.get("runtimeClass", {}).get("name", runtime) != runtime
                 or driver.get("default_runtime_class_name") != runtime
-                or driver.get("supervisor_runtime_class_name") != runtime):
+                or driver.get("supervisor_runtime_class_name") != supervisor):
             raise BoundaryError("WrongWorkloadPlacement")
+        if config.get("confidential"):
+            from .confidential import verify_runtime, ConfidentialError
+            conf = config["confidential"]
+            try:
+                verify_runtime(conf["runtimeClass"], get(
+                    "/apis/node.k8s.io/v1/runtimeclasses/" + supervisor), conf["hardware"])
+                if supervisor != conf["runtimeClass"]["name"]:
+                    raise ConfidentialError("changed supervisor class")
+            except (ConfidentialError, KeyError, TypeError):
+                raise BoundaryError("ChangedConfidentialRuntimeClass") from None
         checks.append("sandboxPlacement")
     for key in checks:
         vap = observed[key]

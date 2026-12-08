@@ -122,7 +122,71 @@ def generate(output):
         op = '' if case['allow'] else 'not '
         tests.append(f'test_{name} if {{ c := data.memory_cases.{name}; {op}request_allowed(c.request) }}')
     (output / 'memory-policy_test.rego').write_text('\n'.join(tests) + '\n')
-    return len(cases) + 5 + len(memory_cases)
+
+    # OpenShell allocates a random UUID after enrollment. Only this public ID
+    # may vary, and it must agree across supervisor name, annotation and env.
+    first_id = '01234567-89ab-4cde-8fab-0123456789ab'
+    second_id = 'fedcba98-7654-4321-9abc-fedcba987654'
+    old_name = read('memory-pod')['metadata']['name']
+    def uuid_request(request, sandbox_id):
+        name = 'os-supervisor-' + sandbox_id
+        request = json.loads(json.dumps(request).replace(old_name, name))
+        request['OCI']['Annotations']['openshell.ai/sandbox-id'] = sandbox_id
+        env_change(request, lambda env: ['OPENSHELL_SANDBOX_ID=' + sandbox_id
+            if e.startswith('OPENSHELL_SANDBOX_ID=') else e for e in env])
+        return request
+    blueprint = read('memory-pod')
+    blueprint['metadata']['name'] = 'os-supervisor-' + first_id
+    blueprint['metadata']['annotations'] = {'openshell.ai/sandbox-id': first_id}
+    for entry in blueprint['spec']['containers'][0]['env']:
+        if entry['name'] == 'OPENSHELL_SANDBOX_ID': entry['value'] = first_id
+    blueprint_data = copy.deepcopy(memory_data)
+    for c in blueprint_data['containers']:
+        c['OCI']['Annotations']['io.kubernetes.cri.sandbox-name'] = '^os-supervisor-' + first_id + '$'
+        c['OCI']['Annotations']['openshell.ai/sandbox-id'] = first_id
+    blueprint_data['containers'][1]['OCI']['Process']['Env'] = [
+        'OPENSHELL_SANDBOX_ID=' + first_id if e.startswith('OPENSHELL_SANDBOX_ID=') else e
+        for e in blueprint_data['containers'][1]['OCI']['Process']['Env']]
+    uuid_policy = native.compile_policy(blueprint, rules + '\n\npolicy_data := ' + json.dumps(blueprint_data),
+        read('runtime-profile'), launch_identity='openshell-sandbox-v4')
+    assert first_id not in uuid_policy
+    uuid_cases = {}
+    def uuid_case(name, request, sandbox_id, allow):
+        uuid_cases[name] = {'request': request, 'allow': allow,
+            'state': {**state, 'sandbox_name': 'os-supervisor-' + sandbox_id}}
+    uuid_app = uuid_request(memory_app, second_id)
+    uuid_case('new_gateway_uuid', uuid_app, second_id, True)
+    uuid_case('new_gateway_pause', uuid_request(sandbox, second_id), second_id, True)
+    uuid_cases['new_gateway_pause']['state'] = {}  # a fresh VM before its pause container
+    def uuid_changed(name, change):
+        request = copy.deepcopy(uuid_app); change(request)
+        uuid_case(name, request, second_id, False)
+    uuid_changed('mismatched_id_env', lambda r: env_change(r, lambda env: [
+        'OPENSHELL_SANDBOX_ID=' + first_id if e.startswith('OPENSHELL_SANDBOX_ID=') else e for e in env]))
+    uuid_changed('mismatched_id_annotation', lambda r: r['OCI']['Annotations'].update({'openshell.ai/sandbox-id': first_id}))
+    uuid_changed('missing_id_env', lambda r: env_change(r, lambda env: [e for e in env if not e.startswith('OPENSHELL_SANDBOX_ID=')]))
+    uuid_changed('duplicate_id_env', lambda r: env_change(r, lambda env: env + ['OPENSHELL_SANDBOX_ID=' + second_id]))
+    uuid_changed('changed_owner', lambda r: bootstrap_change(r, lambda b: b['nativeCredentials'].update(owner='foreign')))
+    uuid_changed('changed_registration', lambda r: bootstrap_change(r, lambda b: b['nativeCredentials'].update(registration='f' * 16)))
+    uuid_changed('changed_resource', lambda r: bootstrap_change(r, lambda b: b['nativeCredentials']['bindings']['NVIDIA_API_KEY'].update(resource='default/foreign/key')))
+    uuid_changed('changed_endpoint', lambda r: bootstrap_change(r, lambda b: b['nativeCredentials']['bindings']['NVIDIA_API_KEY']['endpoints'][0].update(host='foreign.example')))
+    uuid_changed('different_command', lambda r: r['OCI']['Process'].update(Args=['/bin/sh']))
+    uuid_changed('different_namespace', lambda r: r['OCI']['Annotations'].update({'io.kubernetes.pod.namespace': 'foreign'}))
+    for label, invalid in [('wrong_uuid_version', second_id.replace('-4321-', '-1321-')),
+                           ('wrong_uuid_variant', second_id.replace('-9abc-', '-7abc-'))]:
+        uuid_case(label, uuid_request(memory_app, invalid), invalid, False)
+    (output / 'uuid-policy.rego').write_text(uuid_policy.replace('package agent_policy\n', 'package agent_policy_uuid\n', 1))
+    (output / 'uuid-cases.json').write_text(json.dumps({'uuid_cases': uuid_cases}))
+    tests = ['package agent_policy_uuid', 'import rego.v1', '''request_allowed(request, state) if {
+        result := CreateContainerRequest with input as request with data.pstate as state
+        is_object(result)
+        result.allowed == true
+    }''']
+    for name, case in uuid_cases.items():
+        op = '' if case['allow'] else 'not '
+        tests.append(f'test_{name} if {{ c := data.uuid_cases.{name}; {op}request_allowed(c.request, c.state) }}')
+    (output / 'uuid-policy_test.rego').write_text('\n'.join(tests) + '\n')
+    return len(cases) + 5 + len(memory_cases) + len(uuid_cases)
 
 
 if __name__ == '__main__':

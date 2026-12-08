@@ -15,6 +15,7 @@ import re
 # CRI-O normalization adapted from Hadar301/secure-agent-workspace,
 # bb3ce73646d24fdc2a407ecaa349be107b897ef8, crio_policy.py (Apache-2.0).
 PROFILE = "crio-1.35-oci-1.3.0-v1"
+UUID4 = r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
 IMAGE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)+@sha256:[a-f0-9]{64}\Z")
 VENDOR_RULES_SHA256 = "cd549b8981bae03eabc8bcdc77f3abae1ed2ee2a489708de3fb27ff50a30f9b3"
 CAPS = ["CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FSETID", "CAP_FOWNER", "CAP_SETGID",
@@ -30,6 +31,7 @@ CreateContainerRequest := result if {
     saw_crio_storage
     saw_crio_environment
     saw_required_environment
+    saw_launch_identity
     native := saw_crio_normalized
     normalized := object.union(native, {"storages": [saw_vendor_storage(s) | s := input.storages[_]]})
     result := saw_containerd_CreateContainerRequest with input as normalized
@@ -57,6 +59,27 @@ saw_crio_environment if {
 
 saw_required_environment if {
     input.OCI.Annotations["io.kubernetes.cri-o.ContainerType"] == "sandbox"
+}
+
+# Sandbox IDs are gateway-generated UUIDs, not attested owner identities.
+# The optional launch template binds their exact relationship to the Pod;
+# every other declared environment value, including the complete public
+# owner/registration bootstrap, remains an exact measured value.
+saw_launch_identity if {
+    policy_data.saw_crio.launchIdentity == "exact-pod"
+}
+saw_launch_identity if {
+    policy_data.saw_crio.launchIdentity == "openshell-sandbox-v4"
+    input.OCI.Annotations["io.kubernetes.cri-o.ContainerType"] == "sandbox"
+}
+saw_launch_identity if {
+    policy_data.saw_crio.launchIdentity == "openshell-sandbox-v4"
+    a := input.OCI.Annotations
+    a["io.kubernetes.cri-o.ContainerType"] == "container"
+    id := trim_prefix(a["io.kubernetes.pod.name"], "os-supervisor-")
+    a["openshell.ai/sandbox-id"] == id
+    entries := [v | v := input.OCI.Process.Env[_]; startswith(v, "OPENSHELL_SANDBOX_ID=")]
+    entries == [concat("", ["OPENSHELL_SANDBOX_ID=", id])]
 }
 saw_required_environment if {
     input.OCI.Annotations["io.kubernetes.cri-o.ContainerType"] == "container"
@@ -240,13 +263,14 @@ def decode(raw):
     return json.loads(raw, object_pairs_hook=unique_object)
 
 
-def compile_policy(pod, template, runtime_profile):
+def compile_policy(pod, template, runtime_profile, *, launch_identity="exact-pod"):
     """Adapt explicit public inputs; never learn authorization from a guest.
 
     This deliberately supports one native, unprivileged supervisor. Azure
     helpers, sidecars and arbitrary runtime profiles need separate review.
-    Every declared environment entry is required exactly once. In particular,
-    the measured bootstrap cannot be omitted or replaced after attestation.
+    Every declared environment entry is required exactly once. An explicitly
+    selected launch template permits only a gateway UUID linked to the Pod name.
+    The measured bootstrap cannot be omitted or replaced after attestation.
     """
     if (set(runtime_profile) != {"name", "handler", "pauseImage", "apiServiceIP"}
             or runtime_profile["name"] != PROFILE
@@ -285,6 +309,14 @@ def compile_policy(pod, template, runtime_profile):
                 or not isinstance(entry.get("value", ""), str) or entry["name"] in environment):
             raise ValueError("literal, unique environment entries required")
         environment[entry["name"]] = entry.get("value", "")
+    if launch_identity not in {"exact-pod", "openshell-sandbox-v4"}:
+        raise ValueError("unsupported launch identity contract")
+    if launch_identity == "openshell-sandbox-v4":
+        sandbox_id = environment["OPENSHELL_SANDBOX_ID"]
+        if (not re.fullmatch(UUID4, sandbox_id)
+                or pod["metadata"]["name"] != "os-supervisor-" + sandbox_id
+                or pod["metadata"].get("annotations", {}).get("openshell.ai/sandbox-id") != sandbox_id):
+            raise ValueError("launch template requires linked gateway UUID and supervisor name")
     bootstrap = decode(environment["SAW_CONFIDENTIAL_BOOTSTRAP_JSON"])
     native = bootstrap["nativeCredentials"]
     if (bootstrap["schemaVersion"] != 2 or native["schemaVersion"] != 2
@@ -326,6 +358,17 @@ def compile_policy(pod, template, runtime_profile):
     # API Service is an explicit public approval, never discovered from a guest.
     data["request_defaults"]["CreateContainerRequest"]["allow_env_regex"] = [
         "^HOSTNAME=$(dns_label)$", "^TERM=xterm$", "^NSS_SDB_USE_CACHE=no$"]
+    if launch_identity == "openshell-sandbox-v4":
+        # Only this public runtime ID varies. Its value is also bound to the
+        # native Pod name/annotation before the vendor validator is called.
+        expected_name = "^os-supervisor-" + UUID4 + "$"
+        for item in (pause_oci, oci):
+            item["Annotations"]["io.kubernetes.cri.sandbox-name"] = expected_name
+            if "openshell.ai/sandbox-id" in item["Annotations"]:
+                item["Annotations"]["openshell.ai/sandbox-id"] = "^" + UUID4 + "$"
+        oci["Process"]["Env"].remove("OPENSHELL_SANDBOX_ID=" + sandbox_id)
+        data["request_defaults"]["CreateContainerRequest"]["allow_env_regex"].append(
+            "^OPENSHELL_SANDBOX_ID=" + UUID4 + "$")
     for name, value in {
         "KUBERNETES_SERVICE_HOST": str(address), "KUBERNETES_SERVICE_PORT": "443",
         "KUBERNETES_SERVICE_PORT_HTTPS": "443", "KUBERNETES_PORT": f"tcp://{api_host}:443",
@@ -333,11 +376,13 @@ def compile_policy(pod, template, runtime_profile):
         "KUBERNETES_PORT_443_TCP_PORT": "443", "KUBERNETES_PORT_443_TCP_ADDR": str(address),
     }.items():
         oci["Process"]["Env"].append(f"{name}={value}")
-    data["saw_required_environment"] = [f"{name}={value}" for name, value in environment.items()]
+    data["saw_required_environment"] = [f"{name}={value}" for name, value in environment.items()
+        if launch_identity == "exact-pod" or name != "OPENSHELL_SANDBOX_ID"]
     data["saw_crio"] = {
         "name": PROFILE, "pauseImage": runtime_profile["pauseImage"], "ociVersion": "1.3.0",
         "namePattern": expected_name, "namespace": expected_namespace,
         "runtimeHandler": runtime_profile["handler"], "images": {container["name"]: container["image"]},
+        "launchIdentity": launch_identity,
     }
     for storage in application["storages"]:
         # Kata 3.31 formats encrypted emptyDir disks without the newer explicit
@@ -404,10 +449,13 @@ def main():
     parser.add_argument("--pod", type=Path, required=True, help="reviewed public admitted Pod JSON")
     parser.add_argument("--generated-policy", type=Path, required=True, help="pinned genpolicy output")
     parser.add_argument("--runtime-profile", type=Path, required=True)
+    parser.add_argument("--launch-identity", choices=("exact-pod", "openshell-sandbox-v4"), default="exact-pod",
+        help="exact Pod, or registration-scoped template with a linked gateway UUID")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        result = compile_policy(decode(args.pod.read_text()), args.generated_policy.read_text(), decode(args.runtime_profile.read_text()))
+        result = compile_policy(decode(args.pod.read_text()), args.generated_policy.read_text(),
+            decode(args.runtime_profile.read_text()), launch_identity=args.launch_identity)
         with args.output.open("x") as stream:
             stream.write(result)
         print(json.dumps({"policySHA256": hashlib.sha256(result.encode()).hexdigest(), "runtimeProfile": PROFILE}))

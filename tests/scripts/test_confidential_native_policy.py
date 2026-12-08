@@ -89,3 +89,46 @@ def test_duplicate_bootstrap_json_properties_are_rejected():
     entry['value'] = entry['value'].replace('"owner":', '"owner":"foreign","owner":')
     with pytest.raises(ValueError, match='duplicate'):
         compile_inputs(pod, data, profile)
+
+
+def launch_template_inputs():
+    pod, data, profile = inputs()
+    sandbox_id = '01234567-89ab-4cde-8fab-0123456789ab'
+    pod['metadata'].update(name='os-supervisor-' + sandbox_id,
+        annotations={'openshell.ai/sandbox-id': sandbox_id})
+    for entry in pod['spec']['containers'][0]['env']:
+        if entry['name'] == 'OPENSHELL_SANDBOX_ID': entry['value'] = sandbox_id
+    for item in data['containers']:
+        item['OCI']['Annotations']['io.kubernetes.cri.sandbox-name'] = '^os-supervisor-' + sandbox_id + '$'
+    data['containers'][1]['OCI']['Process']['Env'] = [
+        'OPENSHELL_SANDBOX_ID=' + sandbox_id if entry.startswith('OPENSHELL_SANDBOX_ID=') else entry
+        for entry in data['containers'][1]['OCI']['Process']['Env']]
+    return pod, data, profile
+
+
+def test_launch_template_keeps_the_full_bootstrap_and_only_varies_the_linked_uuid():
+    pod, data, profile = launch_template_inputs()
+    result = native.compile_policy(pod, (ASSETS / 'rules.rego').read_text().rstrip('\n') +
+        '\n\npolicy_data := ' + json.dumps(data), profile, launch_identity='openshell-sandbox-v4')
+    generated = json.loads(result.split('\n\npolicy_data := ', 1)[1])
+    required = generated['saw_required_environment']
+    assert required == [entry['name'] + '=' + entry.get('value', '')
+        for entry in pod['spec']['containers'][0]['env'] if entry['name'] != 'OPENSHELL_SANDBOX_ID']
+    assert any(e.startswith('SAW_CONFIDENTIAL_BOOTSTRAP_JSON=') for e in required)
+    assert generated['saw_crio']['namePattern'] == '^os-supervisor-' + native.UUID4 + '$'
+
+
+@pytest.mark.parametrize('change', ['pod-name', 'annotation', 'missing-annotation', 'version', 'variant', 'unknown-mode'])
+def test_launch_template_rejects_unlinked_or_unbounded_identity(change):
+    pod, data, profile = launch_template_inputs()
+    mode = 'openshell-sandbox-v4'
+    if change == 'pod-name': pod['metadata']['name'] = 'foreign'
+    elif change == 'annotation': pod['metadata']['annotations']['openshell.ai/sandbox-id'] = 'foreign'
+    elif change == 'missing-annotation': pod['metadata'].pop('annotations')
+    elif change in {'version', 'variant'}:
+        entry = next(e for e in pod['spec']['containers'][0]['env'] if e['name'] == 'OPENSHELL_SANDBOX_ID')
+        entry['value'] = entry['value'].replace('-4cde-', '-1cde-') if change == 'version' else entry['value'].replace('-8fab-', '-7fab-')
+    else: mode = 'arbitrary'
+    with pytest.raises(ValueError):
+        native.compile_policy(pod, (ASSETS / 'rules.rego').read_text().rstrip('\n') +
+            '\n\npolicy_data := ' + json.dumps(data), profile, launch_identity=mode)

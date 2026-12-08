@@ -558,6 +558,14 @@ def test_a_published_runtime_image_needs_no_build_namespace():
         assert values.get("imageBuildNamespace", "") == "", app["metadata"]["name"]
 
 
+def test_reviewed_relay_issuer_trust_reaches_the_child_chart(monkeypatch):
+    monkeypatch.setitem(SITE["automaticEnrollment"]["relay"], "caBundle", "public-issuer-ca-pem")
+    resources = pull_grant_render("ghcr.io/example/saw-kubernetes-runtime@sha256:" + "b" * 64)
+    relay, = [r for r in resources if r["kind"] == "Application"
+              and r["spec"]["source"]["path"] == "charts/saw-workspace-relay"]
+    assert app_values(relay)["caBundle"] == "public-issuer-ca-pem"
+
+
 @pytest.mark.parametrize("stream", ["saw-kubernetes-runtime", "custom-runtime"])
 def test_runtime_pull_grants_follow_the_configured_image(stream):
     from copy import deepcopy

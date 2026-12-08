@@ -14,6 +14,10 @@ TARGETS = {
     ("hco.kubevirt.io", "HyperConverged"): "v1beta1",
     ("tekton.dev", "Pipeline"): "v1",
     ("tekton.dev", "Task"): "v1",
+    ("nfd.openshift.io", "NodeFeatureDiscovery"): "v1",
+    ("nfd.openshift.io", "NodeFeatureRule"): "v1alpha1",
+    ("deviceplugin.intel.com", "SgxDevicePlugin"): "v1",
+    ("trustedservices.intel.com", "TdxQuoteGenerationService"): "v1",
 }
 
 

@@ -44,6 +44,10 @@ def test_vendored_crd_schema_names_match_kubeconform_lookup():
         ("tekton.dev", "pipeline_v1.json"),
         ("tekton.dev", "task_v1.json"),
         ("apiextensions.k8s.io", "customresourcedefinition_v1.json"),
+        ("nfd.openshift.io", "nodefeaturediscovery_v1.json"),
+        ("nfd.openshift.io", "nodefeaturerule_v1alpha1.json"),
+        ("deviceplugin.intel.com", "sgxdeviceplugin_v1.json"),
+        ("trustedservices.intel.com", "tdxquotegenerationservice_v1.json"),
     )
     for group, filename in expected:
         assert (dv.ROOT / "scripts/ci/schemas" / group / filename).is_file()

@@ -1,0 +1,169 @@
+{
+  "properties": {
+    "spec": {
+      "properties": {
+        "nodeSelector": {
+          "items": {
+            "maxLength": 381,
+            "type": "string",
+            "x-kubernetes-validations": [
+              {
+                "message": "nodeSelector entries must be in key=value format with a valid label key and a non-empty label value",
+                "rule": "self.matches('^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?=[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$')"
+              },
+              {
+                "message": "nodeSelector label key prefix must be at most 253 characters",
+                "rule": "!self.contains('/') || self.matches('^[^/]{1,253}/')"
+              }
+            ]
+          },
+          "maxItems": 16,
+          "nullable": true,
+          "type": "array",
+          "x-kubernetes-validations": [
+            {
+              "message": "nodeSelector keys must be unique",
+              "rule": "self.all(x, self.exists_one(y, y.split('=')[0] == x.split('=')[0]))"
+            }
+          ]
+        },
+        "platformRegistration": {
+          "oneOf": [
+            {
+              "required": [
+                "Online"
+              ]
+            },
+            {
+              "required": [
+                "Offline"
+              ]
+            },
+            {
+              "required": [
+                "External"
+              ]
+            }
+          ],
+          "properties": {
+            "External": {
+              "type": "object"
+            },
+            "Offline": {
+              "type": "object"
+            },
+            "Online": {
+              "properties": {
+                "apiKeySecretName": {
+                  "maxLength": 253,
+                  "nullable": true,
+                  "type": "string"
+                }
+              },
+              "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "apiKeySecretName must be a valid Kubernetes Secret name",
+                  "rule": "!has(self.apiKeySecretName) || self.apiKeySecretName.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$')"
+                }
+              ]
+            }
+          },
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "Exactly one platformRegistration mode must be set: Online, Offline, or External",
+              "rule": "[has(self.Online), has(self.Offline), has(self.External)].filter(mode, mode).size() == 1"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "status": {
+      "nullable": true,
+      "properties": {
+        "conditions": {
+          "items": {
+            "properties": {
+              "lastTransitionTime": {
+                "type": "string"
+              },
+              "message": {
+                "nullable": true,
+                "type": "string"
+              },
+              "observedGeneration": {
+                "format": "int64",
+                "nullable": true,
+                "type": "integer"
+              },
+              "reason": {
+                "nullable": true,
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "True",
+                  "False",
+                  "Unknown"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "currentNumberScheduled": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "daemonsetName": {
+          "nullable": true,
+          "type": "string"
+        },
+        "desiredNumberScheduled": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "numberReady": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "observedGeneration": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "registrationDeploymentName": {
+          "nullable": true,
+          "type": "string"
+        },
+        "registrationDeploymentReady": {
+          "nullable": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "title": "TdxQuoteGenerationService",
+  "type": "object",
+  "x-kubernetes-validations": [
+    {
+      "message": "Only one TdxQuoteGenerationService is allowed; the resource name must be 'intel-tdx-dcap'",
+      "rule": "self.metadata.name == 'intel-tdx-dcap'"
+    }
+  ]
+}

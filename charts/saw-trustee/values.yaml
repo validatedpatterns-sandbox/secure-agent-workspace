@@ -1,13 +1,33 @@
 global:
   confidential:
     enabled: false
+    hardware: ""
+    airgap: false
 
 # Existing kubernetes.io/tls Secrets in the release namespace. The operator
 # reads these; Helm never reads or generates private key material.
 trustee:
   name: saw-trustee
+  tls:
+    # Generate infrastructure TLS keys with OpenShift service-ca. External
+    # Trustee sites can retain their existing approved certificate Secrets.
+    serviceCA: false
   httpsSecretName: saw-trustee-https
   attestationTokenSecretName: saw-trustee-token
+  # A separate reconciler owns verifier configuration. Empty references and
+  # policy are deny-all. Enabling node support never opens credential release.
+  hardware: {profile: "", baremetal: false, snp: false, tdx: false}
+  configuration:
+    enabled: false
+    schedule: '* * * * *'
+    referenceSecret: saw-trustee-reference-bundle
+    # SHA-256 of canonical bundle JSON, approved separately from Vault/ESO.
+    referenceSHA256: ""
+    referenceVaultPath: hub/saw-confidential-references
+    secretStore: {name: vault-backend, kind: ClusterSecretStore}
+    snpVcekSecrets: []
+    tdxCollateralSecret: saw-trustee-tdx-collateral
+    tdxCollateralVaultPath: hub/saw-tdx-collateral
   # Explicitly approved staging records only. This never grants guest access.
   credentialBridge:
     enabled: false

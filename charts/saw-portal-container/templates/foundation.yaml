@@ -65,11 +65,13 @@ spec: {podSelector: {}, policyTypes: [Ingress, Egress], ingress: [], egress: []}
 {{- /* helm lint turns required into a warning and yields "", which range cannot iterate. */}}
 {{- $bindings := required "explicit credential bindings required" (.Values.site | default dict).credentialBindings }}
 {{- range ($bindings | default list) }}
+{{- if not $.Values.site.confidential }}
 {{- if eq .type "custom-inference" }}{{- $customSecret = .secret }}{{- end }}
 {{- $fields := get $sources .secret | default list }}
 {{- /* A refreshable credential's Secret holds only the refresh material; OpenShell mints the token. */}}
 {{- if .refresh }}{{- $fields = concat $fields (list "client_id" "client_secret" "refresh_token") }}{{- else }}{{- $fields = append $fields .key }}{{- end }}
 {{- $_ := set $sources .secret ($fields | uniq | sortAlpha) }}
+{{- end }}
 {{- end }}
 {{- range $secret, $fields := $sources }}
 ---

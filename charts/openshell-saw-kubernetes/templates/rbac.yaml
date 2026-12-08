@@ -68,7 +68,7 @@ rules:
   {{- if .Values.kubernetes.workload.runtimeClassName }}
   - apiGroups: [node.k8s.io]
     resources: [runtimeclasses]
-    resourceNames: [{{ .Values.kubernetes.workload.runtimeClassName | quote }}]
+    resourceNames: [{{ .Values.kubernetes.workload.runtimeClassName | quote }}{{ with .Values.kubernetes.supervisor.runtimeClassName }}{{ if ne . $.Values.kubernetes.workload.runtimeClassName }}, {{ . | quote }}{{ end }}{{ end }}]
     verbs: [get]
   {{- end }}
 ---

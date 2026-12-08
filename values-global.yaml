@@ -7,6 +7,10 @@ global:
   # This does not activate a confidential runtime or approve workspaces.
   confidential:
     enabled: false
+    # Empty retains the installation-only Trustee foundation. New confidential
+    # installs select amd-snp, intel-tdx, or azure-peerpods explicitly.
+    hardware: ""
+    airgap: false
   # Turn off when Vault has no web-search key. Per-user webSearch.enabled wins.
   # Or install with: ./pattern.sh make install WEB_SEARCH_ENABLED=false
   webSearch:

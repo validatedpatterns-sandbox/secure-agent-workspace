@@ -1,0 +1,264 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index f76c9c40..0f96451c 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5777,6 +5777,7 @@ dependencies = [
+  "opentelemetry-proto",
+  "prost",
+  "prost-types",
++ "reqwest 0.12.28",
+  "rustix 1.1.6",
+  "rustls",
+  "serde",
+@@ -5796,6 +5797,7 @@ dependencies = [
+  "tracing-appender",
+  "tracing-subscriber",
+  "uuid",
++ "zeroize",
+ ]
+ 
+ [[package]]
+diff --git a/crates/openshell-supervisor/Cargo.toml b/crates/openshell-supervisor/Cargo.toml
+index 6678a15b..07579a49 100644
+--- a/crates/openshell-supervisor/Cargo.toml
++++ b/crates/openshell-supervisor/Cargo.toml
+@@ -40,6 +40,7 @@ http-body-util = { workspace = true }
+ hyper = { workspace = true }
+ hyper-util = { workspace = true, features = ["tokio", "http1", "server", "server-graceful"] }
+ miette = { workspace = true }
++reqwest = { workspace = true }
+ nix = { workspace = true }
+ opentelemetry = { workspace = true }
+ opentelemetry-proto = { workspace = true }
+@@ -61,6 +62,7 @@ tracing = { workspace = true }
+ tracing-appender = { workspace = true }
+ tracing-subscriber = { workspace = true }
+ uuid = { workspace = true }
++zeroize = { workspace = true }
+ 
+ [features]
+ default = ["telemetry", "bundled-ca-roots"]
+diff --git a/crates/openshell-supervisor/src/lib.rs b/crates/openshell-supervisor/src/lib.rs
+index 3ec40351..054d5f23 100644
+--- a/crates/openshell-supervisor/src/lib.rs
++++ b/crates/openshell-supervisor/src/lib.rs
+@@ -20,6 +20,11 @@ compile_error!(
+ mod activity_aggregator;
+ pub mod app_listener;
+ pub mod backend_setup;
++mod confidential_credentials;
++fn initialize_confidential_http() {
++    openshell_crypto::tls::ensure_default_provider();
++}
++
+ mod config_runtime;
+ mod denial_aggregator;
+ mod endpoint_status;
+@@ -1282,7 +1287,7 @@ pub async fn run_sandbox_instance(
+         // This is done after loading the policy so the sandbox can still start
+         // even if provider env fetch fails (graceful degradation).
+         let environment = if let (Some(id), Some(gateway)) = (&sandbox_id, &gateway) {
+-            match openshell_core::grpc_client::fetch_provider_environment(gateway, id)
++            match fetch_confidential_provider_environment(gateway, id, false)
+                 .instrument(startup.clone())
+                 .await
+             {
+@@ -1301,6 +1306,11 @@ pub async fn run_sandbox_instance(
+                     Some(result)
+                 }
+                 Err(e) => {
++                    if confidential_credentials::configured() {
++                        // The confidential path must stop, not enter ordinary
++                        // provider-less startup after attestation failure.
++                        return Err(e);
++                    }
+                     ocsf_emit!(
+                         ConfigStateChangeBuilder::new(ocsf_ctx())
+                             .severity(SeverityId::High)
+@@ -2783,7 +2793,7 @@ impl StartupGateway for RemoteStartupGateway {
+         &self,
+         id: &str,
+     ) -> Result<openshell_core::grpc_client::ProviderEnvironmentResult> {
+-        openshell_core::grpc_client::fetch_provider_environment(self.gateway()?, id).await
++        fetch_confidential_provider_environment(self.gateway()?, id, false).await
+     }
+     async fn sync(
+         &self,
+@@ -4144,6 +4154,168 @@ fn initial_provider_credentials(
+ 
+ /// Deliver policy status updates independently from policy reconciliation.
+ ///
++async fn fetch_confidential_provider_environment(
++    gateway: &openshell_core::grpc_client::GatewayEndpoint,
++    sandbox_id: &str,
++    requires_stable_placeholders: bool,
++) -> Result<openshell_core::grpc_client::ProviderEnvironmentResult> {
++    let confidential = confidential_credentials::configured();
++    let fetch = async {
++        let mut result =
++            openshell_core::grpc_client::fetch_provider_environment_with_stable_placeholders(
++                gateway,
++                sandbox_id,
++                requires_stable_placeholders,
++            )
++            .await
++            .map_err(|error| {
++                if confidential {
++                    miette::miette!("{}", confidential_credentials::CredentialError::Unavailable)
++                } else {
++                    error
++                }
++            })?;
++        let mut placements = std::collections::HashMap::new();
++        if confidential {
++            // Native v1 has no credential-file delivery path or plaintext fallback.
++            if !result.files.is_empty() {
++                return Err(miette::miette!(
++                    "{}",
++                    confidential_credentials::CredentialError::Configuration
++                ));
++            }
++            for (key, declaration) in &result.dynamic_credentials {
++                let Some(environment_key) = key.strip_prefix("static-env:") else {
++                    return Err(miette::miette!(
++                        "{}",
++                        confidential_credentials::CredentialError::Configuration
++                    ));
++                };
++                let placement = confidential_credentials::Placement {
++                    credential_key: declaration.name.clone(),
++                    environment_keys: declaration.env_vars.clone(),
++                    bearer_authorization_only: declaration.auth_style == "bearer"
++                        && declaration
++                            .header_name
++                            .eq_ignore_ascii_case("authorization")
++                        && declaration.query_param.is_empty()
++                        && declaration.path_template.is_empty()
++                        && declaration.refresh.is_none()
++                        && declaration.token_grant.is_none()
++                        && declaration.token_grant_owners.is_empty(),
++                };
++                if placements
++                    .insert(environment_key.to_string(), placement)
++                    .is_some()
++                {
++                    return Err(miette::miette!(
++                        "{}",
++                        confidential_credentials::CredentialError::Configuration
++                    ));
++                }
++            }
++        }
++        let endpoints = result
++            .static_credential_bindings
++            .iter()
++            .map(|(key, binding)| {
++                (
++                    key.clone(),
++                    binding
++                        .endpoints
++                        .iter()
++                        .map(|e| confidential_credentials::Endpoint {
++                            host: e.host.clone(),
++                            port: e.port,
++                            path: e.path.clone(),
++                        })
++                        .collect(),
++                )
++            })
++            .collect();
++        confidential_credentials::resolve_environment(
++            &mut result.environment,
++            &result.non_secret_environment_keys,
++            &endpoints,
++            &placements,
++        )
++        .await
++        .map_err(|error| miette::miette!("{error}"))?;
++        Ok(result)
++    };
++    if confidential {
++        timeout(Duration::from_secs(300), fetch)
++            .await
++            .map_err(|_| {
++                miette::miette!("{}", confidential_credentials::CredentialError::Unavailable)
++            })?
++    } else {
++        fetch.await
++    }
++}
++
++#[cfg(test)]
++mod confidential_provider_contract_tests {
++    use super::*;
++    use openshell_core::proto::{StaticCredentialBinding, StaticCredentialEndpointBinding};
++    use std::collections::HashMap;
++
++    #[test]
++    fn released_material_stays_out_of_workload_and_foreign_endpoints() {
++        let env = HashMap::from([("NVIDIA_API_KEY".into(), "synthetic-native-material".into())]);
++        let bindings = HashMap::from([(
++            "NVIDIA_API_KEY".into(),
++            StaticCredentialBinding {
++                endpoints: vec![StaticCredentialEndpointBinding {
++                    host: "api.example.test".into(),
++                    port: 443,
++                    path: "/**".into(),
++                }],
++                credential_identity: "nvidia:api_key".into(),
++                workload_credential_handle: String::new(),
++            },
++        )]);
++        let state = ProviderCredentialState::from_bound_environment_with_stable_placeholders(
++            1,
++            env,
++            HashMap::new(),
++            HashMap::new(),
++            bindings,
++            Vec::new(),
++            Vec::new(),
++        )
++        .unwrap();
++        let placeholder = &state.snapshot().child_env["NVIDIA_API_KEY"];
++        assert!(placeholder.starts_with("openshell:resolve:"));
++        assert!(!placeholder.contains("synthetic-native-material"));
++        assert!(!placeholder.starts_with("kbs:"));
++        let authorized = state
++            .resolver_for_endpoint("api.example.test", 443, "/v1/chat")
++            .unwrap();
++        assert_eq!(
++            authorized
++                .rewrite_header_value_for_name("Authorization", &format!("Bearer {placeholder}"))
++                .unwrap()
++                .as_deref(),
++            Some("Bearer synthetic-native-material")
++        );
++        assert!(
++            state
++                .resolver_for_endpoint("foreign.example.test", 443, "/v1/chat")
++                .unwrap()
++                .rewrite_header_value_for_name("Authorization", &format!("Bearer {placeholder}"))
++                .is_err()
++        );
++        assert!(
++            state
++                .resolver_for_endpoint("api.example.test", 80, "/v1/chat")
++                .unwrap()
++                .rewrite_header_value_for_name("Authorization", &format!("Bearer {placeholder}"))
++                .is_err()
++        );
++    }
++}
++
+ /// The channel is FIFO, so a delayed older status can never arrive after a
+ /// newer status and move the gateway's active version backward. Delivery uses
+ /// the existing bounded retry, but failures never delay policy enforcement.
+@@ -4157,7 +4329,7 @@ trait PolicyGatewayClient: Clone + Send + Sync + 'static {
+     ) -> impl Future<Output = Result<openshell_core::grpc_client::ProviderEnvironmentResult>> + Send
+     {
+         async move {
+-            openshell_core::grpc_client::fetch_provider_environment_with_stable_placeholders(
++            fetch_confidential_provider_environment(
+                 gateway,
+                 sandbox_id,
+                 requires_stable_placeholders,

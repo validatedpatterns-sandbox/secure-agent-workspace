@@ -449,6 +449,29 @@ def test_kata_enrollment_has_only_namespace_scoped_operator_read_access():
                                     "namespace": "saw-ctl-" + REG}]
 
 
+def test_kata_supervisor_runtime_class_reaches_gateway_policy_and_enrollment():
+    from copy import deepcopy
+    site = deepcopy(SITE)
+    site["kataRuntimeClass"] = {"name": "saw-kata", "uid": "11111111-1111-4111-8111-111111111111",
+                                "sha256": "a" * 64}
+    site["supervisorRuntimeClass"] = "kata-remote"
+    site["automaticEnrollment"]["autoApprove"] = True
+    docs = render("saw-portal-container", U, "saw-"+U, dict(
+        site=site, owner=U, ownerSubject=site["subject"], registration=REG,
+        installationID=user()["installationID"], vaultPrefix=user()["vaultPrefix"], **{"global": GLOBAL}))
+    apps = {o["spec"]["source"]["path"]: o for o in docs if o["kind"] == "Application"}
+    gateway = child(apps["charts/openshell-saw-kubernetes"])
+    toml, = [o["data"]["gateway.toml"] for o in gateway if "gateway.toml" in o.get("data", {})]
+    assert 'default_runtime_class_name = "saw-kata"' in toml
+    assert 'supervisor_runtime_class_name = "kata-remote"' in toml
+    policy = child(apps["charts/saw-runtime-policies"])
+    checks = [v["expression"] for o in policy if o["kind"] == "ValidatingAdmissionPolicy"
+              for v in o["spec"]["validations"]]
+    assert any('object.spec.runtimeClassName == "kata-remote"' in c and "'supervisor'" in c for c in checks)
+    bootstrap = [o for o in docs if o["kind"] == "ClusterRole" and o["metadata"]["name"].endswith("enroll-" + REG)]
+    assert any(r.get("resourceNames") == ["saw-kata", "kata-remote"] for o in bootstrap for r in o["rules"])
+
+
 def test_static_mixed_backends_keep_vm_resolution_in_the_root():
     values = {"global": GLOBAL, "users": [user(), {"name": "bob"}], "containerSites": {U: SITE},
               "ownerResolution": {"enabled": True},
@@ -862,3 +885,25 @@ def test_a_gated_slot_binds_gate_and_audit_claims():
 def test_a_generic_slot_refuses_model_selection():
     with pytest.raises(ValueError, match="needs the tool gate"):
         _slot({"toolGate": False, "modelInput": "inference.model"})
+
+
+def test_confidential_supervisor_uses_kbs_without_workspace_credential_secrets():
+    site = copy.deepcopy(SITE)
+    site["kataRuntimeClass"] = {"name": "saw-kata", "uid": "11111111-1111-4111-8111-111111111111", "sha256": "a" * 64}
+    site["supervisorRuntimeClass"] = "kata-cc"
+    site["automaticEnrollment"]["autoApprove"] = True
+    site["confidential"] = {"hardware": "amd-snp", "runtimeClass": {"name": "kata-cc", "uid": "operator-id", "sha256": "b" * 64},
+        "ownerIssuer": "https://issuer.example", "registrationID": REG, "initdataSHA256": "c" * 64, "bindings": []}
+    site["confidentialSupervisors"] = {slot: {"image": "example.test/supervisor@sha256:" + "d" * 64,
+        "init_data": "H4sIapproved", "bootstrap_json": '{"schemaVersion":2}'} for slot in site["targets"]}
+    docs = render("saw-portal-container", U, "saw-"+U, dict(site=site, owner=U, ownerSubject=site["subject"],
+        registration=REG, installationID=user()["installationID"], vaultPrefix=user()["vaultPrefix"], **{"global": {**GLOBAL, "confidential": {"enabled": True, "hardware": "amd-snp"}}}))
+    assert not any(o["kind"] == "ExternalSecret" for o in docs)
+    apps = {o["spec"]["source"]["path"]: o for o in docs if o["kind"] == "Application"}
+    gateway = child(apps["charts/openshell-saw-kubernetes"])
+    config = next(o["data"]["gateway.toml"] for o in gateway if "gateway.toml" in o.get("data", {}))
+    assert "confidential_mode = true" in config
+    assert "bootstrap_json = " in config and "init_data = " in config
+    policy = child(apps["charts/saw-runtime-policies"])
+    checks = [v["expression"] for o in policy if o["kind"] == "ValidatingAdmissionPolicy" for v in o["spec"]["validations"]]
+    assert any("cc_init_data" in check and "SAW_CONFIDENTIAL_BOOTSTRAP_JSON" in check for check in checks)

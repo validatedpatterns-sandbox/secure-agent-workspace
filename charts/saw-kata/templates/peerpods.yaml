@@ -1,0 +1,27 @@
+{{- if and .Values.global.confidential.enabled (eq .Values.global.confidential.hardware "azure-peerpods") }}
+{{- $a := .Values.peerPods.azure }}
+{{- range $k := list "resourceGroup" "region" "subnetID" "nsgID" }}{{ if not (get $a $k) }}{{ fail (printf "peerPods.azure.%s is required (make peerpods-azure-network)" $k) }}{{ end }}{{ end }}
+{{- if not .Values.peerPods.initdata }}{{ fail "peerPods.initdata is required (make peerpods-initdata)" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: peer-pods-cm
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  CLOUD_PROVIDER: azure
+  VXLAN_PORT: "9000"
+  AZURE_IMAGE_ID: {{ $a.imageID | quote }}
+  AZURE_INSTANCE_SIZE: {{ $a.instanceSize | quote }}
+  AZURE_INSTANCE_SIZES: {{ $a.instanceSizes | quote }}
+  AZURE_RESOURCE_GROUP: {{ $a.resourceGroup | quote }}
+  AZURE_REGION: {{ $a.region | quote }}
+  AZURE_SUBNET_ID: {{ $a.subnetID | quote }}
+  AZURE_NSG_ID: {{ $a.nsgID | quote }}
+  DISABLECVM: "false"
+  PROXY_TIMEOUT: "15m"
+  TAGS: {{ $a.tags | quote }}
+  PEERPODS_LIMIT_PER_NODE: {{ $a.limitPerNode | quote }}
+  ROOT_VOLUME_SIZE: {{ $a.rootVolumeSize | quote }}
+  INITDATA: {{ .Values.peerPods.initdata | quote }}
+{{- end }}

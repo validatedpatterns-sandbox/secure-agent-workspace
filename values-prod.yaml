@@ -12,6 +12,7 @@ clusterGroup:
   name: prod
   sharedValueFiles:
     - '/overrides/values-{{ ternary "confidential" "confidential-disabled" $.Values.global.confidential.enabled }}.yaml'
+    - '/overrides/values-{{ if and $.Values.global.confidential.enabled $.Values.global.confidential.hardware }}confidential-{{ $.Values.global.confidential.hardware }}{{ else }}confidential-disabled{{ end }}.yaml'
   namespaces:
     external-secrets:
     external-secrets-operator:

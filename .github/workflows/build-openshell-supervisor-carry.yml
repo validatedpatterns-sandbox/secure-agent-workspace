@@ -1,0 +1,80 @@
+name: Build and push openshell-supervisor carry image
+
+# Build the supervisor-only CDH resolver against the pinned downstream source.
+# Defaults remain on the qualified stock image until hardware validation passes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build-openshell-supervisor-carry.yml
+      - openshell-supervisor-carry/**
+      - openshell-confidential-carry/**
+  pull_request:
+    paths:
+      - .github/workflows/build-openshell-supervisor-carry.yml
+      - openshell-supervisor-carry/**
+      - openshell-confidential-carry/**
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this branch's build as ghcr.io/<owner>/saw-openshell-supervisor:sha-<commit>
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-openshell-supervisor-carry-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.publish)
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps: &build_steps
+      - uses: actions/checkout@v6
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test the canonical resolver
+        run: cargo +1.95.0 test --locked --manifest-path openshell-confidential-carry/native-credentials-test/Cargo.toml
+
+      - uses: ./.github/actions/build-push-image
+        with:
+          image_name: saw-openshell-supervisor
+          context: .
+          dockerfile: openshell-supervisor-carry/Dockerfile
+          cache_scope: saw-openshell-supervisor
+          extra_tag: v0.1.10-rhaiv.0-kbs
+          platform: ${{ matrix.platform }}
+          publish: ${{ (github.event_name == 'push' || inputs.publish) && 'true' || '' }}
+          registry_token: ${{ (github.event_name == 'push' || inputs.publish) && secrets.GITHUB_TOKEN || '' }}
+
+  publish:
+    if: github.event_name == 'push' || inputs.publish
+    permissions: {contents: read, packages: write}
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
+    steps: *build_steps
+
+  merge:
+    needs: publish
+    permissions: {contents: read, packages: write}
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/merge-image
+        with:
+          image_name: saw-openshell-supervisor
+          extra_tag: v0.1.10-rhaiv.0-kbs
+          registry_token: ${{ secrets.GITHUB_TOKEN }}

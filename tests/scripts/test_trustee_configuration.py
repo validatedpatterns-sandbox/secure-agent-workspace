@@ -1,0 +1,255 @@
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+FILES = Path(__file__).resolve().parents[2] / "charts/saw-trustee/files"
+spec = importlib.util.spec_from_file_location("bridge", FILES / "bridge.py")
+bridge = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bridge)
+sys.modules.setdefault("bridge", bridge)
+spec = importlib.util.spec_from_file_location("trustee_configure", FILES / "configure.py")
+configure = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(configure)
+
+
+def approved(hardware="amd-snp"):
+    now = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    owner = {"issuer": "https://issuer.example", "subject": "owner-subject"}
+    resource = {"name": "saw-cc-" + "a" * 56, "registrationID": "1" * 16,
+                "owner": owner, "guestRole": "supervisor", "purpose": "inference"}
+    config = {"hardware": hardware, "resources": [resource]}
+    bundle = {"schemaVersion": 1, "hardware": hardware, "releaseImage": "example.test/release@sha256:" + "b" * 64,
+              "sourceRevision": "c" * 40, "expires": (now + timedelta(days=7)).isoformat(),
+              "referenceValues": {key: ["d" * 96] for key in configure.REQUIRED[hardware]},
+              "registrations": [{"resource": resource["name"], "registrationID": resource["registrationID"],
+                                 "owner": owner, "initdataSHA256": "e" * 64, "initData": "e" * 64}]}
+    if hardware == "azure-peerpods":
+        import hashlib
+        bundle["registrations"][0]["initData"] = hashlib.sha256(bytes(32) + bytes.fromhex("e" * 64)).hexdigest()
+    return bundle, config, now
+
+
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+def test_complete_profile_specific_reference_set_is_required(hardware):
+    bundle, config, now = approved(hardware)
+    configure.validate_bundle(bundle, config, now)
+    for field in configure.REQUIRED[hardware]:
+        invalid = deepcopy(bundle)
+        del invalid["referenceValues"][field]
+        with pytest.raises(bridge.BridgeError, match="missing"):
+            configure.validate_bundle(invalid, config, now)
+
+
+@pytest.mark.parametrize("change", ["owner", "registration", "resource", "initdata", "expired", "profile", "source"])
+def test_reference_approval_is_registration_scoped_and_expiring(change):
+    bundle, config, now = approved()
+    binding = bundle["registrations"][0]
+    if change == "owner": binding["owner"] = {"issuer": "https://issuer.example", "subject": "other"}
+    elif change == "registration": binding["registrationID"] = "2" * 16
+    elif change == "resource": binding["resource"] = "saw-cc-" + "2" * 56
+    elif change == "initdata": binding["initData"] = ""
+    elif change == "expired": bundle["expires"] = now.isoformat()
+    elif change == "profile": bundle["hardware"] = "intel-tdx"
+    else: bundle["releaseImage"] = "example.test/release:latest"
+    with pytest.raises(bridge.BridgeError):
+        configure.validate_bundle(bundle, config, now)
+
+
+def test_resource_policy_requires_present_affirmative_claims_and_exact_path():
+    bundle, config, now = approved()
+    policy = configure.resource_policy("amd-snp", bundle["registrations"], bundle["expires"])
+    for condition in ('count(input.submods) == 1', 'vector.executables == 3', 'vector.hardware == 2',
+                      'vector.configuration == 2', 'evidence["snp"]', 'evidence.init_data == binding.initData',
+                      'data["resource-path"] == ["default", binding.resource, "value"]', 'time.now_ns() <'):
+        assert condition in policy
+    assert "default allow := false" in policy
+
+
+def test_two_registrations_cannot_share_the_same_measured_identity():
+    bundle, config, now = approved()
+    other = deepcopy(config["resources"][0])
+    other.update(name="saw-cc-" + "b" * 56, registrationID="2" * 16,
+                 owner={"issuer": "https://issuer.example", "subject": "another-owner"})
+    config["resources"].append(other)
+    binding = dict(bundle["registrations"][0], resource=other["name"], registrationID=other["registrationID"], owner=other["owner"])
+    bundle["registrations"].append(binding)
+    with pytest.raises(bridge.BridgeError, match="must not share"):
+        configure.validate_bundle(bundle, config, now)
+
+
+def test_rvps_contains_only_the_approved_initdata_values():
+    import base64
+    bundle, config, now = approved()
+    values = json.loads(configure.rvps(bundle["referenceValues"], bundle["registrations"], bundle["expires"], "amd-snp"))
+    entry = json.loads(base64.urlsafe_b64decode(values["init_data"]))
+    assert entry["value"] == [bundle["registrations"][0]["initData"]]
+    assert entry["expiration"] == bundle["expires"]
+    assert not any("pcr" in key for key in values)
+
+
+class OperatorAPI:
+    """Operator-owned layout and CAS semantics observed with Trustee 1.2.1."""
+    def __init__(self, hardware="amd-snp", airgap=False):
+        import base64
+        import hashlib
+        bundle, config, _ = approved(hardware)
+        # Keep approvals relative to execution time; tests also run after 2026.
+        bundle["expires"] = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+        config.update(namespace="trustee", trusteeName="saw-trustee", airgap=airgap,
+                      referenceSecret="public-references", snpVcekSecrets=[],
+                      tdxCollateralSecret="tdx-collateral",
+                      referenceSHA256=hashlib.sha256(configure.canonical(bundle).encode()).hexdigest())
+        self.config, self.objects, self.writes = config, {}, []
+        self.core = "/api/v1/namespaces/trustee"
+        self.coco = "/apis/confidentialcontainers.org/v1alpha1/namespaces/trustee"
+        self.add(self.coco + "/trusteeconfigs/saw-trustee", spec={"profileType": "Restricted"},
+                 status={"kbsConfigRef": {"apiVersion": "confidentialcontainers.org/v1alpha1", "kind": "KbsConfig",
+                                         "name": "saw-trustee-kbs-config", "namespace": "trustee"}})
+        self.add(self.coco + "/kbsconfigs/saw-trustee-kbs-config", owner=("TrusteeConfig", "trustee-uid"),
+                 spec={"kbsConfigMapName": "saw-trustee-kbs-config", "kbsSecretResources": ["provider-staging"],
+                       "kbsAttestationPolicyConfigMapName": "saw-trustee-attestation-policy-cpu",
+                       "kbsResourcePolicyConfigMapName": "saw-trustee-resource-policy",
+                       "kbsRvpsRefValuesConfigMapName": "saw-trustee-rvps-reference-values"}, status={"isReady": True})
+        self.add(self.core + "/secrets/public-references", data={"bundle.json": base64.b64encode(
+            configure.canonical(bundle).encode()).decode()})
+        for suffix in ("kbs-config", "attestation-policy-cpu", "resource-policy", "rvps-reference-values"):
+            data = {"kbs-config.toml": '[http_server]\ninsecure_http=false\nprivate_key="/etc/https-key/privateKey"\n'
+                    'certificate="/etc/https-cert/certificate"\n[admin]\nauthorization_mode="DenyAll"\n'
+                    '[attestation_token]\ninsecure_header_jwk=false\nattestation_token_type="CoCo"\n'
+                    'trusted_certs_paths=["/etc/attestation-cert/token.crt"]\n[attestation_service]\ntype="coco_as_builtin"\n'
+                    '[attestation_service.verifier_config.snp_verifier]\n'
+                    'vcek_sources=[{type="OfflineStore"},{type="KDS"}]\n'} if suffix == "kbs-config" else {}
+            self.add(self.core + "/configmaps/saw-trustee-" + suffix,
+                     owner=("TrusteeConfig", "trustee-uid"), data=data)
+
+    def add(self, path, owner=None, **fields):
+        meta = {"name": path.rsplit("/", 1)[1], "resourceVersion": "1", "uid": "object-uid", "generation": 1}
+        if "/trusteeconfigs/" in path:
+            meta["uid"] = "trustee-uid"
+        if owner:
+            meta["ownerReferences"] = [{"kind": owner[0], "uid": owner[1], "controller": True}]
+        self.objects[path] = dict(metadata=meta, **fields)
+
+    def request(self, method, path, body=None):
+        obj = self.objects[path]
+        if method == "GET":
+            return deepcopy(obj)
+        assert method == "PATCH"
+        assert body[0] == {"op": "test", "path": "/metadata/resourceVersion",
+                           "value": obj["metadata"]["resourceVersion"]}
+        self.writes.append((path, deepcopy(body)))
+        obj[body[1]["path"].removeprefix("/")] = deepcopy(body[1]["value"])
+        obj["metadata"]["resourceVersion"] = str(int(obj["metadata"]["resourceVersion"]) + 1)
+        return deepcopy(obj)
+
+    def deployed(self):
+        versions = ",".join(obj["metadata"]["name"] + ":" + obj["metadata"]["resourceVersion"]
+                            for path, obj in self.objects.items() if "/configmaps/" in path)
+        self.add("/apis/apps/v1/namespaces/trustee/deployments/trustee-deployment", owner=("KbsConfig", "object-uid"),
+                 spec={"replicas": 1, "template": {"metadata": {"annotations": {
+                     "kbs.confidentialcontainers.org/configmap-versions": versions}}}},
+                 status={"observedGeneration": 1, "updatedReplicas": 1, "availableReplicas": 1,
+                         "readyReplicas": 1, "replicas": 1})
+
+
+@pytest.mark.parametrize("hardware,airgap", [("amd-snp", False), ("amd-snp", True),
+                                           ("intel-tdx", False), ("intel-tdx", True), ("azure-peerpods", False)])
+def test_reconcile_is_idempotent_and_preserves_bridge_membership(hardware, airgap):
+    api = OperatorAPI(hardware, airgap)
+    if hardware == "amd-snp" and airgap:
+        api.config["snpVcekSecrets"] = [{"secretName": "vcek-one", "hwid": "a" * 128}]
+    assert configure.reconcile(api.config, api)["status"] == "configured"
+    before = len(api.writes)
+    assert configure.reconcile(api.config, api)["status"] == "unchanged"
+    assert len(api.writes) == before
+    spec = api.objects[api.coco + "/kbsconfigs/saw-trustee-kbs-config"]["spec"]
+    assert spec["kbsSecretResources"] == ["provider-staging"]
+    assert spec["kbsResourcePolicyConfigMapName"] == "saw-trustee-resource-policy"
+    api.deployed()
+    assert configure.rollout_ready(api.config, api)["status"] == "ready"
+    assert len(api.writes) == before  # readiness is read only
+
+
+@pytest.mark.parametrize("failure", ["digest", "owner", "map-ref", "restricted", "token-trust", "offline-cache"])
+def test_invalid_configuration_never_partially_publishes_policy(failure):
+    api = OperatorAPI()
+    if failure == "digest": api.config["referenceSHA256"] = "0" * 64
+    elif failure == "owner":
+        api.objects[api.core + "/configmaps/saw-trustee-rvps-reference-values"]["metadata"]["ownerReferences"] = []
+    elif failure == "map-ref":
+        api.objects[api.coco + "/kbsconfigs/saw-trustee-kbs-config"]["spec"]["kbsResourcePolicyConfigMapName"] = "foreign"
+    elif failure in {"restricted", "token-trust"}:
+        cm = api.objects[api.core + "/configmaps/saw-trustee-kbs-config"]["data"]
+        before, after = ('"DenyAll"', '"AllowAll"') if failure == "restricted" else ('"CoCo"', '"JWT"')
+        cm["kbs-config.toml"] = cm["kbs-config.toml"].replace(before, after)
+    else: api.config["airgap"] = True
+    with pytest.raises(bridge.BridgeError):
+        configure.reconcile(api.config, api)
+    assert api.writes == []
+
+
+@pytest.mark.parametrize("failure", ["not-configured", "old-cm-version", "old-generation", "old-replica", "foreign-owner"])
+def test_access_gate_rejects_incomplete_or_unapproved_rollout(failure):
+    api = OperatorAPI()
+    if failure != "not-configured": configure.reconcile(api.config, api)
+    api.deployed()
+    deployment = api.objects["/apis/apps/v1/namespaces/trustee/deployments/trustee-deployment"]
+    if failure == "old-cm-version":
+        deployment["spec"]["template"]["metadata"]["annotations"]["kbs.confidentialcontainers.org/configmap-versions"] = ""
+    elif failure == "old-generation": deployment["status"]["observedGeneration"] = 0
+    elif failure == "old-replica": deployment["status"]["replicas"] = 2
+    elif failure == "foreign-owner": deployment["metadata"]["ownerReferences"] = []
+    before = len(api.writes)
+    with pytest.raises(bridge.BridgeError): configure.rollout_ready(api.config, api)
+    assert len(api.writes) == before
+
+
+@pytest.mark.parametrize("cidr", ["0.0.0.0/0", "10.0.0.0/24", "::/0", "127.0.0.1/32", "bad-address"])
+def test_workload_allowance_rejects_broad_or_invalid_sources(cidr):
+    script = FILES.parents[2] / "scripts/trustee-workload-access.py"
+    spec = importlib.util.spec_from_file_location("trustee_access", script)
+    access = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(access)
+    with pytest.raises((bridge.BridgeError, ValueError)):
+        access.allowance({}, None, [cidr])
+
+
+def test_retiring_a_registration_cannot_reassign_its_old_measured_identity():
+    import base64
+    import hashlib
+    api = OperatorAPI()
+    configure.reconcile(api.config, api)
+    api.writes.clear()
+    reference = api.objects[api.core + "/secrets/public-references"]["data"]
+    bundle = json.loads(base64.b64decode(reference["bundle.json"]))
+    resource = api.config["resources"][0]
+    resource.update(name="saw-cc-" + "b" * 56, registrationID="2" * 16,
+                    owner={"issuer": "https://issuer.example", "subject": "another-owner"})
+    bundle["registrations"][0].update(resource=resource["name"], registrationID=resource["registrationID"], owner=resource["owner"])
+    raw = configure.canonical(bundle).encode()
+    reference["bundle.json"] = base64.b64encode(raw).decode()
+    api.config["referenceSHA256"] = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(bridge.BridgeError, match="belonged to a different"):
+        configure.reconcile(api.config, api)
+    assert api.writes == []
+
+
+def test_workload_allowance_requires_rollout_and_only_opens_the_selected_sources(monkeypatch):
+    script = FILES.parents[2] / "scripts/trustee-workload-access.py"
+    spec = importlib.util.spec_from_file_location("trustee_access", script)
+    access = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(access)
+    monkeypatch.setattr(access, "rollout_ready", configure.rollout_ready)
+    api = OperatorAPI()
+    configure.reconcile(api.config, api)
+    api.deployed()
+    policy = access.allowance(api.config, api, ["10.1.2.3/32", "2001:db8::1/128"])
+    assert policy["metadata"]["name"] == "saw-trustee-attested-guests"
+    assert policy["spec"]["ingress"] == [{"from": [
+        {"ipBlock": {"cidr": "10.1.2.3/32"}}, {"ipBlock": {"cidr": "2001:db8::1/128"}}],
+        "ports": [{"protocol": "TCP", "port": 8080}]}]

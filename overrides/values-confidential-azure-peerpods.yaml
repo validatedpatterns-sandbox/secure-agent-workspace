@@ -1,0 +1,26 @@
+# Selected only for an explicit confidential hardware profile. Public settings only.
+clusterGroup:
+  applications:
+    saw-kata:
+      overrides: &confidential-overrides
+      - name: global.confidential.enabled
+        value: '{{ .Values.global.confidential.enabled }}'
+        forceString: false
+      - name: global.confidential.hardware
+        value: '{{ .Values.global.confidential.hardware }}'
+        forceString: true
+      - name: global.confidential.airgap
+        value: '{{ .Values.global.confidential.airgap }}'
+        forceString: false
+    saw-trustee:
+      # OpenShift service-ca owns the injected public CA data.
+      ignoreDifferences:
+      - group: ''
+        kind: ConfigMap
+        name: saw-trustee-service-ca
+        namespace: trustee-operator-system
+        jsonPointers: [/data]
+      overrides: *confidential-overrides
+      extraValueFiles:
+      - /overrides/trustee-registrations.yaml
+      - /overrides/saw-trustee-azure-peerpods.yaml

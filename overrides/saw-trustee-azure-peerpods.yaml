@@ -1,0 +1,8 @@
+trustee:
+  hardware:
+    profile: azure-peerpods
+    baremetal: false
+    snp: true
+    tdx: false
+  tls:
+    serviceCA: true

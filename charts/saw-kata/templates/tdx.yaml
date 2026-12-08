@@ -1,0 +1,69 @@
+{{- if and .Values.global.confidential.enabled (eq .Values.global.confidential.hardware "intel-tdx") }}
+# Ported from coco-pattern c39c7ab1 (Apache-2.0). No GPU operator or device
+# requests: only the CPU supervisor needs a confidential VM.
+apiVersion: deviceplugin.intel.com/v1
+kind: SgxDevicePlugin
+metadata:
+  name: saw-sgx
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  image: registry.connect.redhat.com/intel/intel-sgx-plugin@sha256:4ac8769c4f0a82b3ea04cf1532f15e9935c71fe390ff5a9dc3ee57f970a65f0b
+  enclaveLimit: 110
+  provisionLimit: 110
+  logLevel: 4
+  nodeSelector:
+    intel.feature.node.kubernetes.io/sgx: 'true'
+---
+apiVersion: trustedservices.intel.com/v1
+kind: TdxQuoteGenerationService
+metadata:
+  name: intel-tdx-dcap
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  platformRegistration:
+{{- if .Values.global.confidential.airgap }}
+    Offline: {}
+{{- else }}
+    Online:
+      apiKeySecretName: {{ .Values.bareMetal.dcap.pcsApiKeySecret }}
+{{- end }}
+  nodeSelector: ['intel.feature.node.kubernetes.io/sgx=true']
+---
+# Scope SCC use to the quote-generation service account in its namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: saw-tdx-qgs-scc
+  namespace: {{ .Values.bareMetal.dcap.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.bareMetal.dcap.serviceAccountName }}
+    namespace: {{ .Values.bareMetal.dcap.namespace }}
+{{- if not .Values.global.confidential.airgap }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .Values.bareMetal.dcap.pcsApiKeySecret }}
+  namespace: {{ .Values.bareMetal.dcap.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  refreshInterval: 1m
+  secretStoreRef: {{ .Values.bareMetal.dcap.secretStore | toJson }}
+  target:
+    name: {{ .Values.bareMetal.dcap.pcsApiKeySecret }}
+    creationPolicy: Owner
+  data:
+    - secretKey: api-key
+      remoteRef:
+        key: {{ .Values.bareMetal.dcap.vaultPath | quote }}
+        property: api-key
+{{- end }}
+{{- end }}

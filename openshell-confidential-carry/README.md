@@ -56,3 +56,7 @@ guest memory with `emptyDir.medium: Memory`. Kata creates guest tmpfs volumes;
 their contents count against guest RAM and vanish with the VM. Substituted or
 duplicate temporary volumes are rejected. Bootstrap identity mounts keep their
 existing source, and Azure keeps its existing volume configuration.
+
+Native confidential supervisors also disable service-link environment injection.
+Their measured policy approves the declared environment and explicit Kubernetes
+API endpoint; unrelated Services in the workspace must not add runtime variables.

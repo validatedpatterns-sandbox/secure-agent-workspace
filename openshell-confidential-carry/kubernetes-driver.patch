@@ -189,10 +189,10 @@ index 9f2b1806..a373693d 100644
              allowed_pod_labels: args.allowed_pod_labels,
              sa_token_ttl_secs: args.sa_token_ttl_secs,
 diff --git a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
-index 807a021f..84117558 100644
+index 807a021f..c53f65fd 100644
 --- a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
 +++ b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
-@@ -645,6 +645,181 @@ pub fn supervisor_pod(
+@@ -645,6 +645,187 @@ pub fn supervisor_pod(
      })
  }
  
@@ -229,6 +229,10 @@ index 807a021f..84117558 100644
 +        return Err("confidential supervisor memory override is not approved".into());
 +    }
 +    annotations.insert(key.into(), "2048".into());
++    // Service-derived environment variables vary as workspace Services appear.
++    // Native guest policies approve the declared environment and explicit API
++    // endpoint; do not inject unrelated per-namespace Service discovery values.
++    spec.enable_service_links = Some(false);
 +    // Kata maps medium=Memory to tmpfs inside the confidential VM, rather than
 +    // sharing host memory or relying on CDH's encrypted block-volume tools.
 +    for volume in volumes
@@ -268,7 +272,9 @@ index 807a021f..84117558 100644
 +    #[test]
 +    fn native_vm_reservation_covers_pinned_ram_and_overhead() {
 +        let mut pod = native_pod();
++        pod.spec.as_mut().unwrap().enable_service_links = Some(true);
 +        configure_confidential_memory(&mut pod).unwrap();
++        assert_eq!(pod.spec.as_ref().unwrap().enable_service_links, Some(false));
 +        assert_eq!(
 +            pod.metadata.annotations.as_ref().unwrap()["io.katacontainers.config.hypervisor.default_memory"],
 +            "2048"

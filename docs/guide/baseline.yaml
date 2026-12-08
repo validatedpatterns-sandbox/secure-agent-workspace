@@ -1,0 +1,15 @@
+# Pinned sources and change requests (the baseline). Written by tools/guide/fetch.py.
+captured: '2026-12-08'
+sources:
+- id: saw
+  repo: https://github.com/validatedpatterns-sandbox/secure-agent-workspace
+  ref: main
+  commit: 79830e375c1dbe737b4c7b1e471633071743bab3
+- id: openshell
+  repo: https://github.com/NVIDIA/OpenShell
+  ref: HEAD
+  commit: c8053c7cce54a9dc1b4996b70ddb525f22197957
+- id: openshift-docs
+  repo: openshift/openshift-docs
+  ref: enterprise-4.22
+  commit: f2f4c959b874ec2412d50288f6295b81e95f5530

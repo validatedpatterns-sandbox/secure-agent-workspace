@@ -1,0 +1,48 @@
+schema: 1
+
+title: "Secure Agent Workspace"
+
+format: antora
+
+personas:
+  - id: admin
+    title: Administrator
+    start: admin/index
+  - id: user
+    title: User
+    start: user/index
+
+sections:
+  - id: overview
+    title: Overview
+    voice: concepts
+  - id: admin
+    title: Admin guide
+    voice: technical
+  - id: user
+    title: User guide
+    voice: technical
+  - id: reference
+    title: Reference
+    voice: reference
+
+rigor: standard
+
+internal:
+  enabled: false
+  confidential_terms: []
+  confidential_patterns: []
+
+validate:
+  extra_queries: []
+
+drift:
+  schedule: "off"
+
+upstream:
+  target: github
+
+branding:
+  logo_text: "Secure Agent Workspace"
+  theme: neutral
+  footer: none

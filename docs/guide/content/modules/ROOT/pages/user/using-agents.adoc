@@ -1,0 +1,141 @@
+= Using agents
+
+// Sources:
+// saw:README.md:1-5
+// saw:README.md:69
+// saw:README.md:322-340
+// saw:docs/bom-architecture.md:134-140
+// saw:Makefile-quickstart:497-513
+// saw:docs/deployment-guide.md:785-792
+// saw:scripts/saw-tui.sh:1-32
+// saw:scripts/openshell-saw-gui.sh:1-54
+// saw:scripts/sandbox-ui.sh:1-10
+
+SAW gives you four ways to interact with an agent in your workspace: a browser UI, a terminal UI (TUI), a graphical UI (GUI), and a direct shell.
+Which one you choose depends on the sandbox type, whether you need a graphical interface, and what you plan to do in the session.
+
+Every sandbox runs an OpenClaw gateway.
+OpenClaw sandboxes contain a standalone OpenClaw agent.
+NemoClaw sandboxes add a NemoClaw supervisor that manages the agent and its inference routing.
+Both sandbox types expose the same TUI, GUI, and browser access through the OpenClaw gateway.
+
+== Browser UI
+
+The `sandbox-ui` target lists the browser routes for all sandbox web UIs in your workspace.
+
+. Run the target.
++
+[source,bash]
+----
+make sandbox-ui
+----
++
+The output shows one line per sandbox with the sandbox name, workspace, and URL.
+
+. Open the URL in your browser.
+
+This method is useful when you want to view or interact with the agent through the sandbox's built-in web interface without setting up a tunnel.
+
+== Terminal UI
+
+The terminal UI launches an OpenClaw TUI session inside the sandbox.
+Use `openclaw-tui` for an OpenClaw sandbox and `nemoclaw-tui` for a NemoClaw sandbox.
+
+=== OpenClaw TUI
+
+. Set `SANDBOX_NAME` and run the target.
++
+[source,bash]
+----
+SANDBOX_NAME=notebook make openclaw-tui
+----
++
+The TUI opens in your terminal and connects to the OpenClaw gateway running inside the sandbox.
+
+=== NemoClaw TUI
+
+NemoClaw sandboxes require the `WORKSPACE` variable to identify the non-default workspace.
+
+. Set `SANDBOX_NAME`, `WORKSPACE`, and run the target.
++
+[source,bash]
+----
+SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make nemoclaw-tui
+----
++
+The TUI opens in your terminal and connects to the same OpenClaw gateway.
+The NemoClaw supervisor manages the agent session, including inference routing.
+
+[NOTE]
+====
+Both `openclaw-tui` and `nemoclaw-tui` run the same `openclaw tui` command inside the sandbox.
+The difference is which sandbox image and supervisor the target is designed for.
+====
+
+== Graphical UI
+
+The GUI target opens the OpenClaw web UI through an SSH tunnel from your workstation to the sandbox.
+
+. Set `SANDBOX_NAME` and, optionally, `GUI_PORT`, then run the target.
++
+[source,bash]
+----
+SANDBOX_NAME=notebook GUI_PORT=18790 make openclaw-gui
+----
++
+The default port is `18789`.
+If that port is already in use on your workstation, set `GUI_PORT` to a free port.
+
+. When the tunnel is ready, open the URL printed in the terminal.
+
+. When prompted for a password, enter the value of `gateway.auth.password` from the sandbox's `/sandbox/.openclaw/openclaw.json`.
+
+A `nemoclaw-gui` target works the same way for NemoClaw sandboxes.
+
+== Shell access
+
+To run commands directly inside a sandbox, use `openshell sandbox exec`.
+
+. Open a shell in a sandbox in the default workspace.
++
+[source,bash]
+----
+openshell sandbox exec -n notebook -- sh
+----
+
+. For a sandbox in a non-default workspace, add the `--workspace` flag.
++
+[source,bash]
+----
+openshell sandbox exec -n cuda-sandbox --workspace cuda-dev -- sh
+----
+
+[IMPORTANT]
+====
+Do not use `openshell sandbox connect` for shell access.
+In SAW sandboxes the main process is `sleep infinity` (started without a terminal), so `connect` shows nothing.
+Use `exec` instead.
+====
+
+== Choosing an access method
+
+[cols="1,2,1"]
+|===
+| Method | When to use it | Target
+
+| Browser UI
+| View sandbox web UIs without a local tunnel
+| `make sandbox-ui`
+
+| Terminal UI
+| Interactive agent conversations from the terminal
+| `make openclaw-tui` or `make nemoclaw-tui`
+
+| Graphical UI
+| Full web UI with local port forwarding
+| `make openclaw-gui` or `make nemoclaw-gui`
+
+| Shell
+| Run commands or debug inside the sandbox
+| `openshell sandbox exec`
+|===

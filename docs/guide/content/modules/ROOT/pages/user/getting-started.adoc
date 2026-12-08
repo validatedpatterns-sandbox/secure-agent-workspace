@@ -1,0 +1,96 @@
+= Getting started
+
+// Sources:
+// saw:README.md:306-316
+// saw:README.md:318-320
+// saw:README.md:332-334
+// saw:Makefile-quickstart:410-412
+// saw:Makefile-quickstart:445-446
+// saw:Makefile-quickstart:371-373
+// saw:Makefile-quickstart:414-415
+
+Before you can interact with an agent or list sandboxes, you need to authenticate through Keycloak and register your workspace's gateway with the OpenShell CLI.
+Your administrator will tell you which workspace name to use.
+
+== Sign in and configure
+
+. **Get your Keycloak password.**
++
+Ask your administrator, or run the following command from the SAW repository clone.
+It copies the password to the clipboard without printing it.
++
+[source,bash]
+----
+make keycloak-password KC_USER=<your-user>
+----
++
+Replace `<your-user>` with your Keycloak username.
+
+. **Sign in through Keycloak.**
++
+[source,bash]
+----
+make login
+----
++
+This opens a browser window for the Keycloak sign-in page.
+Enter your username and password to authenticate.
+
+. **Set your workspace name.**
++
+[source,bash]
+----
+export OPENSHELL_SAW_NAME=<your-user>
+----
++
+Replace `<your-user>` with the workspace name your administrator assigned to you.
+
+. **Configure the OpenShell CLI.**
++
+[source,bash]
+----
+make saw-configure
+----
++
+This registers the gateway and signs the CLI in to your workspace.
+
+== Verify access
+
+. **List your sandboxes.**
++
+[source,bash]
+----
+openshell sandbox list
+----
++
+Check: the command completes without an error.
++
+[source,bash]
+----
+openshell sandbox list
+----
+// expect: exit 0
+
+. **Confirm your identity.**
++
+[source,bash]
+----
+make whoami
+----
++
+Check: the output shows your OIDC identity and token status.
++
+[source,bash]
+----
+make whoami
+----
+// expect: exit 0
+
+== Session tips
+
+Tokens last up to 24 hours.
+If a command fails because you are signed out, run `openshell gateway login $OPENSHELL_SAW_NAME` to refresh the token.
+
+To sign out, run `make logout`.
+
+Once you have verified access, continue with xref:user/using-agents.adoc[Using agents] to open an agent session.

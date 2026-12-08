@@ -1,0 +1,132 @@
+diagram: saw-architecture
+claims:
+  # --- frames ---------------------------------------------------------------
+  - id: cluster
+    kind: contains
+    elements: [f_cluster, f_cluster__title]
+    text: Every SAW component shown here runs inside one OpenShift cluster, deployed by Argo CD from the administrator's fork.
+    sources: ["saw:README.md:60-72"]
+  - id: workspace-namespace
+    kind: contains
+    elements: [f_ns, f_ns__title]
+    text: Each user's workspace lives in its own namespace, saw-<name>, which holds the gateway, the supervisor, the sandbox, and the credential proxy.
+    sources: ["saw:README.md:74-81"]
+  - id: agents-namespace
+    kind: contains
+    elements: [f_oa, f_oa__title]
+    text: The governance service runs in the shared openshell-agents namespace, not in a user's workspace namespace.
+    sources: ["saw:README.md:74-81"]
+
+  # --- boxes ----------------------------------------------------------------
+  - id: admin-workstation
+    kind: label
+    elements: [b_admin]
+    text: The administrator installs SAW from their own workstation, with oc, make saw-init, and ./pattern.sh make install.
+    sources: ["saw:README.md:113-164"]
+  - id: user-workstation
+    kind: label
+    elements: [b_user]
+    text: The user signs in and reaches the workspace from their own machine with make login and the openshell CLI.
+    sources: ["saw:README.md:306-320"]
+  - id: argo
+    kind: label
+    elements: [b_argo]
+    text: Argo CD, through the Validated Patterns framework, is how everything including users reaches the cluster from Git.
+    sources: ["saw:README.md:65-72"]
+  - id: vault
+    kind: label
+    elements: [b_vault]
+    text: Vault plus the External Secrets Operator is the secret path that keeps provider keys outside the sandbox.
+    sources: ["saw:README.md:65-72", "saw:docs/deployment-guide.md:210-222"]
+  - id: keycloak
+    kind: label
+    elements: [b_kc]
+    text: Red Hat Build of Keycloak provides OIDC sign-in for the CLI and the web UIs.
+    sources: ["saw:README.md:65-72"]
+  - id: gateway
+    kind: label
+    elements: [b_gw]
+    text: The OpenShell gateway is the control plane; it manages sandbox lifecycles and provides connectivity and management to end users and operators.
+    sources: ["openshell:docs/about/architecture.mdx:18-24"]
+  - id: supervisor
+    kind: label
+    elements: [b_sup]
+    text: The supervisor sits on the trusted side of the boundary; it checks requests against policy, supplies credentials, resolves DNS, and opens approved connections.
+    sources: ["openshell:docs/about/architecture.mdx:28-37"]
+  - id: sandbox
+    kind: label
+    elements: [b_sbx]
+    text: The sandbox lives inside the boundary with the agent, owns the agent's processes, and forwards TCP and DNS traffic to the supervisor.
+    sources: ["openshell:docs/about/architecture.mdx:28-37"]
+  - id: credential-proxy
+    kind: label
+    elements: [b_prx]
+    text: In the default proxy mode, provider keys stay in the namespace proxy, outside the VM; the VM receives only metadata, markers, and the public proxy CA.
+    sources: ["saw:docs/credential-isolation.md:5-8"]
+  - id: interceptor
+    kind: label
+    elements: [b_gov]
+    text: The governance interceptor runs as a Kubernetes Pod and intercepts gRPC calls from the OpenShell gateway.
+    sources: ["saw:docs/governance-interceptor.md:1-8"]
+  - id: provider
+    kind: label
+    elements: [b_prov]
+    text: The inference provider API is the upstream endpoint the proxy forwards to after substituting the real key.
+    sources: ["saw:docs/credential-isolation.md:132-141"]
+
+  # --- arrows ---------------------------------------------------------------
+  - id: admin-installs
+    kind: connects
+    elements: [a_admin_argo, l_admin_argo]
+    text: The administrator forks the repository, pushes it, and runs ./pattern.sh make install; Argo CD then deploys the platform from that fork.
+    sources: ["saw:README.md:117-158", "saw:README.md:60-63"]
+  - id: argo-syncs
+    kind: connects
+    elements: [a_argo_ns, l_argo_ns]
+    text: Argo CD deploys the platform and turns each entry in overrides/saw-users.yaml into a workspace namespace.
+    sources: ["saw:README.md:60-63"]
+  - id: keys-to-proxy
+    kind: connects
+    elements: [a_vault_prx, l_vault_prx]
+    text: External Secrets pulls provider keys from Vault into Kubernetes Secrets that are mounted only into the credential proxy Pod, not into the VM.
+    sources: ["saw:docs/deployment-guide.md:210-222", "saw:docs/credential-isolation.md:5-8"]
+  - id: user-signs-in
+    kind: connects
+    elements: [a_user_kc, l_user_kc]
+    text: The user signs in through Keycloak; make login opens the browser for Keycloak sign-in.
+    sources: ["saw:README.md:306-320"]
+  - id: user-reaches-gateway
+    kind: connects
+    elements: [a_user_gw, l_user_gw]
+    text: The user reaches the gateway through the <name>-gateway Route on port 17670 with TLS passthrough.
+    sources: ["saw:docs/deployment-guide.md:401-407"]
+  - id: gateway-to-supervisor
+    kind: connects
+    elements: [a_gw_sup, l_gw_sup]
+    text: The supervisor connects back to the gateway for policy, credentials, logs, and interactive sessions.
+    sources: ["openshell:docs/about/architecture.mdx:18-24"]
+  - id: supervisor-to-sandbox
+    kind: connects
+    elements: [a_sup_sbx, l_sup_sbx]
+    text: The supervisor and the sandbox talk over the OpenShell Sandbox Protocol, one HTTP/2 connection authenticated with TLS and a sandbox JWT.
+    sources: ["openshell:docs/about/architecture.mdx:55-65"]
+  - id: sandbox-to-proxy
+    kind: connects
+    elements: [a_sbx_prx, l_sbx_prx]
+    text: The sandbox driver sends HTTPS traffic to the namespace proxy using https_proxy and carries only nonsecret markers.
+    sources: ["saw:docs/credential-isolation.md:128-134"]
+  - id: proxy-to-provider
+    kind: connects
+    elements: [a_prx_prov, l_prx_prov]
+    text: For a bound host the proxy replaces the markers with the real key and forwards to the provider; CONNECT is accepted only for an allowlisted hostname on port 443.
+    sources: ["saw:docs/credential-isolation.md:132-141"]
+  - id: gateway-to-interceptor
+    kind: connects
+    elements: [a_gw_gov, l_gw_gov]
+    text: The gateway calls the interceptor over gRPC at the configured endpoint with failure_policy fail_closed, so an unreachable interceptor denies every bound operation.
+    sources: ["saw:docs/governance-interceptor.md:160-191"]
+
+  # --- legend ---------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_title, lg_tx0, lg_tx1, lg_tx2, lg_tx3]

@@ -10,6 +10,7 @@ quickstart, and the supported-provider and secrets tables.
 
 | Doc | What it covers |
 |---|---|
+| [Secure Agent Workspace guide](https://validatedpatterns-sandbox.github.io/secure-agent-workspace/guide/index.html) | Browse the admin, user, architecture, and reference pages |
 | [Deployment guide](deployment-guide.md) | End-to-end deployment (GitOps and quickstart), network architecture, operator quick reference, live test |
 | [Self-service portal — user guide](rhdh-user-guide.md) | Step-by-step: request a workspace from Red Hat Developer Hub, open its sandbox, and verify each step |
 

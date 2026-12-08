@@ -1,0 +1,520 @@
+= Make targets
+
+// Sources:
+// saw:Makefile:1-20
+// saw:Makefile-common:7-59
+// saw:Makefile-quickstart:133-822
+// saw:README.md:135-163,306-334,507-539,573-616,626-647
+
+The SAW repository provides Make targets for common lifecycle operations.
+Run `make help` to list all targets with their descriptions.
+Targets are defined across three files: `Makefile`, `Makefile-quickstart`, and `Makefile-common`.
+
+This page groups the documented targets by function.
+For task-oriented instructions, follow the cross-references at the end of each section.
+
+== Setup
+
+Targets that prepare the cluster and install the pattern.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make help`
+| Print all available targets with descriptions.
+
+| `make prereqs-check`
+| Check required tools and cluster capacity before installing the pattern.
+
+| `make quickstart-prereqs-check`
+| Check tools, capacity, CNV, and RHBK before the quickstart path.
+
+| `make storage-class-check`
+| Verify that a default StorageClass exists for VM disks. Offers to reuse an existing class or enable HPP.
+
+| `make saw-init`
+| Prepare the cluster before install: storage, SSH keys, OIDC CA check, gateway image, and container prerequisites. Safe to run again.
+
+| `make check-oidc-ca`
+| Check whether the OIDC issuer requires a CA bundle.
+
+| `make ssh-key-generate`
+| Generate or recover the SSH public key without replacing the private key.
+
+| `make show`
+| Display the Ansible template that `make install` would apply.
+
+| `make install`
+| Install the pattern onto the cluster (loads secrets if configured). Calls `make pattern-install`.
+
+| `make pattern-install`
+| Install the Validated Pattern through the framework.
+
+| `make operator-deploy`
+| Install the pattern operator without loading secrets.
+
+| `make operator-upgrade`
+| Upgrade the pattern operator without loading secrets.
+
+| `make load-secrets`
+| Load secrets from `~/values-secret.yaml` into Vault (unless disabled in `values-global.yaml`).
+|===
+
+See xref:admin/installation.adoc[Installation] and xref:admin/quickstart.adoc[Quickstart].
+
+== Image builds
+
+Targets that build container and VM images in the cluster or locally.
+Set `IMAGE_REPO` to push images to a registry; without it, images stay in the build namespace.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make container-notebook-image`
+| Build the notebook image for OpenShift namespace UIDs and print the public site values.
+
+| `make sandbox-build`
+| Build the NemoClaw sandbox image in-cluster. `IMAGE_REPO` opts into pushing.
+
+| `make cli-build`
+| Build the NemoClaw CLI image in-cluster. `IMAGE_REPO` opts into pushing.
+
+| `make gateway-build`
+| Build the gateway VM image with the configured container runtime.
+
+| `make gateway-build-podman`
+| Build the Podman gateway image. Set `GATEWAY_GPU=true` for a GPU-enabled variant.
+
+| `make governance-interceptor-build`
+| Build the governance interceptor in-cluster. `IMAGE_REPO` opts into pushing.
+
+| `make governance-interceptor-build-local`
+| Build the governance interceptor image in the cluster without pushing.
+
+| `make credential-proxy-build`
+| Build the credential proxy image in-cluster in `BUILD_NS`.
+
+| `make credential-proxy-image`
+| Build the credential proxy image locally with podman.
+
+| `make credential-proxy-pin`
+| Pin `charts/openshell-saw` to the published credential proxy image. Pass `COMMIT=<sha>` to pin a specific commit.
+
+| `make credential-proxy-pin-check`
+| Verify the pinned credential proxy image against GHCR and `credential-proxy/`.
+
+| `make images-mirror`
+| Mirror prebuilt images from GHCR to the internal registry.
+
+| `make harness-bundle-build`
+| Build `harness-bundles/$(HARNESS_BUNDLE)` as a local OCI image. Default bundle: `ds-default`.
+
+| `make harness-bundle-push`
+| Push `harness-bundles/$(HARNESS_BUNDLE)` to `HARNESS_REPO` and print the `harnessRef`.
+|===
+
+== User management
+
+Targets that manage Keycloak user accounts and credentials.
+Every user listed in `overrides/saw-users.yaml` gets a Keycloak account with a random password stored in a Secret.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make keycloak-add-users`
+| Create missing Keycloak users and store their passwords in Secrets. Pass `USERS_FILE=` to override the default `overrides/saw-users.yaml`.
+
+| `make keycloak-add-user`
+| Create one Keycloak user with a generated password, kept in a Secret. Set `KC_USER=<name>`.
+
+| `make keycloak-password`
+| Copy a user's password to the clipboard or name its Secret. Set `KC_USER=<name>`. Pass `SHOW=1` to print it.
+
+| `make keycloak-reset-password`
+| Reset one user's password in a Secret. Set `KC_USER=<name>`.
+
+| `make keycloak-passwords`
+| List all users with passwords stored in Keycloak Secrets.
+
+| `make keycloak-user-info`
+| Show a user's Keycloak subject (`ownerSubject`), enabled flag, and email. Set `KC_USER=<name>`.
+
+| `make keycloak-harden`
+| Apply password policy, account lockout, and disable self-registration on an existing realm.
+
+| `make keycloak-session-max`
+| Apply the chart's SSO session maximum to an existing realm.
+|===
+
+See xref:admin/user-management.adoc[User management].
+
+== Workspace operations
+
+Targets for authentication, provisioning, connecting to, and accessing workspaces.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make login`
+| Authenticate with the OIDC provider (opens the browser for Keycloak sign-in).
+
+| `make whoami`
+| Show current OIDC identity and token status.
+
+| `make logout`
+| Revoke the OIDC token and clear sandbox credentials.
+
+| `make saw-create`
+| Provision one SAW workspace. Set `OPENSHELL_SAW_NAME=<name>` and `DEPLOYMENT_MODE=vm`, `container`, or `kata`.
+
+| `make saw-preflight`
+| Check Kubernetes workspace prerequisites without changing the cluster. Applies to container and Kata modes only.
+
+| `make saw-configure`
+| Configure the OpenShell CLI for one gateway. Set `OPENSHELL_SAW_NAME=<name>`.
+
+| `make saw-vm-ssh`
+| Open a VM shell. Pass `CMD=<command>` to run one command instead of an interactive session.
+
+| `make saw-ssh`
+| Open a shell in a sandbox.
+
+| `make saw-restart`
+| Restart a VM workspace through guest poweroff to apply changed inputs.
+
+| `make saw-restart-pending`
+| Restart every SAW VM waiting for a restart. Set `CONFIRM=yes` to proceed; without it, the target lists the VMs.
+
+| `make saw-delete`
+| Uninstall one workspace and its owned namespace.
+
+| `make sandbox-ui`
+| List the sandbox web UI routes without credentials.
+
+| `make openclaw-tui`
+| Launch the OpenClaw terminal UI. Set `SANDBOX_NAME=<sandbox>`.
+
+| `make nemoclaw-tui`
+| Launch the NemoClaw terminal UI. Set `SANDBOX_NAME=<sandbox>` and `WORKSPACE=<workspace>`.
+
+| `make openclaw-gui`
+| Open the OpenClaw web UI. Set `SANDBOX_NAME=<sandbox>` and `GUI_PORT=<port>` (default: `18789`).
+
+| `make nemoclaw-gui`
+| Open the NemoClaw web UI. Set `SANDBOX_NAME=<sandbox>` and `WORKSPACE=<workspace>`.
+
+| `make portal-vault-setup`
+| Let the self-service portal write users' keys to Vault (policy and role).
+|===
+
+`make saw-tui` and `make saw-gui` are aliases for `make nemoclaw-tui` and `make nemoclaw-gui`.
+
+See xref:user/getting-started.adoc[Getting started] and xref:user/using-agents.adoc[Using agents].
+
+== Keycloak infrastructure
+
+Targets that deploy, verify, and remove the Keycloak instance and its OIDC configuration.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make keycloak-deploy`
+| Deploy Keycloak and its realm in `KEYCLOAK_NS`. Set `DEMO_ENABLED=true` for demo users.
+
+| `make keycloak-check`
+| Verify that the Keycloak in `KEYCLOAK_NS` is configured for OpenShell (realm, CLI client, roles).
+
+| `make keycloak-issuer`
+| Print the Keycloak OIDC issuer URL.
+
+| `make keycloak-register`
+| Register a user's Keycloak account and web UI redirect URIs. Set `KC_USER=<name>`.
+
+| `make keycloak-redirects`
+| List the dashboard client's redirect URIs and the web UI routes that have none yet.
+
+| `make keycloak-redirects-sync`
+| Register every workspace's web UI redirect URIs and remove entries for deleted workspaces.
+
+| `make keycloak-delete`
+| Uninstall Keycloak and its database.
+|===
+
+See xref:admin/quickstart.adoc[Quickstart] for the Keycloak deployment sequence.
+
+== Governance
+
+Targets for deploying the governance layer and managing provider profiles.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make governance-deploy`
+| Deploy the policy and interceptor in `NS`.
+
+| `make governance-delete`
+| Remove the quickstart policy and interceptor releases.
+
+| `make governance-profile-list`
+| List local profiles, or one gateway's profiles when `OPENSHELL_SAW_NAME` is set.
+
+| `make governance-profile-add`
+| Enable an existing profile on a workspace. Set `OPENSHELL_SAW_NAME=<name>` and `PROFILE_NAME=<profile>`.
+
+| `make governance-profile-remove`
+| Disable a provider profile on a workspace. Set `OPENSHELL_SAW_NAME=<name>` and `PROFILE_NAME=<profile>`.
+
+| `make governance-profile-create`
+| Create a profile from YAML. Set `OPENSHELL_SAW_NAME=<name>`, `PROFILE_NAME=<name>`, and `PROFILE_FILE=<path>`.
+
+| `make governance-demo`
+| Run the governance interceptor demo.
+
+| `make apf-keys`
+| Create the APF signing key (seed in `APF_SEED`, public key in the chart).
+
+| `make apf-bundle`
+| Sign `charts/governance-policy` into the APF bundle. Commit the result to your deployment branch.
+
+| `make apf-bundle-check`
+| Check the committed APF bundle: hashes, signature, and freshness.
+
+| `make governance-apf`
+| Quickstart: run APF as the governance interceptor. Set `GHCR_USER` and `GHCR_TOKEN`.
+|===
+
+See xref:admin/governance.adoc[Governance].
+
+== Monitoring
+
+Targets that report workspace and cluster status.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make saw-list`
+| List SAW virtual machines across namespaces.
+
+| `make saw-status`
+| Show the selected workspace's installation status. Set `OPENSHELL_SAW_NAME=<name>` and `DEPLOYMENT_MODE`.
+
+| `make saw-logs`
+| Follow the VM installer log. Set `OPENSHELL_SAW_NAME=<name>`. Pass `FOLLOW=false` to print the log without following.
+
+| `make status`
+| Show the status of all OpenShell resources across every SAW namespace and `NS`.
+|===
+
+See xref:admin/day2.adoc[Day-2 operations].
+
+== Testing and validation
+
+Targets for linting, local tests, end-to-end checks, and framework validation.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make lint`
+| Lint charts, shell syntax, and the Make interface.
+
+| `make lint-static`
+| Lint charts and shell syntax without running pytest.
+
+| `make lint-interface`
+| Test the public Make interface.
+
+| `make test`
+| Run local installer, chart, script, portal, and CLI tests.
+
+| `make test-installer`
+| Run the complete local Python test suite with uv.
+
+| `make test-deployment`
+| Run the live OpenShift deployment test.
+
+| `make test-dependencies`
+| Validate rendered charts and deployment dependencies.
+
+| `make e2e-workspace`
+| Check one workspace end to end: Argo CD, sandbox, OpenClaw inference, audit, and OCSF. Set `OPENSHELL_SAW_NAME=<name>` and `DEPLOYMENT_MODE`.
+
+| `make test-pattern-e2e`
+| Run end-to-end checks on a fresh cluster.
+
+| `make test-pattern-e2e-install`
+| Build and install the end-to-end deployment, keeping it ready for live checks.
+
+| `make test-pattern-e2e-live`
+| Run live behavior checks on the installed end-to-end deployment.
+
+| `make test-pattern-e2e-cleanup`
+| Clean an end-to-end run. Set `CI_RECOVERY_RUN_ID`.
+
+| `make test-harness-e2e`
+| Verify one SAW's harness bundle on the cluster.
+
+| `make test-credential-proxy`
+| Run credential proxy tests with race detection.
+
+| `make test-credential-isolation`
+| Verify credential isolation on a live SAW.
+
+| `make test-tool-gate`
+| Run tool-action gate tests (requires `node` on `PATH`).
+
+| `make catalog`
+| Regenerate the RHDH form and profile catalogs from `charts/saw-bom/profiles`.
+
+| `make catalog-check`
+| Fail when the generated profile catalogs are stale.
+
+| `make kata-operator-check`
+| Check the installed OSC Subscription and CSV before adding Kata users.
+
+| `make kata-worker-check`
+| Report firmware and verify KVM on selected local-Kata workers.
+
+| `make git-hooks`
+| Use the repo's git hooks (pre-commit regenerates the profile catalogs).
+
+| `make validate-prereq`
+| Verify pre-requisites (framework).
+
+| `make validate-origin`
+| Verify the git origin is available (framework).
+
+| `make validate-cluster`
+| Run cluster validations before installing (framework).
+
+| `make validate-schema`
+| Validate values files against the schema in `common/clustergroup` (framework).
+
+| `make argo-healthcheck`
+| Check whether all Argo CD applications are synced (framework).
+|===
+
+== Cleanup
+
+Targets that remove workspaces, the quickstart stack, or the entire pattern.
+
+[cols="1,2",options="header"]
+|===
+| Target | Description
+
+| `make quickstart-delete`
+| Remove quickstart Keycloak and image releases.
+
+| `make uninstall`
+| Uninstall the pattern, then clean operator state. Runs `make pre-uninstall` first.
+
+| `make pattern-uninstall`
+| Alias for `make uninstall`.
+
+| `make pre-uninstall`
+| Drain GitOps writers, then delete owned VMs before framework uninstall.
+
+| `make clean-stale-operators`
+| Inspect and remove stale CNV CRDs left by a previous install. Safe on a clean cluster.
+|===
+
+For the full uninstall sequence, run `./pattern.sh make pattern-uninstall` for a Validated Pattern deployment, or `make quickstart-delete` for a quickstart deployment.
+See xref:admin/installation.adoc[Installation].
+
+== Common variables
+
+Many targets accept variables on the command line or through the environment.
+
+[cols="1,2,1",options="header"]
+|===
+| Variable | Description | Default
+
+| `OPENSHELL_SAW_NAME`
+| Username whose workspace the target operates on.
+| (required by most workspace targets)
+
+| `DEPLOYMENT_MODE`
+| Workspace backend: `vm`, `container`, or `kata`.
+| `vm`
+
+| `KC_USER`
+| Keycloak username for password and user-info targets.
+| (required)
+
+| `NS`
+| Shared namespace for the golden image, image builds, and governance interceptor.
+| `openshell-agents`
+
+| `BUILD_NS`
+| Namespace for in-cluster image builds.
+| `openshell-agents`
+
+| `IMAGE_REPO`
+| Container image registry for built images. When set, build targets push images.
+| `ghcr.io/validatedpatterns-sandbox`
+
+| `IMAGE_TAG`
+| Tag applied to built images.
+| `latest`
+
+| `KEYCLOAK_NS`
+| Namespace where Keycloak is deployed.
+| `saw-keycloak`
+
+| `KEYCLOAK_REALM`
+| Keycloak realm name.
+| `openshell`
+
+| `CONTAINER_RUNTIME`
+| Container runtime used by gateway builds.
+| `podman`
+
+| `SANDBOX_NAME`
+| Name of the sandbox for TUI and GUI targets.
+| (required)
+
+| `WORKSPACE`
+| Workspace name for NemoClaw targets.
+| `default`
+
+| `GUI_PORT`
+| Local port for the GUI tunnel.
+| `18789`
+
+| `PROVIDER`
+| Inference provider name for quickstart `saw-create`.
+| (empty)
+
+| `MODEL`
+| Model name for quickstart `saw-create`.
+| (empty)
+
+| `PROFILES`
+| Comma-separated SAW-BOM profiles for `saw-create`.
+| (default: `data-science`)
+
+| `USERS_FILE`
+| User list file for `keycloak-add-users`.
+| `overrides/saw-users.yaml`
+
+| `GOVERNANCE_ENGINE`
+| Governance service: `interceptor` or `apf`.
+| `interceptor`
+
+| `PROFILE_NAME`
+| Governance profile name for profile targets.
+| (required)
+
+| `SSH_KEY_PATH`
+| Path to the SSH key pair (without extension).
+| `~/.generated-ssh-keys/sandbox-ssh`
+|===
+
+For pattern-wide configuration, see xref:reference/configuration.adoc[Configuration].

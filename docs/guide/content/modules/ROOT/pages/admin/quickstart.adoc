@@ -1,0 +1,178 @@
+= Quickstart
+
+// Sources:
+// saw:README.md:135-143
+// saw:README.md:456-505
+// saw:README.md:507-524
+// saw:docs/deployment-guide.md:667-690
+// saw:docs/deployment-guide.md:486-495
+// saw:docs/deployment-guide.md:886-888
+
+The quickstart deploys a single VM workspace with Make targets, without Argo CD or Vault.
+Use it to evaluate SAW on a cluster before committing to the full xref:admin/installation.adoc[Installation].
+The full installation adds Argo CD, Vault, External Secrets, and the self-service portal for multi-user environments.
+
+Complete the xref:admin/prerequisites.adoc[Prerequisites] before you begin.
+The quickstart requires the same operators and CLI tools as the full installation, with one addition: install the OpenShift Virtualization and Red Hat Build of Keycloak operators from OperatorHub, then create a `HyperConverged` resource so the virtualization components are available.
+
+[source,yaml]
+----
+apiVersion: hco.kubevirt.io/v1beta1
+kind: HyperConverged
+metadata:
+  name: kubevirt-hyperconverged
+  namespace: openshift-cnv
+spec: {}
+----
+
+The quickstart sets its secrets directly and does not use External Secrets.
+
+== Deploy
+
+. **Clone the repository and log in.**
++
+[source,bash]
+----
+git clone https://github.com/validatedpatterns-sandbox/secure-agent-workspace.git
+cd secure-agent-workspace
+oc login --server=https://api.<cluster>:6443 -u <admin-user>
+----
++
+Replace `<cluster>` with your cluster domain and `<admin-user>` with a cluster-admin account.
+
+. **Set the environment.**
++
+[source,bash]
+----
+export KEYCLOAK_NS=saw-keycloak OPENSHELL_SAW_NAME=alice
+----
++
+`KEYCLOAK_NS` names the namespace for the local Keycloak instance.
+`OPENSHELL_SAW_NAME` identifies the workspace you are about to create.
+
+. **Check the prerequisites and prepare the cluster.**
++
+[source,bash]
+----
+make quickstart-prereqs-check
+make saw-init
+----
++
+`quickstart-prereqs-check` verifies that the required operators and CLI versions match the gateway BOM.
+`saw-init` creates SSH keys, mirrors the golden VM image, and checks storage and certificates.
++
+Check: both targets complete without errors.
++
+[source,bash]
+----
+echo $?
+----
+// expect: contains "0"
+
+. **Deploy Keycloak and governance.**
++
+[source,bash]
+----
+make keycloak-deploy
+make keycloak-check
+make governance-deploy
+make login
+----
++
+Check: `keycloak-check` reports that the Keycloak instance is ready.
++
+[source,bash]
+----
+make keycloak-check
+----
+// expect: exit 0
+
+. **Create the workspace.**
++
+When prompted, press Enter to make yourself the owner.
++
+[source,bash]
+----
+read -r API_KEY < "$HOME/.nvidia-api-key"; export API_KEY
+make saw-create PROVIDER=build MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+unset API_KEY
+----
++
+For web search, also export `WEB_SEARCH_API_KEY` from `~/.brave-api-key` before running `saw-create`.
+For a custom inference endpoint, add `PROFILES=custom-inference PROVIDER=custom-inference ENDPOINT_URL=https://<host>/v1`.
+
+. **Wait for the installer and connect.**
++
+[source,bash]
+----
+make saw-status
+----
++
+Check: the status output shows `Done` for both install and apply.
++
+[source,bash]
+----
+make saw-status
+----
+// expect: contains "Done"
++
+Once the workspace is ready, configure it and list the sandboxes.
++
+[source,bash]
+----
+make saw-configure
+openshell sandbox list
+----
++
+Check: the sandbox list includes the default sandbox.
++
+[source,bash]
+----
+openshell sandbox list
+----
+// expect: exit 0
+
+== Container and Kata workspaces
+
+For container or Kata workspaces, add `DEPLOYMENT_MODE` to both `saw-init` and `saw-create`.
+
+[source,bash]
+----
+make saw-init DEPLOYMENT_MODE=container
+make saw-create DEPLOYMENT_MODE=container PROVIDER=build MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+----
+
+Replace `container` with `kata` for a Kata workspace.
+
+== Remove a quickstart workspace
+
+Remove the workspace before deleting the platform components.
+
+. **Delete the workspace.**
++
+[source,bash]
+----
+make saw-delete
+----
+
+. **Remove Keycloak and PostgreSQL.**
++
+[source,bash]
+----
+make keycloak-delete
+----
+
+. **Remove remaining quickstart resources.**
++
+[source,bash]
+----
+make quickstart-delete
+----
++
+Check: the quickstart namespaces are removed.
++
+[source,bash]
+----
+oc get ns saw-keycloak
+----
+// expect: contains "not found"

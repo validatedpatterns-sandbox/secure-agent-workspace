@@ -1,0 +1,43 @@
+= Admin guide
+
+// Sources:
+// saw:README.md:1-6
+// saw:README.md:60-73
+// saw:README.md:114-164
+// saw:README.md:166-192
+// saw:README.md:388-395
+// saw:README.md:429-434
+// saw:README.md:456-458
+// saw:README.md:526-540
+// saw:docs/bom-architecture.md:130-140
+// openshift-docs:welcome/ocp-overview.adoc:12-24
+// openshell:docs/about/architecture.mdx:18-24
+
+Secure Agent Workspace (SAW) is a Red Hat Validated Pattern that deploys isolated AI agent workspaces on OpenShift.
+It combines the OpenShell sandbox runtime with OpenShift services for identity, secrets, governance, and GitOps-managed deployment.
+Use this guide to prepare a cluster, deploy the platform, provision user workspaces, and operate them.
+The full installation uses Argo CD; the quickstart deploys one VM workspace without GitOps.
+
+xref:admin/prerequisites.adoc[Prerequisites]::
+Hardware, software, and cluster requirements you need before you start.
+
+xref:admin/installation.adoc[Installation]::
+Fork the repository, prepare the cluster, load secrets, and deploy the full platform with Argo CD.
+
+xref:admin/quickstart.adoc[Quickstart]::
+Deploy a single VM workspace with Make, without Argo CD, to try SAW before committing to the full installation.
+
+xref:admin/user-management.adoc[User management]::
+Add, remove, and manage user workspaces across VM, container, and Kata backends.
+
+xref:admin/governance.adoc[Governance]::
+Configure the fail-closed governance service and, optionally, switch to NVIDIA Agent Policy Fabric (APF) for signed policy bundles and audit trails.
+
+xref:admin/credentials.adoc[Credential management]::
+Manage inference provider keys, Vault secrets, and per-user credential isolation.
+
+xref:admin/network-security.adoc[Network security]::
+Control workspace egress rules and network policies that keep workspaces isolated.
+
+xref:admin/day2.adoc[Day-2 operations]::
+Monitor workspaces, update the platform, and handle ongoing maintenance tasks.

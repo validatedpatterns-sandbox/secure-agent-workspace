@@ -317,3 +317,86 @@ def test_workload_allowance_requires_rollout_and_only_opens_the_selected_sources
     assert policy["spec"]["ingress"] == [{"from": [
         {"ipBlock": {"cidr": "10.1.2.3/32"}}, {"ipBlock": {"cidr": "2001:db8::1/128"}}],
         "ports": [{"protocol": "TCP", "port": 8080}]}]
+
+
+def native_access_fixture(monkeypatch):
+    import hashlib
+    script = FILES.parents[2] / "scripts/trustee-workload-access.py"
+    spec = importlib.util.spec_from_file_location("trustee_native_access", script)
+    access = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(access)
+    namespace_uid = "12345678-1234-4234-8234-123456789abc"
+    owner_id = "87654321-1234-4234-8234-123456789abc"
+    runtime = {"metadata": {"name": "kata-cc", "uid": "native-runtime"}, "handler": "kata-snp"}
+    from saw_kubernetes.confidential import placement_digest
+    approval = {"name": "kata-cc", "uid": "native-runtime", "sha256": placement_digest(runtime)}
+    registration = {"namespace": "saw-alice", "namespaceUID": namespace_uid, "installationID": owner_id,
+                    "registrationID": "1" * 16, "gatewayID": "alice", "runtimeClass": approval,
+                    "owner": {"issuer": "https://issuer.example", "subject": "alice-subject"},
+                    "initdataSHA256": "e" * 64}
+    identity = [owner_id, registration["owner"]["issuer"], "alice-subject", "1" * 16, "supervisor", "inference"]
+    resource = "saw-cc-" + hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()[:56]
+    namespace = {"metadata": {"uid": namespace_uid, "labels": {
+        "kubernetes.io/metadata.name": "saw-alice", "saw.redhat.com/runtime-owner": owner_id,
+        "saw.redhat.com/registration": "1" * 16}}}
+    bindings = {"namespace": "saw-alice", "namespaceUID": namespace_uid, "ownerID": owner_id,
+                "ownerSubject": "alice-subject", "confidential": {
+                    "hardware": "amd-snp", "runtimeClass": approval, "ownerIssuer": "https://issuer.example",
+                    "registrationID": "1" * 16, "initdataSHA256": "e" * 64}}
+    enrollment = {"immutable": True, "metadata": {"labels": {"saw.redhat.com/runtime-owner": owner_id}},
+                  "data": {"binding.json": json.dumps({"registration": "1" * 16, "intent": {"bindings": bindings}})}}
+    bundle = {"registrations": [{"resource": resource, "registrationID": "1" * 16,
+                                "owner": registration["owner"], "initdataSHA256": "e" * 64}]}
+    objects = {"/api/v1/namespaces/saw-alice": namespace,
+               "/apis/node.k8s.io/v1/runtimeclasses/kata-cc": runtime,
+               "/api/v1/namespaces/saw-ctl-" + "1" * 16 + "/configmaps/saw-portal-enrollment": enrollment}
+
+    class ReadOnlyAPI:
+        def request(self, method, path, body=None):
+            assert method == "GET" and body is None
+            return objects[path]
+
+    monkeypatch.setattr(access, "configuration_plan", lambda config, api: ([], {}, bundle))
+    monkeypatch.setattr(access, "rollout_ready", lambda config, api: {"approvalDigest": "f" * 64})
+    config = {"hardware": "amd-snp", "trusteeName": "saw-trustee", "namespace": "trustee-system"}
+    return access, config, ReadOnlyAPI(), registration, namespace, runtime, enrollment, bundle
+
+
+def test_native_allowance_survives_pod_replacement_without_allowing_the_agent(monkeypatch):
+    access, config, api, registration, *_ = native_access_fixture(monkeypatch)
+    policy = access.native_allowance(config, api, registration)
+    peer, = policy["spec"]["ingress"][0]["from"]
+    assert peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == "saw-alice"
+    assert peer["podSelector"]["matchLabels"] == {
+        "openshell.ai/boundary-role": "supervisor", "openshell.ai/gateway-id": "alice",
+        "openshell.ai/managed-by": "openshell"}
+    assert "ipBlock" not in peer
+    assert policy["spec"]["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 8080}]
+    assert policy["metadata"]["annotations"]["saw.redhat.com/reviewed-source-namespace-uid"] == registration["namespaceUID"]
+
+
+@pytest.mark.parametrize("failure", ["azure", "namespace-replaced", "namespace-retiring", "foreign-label",
+    "runtime-replaced", "runtime-placement", "wrong-runtime-name", "mutable-enrollment", "foreign-enrollment",
+    "changed-enrollment", "missing-approval", "wrong-measurement", "rollout-pending"])
+def test_native_allowance_refuses_unapproved_or_changed_registrations(monkeypatch, failure):
+    access, config, api, registration, namespace, runtime, enrollment, bundle = native_access_fixture(monkeypatch)
+    if failure == "azure": config["hardware"] = "azure-peerpods"
+    elif failure == "namespace-replaced": namespace["metadata"]["uid"] = "replacement"
+    elif failure == "namespace-retiring": namespace["metadata"]["deletionTimestamp"] = "now"
+    elif failure == "foreign-label": namespace["metadata"]["labels"]["saw.redhat.com/registration"] = "2" * 16
+    elif failure == "runtime-replaced": runtime["metadata"]["uid"] = "replacement"
+    elif failure == "runtime-placement": runtime["scheduling"] = {"nodeSelector": {"foreign": "true"}}
+    elif failure == "wrong-runtime-name": registration["runtimeClass"]["name"] = "../../secrets"
+    elif failure == "mutable-enrollment": enrollment["immutable"] = False
+    elif failure == "foreign-enrollment": enrollment["metadata"]["labels"]["saw.redhat.com/runtime-owner"] = "foreign"
+    elif failure == "changed-enrollment":
+        binding = json.loads(enrollment["data"]["binding.json"])
+        binding["intent"]["bindings"]["confidential"]["initdataSHA256"] = "a" * 64
+        enrollment["data"]["binding.json"] = json.dumps(binding)
+    elif failure == "missing-approval": bundle["registrations"] = []
+    elif failure == "wrong-measurement": bundle["registrations"][0]["initdataSHA256"] = "b" * 64
+    elif failure == "rollout-pending":
+        def pending(config, api): raise bridge.BridgeError("rollout not ready")
+        monkeypatch.setattr(access, "rollout_ready", pending)
+    with pytest.raises((bridge.BridgeError, ValueError)):
+        access.native_allowance(config, api, registration)

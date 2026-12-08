@@ -261,6 +261,36 @@ Verify the actual OVN traffic source for native guests and peer pods; labels
 are network selectors, not attested identity. Never replace or delete bootstrap
 denial just to make a canary succeed.
 
+For native SNP/TDX, an IP address assigned after Pod creation can arrive too
+late for supervisor startup and changes on replacement. Once enrollment is
+published, `--native-registration /approved/registration.json` can replace
+`--cidr`. Supply this public, operator-reviewed object:
+
+```json
+{
+  "namespace": "saw-alice",
+  "namespaceUID": "<current namespace UUID>",
+  "installationID": "<installation UUID>",
+  "registrationID": "<16 lowercase hex characters>",
+  "owner": {"issuer": "https://issuer.example/realms/openshell", "subject": "<owner subject>"},
+  "gatewayID": "alice",
+  "runtimeClass": {"name": "kata-cc", "uid": "<approved UID>", "sha256": "<placement digest>"},
+  "initdataSHA256": "<approved measured initdata digest>"
+}
+```
+
+The helper checks the canonical registration resource, measured approval,
+namespace UID/ownership, RuntimeClass UID/placement, immutable enrollment and
+completed KBS rollout. It renders a separate policy allowing only that
+namespace's managed supervisor Pods for the selected gateway on TCP 8080.
+Ordinary agent Pods do not match. Verify that OVN identifies native traffic as
+the originating Pod before selecting this mode. Review the result and recheck
+the namespace UID immediately before applying it. Remove the policy before
+namespace retirement/replacement or approval changes; Kubernetes selectors
+cannot pin a namespace UID. Azure peer pods continue to use verified source
+addresses. Connectivity never substitutes for successful attestation or the
+registration-specific KBS resource policy.
+
 ## Runtime contract and images
 
 A confidential site supplies a public `confidential` approval with `hardware`,
@@ -277,6 +307,16 @@ with each approved `image` digest, `init_data` annotation and public
 `openshell-confidential-carry/native-credentials.rs`: registration-scoped raw
 resource bindings and exact provider-profile hosts, ports and paths. It contains
 no provider value. See its executable fixtures for the full format.
+
+Before measuring the bootstrap, read the effective signed provider profile
+through `GetProviderProfile` and copy its actual endpoint tuples and bearer
+placement metadata. An inference API's base URL is not its credential endpoint
+selector. For example, an omitted profile path becomes `""` (all paths on that
+approved host); `"/v1"` selects the exact path, while `"/v1/**"` selects its
+subtree. The resolver rejects a bootstrap/profile mismatch before contacting
+CDH. Correct the inputs and generate a new reviewed registration when an
+already published immutable enrollment would change; never relax the resolver
+or overwrite the old publication to make the test pass.
 
 The compiler checks the PR2 resource identity. The controller sends only its
 `kbs:///` URI to OpenShell and has no provider-Secret permissions. Enrollment

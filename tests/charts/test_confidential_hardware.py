@@ -2,6 +2,7 @@
 from pathlib import Path
 import base64
 import subprocess
+import tomllib
 
 import pytest
 import yaml
@@ -50,8 +51,22 @@ def test_snp_has_no_intel_services_or_intel_kernel_arguments():
     assert "kernelArguments" not in machine["spec"]
     assert "kvm_intel" not in str(machine)
     files = machine["spec"]["config"]["storage"]["files"]
-    assert len(files) == 1
+    assert len(files) == 2
     assert base64.b64decode(files[0]["contents"]["source"].split(",")[1]) == b"vhost_vsock\n"
+
+
+@pytest.mark.parametrize("hardware,runtime", [("amd-snp", "kata-snp"), ("intel-tdx", "kata-tdx")])
+def test_native_guest_pull_has_a_bounded_container_creation_window(hardware, runtime):
+    result, docs = render(hardware)
+    assert result.returncode == 0, result.stderr
+    machine, = [d for d in docs if d["kind"] == "MachineConfig"]
+    files = machine["spec"]["config"]["storage"]["files"]
+    timeout, = [f for f in files if f["path"] ==
+                f"/etc/kata-containers/{runtime}/config.d/95-saw-container-create-timeout"]
+    assert timeout["mode"] == 0o644
+    config = tomllib.loads(base64.b64decode(timeout["contents"]["source"].split(",")[1]).decode())
+    assert config == {"runtime": {"create_container_timeout": 900}}
+    assert not any("kata-snp-nvidia-gpu" in f["path"] for f in files)
 
 
 @pytest.mark.parametrize("airgap", ["true", "false"])

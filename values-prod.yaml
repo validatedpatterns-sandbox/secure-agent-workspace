@@ -167,11 +167,16 @@ clusterGroup:
         - /overrides/saw-container.yaml
         - /overrides/saw-users.yaml
     # Kata runtime for Kata workspaces. Reboots the selected workers when
-    # enabled (charts/saw-kata); off by default.
+    # enabled (charts/saw-kata); off by default. Switched by global.kata.enabled
+    # (values-global.yaml, or make kata-enable on a running install).
     saw-kata:
       name: saw-kata
       namespace: openshift-sandboxed-containers-operator
       path: charts/saw-kata
+      overrides:
+        - name: enabled
+          value: '{{ .Values.global.kata.enabled }}'
+          forceString: true
     # Collector for the OCSF events container gateways and their supervisors
     # export (best-effort audit). Point its exporters at your SIEM or log store.
     saw-telemetry:

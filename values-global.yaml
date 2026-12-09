@@ -7,6 +7,11 @@ global:
   # This does not activate a confidential runtime or approve workspaces.
   confidential:
     enabled: false
+  # Kata runtime for Kata workspaces (charts/saw-kata). Turning it on reboots
+  # the plain workers once and needs KVM (bare metal or nested virtualization).
+  # On a running install use: make kata-enable (docs/kata-workspaces.md).
+  kata:
+    enabled: false
   # Turn off when Vault has no web-search key. Per-user webSearch.enabled wins.
   # Or install with: ./pattern.sh make install WEB_SEARCH_ENABLED=false
   webSearch:

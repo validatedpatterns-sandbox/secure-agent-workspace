@@ -66,7 +66,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
         "governance-deploy governance-delete governance-profile-list "
         "governance-profile-add governance-profile-remove governance-profile-create "
         "status check-oidc-ca catalog catalog-check git-hooks "
-        "test-credential-proxy credential-proxy-build kata-worker-check "
+        "test-credential-proxy credential-proxy-build kata-worker-check kata-enable kata-disable "
         "credential-proxy-pin credential-proxy-pin-check test-credential-isolation"
     ).split()
     for target in targets:

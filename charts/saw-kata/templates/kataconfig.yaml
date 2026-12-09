@@ -1,4 +1,4 @@
-{{- if .Values.enabled }}
+{{- if eq (toString .Values.enabled) "true" }}
 {{- if not .Values.poolSelector }}{{ fail "poolSelector is required: an empty selector installs Kata on every worker" }}{{ end }}
 # Installs the local Kata runtime (OSC creates the kata RuntimeClass). Nodes
 # reboot while their machine config pool updates.
@@ -13,7 +13,7 @@ spec:
   checkNodeEligibility: {{ .Values.checkNodeEligibility }}
   kataConfigPoolSelector: {{ .Values.poolSelector | toJson }}
 {{- end }}
-{{- if .Values.enabled }}
+{{- if eq (toString .Values.enabled) "true" }}
 {{- with .Values.runtimeClass }}
 {{- if or (ne .handler "kata") (not .nodeSelector) }}{{ fail "runtimeClass needs the kata handler and a node selector for the Kata pool" }}{{ end }}
 ---

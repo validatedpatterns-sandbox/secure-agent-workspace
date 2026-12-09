@@ -25,6 +25,9 @@ def test_string_values_from_the_global_switch():
     assert docs == []
     _, docs = render("--set-string", "enabled=true")
     assert {d["kind"] for d in docs} == {"KataConfig", "RuntimeClass"}
+    # Any other string is refused by the schema rather than read as "on".
+    result, _ = render("--set-string", "enabled=yes")
+    assert result.returncode != 0
 
 
 def test_enabled_selects_plain_workers_only():

@@ -136,3 +136,21 @@ def test_enable_refuses_when_the_mco_is_degraded(monkeypatch):
     with pytest.raises(SystemExit, match="Machine Config Operator is degraded"):
         kata_enable.main()
     assert not [c for c in calls if c[0] == "patch"]
+
+
+def test_single_node_uses_the_named_node(monkeypatch):
+    calls = []
+    class Check:
+        @staticmethod
+        def check(server, selector, *, single_node=None):
+            calls.append((server, selector, single_node))
+            return [single_node]
+    monkeypatch.setenv("KATA_SINGLE_NODE", "sno-1")
+    monkeypatch.setattr(kata_enable.importlib.util, "module_from_spec", lambda spec: Check)
+    monkeypatch.setattr(kata_enable.importlib.util, "spec_from_file_location",
+                        lambda name, path: type("S", (), {"loader": type("L", (), {"exec_module": staticmethod(lambda m: None)})})())
+    assert kata_enable.kvm_workers("https://api:6443") == ["sno-1"]
+    assert calls == [("https://api:6443", "kubernetes.io/hostname=sno-1", "sno-1")]
+    assert kata_enable.selector() == "kubernetes.io/hostname=sno-1"
+    monkeypatch.delenv("KATA_SINGLE_NODE")
+    assert kata_enable.selector() == kata_enable.WORKERS

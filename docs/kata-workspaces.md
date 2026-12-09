@@ -90,7 +90,7 @@ same nodes the KataConfig selects: worker role, not control-plane) for
 anything if one lacks it. It then shows the cluster and the workers that will
 reboot, asks for confirmation, and sets `global.kata.enabled=true` in the
 Pattern's `extraParameters`, keeping the other parameters. It needs
-cluster-admin. For a custom worker pool (the chart's `poolSelector` overridden), check it
+cluster-admin. On a single-node cluster (`overrides/confidential-single-node.example.yaml`), name the node: `KATA_SINGLE_NODE=<node> make kata-enable`. For a custom worker pool (the chart's `poolSelector` overridden), check it
 with `make kata-worker-check` and `KATA_NODE_SELECTOR` (above) and set the
 switch in Git instead. A later
 `./pattern.sh make install` re-applies `extraParameters` and drops it, so run

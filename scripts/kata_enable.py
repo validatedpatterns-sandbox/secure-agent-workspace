@@ -8,6 +8,7 @@ Either change reboots the plain workers once.
 import argparse
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import time
@@ -19,6 +20,8 @@ PATTERNS = "patterns.gitops.hybrid-cloud-patterns.io"
 KEY = "global.kata.enabled"
 KATACONFIG = "saw-kata-pool"  # charts/saw-kata values.yaml name
 # The workers charts/saw-kata puts in the Kata pool (its poolSelector).
+# A single-node cluster (overrides/confidential-single-node.example.yaml) names
+# its one node explicitly with KATA_SINGLE_NODE, as make kata-worker-check does.
 WORKERS = ("node-role.kubernetes.io/worker,!node-role.kubernetes.io/control-plane,"
            "!node-role.kubernetes.io/master")
 
@@ -114,6 +117,15 @@ def report():
     return 1
 
 
+def single_node():
+    return os.environ.get("KATA_SINGLE_NODE", "").strip() or None
+
+
+def selector():
+    node = single_node()
+    return f"kubernetes.io/hostname={node}" if node else WORKERS
+
+
 def kvm_workers(server):
     """Probe the workers the KataConfig will select; fail if any lacks /dev/kvm."""
     path = Path(__file__).with_name("kata_worker_check.py")
@@ -121,6 +133,9 @@ def kvm_workers(server):
     worker_check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(worker_check)
     try:
+        node = single_node()
+        if node:
+            return worker_check.check(server, f"kubernetes.io/hostname={node}", single_node=node)
         return worker_check.check(server, WORKERS)
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"Kata can't run on these workers: {exc}\n"
@@ -171,7 +186,7 @@ def main():
         nodes = kvm_workers(server)
     else:
         nodes = sorted(n["metadata"]["name"] for n in json.loads(
-            oc("get", "nodes", "--selector", WORKERS, "-o", "json"))["items"])
+            oc("get", "nodes", "--selector", selector(), "-o", "json"))["items"])
     if not args.yes and not confirm(enable, server, nodes):
         raise SystemExit("Cancelled; nothing changed.")
     oc("patch", PATTERNS, PATTERN, "-n", PATTERN_NS, "--type", "json", "--patch-file", "/dev/stdin",

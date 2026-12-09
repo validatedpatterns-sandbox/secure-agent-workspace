@@ -137,7 +137,7 @@ clusterGroup:
       namespace: openshell-agents
       path: charts/saw-users
       extraValueFiles:
-        - /overrides/saw-container-defaults.yaml
+        - /overrides/saw-container.yaml
         - /overrides/saw-users.yaml
       overrides:
         - name: ownerResolution.enabled
@@ -164,7 +164,7 @@ clusterGroup:
       extraValueFiles:
         # containerDefaults (the shared site for portal container requests)
         # and portal.deploymentModes come from the same files as saw-users.
-        - /overrides/saw-container-defaults.yaml
+        - /overrides/saw-container.yaml
         - /overrides/saw-users.yaml
     # Kata runtime for Kata workspaces. Reboots the selected workers when
     # enabled (charts/saw-kata); off by default.

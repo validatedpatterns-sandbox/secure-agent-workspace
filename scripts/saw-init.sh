@@ -13,7 +13,7 @@
 #     name the container charts use, so no class name goes into Git.
 #
 # Env: SAW_USERS_VALUES_FILE (default overrides/saw-users.yaml),
-#      SAW_CONTAINER_DEFAULTS_FILE (default overrides/saw-container-defaults.yaml),
+#      SAW_CONTAINER_DEFAULTS_FILE (default overrides/saw-container.yaml),
 #      SAW_INIT_NAMESPACE (namespace for the short-lived image check Pod, default),
 #      DEPLOYMENT_MODE=container|kata with OPENSHELL_SAW_NAME (quickstart),
 #      SAW_INIT_SKIP_MIRROR=1, SAW_INIT_SKIP_IMAGE_CHECK=1,
@@ -23,7 +23,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "${script_dir}/.." && pwd)"
 users_file="${SAW_USERS_VALUES_FILE:-${root}/overrides/saw-users.yaml}"
-defaults_file="${SAW_CONTAINER_DEFAULTS_FILE:-${root}/overrides/saw-container-defaults.yaml}"
+defaults_file="${SAW_CONTAINER_DEFAULTS_FILE:-${root}/overrides/saw-container.yaml}"
 failed=0
 
 ok() { echo "  ok    $*"; }

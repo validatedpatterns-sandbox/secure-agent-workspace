@@ -4,6 +4,14 @@
 # containerSites.<name>. Everything else a site needs is a default in
 # charts/saw-portal-container (siteDefaults).
 #
+# Production: set automaticEnrollment.enabled and autoApprove to false below.
+# A new workspace then waits (AwaitingApproval) for an operator to review its
+# boundary and turn enrollment back on with the reviewed reference
+# (docs/container-installation.md, "Standalone installation and first-site
+# approval"). With autoApprove true, enrollment trusts the first boundary and
+# BOM it observes and chart revisions may follow the pattern's branch; later
+# boundary changes still fail closed (start a new generation to re-enroll).
+#
 # Nothing here is cluster specific: workspaces reach the Kubernetes API
 # through the control-plane nodes and DNS through the cluster DNS pods, and use
 # the cluster's default StorageClass plus saw-shared, which `make saw-init`
@@ -22,13 +30,10 @@ containerDefaults:
     custom-inference:
       notebook: "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686"
   automaticEnrollment:
-    # Enrollment stays off until an operator reviews a workspace's boundary;
-    # then set enabled: true, the reviewed reference and approvedProfiles
-    # digest under containerSites.<name>.automaticEnrollment, and pin chart
-    # revisions to commit SHAs (docs/container-installation.md). Demo clusters
-    # list overrides/saw-container-demo.yaml after this file instead.
-    enabled: false
-    autoApprove: false
+    # Production: false and false, to review each workspace before it starts
+    # (see the top of this file).
+    enabled: true
+    autoApprove: true
     # The saw-kubernetes-runtime image, pinned by digest and pullable
     # anonymously from inside the cluster (make saw-init checks this).
     # Multi-arch CI build with private OpenClaw temporary storage and gateway logs

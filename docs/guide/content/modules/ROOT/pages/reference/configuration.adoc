@@ -9,7 +9,7 @@
 // saw:overrides/saw-users.yaml:1-26
 // saw:overrides/governance-profiles/kustomization.yaml:1-25
 // saw:overrides/governance-profiles/custom-inference.yaml:1-34
-// saw:overrides/saw-container-defaults.yaml:1-40
+// saw:overrides/saw-container.yaml:1-45
 
 Secure Agent Workspace stores its settings in YAML files at the repository root and in the `overrides/` directory.
 Argo CD deploys from your fork, so every configuration change is a file edit followed by a commit and push.
@@ -64,7 +64,7 @@ The key sections relevant to configuration are the application entries that cons
 
 `saw-users`::
 Deploys one namespace and three applications (secrets, bill of materials, VM or container workspace) per user.
-Reads `overrides/saw-container-defaults.yaml` and `overrides/saw-users.yaml` as extra value files.
+Reads `overrides/saw-container.yaml` and `overrides/saw-users.yaml` as extra value files.
 Argo CD prunes applications when their user entry is removed.
 
 `governance-extra-profiles`::
@@ -73,7 +73,7 @@ The interceptor serves shipped and extra profiles together.
 
 `openshell-rhdh`::
 Deploys the self-service portal (Red Hat Developer Hub).
-Also reads `overrides/saw-container-defaults.yaml` and `overrides/saw-users.yaml` for container defaults and deployment mode lists.
+Also reads `overrides/saw-container.yaml` and `overrides/saw-users.yaml` for container defaults and deployment mode lists.
 
 For the full list of operators and applications, see xref:architecture.adoc[Architecture].
 
@@ -219,9 +219,9 @@ For example, `defaults.openshellSaw.egress.extraAllow` adds hostnames to the egr
 
 For step-by-step instructions, see xref:admin/user-management.adoc[User management].
 
-== Container defaults: `overrides/saw-container-defaults.yaml`
+== Container settings: `overrides/saw-container.yaml`
 
-`overrides/saw-container-defaults.yaml` holds cluster-wide settings for container and Kata workspaces.
+`overrides/saw-container.yaml` holds cluster-wide settings for container and Kata workspaces.
 Both the `saw-users` and `openshell-rhdh` applications read this file.
 
 [cols="1,2,1",options="header"]
@@ -234,11 +234,11 @@ Both the `saw-users` and `openshell-rhdh` applications read this file.
 
 | `containerDefaults.automaticEnrollment.enabled`
 | Enable automatic enrollment of container workspaces. When `false`, an operator must review each workspace before it starts.
-| `false`
+| `true`
 
 | `containerDefaults.automaticEnrollment.autoApprove`
-| Automatically approve new container workspaces without review.
-| `false`
+| Approve new container workspaces without an operator review: enrollment trusts the first boundary it observes.
+| `true`
 
 | `containerDefaults.automaticEnrollment.image`
 | The `saw-kubernetes-runtime` image, pinned by digest. `make saw-init` checks that the cluster can pull it.
@@ -247,8 +247,8 @@ Both the `saw-users` and `openshell-rhdh` applications read this file.
 
 [WARNING]
 ====
-Do not set `autoApprove: true` in production.
-On demo or development clusters, list `overrides/saw-container-demo.yaml` after `overrides/saw-container-defaults.yaml` to skip the review.
+In production, set `automaticEnrollment.enabled` and `autoApprove` to `false`.
+Each new container workspace then waits for an operator to review its boundary.
 ====
 
 == Custom governance profiles: `overrides/governance-profiles/`
@@ -305,7 +305,7 @@ The full repository layout, for reference:
 ├── values-secret.yaml.template # secrets template
 ├── overrides/
 │   ├── saw-users.yaml          # one entry per user
-│   ├── saw-container-defaults.yaml
+│   ├── saw-container.yaml
 │   └── governance-profiles/    # extra governance profiles
 ├── charts/                     # Argo CD-managed Helm charts
 ├── kubernetes-runtime/         # container workspace controller

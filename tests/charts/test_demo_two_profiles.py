@@ -44,7 +44,7 @@ def load(path, name):
 def test_demo_assistant_harness_gets_the_owner_scope_from_saw_users():
     users = render("charts/saw-users", {"global": GLOBAL, "users": [
         {"name": "alice", "profiles": ["demo-assistant"], "vaultPrefix": "secret/data/hub/saw-alice"}]},
-        "-f", str(ROOT / "overrides/saw-container-defaults.yaml"))
+        "-f", str(ROOT / "overrides/saw-container.yaml"))
     apps = {d["spec"]["source"]["path"].rsplit("/", 1)[-1]: d for d in users if d["kind"] == "Application"}
     helm_values = apps["saw-bom"]["spec"]["source"]["helm"]
     bom_values = helm_values.get("valuesObject") or yaml.safe_load(helm_values["values"])
@@ -72,7 +72,7 @@ def test_demo_assistant_harness_requires_its_scope():
 
 def test_other_profiles_get_no_demo_scope():
     users = render("charts/saw-users", {"global": GLOBAL, "users": [{"name": "alice", "profiles": ["data-science"]}]},
-                   "-f", str(ROOT / "overrides/saw-container-defaults.yaml"))
+                   "-f", str(ROOT / "overrides/saw-container.yaml"))
     bom = next(d for d in users if d["kind"] == "Application" and d["spec"]["source"]["path"].endswith("saw-bom"))
     helm_values = bom["spec"]["source"]["helm"]
     assert "demoAssistant" not in (helm_values.get("valuesObject") or yaml.safe_load(helm_values["values"]))

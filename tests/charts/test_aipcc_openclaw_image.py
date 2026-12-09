@@ -39,7 +39,7 @@ def test_openclaw_sandboxes_use_the_prepared_aipcc_image():
             assert sb["image"] == "ghcr.io/openclaw/openclaw@sha256:0a5ff5e682e62afa19149df126aa50063bf65ef885b5c94713ce32dc0eb12e15"
         else:
             assert sb["image"].startswith(PREPARED_OPENCLAW), f"{path}: {sb['image']}"
-            defaults = yaml.safe_load((ROOT / "overrides/saw-container-defaults.yaml").read_text())
+            defaults = yaml.safe_load((ROOT / "overrides/saw-container.yaml").read_text())
             overrides = defaults["containerDefaults"]["profileImageOverrides"]
             profile = path.relative_to(ROOT / "charts/saw-bom/profiles").parts[0]
             if profile in overrides:

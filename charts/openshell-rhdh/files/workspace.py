@@ -350,7 +350,8 @@ def _project_workspace(workspace, defaults, site, catalog, read=None):
         definition = next((f for f in catalog[selected]["secrets"][secret]["fields"] if f["key"] == field), {})
         if definition.get("required") and not definition.get("default") and not (given or {}).get(key):
             raise WorkspaceError(f"{ws['name']}: set modelInputs.{key} (the model this profile requires)")
-    overrides = site.get("profileImageOverrides", {}).get(selected, {})
+    overrides = (site.get("profileImageOverrides", {}).get(selected, {})
+                 or ws.get("imageOverrides", {}))
     if overrides:
         ws["imageOverrides"] = overrides
     managed = ws.get("lifecycleVersion") == 1

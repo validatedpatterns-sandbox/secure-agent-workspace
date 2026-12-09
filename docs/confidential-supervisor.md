@@ -421,6 +421,20 @@ An OpenClaw temporary-directory error requires a compatible pinned agent image
 and safe storage permissions; weakening guest policy, TLS or credential checks
 does not repair it. Keep that application failure visible in qualification
 results until overall workspace readiness and inference also pass.
+
+Check the workspace volume root's numeric ownership and mode as seen by the
+agent. A CSI driver may create a root-owned, setgid directory with mode `2777`;
+that is world-writable without sticky protection, so the prepared OpenClaw image
+correctly refuses it. The image's fsGroup exception accepts a root-owned,
+setgid ancestor only when its group matches the process's effective group and
+it is not world-writable. For a volume dedicated to one registration, have the
+storage administrator verify the exact namespace, Pod, PVC and mount identity,
+then narrow only that directory to `2770`, preserving its existing UID and the
+registration's fsGroup. Do not recursively change retained files, apply this to
+a shared volume, or weaken the image's ancestor checks. Restart through the
+normal stopped/running lifecycle and verify that the storage driver preserves
+the safe mode after remount; document any driver-specific provisioning step.
+
 An enrolled registration pins its BOM and image digests. Qualify an agent image
 change in a fresh reviewed registration; do not replace the immutable enrollment
 or edit its pinned profile digest to make an existing workspace accept it.

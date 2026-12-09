@@ -1,0 +1,40 @@
+name: Publish guide to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages-guide
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/guide/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: npm ci
+        working-directory: docs/guide
+      - run: make check
+        working-directory: docs/guide
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs/guide/build/site
+      - id: deployment
+        uses: actions/deploy-pages@v4

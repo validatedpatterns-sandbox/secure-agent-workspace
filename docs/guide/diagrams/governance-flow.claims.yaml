@@ -1,0 +1,99 @@
+diagram: governance-flow
+claims:
+  # --- frames ---------------------------------------------------------------
+  - id: agents-namespace
+    kind: contains
+    elements: [f_oa, f_oa__title]
+    text: The governance service runs in the openshell-agents namespace.
+    sources: ["saw:README.md:74-81"]
+  - id: workspace-namespace
+    kind: contains
+    elements: [f_ws, f_ws__title]
+    text: The gateway and the sandbox live in the user's saw-<name> namespace, separate from the interceptor.
+    sources: ["saw:README.md:74-81"]
+  - id: sandbox
+    kind: contains
+    elements: [f_sbx, f_sbx__title]
+    text: Agent tool calls run inside the sandbox, where the tool gate and its mounted policy sit with the agent.
+    sources: ["saw:docs/governance-interceptor.md:193-199"]
+
+  # --- the policy source chain ---------------------------------------------
+  - id: git
+    kind: label
+    elements: [b_git]
+    text: Policy data lives in Git under charts/governance-policy/ as profiles/*.yaml and policy.yaml, so an administrator adds or removes a provider profile by dropping a YAML file in.
+    sources: ["saw:docs/governance-interceptor.md:7-22"]
+  - id: argo
+    kind: label
+    elements: [b_argo]
+    text: The governance-policy Argo CD application syncs that directory.
+    sources: ["saw:docs/governance-interceptor.md:23-28"]
+  - id: configmaps
+    kind: label
+    elements: [b_cm]
+    text: The governance-policy chart creates two ConfigMaps, governance-interceptor-policy from policy.yaml and governance-interceptor-profiles from the profiles.
+    sources: ["saw:docs/deployment-guide.md:224-230", "saw:docs/governance-interceptor.md:29-36"]
+  - id: push
+    kind: connects
+    elements: [a_git_argo, l_git_argo]
+    text: A git push into the policy directory is what starts the change.
+    sources: ["saw:docs/governance-interceptor.md:20-28"]
+  - id: sync
+    kind: connects
+    elements: [a_argo_cm, l_argo_cm]
+    text: Argo CD syncs the governance-policy application into the two ConfigMaps.
+    sources: ["saw:docs/governance-interceptor.md:23-36"]
+  - id: mounted
+    kind: connects
+    elements: [a_cm_int, l_cm_int]
+    text: The interceptor Pod mounts /config/policy/ and /config/profiles/, and a file watcher detects changes and reloads the policy in place.
+    sources: ["saw:docs/governance-interceptor.md:29-40"]
+  - id: interceptor
+    kind: label
+    elements: [b_int]
+    text: The governance interceptor runs as a Kubernetes Pod that mounts the two ConfigMaps and reloads policy in place when they change.
+    sources: ["saw:docs/governance-interceptor.md:5-8", "saw:docs/governance-interceptor.md:29-40"]
+
+  # --- the gateway path -----------------------------------------------------
+  - id: gateway
+    kind: label
+    elements: [b_gw]
+    text: The gateway intercepts the RPCs bound in its configuration, CreateSandbox, CreateProvider, UpdateConfig and SubmitPolicyAnalysis, and it runs in the user's VM.
+    sources: ["saw:docs/governance-interceptor.md:162-191", "saw:docs/governance-interceptor.md:193-195"]
+  - id: gateway-calls
+    kind: connects
+    elements: [a_gw_int, l_gw_int]
+    text: The gateway calls the interceptor over gRPC with Describe and Evaluate; failure_policy fail_closed means an unreachable interceptor denies every bound operation.
+    sources: ["saw:docs/governance-interceptor.md:162-191"]
+  - id: interceptor-answers
+    kind: connects
+    elements: [a_int_gw, l_int_gw]
+    text: The interceptor returns an allow or deny decision, with optional patches; for CreateSandbox the modify_operation phase injects the signed sandbox policy.
+    sources: ["saw:docs/governance-interceptor.md:117-132", "saw:docs/governance-interceptor.md:180-186"]
+  - id: creates-sandbox
+    kind: connects
+    elements: [a_gw_sbx, l_gw_sbx]
+    text: CreateSandbox is bound in the modify_operation and validate phases, so the sandbox the gateway creates carries the injected policy.
+    sources: ["saw:docs/governance-interceptor.md:180-186"]
+
+  # --- tool calls -----------------------------------------------------------
+  - id: agent
+    kind: label
+    elements: [b_agent]
+    text: The agent is OpenClaw or NemoClaw, running inside the sandbox.
+    sources: ["saw:README.md:3-6", "saw:docs/governance-interceptor.md:197-199"]
+  - id: tool-gate
+    kind: label
+    elements: [b_gate]
+    text: The interceptor does not see a tool call. Agent tool calls run inside the sandbox, where every OpenClaw and NemoClaw sandbox mounts the tool policy read-only at /sandbox/.saw/trusted and loads saw-tool-gate from it.
+    sources: ["saw:docs/governance-interceptor.md:193-201"]
+  - id: tool-call
+    kind: connects
+    elements: [a_agent_gate, l_agent_gate]
+    text: Each tool call is checked against the tool policy, which allows, denies, or requires approval per tool; the default action is deny and unknown tools deny.
+    sources: ["saw:docs/governance-interceptor.md:197-203"]
+
+  # --- legend ---------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_title, lg_tx0, lg_tx1, lg_tx2, lg_tx3]

@@ -1,0 +1,150 @@
+= Architecture
+
+// Sources:
+// openshell:docs/about/architecture.mdx:18-24
+// openshell:docs/about/architecture.mdx:28-37
+// openshell:docs/about/architecture.mdx:39-51
+// openshell:docs/about/architecture.mdx:57-63
+// openshell:docs/about/architecture.mdx:105-125
+// openshell:docs/security/best-practices.mdx:28-34
+// saw:README.md:9-15
+// saw:README.md:60-73
+// saw:README.md:76-82
+// saw:docs/container-workspaces.md:4-6
+// saw:docs/container-workspaces.md:38-53
+// saw:docs/container-workspaces.md:62-70
+
+SAW builds on three OpenShell components and wires them into an OpenShift cluster with identity, secrets, governance, and GitOps.
+This page describes those components, the workspace backends that run them, and the namespace layout on the cluster.
+
+== OpenShell components
+
+image::saw-architecture.svg["SAW architecture showing the OpenShell gateway, supervisor, and sandbox inside an OpenShift cluster",role=expand]
+
+OpenShell separates agent control from agent execution using three components: the gateway, the supervisor, and the sandbox.
+
+Gateway::
+The gateway is the control plane.
+It manages the lifecycle of sandboxes and provides connectivity and management of sandboxes to end users and operators.
+It delivers policy and settings, attaches providers, decides who can do what, and coordinates connections into sandboxes.
+
+Supervisor::
+The supervisor sits on the trusted side of the sandbox boundary.
+It checks requests against policy, supplies credentials, resolves DNS, opens approved connections, and keeps the link to the gateway alive.
+The supervisor confirms the isolation boundary before starting the agent.
+It then connects back to the gateway for policy, credentials, logs, and interactive sessions.
+
+Sandbox::
+The sandbox lives inside the boundary with the agent.
+It owns the agent's processes, identifies which program made each request, applies process controls, and forwards TCP and DNS traffic to the supervisor.
+In the current Linux backend, the workload uses one non-root identity and no Linux capabilities.
+Landlock limits filesystem access and seccomp user notification stages network operations.
+
+The supervisor and sandbox communicate over the OpenShell Sandbox Protocol: one HTTP/2 connection authenticated with TLS and a sandbox JWT, carrying many independent streams.
+The compute driver picks the transport (a Unix socket for Podman, TCP for Kubernetes, or vsock for MicroVM), but authentication and protocol behavior are the same on all of them.
+
+== Enforcement layers
+
+OpenShell enforces sandbox security across four layers.
+
+[cols="1,2,2",options="header"]
+|===
+| Layer | What it protects | Enforcement point
+
+| Network
+| Unauthorized outbound connections and data exfiltration
+| CONNECT proxy + OPA policy engine
+
+| Filesystem
+| System binary tampering, credential theft, config manipulation
+| Landlock LSM (kernel level)
+
+| Process
+| Privilege escalation, fork bombs, dangerous syscalls
+| Seccomp BPF + non-root identity without Linux capabilities
+
+| Provider credentials
+| Credential exposure and unauthorized service access
+| Network policy plus profile endpoint binding and proxy substitution
+|===
+
+For the full details of each enforcement layer, see xref:reference/security.adoc[Security model].
+
+== Workspace backends
+
+image::workspace-isolation.svg["Workspace isolation backends showing VM, Container, and Kata options",role=expand]
+
+A workspace runs on one of three backends.
+All backends consume the same SAW-BOM profiles, provider profiles, and tool-action policy.
+
+[cols="1,1,2",options="header"]
+|===
+| Backend | Runs as | Use it when
+
+| VM (default)
+| One OpenShift Virtualization VM per user
+| You want the strongest isolation and the most tested path
+
+| Container
+| Pods in per-user namespaces, using the stock OpenShell Kubernetes driver
+| You do not have virtualization or want faster starts
+
+| Kata
+| Container workspaces in OpenShift sandboxed containers
+| You want container workspaces with VM-backed pod isolation
+|===
+
+Container mode uses the stock OpenShell Kubernetes driver without adding a workspace CRD or modifying the driver.
+VM remains the default.
+
+Each runtime follows the same contract but uses the tools it already has to place the supervisor, connect it to the sandbox, and fence off the network.
+
+[cols="1,1,1,2",options="header"]
+|===
+| Runtime | Where the supervisor runs | How it talks to the sandbox | How direct egress is blocked
+
+| Podman (VM guest)
+| Its own container
+| Authenticated Unix socket on a driver-owned volume
+| Workload container has networking turned off
+
+| Kubernetes (Container and Kata)
+| Its own Pod
+| Private Service with server-authenticated TLS and a sandbox JWT
+| NetworkPolicy allows only the supervisor Service
+
+| VM
+| A process on the host
+| Authenticated vsock
+| Guest has no network device
+|===
+
+== Namespace layout
+
+SAW organizes cluster resources into several namespaces.
+
+[cols="1,3",options="header"]
+|===
+| Namespace | Contents
+
+| `saw-<name>`
+| The user's workspace: the gateway VM, or the container sandbox and gateway
+
+| `saw-ctl-<id>`, `saw-ui-<id>`
+| Container workspaces only: controller and browser relay
+
+| `saw-history-<id>`
+| Container workspaces with audit receipts only: signed audit history, kept after deletion
+
+| `openshell-agents`
+| Golden VM image, image builds, governance service
+
+| `saw-keycloak`
+| Keycloak
+
+| `vp-gitops`
+| Argo CD applications, one set per user
+|===
+
+Each container registration also has a separate control namespace (`saw-ctl-<registration>`) for gateway administrator keys and provider Secrets, keeping those credentials out of the application namespace.
+Gateway and supervisor have different service accounts and network permissions from the application.

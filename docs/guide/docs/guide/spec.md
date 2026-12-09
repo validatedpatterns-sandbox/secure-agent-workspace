@@ -1,0 +1,124 @@
+# Secure Agent Workspace guide spec
+
+## Why
+
+**Problem.** Organizations that want their teams to use AI coding agents and assistants face a tension: the agents need broad capabilities (file access, network calls, credentials) to be useful, but granting those capabilities in a shared environment risks credential leaks, lateral movement, and ungoverned actions. Without a managed platform, each team builds its own isolation, and no one audits what the agents actually do. (`saw:README.md:1-6`)
+
+**Outcome.** A platform administrator finishes this guide with a running SAW deployment on OpenShift where every user gets an isolated agent workspace, proxy mode keeps provider keys outside the VM, the governance interceptor evaluates its bound control-plane operations, and audit events record relevant activity. (`saw:docs/governance-interceptor.md:160-195`, `saw:README.md:548-564`) A data scientist finishes the guide able to sign in, pick an inference provider, and work with an AI agent through a browser, a terminal, or a GUI, inside a workspace whose boundaries they do not need to manage. (`saw:README.md:1-6`, `saw:README.md:306-330`)
+
+**Components.**
+
+- *Secure Agent Workspace (SAW)* is a Red Hat Validated Pattern that deploys and manages isolated AI agent workspaces on OpenShift. It wires together identity, secrets, governance, and GitOps so that each user's agent runs inside its own boundary with only the access the platform administrator approved. (`saw:README.md:1-6`, `saw:README.md:17-19`)
+- *OpenShell* is an open-source runtime, now part of the CNCF, that runs autonomous AI agents inside sandboxes with kernel-level enforcement. It has three parts: a gateway that manages sandbox lifecycles, a supervisor on the trusted side of the sandbox boundary that mediates gateway communication, and the sandbox itself where the agent runs. In proxy mode, OpenShell can supply credentials only to requests bound for approved endpoints. SAW also offers a direct mode that places provider keys in the VM. (`openshell:README.md:17`, `openshell:README.md:24`, `openshell:docs/about/architecture.mdx:18-24`, `openshell:docs/about/architecture.mdx:15`, `saw:docs/credential-isolation.md:1-15`)
+- *OpenShift* is Red Hat's Kubernetes container platform. SAW uses OpenShift Virtualization for VM workspaces and OVN-Kubernetes for network policy enforcement. (`openshift-docs:welcome/ocp-overview.adoc:12-24`, `saw:README.md:66-73`, `saw:docs/deployment-guide.md:46-56`)
+
+**Fit.** SAW is the deployment and integration layer. It deploys OpenShell on OpenShift through Argo CD alongside identity, secrets, governance, and user-provisioning components. OpenShell supplies the sandbox runtime and gateway; OpenShift supplies the cluster and workspace isolation options. Administrators manage the deployment and user configuration through SAW's GitOps workflow. (`saw:docs/container-workspaces.md:38-53`, `saw:README.md:66-73`, `openshell:docs/security/best-practices.mdx:28-35`)
+
+**Why this combination.** OpenShell can run standalone or in a Kubernetes deployment, with authentication and policy controls. SAW provides an OpenShift pattern that integrates the runtime with per-user workspaces, identity, secrets, governance, and GitOps. Choose the pattern when you want these components deployed and managed together, rather than assembling and operating each integration separately. (`saw:README.md:9-15`, `saw:README.md:548-564`, `openshell:docs/kubernetes/openshift.mdx:30-39`, `openshell:docs/how-it-works/policies/overview.mdx:11-14`, `openshell:docs/how-it-works/gateways/authentication.mdx:143-158`)
+
+**Status and limits.** SAW is a Red Hat Validated Pattern. It requires OpenShift 4.22 or later on x86_64 or arm64 with OVN-Kubernetes and cluster-admin access. Each VM workspace needs 4 CPU, 8 GiB RAM, and 40 GiB storage; the platform itself needs at least 8 CPU, 16 GiB RAM, and 50 GiB storage. (`saw:README.md:17-19`, `saw:README.md:89-100`)
+
+## Start page outline
+
+1. Outcome first: what a running SAW deployment gives the organization (Problem + Outcome slots).
+2. What the parts are: one definition each for SAW, OpenShell, OpenShift, and the supported SAW agent types, OpenClaw and NemoClaw (Components slot), each passing the four definition tests.
+3. How they fit and why together: SAW as the deployment pattern, OpenShell as the sandbox runtime, and OpenShift as the platform (Fit + Why this combination slots), with the `saw-architecture` diagram.
+4. Ways to run it: full deployment (Validated Patterns + Argo CD) or quickstart (single VM, no Argo CD), with links to the respective pages.
+5. Status and limits: Validated Pattern status, cluster requirements.
+6. Where to go next: one entry per persona (admin: start with prerequisites; user: start with getting started), then the baseline note.
+
+## Purpose
+
+This guide teaches platform administrators how to deploy, configure, and operate SAW on OpenShift, and teaches data scientists how to sign in and use agent workspaces for their daily work.
+
+## Persona journeys
+
+**Administrator.** Starts with the prerequisites (cluster, tools, accounts), installs SAW through the full or quickstart path, adds users and configures their workspaces, sets governance profiles and network policies, manages credentials, and operates the platform day to day (monitoring, upgrades, teardown).
+
+**User (data scientist).** Starts with signing in and configuring their workspace, then uses an agent through the browser, terminal, or GUI, picks an inference provider, and optionally creates workspaces through the self-service portal.
+
+## Pages
+
+### Overview section (concepts voice)
+
+1. **Start page** (`content/modules/ROOT/pages/index.adoc`). The why card content (see outline above). Follows `overview-contract.md`.
+
+2. **Architecture** (`content/modules/ROOT/pages/architecture.adoc`). The three OpenShell components (gateway, supervisor, sandbox) and how SAW wires them into OpenShift. The three workspace backends (VM, Container, Kata) and their isolation trade-offs. Namespace layout. The `saw-architecture` and `workspace-isolation` diagrams. Source hints: `saw:README.md:66-82`, `saw:README.md:9-15`, `openshell:docs/about/architecture.mdx:18-24`.
+
+### Admin guide section (technical voice)
+
+3. **Admin overview** (`content/modules/ROOT/pages/admin/index.adoc`). What the administrator achieves in this section and why it matters. Follows `overview-contract.md`. Source hints: `saw:README.md:1-6`.
+
+4. **Prerequisites** (`content/modules/ROOT/pages/admin/prerequisites.adoc`). Cluster requirements (OpenShift version, CNI, CPU/RAM/storage), required CLI tools (`oc`, `helm`, `jq`, `curl`, `openssl`, `uv`, Podman, `openshell`), accounts and access (cluster-admin, inference provider API keys). Source hints: `saw:README.md:89-102`.
+
+5. **Installation** (`content/modules/ROOT/pages/admin/installation.adoc`). The five-step install with Validated Patterns and Argo CD: fork and clone, `oc login`, `make saw-init`, add API keys, `./pattern.sh make install`. Each step with copy-paste commands and a Check line. The five deployment phases as context. Source hints: `saw:README.md:114-164`, `saw:docs/deployment-guide.md:66-247`.
+
+6. **Quickstart** (`content/modules/ROOT/pages/admin/quickstart.adoc`). Single VM workspace without Argo CD using Make targets. When to use this path (evaluation, demos) versus the full install. Source hints: `saw:README.md:456-505`.
+
+7. **User management** (`content/modules/ROOT/pages/admin/user-management.adoc`). Adding users to `overrides/saw-users.yaml`, creating Keycloak accounts (`make keycloak-add-users`), setting passwords, removing users (with `pruneOnRemove`), Keycloak hardening. Source hints: `saw:README.md:166-192`, `saw:README.md:293-299`, `saw:README.md:576-601`.
+
+8. **Governance** (`content/modules/ROOT/pages/admin/governance.adoc`). What the governance interceptor does (fail-closed evaluation of explicitly bound control-plane RPCs). Managing profiles with `make governance-profile-add/remove/create/list`. Profile YAML structure. The `governance-flow` diagram. Source hints: `saw:docs/deployment-guide.md:539-547`, `openshell:docs/how-it-works/policies/overview.mdx:14-33`.
+
+9. **Credential management** (`content/modules/ROOT/pages/admin/credentials.adoc`). How provider keys flow through the credential proxy in default proxy mode, and how direct mode mounts keys into the VM. The `credential-flow` diagram. Source hints: `saw:docs/credential-isolation.md:1-15`, `openshell:docs/about/architecture.mdx:15`.
+
+10. **Network security** (`content/modules/ROOT/pages/admin/network-security.adoc`). Default-deny NetworkPolicy per namespace. EgressFirewall with exact hostnames. How to add or remove allowed egress targets. The `network-security` diagram. Source hints: `saw:docs/deployment-guide.md:399-461`, `openshell:docs/security/best-practices.mdx:50-51`.
+
+11. **Day-2 operations** (`content/modules/ROOT/pages/admin/day2.adoc`). Monitoring (`make saw-list`, `make saw-status`, `make saw-logs`), upgrading (git pull and push), uninstalling (remove workspaces first, then pattern-uninstall or quickstart-delete). Source hints: `saw:README.md:507-540`.
+
+### User guide section (technical voice)
+
+12. **User overview** (`content/modules/ROOT/pages/user/index.adoc`). What the data scientist achieves in this section and why it matters. Follows `overview-contract.md`. Source hints: `saw:README.md:306-316`.
+
+13. **Getting started** (`content/modules/ROOT/pages/user/getting-started.adoc`). Signing in via Keycloak (`make login`), configuring the workspace (`make saw-configure`), verifying access. Source hints: `saw:README.md:306-316`.
+
+14. **Using agents** (`content/modules/ROOT/pages/user/using-agents.adoc`). The four access methods: browser UI (`make sandbox-ui`), terminal UI (`make openclaw-tui` or `make nemoclaw-tui`), GUI (`make openclaw-gui`), and shell (`openshell sandbox exec`). When to use each. Source hints: `saw:README.md:325-330`.
+
+15. **Inference providers** (`content/modules/ROOT/pages/user/inference-providers.adoc`). Supported providers (NVIDIA Build, Gemini, Anthropic, OpenAI, OpenRouter, Ollama, custom). How to configure a provider. Source hints: `saw:README.md:349-358`.
+
+16. **Self-service portal** (`content/modules/ROOT/pages/user/self-service.adoc`). Creating and deleting workspaces through Red Hat Developer Hub. Choosing a deployment backend (VM, Container, Kata) and a SAW-BOM profile. Source hints: `saw:docs/self-service-portal.md:1-9`.
+
+17. **Workspace backends** (`content/modules/ROOT/pages/user/workspace-backends.adoc`). VM (default, strongest isolation, slower start), Container (Kubernetes pods, faster starts), Kata (VM-backed pod isolation). How to choose. The `workspace-isolation` diagram. Source hints: `saw:README.md:9-15`.
+
+### Reference section (reference voice)
+
+18. **Reference overview** (`content/modules/ROOT/pages/reference/index.adoc`). Index of reference pages. Follows `overview-contract.md`.
+
+19. **Configuration reference** (`content/modules/ROOT/pages/reference/configuration.adoc`). `values-global.yaml`, `values-prod.yaml`, `values-secret.yaml.template`, `overrides/saw-users.yaml`, `overrides/governance-profiles/`. Key settings and their effects. Source hints: `saw:README.md:627-647`.
+
+20. **SAW-BOM profiles** (`content/modules/ROOT/pages/reference/bom-profiles.adoc`). The four profiles (`data-science`, `custom-inference`, `personal-assistant`, `ci-nvidia`) with their workspace, sandbox, and provider settings. How to create a custom profile. Source hints: `saw:charts/saw-bom/profiles/`.
+
+21. **Make targets** (`content/modules/ROOT/pages/reference/make-targets.adoc`). All Make targets grouped by function (setup, user management, workspace operations, Keycloak, governance, monitoring, testing, cleanup). Source hints: `saw:README.md` (scattered), `saw:Makefile`.
+
+22. **Security model** (`content/modules/ROOT/pages/reference/security.adoc`). The seven security layers in detail: isolation, identity, owner-only access, credential isolation, network policy, governance, audit. How they compose. Source hints: `saw:README.md:548-564`, `openshell:docs/security/best-practices.mdx:28-35`.
+
+23. **Troubleshooting** (`content/modules/ROOT/pages/reference/troubleshooting.adoc`). Common issues by symptom, diagnostic commands, and fixes. Source hints: `saw:README.md:526-540`.
+
+## Diagrams
+
+| Name | What it shows | Used on |
+|---|---|---|
+| `saw-architecture` | High-level SAW architecture: OpenShell gateway, supervisor, and sandbox inside an OpenShift cluster, with Keycloak, Vault/External Secrets, Argo CD, and the user's workstation. Connections show which component calls which. | Start page, Architecture |
+| `workspace-isolation` | The three workspace backends (VM, Container, Kata) side by side, showing the isolation boundary of each: a full VM with its own kernel, a Pod with network and namespace isolation, and a Kata Pod with a lightweight VM around the container. | Architecture, Workspace backends |
+| `credential-flow` | The path of a provider key from `values-secret.yaml` through Vault, External Secrets Operator, the namespace credential proxy, and into the outbound HTTPS request, with the sandbox boundary drawn to show the key never crosses it. | Credential management |
+| `network-security` | A SAW namespace with default-deny NetworkPolicy and EgressFirewall, showing allowed egress targets (inference provider, Quay, GHCR, governance endpoint) and blocked traffic. | Network security |
+| `governance-flow` | The governance interceptor sitting between the sandbox and the gateway, checking each operation against the active profile before forwarding or blocking it. | Governance |
+
+## Captured visuals
+
+None proposed. All SAW user-facing interfaces (Keycloak login, Red Hat Developer Hub portal, OpenClaw TUI and GUI, sandbox browser UI) run inside the OpenShift platform and cannot be started in a throwaway container environment. The `openshell` CLI can run standalone, but in the SAW context users interact through Make targets that connect to a running cluster. See open questions.
+
+## Internal part
+
+None.
+
+## Open questions
+
+1. **Platform-only UIs.** Captured visuals are out of scope because SAW's UIs run only inside OpenShift. If the author has access to a running SAW deployment, screenshots could be added manually. Alternatively, the openshell CLI running locally (not in the SAW context) could demonstrate sandbox creation and policy enforcement, but that would show OpenShell standalone rather than SAW.
+
+2. **OpenShift version discrepancy.** SAW requires OpenShift 4.22+ (`saw:README.md:89-100`), while OpenShell documents 4.19+ (`openshell:docs/kubernetes/openshift.mdx:24-26`). SAW's higher requirement likely comes from other dependencies (Virtualization operator version, RHBK version). The guide should state SAW's requirement (4.22+) and note it subsumes OpenShell's requirement.
+
+3. **Governance interceptor vs. APF.** The SAW README mentions both the OpenShell governance interceptor and APF as governance options (`saw:README.md:66-73`). The guide should clarify which is default and when to use each.
+
+## Approaches
+
+One approach: a linear guide following the deployment lifecycle (admin) and usage lifecycle (user), with shared overview and reference sections. This matches the natural flow (the admin must deploy before users can use it) and the two personas. There is no alternative that serves both personas better; a single-persona guide would leave half the audience without a path.

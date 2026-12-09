@@ -1,0 +1,200 @@
+= Troubleshooting
+
+// Sources:
+// saw:README.md:526-540
+// saw:README.md:332-334
+// saw:README.md:195-196
+// saw:docs/troubleshooting.md:1-121
+// saw:docs/deployment-guide.md:114-139
+// saw:docs/deployment-guide.md:324-328
+// saw:docs/deployment-guide.md:758-763
+
+This page lists common SAW issues grouped by symptom, the diagnostic commands to identify them, and the fix or the page that covers the topic in depth.
+
+== Diagnostic commands
+
+Use these targets and commands to inspect the state of a workspace before looking at a specific symptom.
+Run them from the repository root with `oc` logged in as a cluster-admin.
+
+[cols="1,2",options="header"]
+|===
+| Command | Purpose
+
+| `make saw-list`
+| List every SAW virtual machine across all workspace namespaces.
+Does not require `OPENSHELL_SAW_NAME`.
+
+| `make saw-status OPENSHELL_SAW_NAME=<name>`
+| Show the install and apply status of a single workspace.
+
+| `make saw-logs OPENSHELL_SAW_NAME=<name>`
+| Stream the VM installer log until both phases finish.
+
+| `make status`
+| Show the state of all SAW resources across every workspace namespace and the platform namespace.
+
+| `oc get events -n saw-<name>`
+| List recent Kubernetes events in a workspace namespace.
+Filter with `\| grep FailedMount` or `\| grep Error` to narrow down the output.
+
+| `oc get pod -n saw-<name> -o wide`
+| Check Pod state, restarts, and node placement.
+|===
+
+For xref:reference/make-targets.adoc[a full list of targets], see the Make targets reference.
+
+== VM does not start
+
+Workspace stays in Starting::
+The `virt-launcher` Pod may be waiting for a required provider metadata Secret or the public `saw-proxy-ca` ConfigMap.
+The Pod is scheduled but sits in `ContainerCreating` while the kubelet retries the missing volume mount.
++
+Check for mount failures:
++
+[source,bash]
+----
+oc get events -n saw-<name> | grep FailedMount
+----
++
+The kubelet retries the mount automatically when the missing input appears.
+For the Validated Pattern path, confirm that the ExternalSecret for each provider shows `SecretSynced` and that the Vault key exists at the expected path.
+
+Disk import or clone is stuck::
+Check the DataVolume and its importer Pod:
++
+[source,bash]
+----
+oc get dv,pod -n saw-<name>
+oc describe dv <name>-root -n saw-<name>
+oc get pod -n saw-<name> -l app=containerized-data-importer --show-labels
+----
++
+The `saw-cdi-import` NetworkPolicy selects `app=containerized-data-importer`.
+It permits DNS, the internal registry, the router, and outside TCP ports for configured import URLs.
+A registry that serves image layers from a separate host also needs that host in the EgressFirewall.
++
+For more detail, see xref:admin/network-security.adoc[Network security].
+
+== Login fails
+
+Cannot verify the OIDC issuer's certificate::
+The installer reports `install: Failed` with this message when the gateway cannot verify the Keycloak certificate against public CAs.
+This is common on lab and bare-metal clusters that keep OpenShift's self-signed `\*.apps` certificate.
++
+For the Validated Pattern path with the in-cluster Keycloak, the pattern provides the cluster CA automatically.
+Confirm the `saw-ingress-ca` CronJob has run and each workspace namespace has the `saw-ingress-ca` Secret.
++
+For the quickstart or an external issuer, set `oidc.caBundle` to your CA bundle.
+Run `make check-oidc-ca` before installing to identify the certificate situation.
++
+See xref:admin/credentials.adoc[Credential management] for the full CA configuration.
+
+Token expired::
+Tokens last up to 24 hours.
+Run `openshell gateway login <name>` to sign in again.
+See xref:user/getting-started.adoc[Getting started].
+
+== Sandbox unreachable
+
+Routes return 503 or 504::
+Check that the gateway `virt-launcher` Pod has the label `openshell.pattern/role=gateway` and that the `saw-vm` NetworkPolicy admits the Route's backend port.
+Verify that the `openshift-ingress` namespace has the label `policy-group.network.openshift.io/ingress`.
+For OVN-Kubernetes with host-network routers, also allow the `policy-group.network.openshift.io/host-network` namespace selector.
++
+Test from routers on the VM's node and on other nodes; a same-node request can mask a missing host-network rule.
+Confirm the VM and its Service endpoints are ready.
++
+See xref:admin/network-security.adoc[Network security].
+
+VM SSH helper times out::
+`virtctl ssh` uses `virt-api` to reach the VM on TCP 22.
+Check the `saw-vm` ingress rule for TCP 22 from pods with label `kubevirt.io=virt-api` in `openshift-cnv`.
+A missing rule causes the helper to stall after `AccessCredentialsSynchronized=True`.
+
+Provider call fails through the credential proxy::
+Check the proxy's Deployment, Pod, and Service:
++
+[source,bash]
+----
+oc get deploy,pod,svc -n saw-<name> -l openshell.pattern/role=credential-proxy
+----
++
+An `unknown or unbound credential marker` 502 means the marker, Secret provider type, and profile endpoint do not agree.
+A missing mounted key makes the proxy's `/healthz` endpoint fail.
+Inspect the `saw-credential-proxy` NetworkPolicy for DNS, HTTPS, and scoped in-cluster peers.
++
+See xref:admin/credentials.adoc[Credential management].
+
+== Governance blocks an operation
+
+Supervisor approved, but the connection fails::
+The governance profile can become live through the interceptor before the Helm release receives its matching EgressFirewall and NetworkPolicy update.
+Compare the destination and port in the active profile with the `EgressFirewall` and the `saw-vm` and `saw-credential-proxy` NetworkPolicies.
++
+For an outside host, add it to `egress.extraAllow` and sync.
+For an in-cluster Service, add its namespace, pod selector, and port to `networkPolicy.extraEgress` and sync.
+Keep profile and allowlist changes together.
++
+See xref:admin/governance.adoc[Governance] and xref:admin/network-security.adoc[Network security].
+
+== Egress denied
+
+Connection to an outside host times out::
+Every SAW namespace runs both an EgressFirewall and NetworkPolicy.
+A connection must pass both layers.
++
+Inspect the policies for the affected namespace:
++
+[source,bash]
+----
+oc get networkpolicy -n saw-<name>
+oc get egressfirewall default -n saw-<name> -o yaml
+----
++
+Compare the denied destination with a known allowed host from the same VM.
+A `000` HTTP code from curl means no HTTP response arrived; the curl exit code distinguishes name resolution failure (exit 6), connection refused (exit 7), and timeout (exit 28).
+Check policy objects and use a positive control before concluding which layer denied the packet.
++
+See xref:admin/network-security.adoc[Network security].
+
+Cluster topology differs from the SAW values::
+When the cluster's pod CIDRs, Service CIDRs, or API endpoint IPs do not match the values in the SAW chart, the outside `ipBlock` exclusions are wrong and can allow or deny unintended traffic.
++
+Compare live topology with the workspace values:
++
+[source,bash]
+----
+oc get network.config cluster -o jsonpath='{.status.clusterNetwork[*].cidr} {.status.serviceNetwork[*]}'
+oc get service kubernetes -n default -o jsonpath='{.spec.clusterIP}{"\n"}'
+helm get values <name> -n saw-<name> -o json | jq '{networkPolicy, cleanupApi}'
+----
++
+Run `make prereqs-check` to verify the topology and get a pasteable override snippet.
+
+Uninstall cleanup stalls::
+The cleanup Pod needs exact API endpoint IP and port rules in the EgressFirewall to reach the Kubernetes API.
+Check the `saw-cleanup-hook` NetworkPolicy and the cleanup Pod's label `openshell.pattern/role=cleanup`.
+Inspect the Pod's failure reason before retrying deletion.
++
+On hosted control planes, update `cleanupApi.endpoints` and sync when API backends rotate.
+
+== Web search not working
+
+Web-search Secret missing::
+Leaving web search enabled without its Vault key produces `SecretSyncedError` on the ExternalSecret and may cause the VM to stay in `ContainerCreating` with `FailedMount` for `web-search`.
++
+Set `webSearch: {enabled: false}` in `overrides/saw-users.yaml` for that user (or globally with `global.webSearch.enabled: false` in `values-global.yaml`) to remove web-search from Secret delivery and VM mounts.
++
+See xref:admin/installation.adoc[Installation] for Secret configuration.
+
+== Credential mode mismatch
+
+`credential mode mismatch: configured ..., booted ...`::
+Live installer configuration changed while the VM volume sources still describe the old mode.
+Review `make saw-restart-pending`, then run it with `CONFIRM=yes`.
+No gateway changes are made while the mismatch remains.
+
+`rotationRequired` persists after migration::
+After switching from direct to proxy mode, revoke and replace the named provider credentials, sync Vault and External Secrets, then increase `credentialProxy.keyGeneration`.
++
+See xref:admin/credentials.adoc[Credential management].

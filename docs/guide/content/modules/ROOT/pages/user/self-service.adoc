@@ -1,0 +1,124 @@
+= Self-service portal
+
+// Sources:
+// saw:docs/self-service-portal.md:1-12
+// saw:docs/self-service-portal.md:41
+// saw:docs/self-service-portal.md:537
+// saw:docs/self-service-portal.md:168-175
+// saw:docs/self-service-portal.md:195-218
+// saw:docs/self-service-portal.md:284-299
+// saw:docs/self-service-portal.md:525-526
+// saw:docs/rhdh-user-guide.md:120-128
+// saw:docs/rhdh-user-guide.md:148-153
+// saw:docs/rhdh-user-guide.md:168-209
+// saw:docs/rhdh-user-guide.md:357-376
+
+Red Hat Developer Hub (RHDH) lets you create and delete your own agent workspace without editing any configuration files.
+You pick a deployment backend and a SAW-BOM profile, enter the API keys the profile needs, and the portal provisions your workspace.
+
+Your API keys go to Vault.
+The workspace itself is an in-cluster registry entry that Argo CD builds into namespace `saw-<user>`, with the profile's OpenShell sandboxes and routes to the sandbox web UIs.
+
+== Sign in to Developer Hub
+
+. Open `https://backstage-developer-hub-rhdh.apps.<domain>` in your browser.
++
+Replace `<domain>` with the cluster's apps domain.
+Your administrator can provide the URL.
+
+. On the sign-in page, choose the OIDC sign-in option and authenticate with Keycloak using the credentials your administrator gave you.
+
+The home page shows two sections: **Actions** (the create and delete templates) and **Workspaces** (the catalog of existing workspaces).
+
+== Create a workspace
+
+. In Developer Hub, select **Create** in the left menu.
+
+. Choose **Create or update my agent workspace** and select **Choose**.
+
+. Select a deployment backend.
++
+**Virtual machine** is the default.
+**Container** appears when the administrator has enabled a container site with an approved profile.
+**Kata** applies an approved RuntimeClass to the OpenShell workers.
+All three backends use the same form, registration, and lifecycle pipelines.
+
+. Select a SAW-BOM profile.
++
+The profile determines which sandboxes and inference providers are configured in your workspace.
+
+. Enter the credentials the profile requires.
++
+For the shipped `data-science` profile, the form asks for:
++
+* `inference: API key` (your NVIDIA API key from build.nvidia.com)
+* `web-search: API key` (your Brave Search API key)
++
+API keys use RHDH's Secret field, so they are not stored with the template run.
++
+The form also lists the sandboxes that get their own browser-accessible route under "Sandbox web UIs".
+
+. Select **Review**, then **Create**.
+
+Argo CD builds the workspace.
+Pipeline `saw-workspace-create` follows it, one task per stage, and the run page shows one step per task.
+
+[cols="1,2",options="header"]
+|===
+| Pipeline task | Done when
+
+| `register`
+| Token is verified, keys are in Vault, registry entry written.
+
+| `argo-cd-apps`
+| The Argo CD applications for your workspace exist.
+
+| `vm`
+| The VirtualMachine resource exists.
+
+| `vm-running`
+| The VM is running.
+
+| `sandboxes`
+| The OpenShell web UI and every sandbox UI route answer.
+|===
+
+After the last step, "Pipeline log" shows each task's log, and "Check the pipeline" turns the run red if a task failed.
+You can close the run page at any time.
+
+Your workspace also appears in the catalog as `saw-<user>`.
+Open it to see the **CI** / **Tekton** tab, which shows the pipeline graph with each task's status and log.
+
+[NOTE]
+====
+User names must be lowercase DNS labels of at most 19 characters.
+====
+
+== Delete a workspace
+
+. In Developer Hub, open your workspace in the catalog (`saw-<user>`) and select **Delete workspace**.
++
+Alternatively, select **Create** in the left menu, then choose **Delete my agent workspace**.
+
+. Select your workspace from the list (only your own workspace is listed).
+
+. Confirm and select **Delete workspace**.
+
+Pipeline `saw-workspace-delete` runs three tasks: `unregister`, `argo-cd-removes` (Argo CD deletes the applications, namespace, and VM), and `finish` (the registry entry and keys are removed).
+Until `finish` completes, the catalog shows your workspace as "Deleting".
+The catalog entry disappears at the next refresh after the pipeline finishes.
+
+== What the portal protects
+
+ValidatingAdmissionPolicy resources (`saw-portal-*`) restrict what the RHDH service account can create in `saw-portal`.
+It may create only request Secrets named `saw-req-*` and PipelineRuns of the two portal pipelines.
+
+The pipeline does not trust the form for your identity.
+It takes the user only from the Backstage token, which carries your Keycloak identity.
+You can therefore create, update, or delete only your own workspace.
+
+[TIP]
+====
+Creating a workspace for a user who already has one updates that workspace.
+The pipeline rewrites the registry entry and the keys in Vault, and Argo CD applies the new profile.
+====

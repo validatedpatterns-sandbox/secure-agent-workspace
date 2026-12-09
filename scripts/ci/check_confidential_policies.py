@@ -14,9 +14,16 @@ def generate(directory):
     for hardware, evidence_name in (("amd-snp", "snp"), ("intel-tdx", "tdx"), ("azure-peerpods", "az-snp-vtpm")):
         folder = directory / hardware
         folder.mkdir(parents=True, exist_ok=True)
-        binding = {"resource": "saw-cc-" + "a" * 56,
-                   "initData": "b" * 64 + ("0" * 32 if hardware == "intel-tdx" else "")}
-        (folder / "resource.rego").write_text(configure.resource_policy(hardware, [binding], "2099-01-01T00:00:00Z"))
+        bindings = [{"resource": "saw-cc-" + resource * 56,
+                     "initData": measured * 64 + ("0" * 32 if hardware == "intel-tdx" else ""),
+                     "initdataSHA256": measured * 64, "registrationID": resource * 16,
+                     "owner": {"issuer": "https://identity.apps.cluster.example/realms/confidential-workspaces",
+                               "subject": f"{resource * 8}-{resource * 4}-{resource * 4}-{resource * 4}-{resource * 12}"}}
+                    for resource, measured in zip("abc", "bcd")]
+        binding = bindings[0]
+        resource_policy = configure.resource_policy(hardware, bindings, "2099-01-01T00:00:00Z")
+        assert max(map(len, resource_policy.splitlines())) <= 1024, "Trustee policy parser line limit exceeded"
+        (folder / "resource.rego").write_text(resource_policy)
         evidence = {"init_data": binding["initData"], evidence_name: {"verified": True}}
         token = {"submods": {"cpu0": {"ear.trustworthiness-vector": {
             "executables": 3, "hardware": 2, "configuration": 2}, "ear.veraison.annotated-evidence": evidence}}}
@@ -29,6 +36,16 @@ def generate(directory):
                          json.dumps((context or data)["resource-path"]) + " }")
         clone = lambda: json.loads(json.dumps(token))
         case("approved", token, True)
+        for i, current in enumerate(bindings):
+            changed = clone()
+            changed["submods"]["cpu0"]["ear.veraison.annotated-evidence"]["init_data"] = current["initData"]
+            context = {"plugin": "resource", "resource-path": ["default", current["resource"], "value"]}
+            case(f"approved_registration_{i}", changed, True, context)
+            for j, foreign in enumerate(bindings):
+                if i == j:
+                    continue
+                case(f"registration_{i}_cannot_read_{j}", changed, context={
+                    "plugin": "resource", "resource-path": ["default", foreign["resource"], "value"]})
         case("missing_submods", {})
         case("empty_submods", {"submods": {}})
         for claim in ("executables", "hardware", "configuration"):

@@ -126,6 +126,11 @@ def resource_policy(hardware, bindings, expires):
     evidence = {"amd-snp": "snp", "intel-tdx": "tdx", "azure-peerpods": "az-snp-vtpm"}[hardware]
     # The initdata pins the supervisor image, commands, registration, URI and
     # endpoints. An owner label is never treated as attested identity.
+    # Trustee's policy parser limits lines to 1024 columns. Keep even the
+    # largest approved registration set multiline; retain only evaluated
+    # fields here, with the complete owner binding in the approval/history.
+    release_bindings = [{"initData": b["initData"], "resource": b["resource"]} for b in bindings]
+    encoded_bindings = json.dumps(release_bindings, sort_keys=True, indent=2)
     return '''package policy
 import rego.v1
 default allow := false
@@ -140,7 +145,7 @@ allow if {
   evidence := cpu["ear.veraison.annotated-evidence"]
   evidence[''' + json.dumps(evidence) + ''']
   time.now_ns() < time.parse_rfc3339_ns(''' + json.dumps(expires) + ''')
-  some binding in ''' + canonical(bindings) + '''
+  some binding in ''' + encoded_bindings + '''
   evidence.init_data == binding.initData
   data["resource-path"] == ["default", binding.resource, "value"]
 }

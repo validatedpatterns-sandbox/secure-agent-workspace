@@ -441,8 +441,8 @@ fix: the driver restores that mode when publishing a new mount. See the
 Do not repeatedly change retained volume permissions or weaken the image's
 ancestor checks.
 
-Confidential OpenClaw startup sets `logging.file` to
-`$TMPDIR/saw-openclaw.log`, inside its existing private directory under `/tmp`.
+The shared OpenClaw startup creates a private directory under `/tmp` with
+`mktemp -d` and sets `logging.file` to `$TMPDIR/openclaw-gateway.log`.
 This avoids the default state-directory log path, whose ancestor check rejects
 the volume root. The file log is ephemeral; OpenClaw console output and the
 separate retained SAW audit volume remain available. Configuration and workspace

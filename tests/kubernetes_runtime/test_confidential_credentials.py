@@ -128,21 +128,15 @@ def test_enrollment_rejects_changed_measured_launch_or_registration(change):
 
 
 @pytest.mark.parametrize("confidential", [False, True])
-def test_openclaw_private_log_path_is_managed_only_for_confidential_workspaces(confidential):
-    import shutil
-    import subprocess
-
-    if not shutil.which("node"):
-        pytest.skip("node is required to execute the compiled OpenClaw configuration")
+def test_confidential_openclaw_uses_the_shared_private_temp_log_setting(confidential):
     files, cfg = approved()
     if not confidential:
         del cfg["confidential"]
-    plan = compile_profile_files(files, cfg)
-    script = plan["workspaces"][0]["sandboxes"][0]["spec"]["command"][2]
-    start = script.index("const config = {")
-    end = script.index("\n};", start) + len("\n};")
-    result = subprocess.check_output(["node", "-e",
-        "const crypto=require('crypto');const model='fixture/model';"
-        "process.env.TMPDIR='/tmp/openclaw-12345';\n" + script[start:end] +
-        "\nconsole.log(JSON.stringify(config.logging??null));"], text=True)
-    assert json.loads(result) == ({"file": "/tmp/openclaw-12345/saw-openclaw.log"} if confidential else None)
+    script = compile_profile_files(files, cfg)["workspaces"][0]["sandboxes"][0]["spec"]["command"][2]
+    # Keep main's mktemp isolation and one logging.file leaf update; a second
+    # whole logging subtree would conflict with the shared stock-writer batch.
+    assert 'scratch=$(mktemp -d /tmp/saw-openclaw.XXXXXX)' in script
+    assert 'export TMPDIR="$scratch" SQLITE_TMPDIR="$scratch"' in script
+    assert script.count("path: 'logging.file'") == 1
+    assert "value: process.env.TMPDIR + '/openclaw-gateway.log'" in script
+    assert "logging: {file:" not in script

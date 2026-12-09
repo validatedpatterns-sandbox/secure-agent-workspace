@@ -125,3 +125,24 @@ def test_enrollment_rejects_changed_measured_launch_or_registration(change):
     launch["bootstrap_json"] = json.dumps(bootstrap)
     with pytest.raises(ConfidentialError):
         verify_launches(conf, launches, {"default/notebook": {}}, "alice")
+
+
+@pytest.mark.parametrize("confidential", [False, True])
+def test_openclaw_private_log_path_is_managed_only_for_confidential_workspaces(confidential):
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("node is required to execute the compiled OpenClaw configuration")
+    files, cfg = approved()
+    if not confidential:
+        del cfg["confidential"]
+    plan = compile_profile_files(files, cfg)
+    script = plan["workspaces"][0]["sandboxes"][0]["spec"]["command"][2]
+    start = script.index("const config = {")
+    end = script.index("\n};", start) + len("\n};")
+    result = subprocess.check_output(["node", "-e",
+        "const crypto=require('crypto');const model='fixture/model';"
+        "process.env.TMPDIR='/tmp/openclaw-12345';\n" + script[start:end] +
+        "\nconsole.log(JSON.stringify(config.logging??null));"], text=True)
+    assert json.loads(result) == ({"file": "/tmp/openclaw-12345/saw-openclaw.log"} if confidential else None)

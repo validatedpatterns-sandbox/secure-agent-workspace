@@ -228,7 +228,7 @@ def _published_settings_js(literal):
 HOST_AUTOMATIONS_OFF_LINE = "export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1\n"
 
 
-def _openclaw_startup(kind, info, host_automations=False, published_settings=False):
+def _openclaw_startup(kind, info, host_automations=False, published_settings=False, *, private_log=False):
     # The env var the agent reads its key's placeholder from: the same table the
     # VM installer uses (custom-inference is the deployment's own profile).
     key_env = ("CUSTOM_INFERENCE_API_KEY" if kind == "custom-inference"
@@ -257,6 +257,7 @@ def _openclaw_startup(kind, info, host_automations=False, published_settings=Fal
         script = script.replace(HOST_AUTOMATIONS_OFF_LINE,
                                 "# Host-executed automations are enabled by this sandbox's profile.\n")
     return (script
+            .replace("@SAW_LOGGING@\n", "  logging: {file: process.env.TMPDIR + '/saw-openclaw.log'},\n" if private_log else "")
             .replace("@SAW_MODEL_ENTRY@", model_entry)
             .replace("@SAW_MODEL_DEFAULTS@\n", defaults)
             .replace("@SAW_PROVIDER_KEY@", json.dumps(provider_id))
@@ -499,7 +500,11 @@ def compile_profile_files(files, config, gateway_profiles=None):
                                   if gate_binding.get("modelSelector") is True else [])
                 literal_settings = {k: info[k] for k in shared.MODEL_SETTING_KEYS
                                     if k in info and k not in input_settings}
-                script = _openclaw_startup(kind, info, sandbox.host_automations, bool(input_settings))
+                # LVMS re-publishes volume roots as 2777. OpenClaw's default
+                # state/logs path then fails its safe-ancestor check; keep the
+                # confidential agent's file log in its existing private tmp.
+                script = _openclaw_startup(kind, info, sandbox.host_automations, bool(input_settings),
+                                           private_log=bool(confidential))
                 browser = bindings.get(f"{ws_name}/{sandbox.name}", {}).get("browser")
                 extra = ""
                 if browser is not None:

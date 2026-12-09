@@ -191,6 +191,9 @@ def fake_commands(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_STATE", str(state))
     monkeypatch.setenv("FAKE_PYTHON", sys.executable)
+    # What the fake gateway's governance catalog serves by default.
+    monkeypatch.setenv("FAKE_GOVERNANCE_PROFILES",
+                       str(Path(__file__).resolve().parents[2] / "charts/governance-policy/profiles"))
     home = tmp_path / "home"
     home.mkdir()
     runtime = tmp_path / "runtime"
@@ -330,6 +333,14 @@ class FakeWorld:
         """{profile id: [host, ...]} or {profile id: full profile record}."""
         (self.state / "catalog.json").write_text(json.dumps(catalog))
 
+    def serve_profiles(self, docs):
+        """The interceptor's catalog: the shipped profiles plus these
+        ({profile id: profile YAML}), as deploymentProfiles would add them."""
+        shipped = Path(os.environ["FAKE_GOVERNANCE_PROFILES"])
+        catalog = {p.stem: yaml.safe_load(p.read_text()) for p in sorted(shipped.glob("*.yaml"))}
+        catalog.update({pid: yaml.safe_load(doc) for pid, doc in docs.items()})
+        self.set_catalog(catalog)
+
     def set_openshell_state(self, data):
         (self.state / "openshell.json").write_text(json.dumps(data))
 
@@ -353,7 +364,7 @@ class FakeWorld:
         (self.state / "exec-fail.json").write_text(json.dumps(list(sandboxes)))
 
     def without_profiles(self, *types):
-        """Gateway without these provider profiles (e.g. governance off)."""
+        """Gateway without these provider profiles (a brief catalog gap)."""
         (self.state / "no-profiles.json").write_text(json.dumps(list(types)))
 
     def other_calls(self, name):
@@ -464,10 +475,11 @@ def inputs_dir(tmp_path, bom, config, shipped_profile_files, secrets_dir, fake_e
     (installer / "saw_core.py").write_text((SCRIPT.parent / "saw_core.py").read_text())
     (installer / "saw_admin.py").write_text((SCRIPT.parent / "saw_admin.py").read_text())
     (installer / "saw_ui_limit.py").write_text((SCRIPT.parent / "saw_ui_limit.py").read_text())
-    # Match the installer disk: typed endpoint validation uses this shipped
-    # host catalog to distinguish built-in and deployment-owned profiles.
-    for profile in (CHART / "files/provider-profiles").glob("*.yaml"):
-        (installer / f"provider-profile-{profile.name}").write_text(profile.read_text())
+    # Match the installer disk: the ids whose hosts the credential proxy
+    # binds; typed endpoint validation tells built-in and deployment-owned
+    # profiles apart with it.
+    (installer / "credential-proxy-profiles.json").write_text(json.dumps(
+        sorted(p.stem for p in (CHART / "files/provider-profiles").glob("*.yaml"))))
     for name in ("tool-actions.yaml", "tool-gate.mjs", "tool-gate-plugin.mjs"):
         (installer / name).write_text((SCRIPT.parent / name).read_text())
     for name in ("saw-gateway-pki", "openshell-gateway-pki.conf"):

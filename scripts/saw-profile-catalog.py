@@ -15,13 +15,16 @@ Helm chart can only read its own files:
   charts/openshell-rhdh/files/delete-workspace.yaml the delete template (the
                                                    same pipeline steps)
 
-It also mirrors the governance provider profiles into the installer:
+It also mirrors the shipped governance profiles for the credential proxy:
 
   charts/openshell-saw/files/provider-profiles/*.yaml  exact copies of
                                                    charts/governance-policy/profiles/*.yaml
-                                                   (the catalog the gateway
-                                                   gets when governance is off;
-                                                   a file no longer shipped is removed)
+                                                   (the hosts the namespace
+                                                   credential proxy binds each
+                                                   key to, at render time; Helm
+                                                   cannot read another chart's
+                                                   files. A file no longer
+                                                   shipped is removed.)
 
 Canonical workspace projection and Keycloak bootstrap helpers are mirrored
 into the independently installable RHDH chart by the same generation/check.

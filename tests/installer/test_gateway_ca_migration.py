@@ -110,6 +110,13 @@ def test_ca_rotation_dry_run_never_archives_or_deletes(ab, legacy, fake_env):
     calls = len(fake_env.openshell_calls())
     applier.sh.dry_run = True
     applier.apply([profile])
-    assert fake_env.openshell_state() == before
+
+    def persistent(state):
+        # A dry run registers the admin gateway too (PR #202 review), but only
+        # in the per-run session's config home; everything else is untouched.
+        state = dict(state, gateways=[g for g in state["gateways"] if g["name"] != "saw-installer"])
+        state.pop("registered", None)
+        return state
+    assert persistent(fake_env.openshell_state()) == persistent(before)
     assert not any(c[:2] == ["sandbox", "delete"] for c in fake_env.openshell_calls()[calls:])
     assert not any(c[0] == "unshare" for c in fake_env.podman_calls())

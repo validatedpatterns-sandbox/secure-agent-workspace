@@ -25,7 +25,7 @@ def _secret(dirpath, name, **keys):
 
 
 def _one(ab, sandbox_type="openclaw", provider=None, **sb):
-    provider = provider or ab.Provider(name="inference", type="openai", model="provider-model",
+    provider = provider or ab.Provider(name="openai", type="openai", model="provider-model",
                                        credential_secret="inference",
                                        credential_secret_key="api_key")
     sandbox = ab.Sandbox(name="chat", type=sandbox_type, providers=[provider.name], **sb)
@@ -92,7 +92,7 @@ def test_model_comes_from_inference_then_the_legacy_fields(ab, tmp_path):
     assert ab.sandbox_model(sb, provider, "builtin") == "provider-model"
     provider.model = ""
     assert ab.sandbox_model(sb, provider, "builtin") == "builtin"
-    sb.inference = {"providerRef": "inference", "protocol": "openai", "model": REF}
+    sb.inference = {"providerRef": "openai", "protocol": "openai", "model": REF}
     _secret(tmp_path, "inference", api_key="k", model="from-secret")
     resolve(ab, profiles, tmp_path)
     assert ab.sandbox_model(sb, provider, "builtin") == "from-secret"
@@ -110,7 +110,7 @@ def test_the_model_reaches_nemoclaw(ab, fake_env, config, tmp_path):
 
 
 def test_a_bad_inference_base_url_is_refused_without_echoing_it(ab, tmp_path):
-    _, _, profiles = _one(ab, inference={"providerRef": "inference", "protocol": "openai",
+    _, _, profiles = _one(ab, inference={"providerRef": "openai", "protocol": "openai",
                                          "model": "m", "baseUrl": {
                                              "secretKeyRef": {"name": "inference", "key": "url"}}})
     _secret(tmp_path, "inference", api_key="k", url="http://localhost:8000/v1")
@@ -120,7 +120,7 @@ def test_a_bad_inference_base_url_is_refused_without_echoing_it(ab, tmp_path):
 
 
 def test_timeout_must_be_a_non_negative_integer(ab, tmp_path):
-    _, _, profiles = _one(ab, inference={"providerRef": "inference", "protocol": "openai",
+    _, _, profiles = _one(ab, inference={"providerRef": "openai", "protocol": "openai",
                                          "model": "m", "timeoutSeconds": "soon"})
     _secret(tmp_path, "inference", api_key="k")
     with pytest.raises(ab.InstallerError, match="timeoutSeconds must be a non-negative integer"):
@@ -134,9 +134,9 @@ TWO_CRED_PROFILE = ("id: twokey\ncredentials:\n  - name: api_key\n    env_vars: 
 
 
 def _two_cred(ab, credentials):
-    provider = ab.Provider(name="tk", type="twokey", credential_secret="tk",
+    provider = ab.Provider(name="twokey", type="twokey", credential_secret="tk",
                            credentials_spec=credentials)
-    sandbox = ab.Sandbox(name="tools", type="generic", providers=["tk"])
+    sandbox = ab.Sandbox(name="tools", type="generic", providers=["twokey"])
     workspace = ab.Workspace(name="default", providers=[provider], sandboxes=[sandbox])
     return provider, [ab.Profile(name="test", workspaces=[workspace])]
 
@@ -144,12 +144,12 @@ def _two_cred(ab, credentials):
 def test_named_credentials_bind_to_their_profile_env_vars(ab, fake_env, config, tmp_path):
     _, profiles = _two_cred(ab, {"app_secret": {"secretKey": "secret"},   # order irrelevant
                                  "api_key": {"secretKey": "key"}})
-    ab.validate_profiles(profiles, known_profiles={"twokey"})
+    ab.validate_profiles(profiles)
     _secret(tmp_path, "tk", key="k-1", secret="s-2", url="https://keys.example.test/v1")
     creds = resolve(ab, profiles, tmp_path)
-    ab.ProfileApplier(ab.Shell(), config, creds,
-                      provider_profile_docs={"twokey": TWO_CRED_PROFILE}).apply(profiles)
-    created = fake_env.openshell_state()["providers"]["default/tk"]
+    fake_env.serve_profiles({"twokey": TWO_CRED_PROFILE})
+    ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
+    created = fake_env.openshell_state()["providers"]["default/twokey"]
     assert sorted(created["credentials"]) == ["TWOKEY_API_KEY=" + marker("tk", "key"),
                                               "TWOKEY_APP_SECRET=" + marker("tk", "secret")]
     assert not any("s-2" in " ".join(c) for c in fake_env.openshell_calls())   # env only
@@ -179,7 +179,7 @@ def test_bad_credential_entries_are_rejected(ab):
     _, profiles = _two_cred(ab, {"api_key": {"secretKey": "key"}, "bad name": {"secretKey": "x"},
                                  "app_secret": {"nope": "x"}})
     with pytest.raises(ab.InstallerError) as err:
-        ab.validate_profiles(profiles, known_profiles={"twokey"})
+        ab.validate_profiles(profiles)
     assert "credential 'bad name' is not a valid credential name" in str(err.value)
     assert "credential 'app_secret' needs a valid secretKey" in str(err.value)
 
@@ -190,7 +190,7 @@ def test_the_plan_keeps_sandbox_config_and_named_credentials(ab, tmp_path):
     provider, profiles = _two_cred(ab, {"api_key": {"secretKey": "key"}, "app_secret": {"secretKey": "secret"}})
     sb = profiles[0].workspaces[0].sandboxes[0]
     sb.env = {"A": {"value": "1"}}
-    sb.inference = {"providerRef": "tk", "protocol": "openai", "model": "m",
+    sb.inference = {"providerRef": "twokey", "protocol": "openai", "model": "m",
                     "baseUrl": {"secretKeyRef": {"name": "tk", "key": "url"}}}
     _secret(tmp_path, "tk", key="k-1", secret="s-2", url="https://keys.example.test/v1")
     creds = resolve(ab, profiles, tmp_path)

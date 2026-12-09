@@ -18,7 +18,7 @@
 users: []
 
 # Opt in only for users of a configured custom-inference endpoint. Match
-# the hostname in overrides/governance-profiles/custom-inference.yaml.
+# the host of deploymentProfiles.custom-inference (overrides/governance-profiles.yaml).
 # defaults:
 #   openshellSaw:
 #     egress:

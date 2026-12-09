@@ -27,17 +27,18 @@ def briefing(ab):
 
 @pytest.fixture
 def catalog(fake_env):
+    """The interceptor's catalog: the shipped profiles, Slack and Gmail in full."""
+    shipped = ROOT / "charts/governance-policy/profiles"
     (fake_env.state / "catalog.json").write_text(json.dumps({
         "nvidia": ["integrate.api.nvidia.com"], "brave": ["api.search.brave.com"],
-        "web-search": ["api.tavily.com"], "slack": ["slack.com"], "gmail": ["gmail.googleapis.com"]}))
+        "web-search": ["api.tavily.com"],
+        **{name: yaml.safe_load((shipped / f"{name}.yaml").read_text()) for name in ("slack", "gmail")}}))
 
 
 def applier(ab, config, creds, **extra):
     return ab.ProfileApplier(ab.Shell(), {**config, "allowDriverConfig": True,
                              "credentialProxy": proxy_for(ab, ab.parse_profiles(profile_files("personal-assistant"))), **extra}, creds,
-                             harness={"bundles": ab.parse_harness_files(harness_files(("daily-briefing",)))},
-                             provider_profile_docs={p.stem: p.read_text() for p in
-                                                (ROOT / "charts/governance-policy/profiles").glob("*.yaml")})
+                             harness={"bundles": ab.parse_harness_files(harness_files(("daily-briefing",)))})
 
 
 def calls(fake_env, *prefix):
@@ -107,13 +108,15 @@ def test_no_profile_hands_a_credential_to_an_openclaw_channel():
     """So the installer never switches channels off for a provider: no
     shipped, deployment or demo profile uses a channel's env var."""
     root = Path(__file__).resolve().parents[2]
-    paths = [*(root / "charts/governance-policy/profiles").rglob("*.yaml"),
-             *(root / "overrides/governance-profiles").glob("*.yaml"),
-             *(root / "demo/profiles").glob("*.yaml")]
-    for path in paths:
-        doc = yaml.safe_load(path.read_text()) or {}
+    docs = {path.name: yaml.safe_load(path.read_text()) or {}
+            for path in [*(root / "charts/governance-policy/profiles").rglob("*.yaml"),
+                         *(root / "demo/profiles").glob("*.yaml")]}
+    for values in ("charts/governance-policy/values.yaml", "overrides/governance-profiles.yaml"):
+        for pid, doc in (yaml.safe_load((root / values).read_text()).get("deploymentProfiles") or {}).items():
+            docs[f"{values}: {pid}"] = doc
+    for name, doc in docs.items():
         names = {env for cred in doc.get("credentials") or [] for env in cred.get("env_vars") or []}
-        assert not names & OPENCLAW_CHANNEL_ENV, path.name
+        assert not names & OPENCLAW_CHANNEL_ENV, name
 
 
 def test_the_installer_leaves_openclaw_channels_alone(
@@ -888,6 +891,8 @@ def direct_briefing(ab, config, briefing, briefing_secrets, tmp_path):
     ws = next(ws for profile in briefing for ws in profile.workspaces if ws.name == "personal-assistant")
     gmail = next(p for p in ws.providers if p.name == "gmail")
     a = applier(ab, cfg, creds)
+    a.register_gateway()            # apply() does both before any provider
+    a.adopt_governed_profiles(ws)
     return a, ws, gmail, material
 
 
@@ -970,8 +975,8 @@ def test_switch_to_proxy_deletes_gateway_refresh_before_marker_update(ab, fake_e
     a.apply_provider(ws, gmail)
     start = len(fake_env.openshell_calls())
     cfg = {**a.cfg, "credentialMode": "proxy", "credentialMigration": {"from": "direct", "to": "proxy"}}
-    proxy = ab.ProfileApplier(ab.Shell(), cfg, {ws.name: {gmail.name: "saw-cred.gmail.access_token"}},
-                              a.provider_profiles)
+    proxy = ab.ProfileApplier(ab.Shell(), cfg, {ws.name: {gmail.name: "saw-cred.gmail.access_token"}})
+    proxy.provider_profiles = dict(a.provider_profiles)
     ws.sandboxes = []
     proxy.prepare_credential_migration(ws)
     proxy.apply_provider(ws, gmail)

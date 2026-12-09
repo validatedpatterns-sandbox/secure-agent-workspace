@@ -28,7 +28,6 @@ SANDBOX_IMAGE  ?=
 CONTAINER_RUNTIME ?= podman
 export GATEWAY_GPU ?= false
 GATEWAY_PODMAN_IMAGE = $(if $(filter true,$(GATEWAY_GPU)),openshell-gateway-gpu,openshell-gateway)
-GOVERNANCE_ENABLED ?= true
 # interceptor (OpenShell governance interceptor) or apf (docs/apf.md)
 GOVERNANCE_ENGINE ?= interceptor
 # Python for the APF bundle tooling (scripts/apf-bundle.py needs cryptography).
@@ -79,7 +78,7 @@ WORKSPACE      ?= default
 # Pass values through the environment so spaces and special shell characters
 # in credentials do not become parts of a shell command.
 export NS BUILD_NS IMAGE_REPO MIRROR_IMAGES IMAGE_TAG OPENSHELL_INTERCEPTOR_REF
-export OPENSHELL_SAW_NAME SANDBOX_IMAGE CONTAINER_RUNTIME GOVERNANCE_ENABLED GOVERNANCE_ENGINE
+export OPENSHELL_SAW_NAME SANDBOX_IMAGE CONTAINER_RUNTIME GOVERNANCE_ENGINE
 export GPU_ENABLED GPU_COUNT GPU_DEVICE_NAME GPU_ENABLED_OVERRIDE GPU_COUNT_OVERRIDE GPU_DEVICE_NAME_OVERRIDE
 export PROVIDER MODEL API_KEY ENDPOINT_URL PROFILES WEB_SEARCH WEB_SEARCH_API_KEY GCP_SA_JSON
 export OIDC_ISSUER OIDC_CLIENT_ID OIDC_FLOW OIDC_TOKEN_DIR OIDC_CA_BUNDLE SSH_KEY_PATH OWNER OWNER_SUBJECT

@@ -106,9 +106,8 @@ one whose profile requires a credential, declares no endpoint or an endpoint
 that is not enforced or not in-cluster, or whose provider already has stored
 credentials. A keyed service needs a normal provider with its Secret. A
 keyless provider cannot be combined with a Secret or with model/inference
-settings. The profile must be live in the gateway's catalog, so a keyless
-provider needs the governance interceptor; the installer's own
-`provider-profile-*.yaml` import does not satisfy it.
+settings. The profile must be live in the gateway's catalog, which the
+governance interceptor serves (the `governance-policy` chart).
 
 #### Servers that need an API key
 

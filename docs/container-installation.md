@@ -110,7 +110,7 @@ component charts' values and schemas:
 | `automaticEnrollment.relay` | Pinned relay chart revision, issuer (defaults to the cluster's Keycloak route), Keycloak namespace and realm registrar Secret **name**, and egress (DNS and HTTPS by default). See [relay values](../charts/saw-workspace-relay/values.yaml). |
 | `profileImageOverrides`, `profileBoundaries` | Optional per-profile pinned image overrides and reviewed boundary `reference`. Changing the profile requires its own approval. |
 | `imagePull` | Optional namespace and ImageStream names for access to an OpenShift internal registry. |
-| `customInferenceURL` (per user) | `custom-inference` only: the owner's OpenAI-compatible base URL (HTTPS, port 443, ending `/v1`), from the portal form or the user's entry in `overrides/saw-users.yaml`. Its host must be the only endpoint in `overrides/governance-profiles/custom-inference.yaml`, where OpenShell sends the API key; the runtime controller otherwise refuses the provider (`ProviderProfileMismatch`). |
+| `customInferenceURL` (per user) | `custom-inference` only: the owner's OpenAI-compatible base URL (HTTPS, port 443, ending `/v1`), from the portal form or the user's entry in `overrides/saw-users.yaml`. Its host must be the only endpoint of `deploymentProfiles.custom-inference` (`overrides/governance-profiles.yaml`, values of the `governance-policy` chart), where OpenShell sends the API key; the runtime controller otherwise refuses the provider (`ProviderProfileMismatch`). |
 
 RHDH offers **Container** on the create form when `portal.deploymentModes`
 includes `container` and at least one configured owner site has a catalog profile

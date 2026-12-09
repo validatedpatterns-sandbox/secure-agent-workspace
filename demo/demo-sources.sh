@@ -4,7 +4,7 @@
 #
 #   demo/demo-sources.sh install            Mailpit, Mattermost, Radicale in openshell-agents
 #   demo/demo-sources.sh profiles           render their governance profiles into
-#                                           overrides/governance-profiles (commit and push)
+#                                           overrides/governance-profiles.yaml (commit and push)
 #   demo/demo-sources.sh seed <user>        demo data for <user>, and their provider
 #                                           credentials in Vault (hub/saw-<user>/...)
 #   demo/demo-sources.sh verify <user>      check the seeded data is intact
@@ -17,8 +17,9 @@
 #   demo/demo-sources.sh github <owner/repo>          create the repository if
 #                                           missing, push demo/github-demo to it when
 #                                           empty, open the feature issues, protect
-#                                           main, and write the repository into
-#                                           overrides/governance-profiles/github-demo.yaml
+#                                           main, and write the repository into the
+#                                           github-demo profile in
+#                                           overrides/governance-profiles.yaml
 #   demo/demo-sources.sh github-profile <owner/repo>  only write the repository
 #                                           into that policy (commit and push it)
 #
@@ -112,18 +113,44 @@ cmd_install() {
   oc -n "$NS" rollout status deployment/mailpit deployment/radicale deployment/mattermost --timeout=10m >&2
 }
 
+# The deployment's own governance profiles: deploymentProfiles of the
+# governance-policy chart (the only place profiles are defined).
+DEPLOYMENT_PROFILES=overrides/governance-profiles.yaml
+
 cmd_profiles() {
-  local domain dir="$ROOT/overrides/governance-profiles" name
+  local domain
   domain=$(cluster_domain)
-  for name in mailpit mattermost calendar; do
-    sed "s/CLUSTER_DOMAIN/$domain/g" "$ROOT/demo/profiles/$name.yaml" > "$dir/$name.yaml"
-    grep -q "^      - $name.yaml$" "$dir/kustomization.yaml" ||
-      sed -i.bak "/^      - custom-inference.yaml$/a\\
-      - $name.yaml" "$dir/kustomization.yaml"
-  done
-  rm -f "$dir/kustomization.yaml.bak"
-  log "wrote mailpit, mattermost and calendar profiles for $domain to overrides/governance-profiles."
-  log "Commit and push them; Argo CD syncs governance-extra-profiles."
+  # Each profile becomes (or replaces) the deploymentProfiles.<id> entry; no
+  # YAML library needed: deploymentProfiles is the file's last key and its
+  # entries are the lines indented by two spaces.
+  python3 - "$ROOT/$DEPLOYMENT_PROFILES" "$domain" "$ROOT/demo/profiles" mailpit mattermost calendar <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path, domain, src = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+lines = path.read_text().splitlines()
+if "deploymentProfiles:" not in lines:
+    sys.exit(f"{path}: no deploymentProfiles: key")
+for name in sys.argv[4:]:
+    doc = (src / f"{name}.yaml").read_text().replace("CLUSTER_DOMAIN", domain).splitlines()
+    doc = [line for line in doc if not line.startswith("# SPDX")]
+    while doc and not doc[0].strip():
+        doc.pop(0)
+    block = [f"  {name}:"] + [("    " + line) if line.strip() else "" for line in doc]
+    start = next((i for i, line in enumerate(lines) if line == f"  {name}:"), None)
+    if start is None:
+        lines += block
+        continue
+    end = start + 1
+    while end < len(lines) and not re.match(r"^ {0,2}\S", lines[end]):
+        end += 1
+    lines[start:end] = block
+path.write_text("\n".join(lines) + "\n")
+PY
+  log "wrote mailpit, mattermost and calendar profiles for $domain to $DEPLOYMENT_PROFILES."
+  log "Commit and push it; Argo CD syncs governance-policy. Container workspaces need"
+  log "their boundary approved again (docs/container-installation.md)."
 }
 
 forward() {  # start port-forwards; their PIDs go to FORWARDS
@@ -208,7 +235,7 @@ cmd_values() {
 YAML
 }
 
-GITHUB_PROFILE=overrides/governance-profiles/github-demo.yaml
+GITHUB_PROFILE=$DEPLOYMENT_PROFILES
 
 valid_repo() {
   [[ "$1" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "repository must be owner/name"
@@ -228,7 +255,7 @@ text = open(path).read()
 current = re.search(r"path: /repos/([^/\"\s]+/[^/\"}\s]+)", text).group(1)
 open(path, "w").write(text.replace(current, repo))
 PY
-  log "wrote $repo into $GITHUB_PROFILE; commit and push it (Argo CD syncs governance-extra-profiles)."
+  log "wrote $repo into $GITHUB_PROFILE (github-demo); commit and push it (Argo CD syncs governance-policy)."
 }
 
 cmd_github() {  # owner/repo: create and populate the demo repository

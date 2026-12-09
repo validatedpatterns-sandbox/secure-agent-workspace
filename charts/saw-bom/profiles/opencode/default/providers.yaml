@@ -5,9 +5,10 @@ metadata:
 spec:
   providers:
     # The deployment's OpenAI-compatible server
-    # (overrides/governance-profiles/custom-inference.yaml). opencode reads
-    # the key as {env:CUSTOM_INFERENCE_API_KEY}: inside the sandbox that is a
-    # placeholder, which the gateway swaps for the key on the way out.
+    # (`deploymentProfiles.custom-inference` in the governance-policy
+    # chart). opencode reads the key as {env:CUSTOM_INFERENCE_API_KEY}:
+    # inside the sandbox that is a placeholder, which the gateway swaps for
+    # the key on the way out.
     - name: custom-inference
       type: custom-inference
       credentialSecret: inference

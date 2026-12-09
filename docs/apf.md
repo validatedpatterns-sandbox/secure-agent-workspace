@@ -21,8 +21,18 @@ bundle, and writes a JSONL audit trail.
 is left out of the bundle, with a message when signing: today that is `gemini`, whose API key goes
 in a query parameter; APF credentials have no field for the parameter name, and OpenShell rejects
 the whole catalog without it. Sandboxes on `apf` cannot use such a provider. `scripts/apf-bundle.py`
-translates `policy.yaml` into APF's `SandboxPolicy` and each `profiles/<id>.yaml` into an APF
-`Provider` named after the profile id (the provider type users create).
+translates `policy.yaml` into APF's `SandboxPolicy`, and each `profiles/<id>.yaml` and each
+`deploymentProfiles.<id>` entry into an APF `Provider` named after the profile id (the provider type
+users create). The bundle therefore carries the same profiles as the interceptor's ConfigMap, and
+the build checks deployment profiles with the chart's rules (id at most 19 characters, not a
+shipped id, `id` equal to the key, every endpoint with `host`, `port`, `protocol` and
+`enforcement`).
+
+`deploymentProfiles` are read as Argo CD renders them: `charts/governance-policy/values.yaml`,
+then `overrides/governance-profiles.yaml` (the values file the `governance-policy` application
+adds), merged as Helm merges values. Set a deployment's profiles in that file (for example the
+`custom-inference` endpoint) and run `make apf-bundle`. Any other values file for the
+application would reach only the interceptor's ConfigMap, not the signed bundle.
 
 ## The switch
 

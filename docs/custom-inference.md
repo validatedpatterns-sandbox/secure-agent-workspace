@@ -13,11 +13,10 @@ OpenShell 0.1.x removed managed inference routing (`openshell inference`,
   Keyed endpoints require HTTPS on port 443 with a publicly trusted
   certificate. The gateway's governance profile separately permits the
   sandbox binary to reach that host.
-- The pattern publishes an example profile under
-  `overrides/governance-profiles/custom-inference.yaml`. Set its endpoint
-  to your approved host; `governance-extra-profiles` serves it next to the
-  shipped profiles. Publishing it alone grants no VM egress or credential
-  destination. Use one profile per credential rather than reusing the
+- The `governance-policy` chart publishes an example profile,
+  `deploymentProfiles.custom-inference`. Set its endpoint to your approved
+  host; the interceptor serves it next to the shipped profiles. Publishing it
+  alone grants no VM egress or credential destination. Use one profile per credential rather than reusing the
   `openai` profile for another host.
 
 This configures an agent to call an existing server; it does not deploy a
@@ -27,26 +26,32 @@ model on the cluster. A tested hosted-API example uses `https://integrate.api.nv
 
 ## Configure
 
-1. **The profile.** Edit the existing
-   `overrides/governance-profiles/custom-inference.yaml` and set `endpoints`
-   to your server. Its file is already listed in the active
-   `configMapGenerator` in `overrides/governance-profiles/kustomization.yaml`;
-   no copy or uncomment step is needed:
+1. **The profile.** It is a deployment profile of the `governance-policy`
+   chart, the only place provider profiles are defined. Set `endpoints` under
+   `deploymentProfiles.custom-inference` in `overrides/governance-profiles.yaml`,
+   the values file the `governance-policy` application reads over the chart's
+   default (which supplies the credential and binaries). The interceptor
+   serves it next to the shipped profiles, in the same ConfigMap:
 
    ```yaml
-   id: custom-inference
-   ...
-   endpoints:
-     - host: models.example.com    # the host of the url below
-       port: 443                   # keyed HTTPS only
-       protocol: rest
-       enforcement: enforce
-       access: read-write
+   # overrides/governance-profiles.yaml
+   deploymentProfiles:
+     custom-inference:
+       endpoints:
+         - host: models.example.com    # the host of the url below
+           port: 443                   # keyed HTTPS only
+           protocol: rest
+           enforcement: enforce
+           access: read-write
    ```
+
+   With the APF engine, re-sign the bundle afterwards (`make apf-bundle`, see
+   [APF](apf.md)); it reads the same file. Container workspaces need their
+   reviewed boundary approved again after any change to it.
 
    The proxy binds a deployment-owned provider only to the Secret's `url`
    host, even if its governance profile lists more hosts. A second server
-   with its own key is a second file with its own
+   with its own key is a second `deploymentProfiles` entry with its own
    `id`, used by a provider with that `type` **and that name**: the
    governance interceptor matches a sandbox's providers by profile id, so a
    governed provider is always named after its type (the installer refuses
@@ -83,7 +88,7 @@ model on the cluster. A tested hosted-API example uses `https://integrate.api.nv
 5. **Deploy and wait.** Run `./pattern.sh make load-secrets`, then
    `make keycloak-add-users` to create any missing accounts from the local
    user file. Commit and push steps 1-3 to the branch Argo CD watches.
-   Wait for `governance-extra-profiles`, `saw-<user>`, `saw-<user>-bom`, and
+   Wait for `governance-policy`, `saw-<user>`, `saw-<user>-bom`, and
    `saw-<user>-secrets` to be Synced/Healthy. A new VM applies its inputs on
    boot; restart only an existing VM with
    `make saw-restart OPENSHELL_SAW_NAME=<user>`. Follow
@@ -121,16 +126,16 @@ endpoint is agent configuration (`inference:`), not sandbox environment, so
 
 | Where | What | Changed by |
 |---|---|---|
-| `overrides/governance-profiles/<id>.yaml` | which host(s) the key may reach | git |
+| `deploymentProfiles.<id>` in the `governance-policy` chart | which host(s) the key may reach | git |
 | `inference` Secret in Vault | `url`, `model`, `api_key` | `load-secrets` / the portal |
 | `charts/saw-bom/profiles/custom-inference` | provider `type: custom-inference`; sandbox `inference:` reading the Secret | shipped |
 
-The installer sees `custom-inference` as a type it neither has built in
-nor ships, looks it up in the gateway's live catalog, and takes the
-credential variable (`CUSTOM_INFERENCE_API_KEY`) from the served profile.
-If the profile is not there yet (the extra-profiles app has not synced,
-or the file is not listed), the apply fails before creating anything, with
-a message naming this directory. The sandbox's `inference.protocol` is
+The installer reads every profile from the gateway's live catalog, which the
+governance interceptor serves, and takes the credential variable
+(`CUSTOM_INFERENCE_API_KEY`) from the served profile. If the profile is not
+there yet (the `governance-policy` app has not synced, or the entry is
+missing), the apply fails before creating anything, with a message naming
+`deploymentProfiles`. The sandbox's `inference.protocol` is
 stated (`openai`): the installer cannot infer it for a profile of your own.
 
 ## Requirements
@@ -203,10 +208,7 @@ The fix was tested with Red Hat build of Keycloak `26.6.9.redhat-00002`.
 ## Limitations
 
 - One custom endpoint per deployment is the shipped shape; a second server
-  is a second profile file and a provider of that type (and, for the shipped
-  `custom-inference` BOM profile, a copy of it with that type).
-- With governance **off** the gateway reads only the profiles the installer
-  ships; extra profiles are not delivered to the VM. Keep governance on for
-  custom endpoints.
+  is a second `deploymentProfiles` entry and a provider of that type (and, for
+  the shipped `custom-inference` BOM profile, a copy of it with that type).
 - NemoClaw sandboxes onboard their own provider settings; the profile only
   ships an OpenClaw sandbox.

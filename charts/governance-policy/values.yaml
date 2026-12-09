@@ -1,7 +1,58 @@
-# Governance policy data — provider profiles and sandbox policy.
-# profiles/*.yaml are the shipped catalog (vended as they are). A
-# deployment's own profiles (a custom inference host, say) go in
-# overrides/governance-profiles/ instead, served next to these by the
-# governance-extra-profiles application; profiles/examples/ holds templates
-# to copy there and is not vended. The interceptor reloads on change.
-enabled: true
+# Governance policy data: provider profiles and sandbox policy, served by the
+# governance interceptor (it reloads on change). This chart is the only place
+# a provider profile is defined.
+#
+#   profiles/*.yaml       the pattern's shipped catalog
+#   deploymentProfiles    this deployment's own profiles (a custom inference
+#                         host, on-cluster services), served next to the
+#                         shipped ones in the same ConfigMap. Set them in
+#                         overrides/governance-profiles.yaml, the values file
+#                         the governance-policy application adds (and
+#                         `make apf-bundle` signs). The key is the profile id
+#                         (at most 19 characters); it cannot reuse a shipped id.
+#                         Every endpoint needs host, port, protocol, enforcement.
+deploymentProfiles:
+  # An OpenAI-compatible inference server of your own (vLLM, Ollama, NIM, a
+  # cloud endpoint). `host`/`port` name the server of the `url` in the
+  # inference Secret; the credential is sent to that host only. The SAW-BOM
+  # `custom-inference` profile uses it (provider and type `custom-inference`).
+  # Override `endpoints` with your server (docs/custom-inference.md).
+  # One profile per credential: several hosts that share one key may be
+  # listed in one profile's endpoints; a second key is a second profile.
+  custom-inference:
+    id: custom-inference
+    display_name: Custom inference endpoint
+    description: OpenAI-compatible inference server named by this deployment
+    category: inference
+    inference_capable: true
+    credentials:
+      - name: api_key
+        description: API key of the custom inference endpoint
+        env_vars: [CUSTOM_INFERENCE_API_KEY]
+        required: true
+        auth_style: bearer
+        header_name: authorization
+    discovery:
+      credentials: [api_key]
+    endpoints:
+      - host: api.inference.example.com   # the host of the `url` in the inference Secret
+        port: 443                        # its port (443 for https without one, 8000 for a vLLM Service)
+        protocol: rest
+        enforcement: enforce
+        access: read-write
+    binaries:
+      - /usr/bin/curl
+      - /usr/local/bin/curl
+      # OpenClaw's node: /usr/bin/node-<major> in the Hummingbird image
+      # (/usr/bin/node links to it; the real path is what is matched),
+      # /usr/local/bin/node in the NemoClaw image.
+      - /usr/bin/node
+      - /usr/bin/node-*
+      - /usr/local/bin/node
+      # opencode (images/saw-opencode, demo-developer profile).
+      - /usr/local/lib/opencode/node_modules/opencode-linux-x64/bin/opencode
+      - /usr/local/lib/opencode/node_modules/opencode-linux-arm64/bin/opencode
+      # opencode in the OpenShell community base image (the native binary;
+      # /usr/local/bin/opencode links to it).
+      - /usr/lib/node_modules/opencode-ai/bin/.opencode
+      - /usr/local/bin/opencode

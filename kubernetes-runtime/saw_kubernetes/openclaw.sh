@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const model = process.argv[2];
 const config = {
+@SAW_LOGGING@
   gateway: {mode: 'local', bind: 'loopback', port: 18789,
             auth: {mode: 'token', token: crypto.randomBytes(32).toString('hex')}},
   models: {providers: {@SAW_PROVIDER_KEY@: {baseUrl: @SAW_BASE_URL@,

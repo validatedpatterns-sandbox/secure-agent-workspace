@@ -213,14 +213,15 @@ log of tool calls in the workspace. For signed, fail-closed receipts with
 history kept outside the workspace, see
 [Audit receipts](docs/container-installation.md#audit-receipts) (advanced).
 
-1. Create the Keycloak account and get its subject:
+1. Create the Keycloak account and get its subject (this example uses `bob`,
+   so it does not collide with the VM example's `alice`):
 
    ```bash
-   make keycloak-add-users
-   make keycloak-user-info KC_USER=alice
+   make keycloak-add-user KC_USER=bob
+   make keycloak-user-info KC_USER=bob
    ```
 
-2. Create `~/values-secret-alice.yaml` for the user's inference key. Secret
+2. Create `~/values-secret-bob.yaml` for the user's inference key. Secret
    names must be unique within a file, even with different `vaultPrefixes`;
    do not append a second `inference` entry to the installation's secrets file.
 
@@ -229,32 +230,35 @@ history kept outside the workspace, see
    secrets:
      - name: inference
        vaultPrefixes:
-         - hub/saw-alice
+         - hub/saw-bob
        fields:
          - name: api_key
-           path: ~/.alice-inference-key
+           path: ~/.bob-inference-key
    ```
 
    If web search is enabled, also copy the `web-search` entry from
    `values-secret.yaml.template` into this file with `vaultPrefixes:
-   [hub/saw-alice]`. Then load the user's file explicitly:
+   [hub/saw-bob]`. Then load the user's file explicitly:
 
    ```bash
-   VALUES_SECRET="$HOME/values-secret-alice.yaml" ./pattern.sh make load-secrets
+   VALUES_SECRET="$HOME/values-secret-bob.yaml" ./pattern.sh make load-secrets
    ```
 
-   To share an existing key instead, add `hub/saw-alice` to that entry's
-   `vaultPrefixes` (for example, `[hub, hub/saw-alice]`) and load the installation's
+   To share an existing key instead, add `hub/saw-bob` to that entry's
+   `vaultPrefixes` (for example, `[hub, hub/saw-bob]`) and load the installation's
    secrets file. One entry writes the same fields to every listed prefix.
 
-3. Add the entry:
+3. Add the inference host to the `custom-inference` profile (see
+   [Custom inference provider](#custom-inference-provider)).
+
+4. Add the entry:
 
    ```yaml
    users:
-     - name: alice
+     - name: bob
        ownerSubject: <subject from step 1>
        profiles: [custom-inference]
-       vaultPrefix: secret/data/hub
+       vaultPrefix: secret/data/hub      # base path; the keys are read from secret/data/hub/saw-bob
        customInferenceURL: https://<inference host>/v1
        modelInputs:
          inference.model: <model name>
@@ -262,13 +266,13 @@ history kept outside the workspace, see
          deployment: {mode: container}
    ```
 
-4. Push and check:
+5. Push and check:
 
    ```bash
    git add overrides/
-   git commit -m "Add alice (container)"
+   git commit -m "Add bob (container)"
    git push
-   oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-alice|saw-c-'
+   oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-bob|saw-c-'
    ```
 
 New container workspaces start without an operator review
@@ -313,19 +317,16 @@ containers: the agent and its supervisor each get their own Kata VM.
 
 ## Use your workspace
 
-Sign in and connect the CLI to your workspace:
+Get the user's password, then sign in and connect the CLI to the workspace:
 
 ```bash
-make login                               # opens the browser for Keycloak sign-in
+make keycloak-password KC_USER=alice     # copies alice's password (SHOW=1 prints it)
+make login                               # opens the browser; sign in as alice
 export OPENSHELL_SAW_NAME=alice
 make saw-configure                       # registers the gateway and signs you in
 openshell sandbox list
 openshell sandbox list --workspace cuda-dev
 ```
-
-To get the user's password for the sign-in, run
-`make keycloak-password KC_USER=alice`. It copies the password without printing
-it.
 
 Open an agent:
 

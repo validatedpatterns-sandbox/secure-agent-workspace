@@ -253,8 +253,9 @@ Job through GitOps.
 Public trust publication is asynchronous: the Kubernetes Secret volume must
 refresh, then the stock gateway must reload it. Initial TLS failures, including
 `BadSignature` while an older temporary CA is still mounted, can occur during
-this interval. Keep the configured bounded authenticated readiness wait; do not
-disable certificate verification. Confirm a subsequent successful operation and
+this interval, which can take a couple of minutes on a busy node. The controller
+waits up to 10 minutes for its session CA to be trusted; do not shorten that
+wait or disable certificate verification. Confirm a subsequent successful operation and
 fresh controller progress. Persistent errors or an exhausted wait are failures,
 not evidence of a harmless delay.
 

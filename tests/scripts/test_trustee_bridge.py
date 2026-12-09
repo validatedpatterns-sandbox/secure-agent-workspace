@@ -3,6 +3,7 @@ from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 
 import pytest
@@ -34,12 +35,16 @@ class FakeAPI:
         self.policy = f"/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies/" + config["bootstrapPolicyName"]
         owner = [{"kind": "TrusteeConfig", "uid": "trustee-uid", "controller": True}]
         self.objects[self.coco + "/trusteeconfigs/" + config["trusteeName"]] = {
-            "metadata": {"uid": "trustee-uid"}, "spec": {"profileType": "Restricted"},
+            "metadata": {"name": config["trusteeName"], "namespace": ns, "uid": "trustee-uid"},
+            "spec": {"profileType": "Restricted", "httpsSpec": {
+                "tlsSecretName": config.get("internalTLS", {}).get("secretName", "saw-trustee-https")}},
             "status": {"kbsConfigRef": {"name": config["kbsConfigName"], "namespace": ns}}}
-        self.objects[self.kbs] = {"metadata": {"resourceVersion": "1", "ownerReferences": owner},
+        self.objects[self.kbs] = {"metadata": {"name": config["kbsConfigName"], "namespace": ns,
+                                                "resourceVersion": "1", "ownerReferences": owner},
                                  "spec": {"kbsSecretResources": ["attestation-status", "unrelated"],
                                           "kbsConfigMapName": config["kbsConfigName"], "other": "preserve"}}
-        self.objects[self.cm] = {"metadata": {"resourceVersion": "1", "ownerReferences": owner,
+        self.objects[self.cm] = {"metadata": {"name": config["kbsConfigName"], "namespace": ns,
+                                               "resourceVersion": "1", "ownerReferences": owner,
                                                "annotations": {"unrelated": "preserve"}},
                                  "data": {"kbs-config.toml": "DO NOT CHANGE"}}
         self.objects[self.policy] = {"spec": {"podSelector": {"matchLabels": {"app": "kbs"}},
@@ -93,6 +98,111 @@ class FakeAPI:
 def world(rendered):
     config = json.loads(next(x for x in rendered if x["kind"] == "ConfigMap")["data"]["config.json"])
     return config, FakeAPI(config, rendered)
+
+
+@pytest.fixture(scope="module")
+def public_certificates(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("trustee-public-certs")
+    result = []
+    for index in range(2):
+        certificate = directory / f"service-{index}.crt"
+        key = directory / f"service-{index}.key"
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-nodes", "-keyout", str(key), "-out", str(certificate), "-days", "2",
+            "-subj", f"/CN=saw-trustee-internal-{index}.trustee-operator-system.svc",
+            "-addext", "basicConstraints=critical,CA:FALSE",
+            "-addext", f"subjectAltName=DNS:saw-trustee-internal-{index}.trustee-operator-system.svc",
+        ], check=True, capture_output=True, text=True)
+        result.append(certificate)
+    return result
+
+
+def enable_tls_rotation(config):
+    config["internalTLS"]["enabled"] = True
+
+
+def test_tls_rotation_reloads_once_for_a_new_public_certificate(world, public_certificates, tmp_path):
+    config, api = world
+    enable_tls_rotation(config)
+    certificate = tmp_path / "tls.crt"
+    shutil.copyfile(public_certificates[0], certificate)
+    first = bridge.rotate_certificate(config, api, certificate)
+    assert first == {"status": "updated", "rolloutRequested": True}
+    first_hash = api.objects[api.cm]["metadata"]["annotations"][bridge.TLS_REVISION]
+    assert len(first_hash) == 64
+    assert [path for _, path, _ in api.writes()] == [api.cm]
+    assert not any("/secrets/" in path for _, path, _, _, _ in api.calls)
+    assert all(op["path"].startswith("/metadata/") for _, _, body in api.writes() for op in body)
+
+    api.calls.clear()
+    assert bridge.rotate_certificate(config, api, certificate) == {
+        "status": "unchanged", "rolloutRequested": False}
+    assert api.writes() == []
+
+    shutil.copyfile(public_certificates[1], certificate)
+    assert bridge.rotate_certificate(config, api, certificate) == {
+        "status": "updated", "rolloutRequested": True}
+    assert api.objects[api.cm]["metadata"]["annotations"][bridge.TLS_REVISION] != first_hash
+    assert [path for _, path, _ in api.writes()] == [api.cm]
+
+
+def test_tls_rotation_does_not_read_or_call_the_api_when_disabled(world, tmp_path):
+    config, api = world
+    assert bridge.rotate_certificate(config, api, tmp_path / "missing.crt") == {
+        "status": "disabled", "rolloutRequested": False}
+    assert api.calls == []
+
+
+@pytest.mark.parametrize("failure", ["profile", "selected-secret", "kbs-reference", "kbs-owner", "cm-owner"])
+def test_tls_rotation_rejects_wrong_or_unowned_trustee_state(world, public_certificates, failure):
+    config, api = world
+    enable_tls_rotation(config)
+    certificate = public_certificates[0]
+    trustee_path = api.coco + "/trusteeconfigs/" + config["trusteeName"]
+    if failure == "profile":
+        api.objects[trustee_path]["spec"]["profileType"] = "Permissive"
+    elif failure == "selected-secret":
+        api.objects[trustee_path]["spec"]["httpsSpec"]["tlsSecretName"] = "other-tls"
+    elif failure == "kbs-reference":
+        api.objects[trustee_path]["status"]["kbsConfigRef"]["name"] = "other-kbs"
+    elif failure == "kbs-owner":
+        api.objects[api.kbs]["metadata"]["ownerReferences"] = []
+    else:
+        api.objects[api.cm]["metadata"]["ownerReferences"] = []
+    with pytest.raises(bridge.BridgeError):
+        bridge.rotate_certificate(config, api, certificate)
+    assert api.writes() == []
+
+
+@pytest.mark.parametrize("content", [b"", b"not a certificate", b"-----BEGIN PRIVATE KEY-----\nmasked\n"])
+def test_tls_rotation_rejects_missing_or_invalid_public_certificate(world, tmp_path, content):
+    config, api = world
+    enable_tls_rotation(config)
+    certificate = tmp_path / "tls.crt"
+    certificate.write_bytes(content)
+    with pytest.raises(bridge.BridgeError, match="serving certificate is (unavailable|invalid)"):
+        bridge.rotate_certificate(config, api, certificate)
+    assert api.calls == []
+
+
+def test_tls_rotation_rejects_a_missing_certificate_file(world, tmp_path):
+    config, api = world
+    enable_tls_rotation(config)
+    with pytest.raises(bridge.BridgeError, match="serving certificate is unavailable"):
+        bridge.rotate_certificate(config, api, tmp_path / "missing.crt")
+    assert api.calls == []
+
+
+def test_tls_rotation_patch_conflict_retries_without_leaking_certificate(world, public_certificates):
+    config, api = world
+    enable_tls_rotation(config)
+    api.conflict = api.cm
+    with pytest.raises(bridge.APIError) as error:
+        bridge.rotate_certificate(config, api, public_certificates[0])
+    assert error.value.status == 409
+    assert bridge.TLS_REVISION not in api.objects[api.cm]["metadata"]["annotations"]
+    assert not any("/secrets/" in path for _, path, _, _, _ in api.calls)
 
 
 def test_initial_staging_preserves_unrelated_resources_and_only_reads_metadata(world):
@@ -227,6 +337,10 @@ def test_cli_missing_inputs_do_not_print_a_traceback_or_token(tmp_path, capsys):
     config = tmp_path / "config.json"
     config.write_text('{"token":"do-not-print-this"}')
     assert bridge.main(["bootstrap", "--config", str(config)]) == 1
+    output = capsys.readouterr()
+    assert "Traceback" not in output.err
+    assert "do-not-print-this" not in output.err
+    assert bridge.main(["rotate-certificate", "--config", str(config)]) == 1
     output = capsys.readouterr()
     assert "Traceback" not in output.err
     assert "do-not-print-this" not in output.err

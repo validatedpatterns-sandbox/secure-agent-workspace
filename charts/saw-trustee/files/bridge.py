@@ -26,6 +26,7 @@ NAME = re.compile(r"saw-cc-[a-f0-9]{56}")
 SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 CREDENTIAL_TEMPLATE = "{{ $nonempty := index .credential 0 }}{{ .credential }}"
 SOURCE = "saw.redhat.com/trustee-source"
+TLS_REVISION = "saw.redhat.com/trustee-serving-cert-sha256"
 
 
 class BridgeError(Exception):
@@ -141,6 +142,79 @@ def patch_object(api, path, obj, annotations, spec=None):
     for key, value in (spec or {}).items():
         patch.append({"op": "add", "path": "/spec/" + key, "value": value})
     return api.request("PATCH", path, patch)
+
+
+def certificate_revision(path):
+    """Hash public certificate DER without reading the TLS private key."""
+    try:
+        pem = Path(path).read_bytes()
+    except OSError:
+        raise BridgeError("internal KBS serving certificate is unavailable") from None
+    if not pem or len(pem) > 262144 or b"PRIVATE KEY" in pem:
+        raise BridgeError("internal KBS serving certificate is invalid")
+    try:
+        text = pem.decode("ascii")
+        pattern = re.compile(r"-----BEGIN CERTIFICATE-----\s+.*?-----END CERTIFICATE-----", re.DOTALL)
+        blocks = pattern.findall(text)
+        if not blocks or len(blocks) > 8 or pattern.sub("", text).strip():
+            raise ValueError()
+        # Parse every X.509 block before accepting a mounted update. Loading the
+        # bundle validates its PEM and DER structure; it does not trust it for a
+        # TLS connection.
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
+        ders = []
+        for block in blocks:
+            der = ssl.PEM_cert_to_DER_cert(block)
+            ders.append(der.encode("ascii") if isinstance(der, str) else der)
+    except (UnicodeDecodeError, ValueError, ssl.SSLError):
+        raise BridgeError("internal KBS serving certificate is invalid") from None
+    return hashlib.sha256(b"\0".join(ders)).hexdigest()
+
+
+def rotate_certificate(config, api, certificate_path):
+    """Request an operator rollout after its selected HTTPS certificate changes."""
+    tls = config.get("internalTLS")
+    if not isinstance(tls, dict) or tls.get("enabled") is not True:
+        return {"status": "disabled", "rolloutRequested": False}
+    namespace = config.get("namespace")
+    trustee_name = config.get("trusteeName")
+    kbs_name = config.get("kbsConfigName")
+    secret_name = tls.get("secretName")
+    for value in (namespace, trustee_name, kbs_name, secret_name):
+        if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", value):
+            raise BridgeError("invalid internal TLS object name")
+    revision = certificate_revision(certificate_path)
+    coco = f"/apis/confidentialcontainers.org/v1alpha1/namespaces/{namespace}"
+    core = f"/api/v1/namespaces/{namespace}"
+    trustee_path = coco + "/trusteeconfigs/" + trustee_name
+    trustee = api.request("GET", trustee_path)
+    uid = trustee.get("metadata", {}).get("uid")
+    if not uid or trustee.get("spec", {}).get("profileType") != "Restricted":
+        raise BridgeError("Restricted Trustee configuration is required")
+    if trustee.get("spec", {}).get("httpsSpec", {}).get("tlsSecretName") != secret_name:
+        raise BridgeError("Trustee does not select the approved internal TLS Secret")
+    reference = trustee.get("status", {}).get("kbsConfigRef", {})
+    if reference.get("name") != kbs_name or reference.get("namespace") != namespace:
+        raise BridgeError("operator-generated KbsConfig is not available")
+    kbs_path = coco + "/kbsconfigs/" + kbs_name
+    kbs = api.request("GET", kbs_path)
+    if not owned_by(kbs, "TrusteeConfig", uid):
+        raise BridgeError("KbsConfig ownership does not match TrusteeConfig")
+    config_map_name = kbs.get("spec", {}).get("kbsConfigMapName")
+    if config_map_name != kbs_name:
+        raise BridgeError("unexpected operator configuration ConfigMap")
+    config_map_path = core + "/configmaps/" + config_map_name
+    config_map = api.request("GET", config_map_path, metadata=True)
+    if not owned_by(config_map, "TrusteeConfig", uid):
+        raise BridgeError("configuration ConfigMap ownership does not match TrusteeConfig")
+    annotations = config_map.get("metadata", {}).get("annotations") or {}
+    if annotations.get(TLS_REVISION) == revision:
+        return {"status": "unchanged", "rolloutRequested": False}
+    # The Trustee operator watches the generated ConfigMap and tracks its
+    # resourceVersion on the KBS Pod template. This metadata-only change uses
+    # that supported rollout path. The CronJob never reads the Secret API.
+    patch_object(api, config_map_path, config_map, {TLS_REVISION: revision})
+    return {"status": "updated", "rolloutRequested": True}
 
 
 def reconcile(config, api):
@@ -301,8 +375,9 @@ def bootstrap(config, api):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["reconcile", "bootstrap"])
+    parser.add_argument("command", choices=["reconcile", "bootstrap", "rotate-certificate"])
     parser.add_argument("--config", required=True, help="public config.json from the bridge ConfigMap")
+    parser.add_argument("--certificate", help="mounted public TLS certificate for rotation checks")
     parser.add_argument("--token-file", help="administrator Vault token file (bootstrap only)")
     parser.add_argument("--ca-file", help="Vault CA file (bootstrap only)")
     parser.add_argument("--vault-server", help="reachable HTTPS Vault endpoint (bootstrap only)")
@@ -312,13 +387,22 @@ def main(argv=None):
         if args.command == "reconcile" and config.get("enabled") is False:
             print(json.dumps({"status": "disabled"}))
             return 0
-        validate_config(config)
-        if args.command == "bootstrap":
+        if args.command == "rotate-certificate":
+            if not args.certificate:
+                raise BridgeError("certificate rotation requires --certificate")
+            host = os.environ["KUBERNETES_SERVICE_HOST"]
+            if ":" in host and not host.startswith("["):
+                host = "[" + host + "]"
+            server = "https://" + host + ":" + os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS", "443")
+            result = rotate_certificate(config, API(server, SA_DIR / "token", SA_DIR / "ca.crt"), args.certificate)
+        elif args.command == "bootstrap":
+            validate_config(config)
             if not args.token_file or not args.ca_file:
                 raise BridgeError("bootstrap requires --token-file and --ca-file")
             result = bootstrap(config, API(args.vault_server or config["vault"]["server"],
                                            args.token_file, args.ca_file))
         else:
+            validate_config(config)
             host = os.environ["KUBERNETES_SERVICE_HOST"]
             if ":" in host and not host.startswith("["):
                 host = "[" + host + "]"

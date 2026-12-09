@@ -1,5 +1,17 @@
 {{- if .Values.global.confidential.enabled }}
 {{- $t := .Values.trustee }}
+{{- $tls := $t.internalTLS | default dict }}
+{{- $httpsSecretName := $t.httpsSecretName }}
+{{- if $tls.enabled }}
+  {{- if eq $tls.serviceName "kbs-service" }}{{ fail "internal TLS requires a separate Service from kbs-service" }}{{ end }}
+  {{- if or (eq $tls.secretName $t.httpsSecretName) (eq $tls.secretName $t.attestationTokenSecretName) }}
+    {{- fail "internal TLS requires a separate TLS Secret name" }}
+  {{- end }}
+{{- end }}
+{{- if $tls.useForKBS }}
+  {{- if not $tls.enabled }}{{ fail "enable the internal TLS Service before selecting its certificate for KBS" }}{{ end }}
+  {{- $httpsSecretName = $tls.secretName }}
+{{- end }}
 # Keep bootstrap KBS inaccessible to workloads until measured, registration-
 # specific authorization and ingress are implemented. The vendor operator owns
 # its generated policies; do not race it by pre-creating those ConfigMaps.
@@ -17,6 +29,26 @@ spec:
       app: kbs
   policyTypes: [Ingress]
   ingress: []
+{{- if $tls.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $tls.serviceName | quote }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: {{ $tls.secretName | quote }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  type: ClusterIP
+  selector:
+    app: kbs
+  ports:
+    - name: https
+      protocol: TCP
+      port: 443
+      targetPort: 8080
+{{- end }}
 ---
 apiVersion: confidentialcontainers.org/v1alpha1
 kind: TrusteeConfig
@@ -29,7 +61,7 @@ spec:
   profileType: Restricted
   kbsServiceType: ClusterIP
   httpsSpec:
-    tlsSecretName: {{ $t.httpsSecretName | quote }}
+    tlsSecretName: {{ $httpsSecretName | quote }}
   attestationTokenVerificationSpec:
     tlsSecretName: {{ $t.attestationTokenSecretName | quote }}
 {{- end }}

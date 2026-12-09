@@ -1,0 +1,97 @@
+{{- $t := .Values.trustee }}
+{{- $tls := $t.internalTLS }}
+{{- if and .Values.global.confidential.enabled $tls.useForKBS }}
+{{- $name := printf "%s-tls-rollout" $t.name }}
+{{- $configName := printf "%s-bridge" $t.name }}
+{{- $kbsName := printf "%s-kbs-config" $t.name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+rules:
+  - apiGroups: [confidentialcontainers.org]
+    resources: [trusteeconfigs]
+    resourceNames: [{{ $t.name }}]
+    verbs: [get]
+  - apiGroups: [confidentialcontainers.org]
+    resources: [kbsconfigs]
+    resourceNames: [{{ $kbsName }}]
+    verbs: [get]
+  - apiGroups: ['']
+    resources: [configmaps]
+    resourceNames: [{{ $kbsName }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ $name }}-egress, namespace: {{ .Release.Namespace }}}
+spec:
+  podSelector: {matchLabels: {saw.redhat.com/trustee-tls-rollout: {{ $t.name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+{{- range $endpoint := $tls.apiServerEndpoints }}
+    - to: [{ipBlock: {cidr: {{ $endpoint.cidr | quote }}}}]
+      ports: [{protocol: TCP, port: {{ $endpoint.port }}}]
+{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+spec:
+  schedule: {{ $tls.schedule | quote }}
+  suspend: false
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 90
+      template:
+        metadata:
+          labels: {saw.redhat.com/trustee-tls-rollout: {{ $t.name }}}
+          annotations:
+            checksum/config: {{ $tls | toJson | sha256sum }}
+            checksum/source: {{ .Files.Get "files/bridge.py" | sha256sum }}
+        spec:
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: tls-rollout
+              image: {{ $t.credentialBridge.image | quote }}
+              command: [python3, /config/bridge.py, rotate-certificate, --config, /config/config.json, --certificate, /run/trustee-tls/tls.crt]
+              env: [{name: PYTHONDONTWRITEBYTECODE, value: '1'}]
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 96Mi}}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+                - {name: certificate, mountPath: /run/trustee-tls, readOnly: true}
+          volumes:
+            - {name: config, configMap: {name: {{ $configName }}}}
+            - name: api
+              projected:
+                defaultMode: 0440
+                sources:
+                  - serviceAccountToken: {path: token, expirationSeconds: 600}
+                  - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+            - name: certificate
+              secret:
+                secretName: {{ $tls.secretName }}
+                defaultMode: 0444
+                items: [{key: tls.crt, path: tls.crt}]
+{{- end }}

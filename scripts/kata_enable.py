@@ -10,12 +10,14 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PATTERN = "secure-agent-workspace"
 PATTERN_NS = "patterns-operator"
 PATTERNS = "patterns.gitops.hybrid-cloud-patterns.io"
 KEY = "global.kata.enabled"
+KATACONFIG = "saw-kata-pool"  # charts/saw-kata values.yaml name
 # The workers charts/saw-kata puts in the Kata pool (its poolSelector).
 WORKERS = ("node-role.kubernetes.io/worker,!node-role.kubernetes.io/control-plane,"
            "!node-role.kubernetes.io/master")
@@ -48,6 +50,70 @@ def edits(pattern, value):
     return out
 
 
+def get_json(*args):
+    raw = oc("get", *args, "--ignore-not-found", "-o", "json")
+    return json.loads(raw) if raw.strip() else None
+
+
+def mco_problem(operator):
+    """The Machine Config Operator's Degraded message, or None when it is healthy."""
+    for c in (operator or {}).get("status", {}).get("conditions", []):
+        if c.get("type") == "Degraded" and c.get("status") == "True":
+            return c.get("message") or "Degraded"
+    return None
+
+
+def kata_state(config):
+    """(started, ready, summary) for the KataConfig, or None before Argo creates it."""
+    if config is None:
+        return None
+    status = config.get("status", {})
+    nodes = status.get("kataNodes", {})
+    total, ready_nodes = nodes.get("nodeCount", 0), nodes.get("readyNodeCount", 0)
+    in_progress = any(c.get("type") == "InProgress" and c.get("status") == "True"
+                      for c in status.get("conditions", []))
+    started = total > 0 or status.get("waitingForMcoToStart") is False
+    ready = total > 0 and ready_nodes == total and not in_progress
+    return started, ready, f"{ready_nodes}/{total} workers ready" + (", installing" if in_progress else "")
+
+
+def wait_for_start(timeout=300, sleep=time.sleep, monotonic=time.monotonic):
+    """Wait until the KataConfig exists and the MCO has started on it. Returns a
+    warning when it doesn't within the timeout; never raises for a slow cluster."""
+    deadline = monotonic() + timeout
+    while True:
+        state = kata_state(get_json("kataconfig", KATACONFIG))
+        if state and state[0]:
+            return None
+        if monotonic() >= deadline:
+            if state is None:
+                return ("Argo CD has not created the KataConfig yet. Refresh the pattern's "
+                        "parent application and check the saw-kata application.")
+            problem = mco_problem(get_json("clusteroperator", "machine-config"))
+            return ("The KataConfig exists but the Machine Config Operator has not started on it"
+                    + (f": {problem}" if problem else "; check oc get mcp kata-oc."))
+        sleep(10)
+
+
+def report():
+    """Print where the installation is; exit 0 only when Kata users can be added."""
+    state = kata_state(get_json("kataconfig", KATACONFIG))
+    if state is None:
+        print("Kata is off (no KataConfig). Turn it on with: make kata-enable")
+        return 1
+    started, ready, summary = state
+    print(f"KataConfig {KATACONFIG}: {summary}")
+    if ready and get_json("runtimeclass", "saw-kata"):
+        print("Kata is ready: add users with deployment: {mode: kata}.")
+        return 0
+    if not started:
+        problem = mco_problem(get_json("clusteroperator", "machine-config"))
+        print("Waiting for the Machine Config Operator to start" + (f": {problem}" if problem else "."))
+    else:
+        print("Still installing: the workers reboot one at a time. Check again later.")
+    return 1
+
+
 def kvm_workers(server):
     """Probe the workers the KataConfig will select; fail if any lacks /dev/kvm."""
     path = Path(__file__).with_name("kata_worker_check.py")
@@ -76,7 +142,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disable", action="store_true", help="turn Kata off instead")
     parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    parser.add_argument("--status", action="store_true", help="report the installation and exit")
     args = parser.parse_args()
+    if args.status:
+        raise SystemExit(report())
     enable = not args.disable
 
     raw = oc("get", PATTERNS, PATTERN, "-n", PATTERN_NS, "--ignore-not-found", "-o", "json")
@@ -94,6 +163,10 @@ def main():
         if subprocess.run([sys.executable, str(check)]).returncode:
             raise SystemExit("The OpenShift sandboxed containers operator is not ready yet; "
                              "wait for the pattern install to finish and retry.")
+        problem = mco_problem(get_json("clusteroperator", "machine-config"))
+        if problem:
+            raise SystemExit("The Machine Config Operator is degraded, so the Kata runtime can't "
+                             f"be installed until it is fixed: {problem}\nNothing changed.")
         print("Checking the workers for KVM...")
         nodes = kvm_workers(server)
     else:
@@ -104,10 +177,15 @@ def main():
     oc("patch", PATTERNS, PATTERN, "-n", PATTERN_NS, "--type", "json", "--patch-file", "/dev/stdin",
        body=patch)
     if enable:
-        print("Kata is turning on. The saw-kata application creates the KataConfig; follow it with:")
-        print("  oc get kataconfig saw-kata-pool -w")
-        print("  oc get mcp")
-        print("When the KataConfig reports installed, add users with deployment: {mode: kata}.")
+        print("Kata is turning on. Waiting for the installation to start (up to 5 minutes)...")
+        warning = wait_for_start()
+        if warning:
+            print(f"WARNING: {warning}")
+        else:
+            print("The installation has started.")
+        print("WAIT before adding Kata users: the workers reboot one at a time, which takes")
+        print("about 20 to 40 minutes. Check with: make kata-status")
+        print("A Kata user added before it reports ready fails enrollment (KataConfigNotReady).")
     else:
         print("Kata is turning off; the workers reboot once more as the runtime is removed.")
 

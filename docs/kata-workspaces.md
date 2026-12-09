@@ -103,7 +103,14 @@ global:
     enabled: true
 ```
 
-Follow the rollout with `oc get kataconfig saw-kata-pool -w` and `oc get mcp`.
+`make kata-enable` also refuses to start while the Machine Config Operator is
+degraded (it could not install the runtime), and after setting the switch it
+waits up to 5 minutes for the installation to start, warning if Argo CD has not
+created the KataConfig or the operator has not picked it up. Then run
+`make kata-status` until it reports ready (about 20 to 40 minutes) before
+adding Kata users; a Kata user added earlier fails enrollment with
+`KataConfigNotReady`. For detail: `oc get kataconfig saw-kata-pool -w` and
+`oc get mcp`.
 See the [Red Hat installation procedure](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.12/html/deploying_openshift_sandboxed_containers_on_bare-metal_servers/install-osc-overview_metal-osc).
 
 Install the local Kata runtime on an approved worker pool with a platform-owned

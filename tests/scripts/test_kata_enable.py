@@ -75,3 +75,64 @@ def test_workers_without_kvm_stop_before_any_change(monkeypatch, capsys):
     with pytest.raises(SystemExit, match="missing-KVM"):
         kata_enable.main()
     assert not [c for c in calls if c[0] == "patch"]
+
+
+def test_a_degraded_mco_is_reported():
+    degraded = {"status": {"conditions": [
+        {"type": "Available", "status": "True"},
+        {"type": "Degraded", "status": "True", "message": "controllerconfig is not completed"}]}}
+    assert kata_enable.mco_problem(degraded) == "controllerconfig is not completed"
+    assert kata_enable.mco_problem({"status": {"conditions": [{"type": "Degraded", "status": "False"}]}}) is None
+
+
+def kataconfig(total, ready, installing, waiting=None):
+    status = {"kataNodes": {"nodeCount": total, "readyNodeCount": ready},
+              "conditions": [{"type": "InProgress", "status": "True" if installing else "False"}]}
+    if waiting is not None:
+        status["waitingForMcoToStart"] = waiting
+    return {"status": status}
+
+
+def test_kata_state():
+    assert kata_enable.kata_state(None) is None
+    assert kata_enable.kata_state(kataconfig(0, 0, True, waiting=True))[:2] == (False, False)
+    assert kata_enable.kata_state(kataconfig(3, 1, True))[:2] == (True, False)
+    assert kata_enable.kata_state(kataconfig(3, 3, False))[:2] == (True, True)
+
+
+def test_wait_for_start_warns_when_the_mco_never_starts(monkeypatch):
+    clock = [0]
+    def get_json(kind, name):
+        if kind == "kataconfig":
+            return kataconfig(0, 0, True, waiting=True)
+        return {"status": {"conditions": [{"type": "Degraded", "status": "True", "message": "rhel-10 stream"}]}}
+    monkeypatch.setattr(kata_enable, "get_json", get_json)
+    def sleep(seconds): clock[0] += seconds
+    warning = kata_enable.wait_for_start(timeout=30, sleep=sleep, monotonic=lambda: clock[0])
+    assert "Machine Config Operator has not started" in warning and "rhel-10 stream" in warning
+
+
+def test_wait_for_start_returns_once_nodes_are_selected(monkeypatch):
+    states = iter([None, kataconfig(0, 0, True, waiting=True), kataconfig(3, 0, True, waiting=False)])
+    monkeypatch.setattr(kata_enable, "get_json", lambda kind, name: next(states))
+    assert kata_enable.wait_for_start(timeout=300, sleep=lambda s: None, monotonic=lambda: 0) is None
+
+
+def test_enable_refuses_when_the_mco_is_degraded(monkeypatch):
+    calls = []
+    def oc(*args, body=None):
+        calls.append(args)
+        if args[:2] == ("whoami", "--show-server"):
+            return "https://api.example:6443\n"
+        if args[:2] == ("get", kata_enable.PATTERNS):
+            return '{"metadata": {"uid": "u-1"}, "spec": {}}'
+        if args[:3] == ("get", "clusteroperator", "machine-config"):
+            return '{"status": {"conditions": [{"type": "Degraded", "status": "True", "message": "stuck"}]}}'
+        raise AssertionError(f"unexpected oc call {args}")
+    monkeypatch.setattr(kata_enable, "oc", oc)
+    monkeypatch.setattr(kata_enable.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(kata_enable, "kvm_workers", lambda server: pytest.fail("probed workers"))
+    monkeypatch.setattr(kata_enable.sys, "argv", ["kata_enable.py", "--yes"])
+    with pytest.raises(SystemExit, match="Machine Config Operator is degraded"):
+        kata_enable.main()
+    assert not [c for c in calls if c[0] == "patch"]

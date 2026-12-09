@@ -271,10 +271,11 @@ history kept outside the workspace, see
    oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-alice|saw-c-'
    ```
 
-New container workspaces wait for an operator review before they start. On a
-demo or development cluster, skip the review by listing
-`/overrides/saw-container-demo.yaml` after `/overrides/saw-container-defaults.yaml`.
-Never do this in production. For the review flow and all entry fields, see
+New container workspaces start without an operator review
+(`automaticEnrollment` in `overrides/saw-container.yaml`). In production, set
+`enabled` and `autoApprove` there to `false`: each new workspace then waits
+for an operator to review its boundary. For the review flow and all entry
+fields, see
 [Installing container workspaces](docs/container-installation.md#minimal-static-entries).
 
 ### Kata workspace
@@ -647,7 +648,7 @@ oc get routes -A -l saw.redhat.com/oidc-redirect=true \
 ├── values-secret.yaml.template # secrets template
 ├── overrides/
 │   ├── saw-users.yaml          # one entry per user
-│   ├── saw-container-defaults.yaml
+│   ├── saw-container.yaml      # container and Kata settings
 │   └── governance-profiles/    # extra governance profiles
 ├── charts/                     # Argo CD-managed Helm charts
 ├── kubernetes-runtime/         # container workspace controller

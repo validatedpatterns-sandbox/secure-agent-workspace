@@ -9,8 +9,7 @@ Talk track: [BEATS.md](BEATS.md).
 | `bob` | Container | `demo-developer` | opencode, limited to `<owner>/github-demo` |
 
 Prerequisites: the pattern installed (`./pattern.sh make install`), container
-workspaces enabled (`overrides/saw-container-defaults.yaml`, and
-`overrides/saw-container-demo.yaml` on a demo cluster), a custom-inference
+workspaces enabled (`overrides/saw-container.yaml`), a custom-inference
 endpoint (`docs/custom-inference.md`) with its model settings in
 `secret/hub/inference`, Keycloak users `alice` and `bob`
 (`make keycloak-add-users`), `oc` (cluster admin) and `helm`.
@@ -27,8 +26,8 @@ of pull requests:
 | Demo GitHub repository | `demo/demo-sources.sh github <owner>/<repo>` writes it into `deploymentProfiles.github-demo` in `overrides/governance-profiles.yaml` (ships as `REPLACE-ME/github-demo`) |
 | Mail, chat and calendar policies | `demo/demo-sources.sh profiles` writes them for your cluster domain into `deploymentProfiles` in `overrides/governance-profiles.yaml` |
 | Users | `users:` in `overrides/saw-users.yaml` (ships empty); VM egress to the inference host and the source routes under `defaults.openshellSaw.egress.extraAllow` or each user's `extraAllow` |
-| Container images | `profileImageOverrides` and `automaticEnrollment.image` in `overrides/saw-container-defaults.yaml`, when not the published ones |
-| Demo-only enrollment, gateway Routes | `overrides/saw-container-demo.yaml` and `containerSites`, listed from `values-cluster-<name>.yaml` |
+| Container images | `profileImageOverrides` and `automaticEnrollment.image` in `overrides/saw-container.yaml`, when not the published ones |
+| Gateway Routes | `containerSites`, listed from `values-cluster-<name>.yaml` |
 
 ## Act 1: alice, personal assistant (VM)
 
@@ -110,7 +109,7 @@ Mattermost's user is `alice` with the same password.
    ([Container installation](../docs/container-installation.md)).
 
    ```yaml
-   # overrides/saw-container-defaults.yaml
+   # overrides/saw-container.yaml
    containerDefaults:
      profileImageOverrides:
        demo-developer:
@@ -136,10 +135,6 @@ Mattermost's user is `alice` with the same password.
    The `custom-inference` provider needs `customInferenceURL` (its Secret
    carries the URL); the profile's setup script points opencode at it and
    the model, and sets up git for the demo repository, each start.
-   On a demo cluster, skip the operator boundary review by listing
-   `overrides/saw-container-demo.yaml` after the defaults in the `saw-users`
-   and `openshell-rhdh` `extraValueFiles` of a per-cluster values file
-   (`values-cluster-<name>.yaml`).
 
 5. **Sandbox.** With the opt-in gateway Route for bob
    (`containerSites.bob.stack.gateway.values.route.enabled: true`, see

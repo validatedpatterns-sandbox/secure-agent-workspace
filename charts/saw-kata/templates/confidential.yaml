@@ -39,6 +39,12 @@ spec:
           contents:
             source: {{ printf "data:text/plain;charset=utf-8;base64,%s" ("[hypervisor.qemu]\ntdx_quote_generation_service_socket_port=0\n" | b64enc) | quote }}
 {{- end }}
+        # Guest image pulls can exceed Kata's default one-minute request limit.
+        # Match the bounded window used by the pinned CoCo example workloads.
+        - path: /etc/kata-containers/{{ ternary "kata-snp" "kata-tdx" (eq $.Values.global.confidential.hardware "amd-snp") }}/config.d/95-saw-container-create-timeout
+          mode: 0644
+          contents:
+            source: {{ printf "data:text/plain;charset=utf-8;base64,%s" ("[runtime]\ncreate_container_timeout=900\n" | b64enc) | quote }}
 {{- end }}
 {{- end }}
 {{- end }}

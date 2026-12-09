@@ -61,6 +61,17 @@ qualifying an operator release. This does not change the bootstrap identity
 volume or approve disk-backed volumes without working guest encryption tools.
 Unexpected or substituted temporary volumes cause the driver to reject launch.
 
+Native node configuration also sets Kata's container-creation request timeout
+to 900 seconds, matching the pinned CoCo example workloads. Guest image pulls
+can exceed the default 60-second limit; a timed-out creation can leave later
+attempts denied by the guest's existing container state. Inspect the first
+failure and recover through the normal workspace lifecycle. Extending the
+bounded request window does not relax the guest policy or change attestation
+references. This setting applies only to the selected `kata-snp` or `kata-tdx`
+runtime, and leaves ordinary Kata and the GPU-specific runtime unchanged. The
+[Kata configuration loader](https://github.com/kata-containers/kata-containers/blob/3.31.0/src/runtime/pkg/katautils/config.go)
+defines this runtime setting and loads the adjacent `config.d` files.
+
 Use `overrides/confidential-single-node.example.yaml` for a deliberately selected
 single-node master pool, and set `bareMetal.nfd.createInstance=false` when
 reusing NFD. Do not use a worker-only selector on such a cluster. MachineConfig

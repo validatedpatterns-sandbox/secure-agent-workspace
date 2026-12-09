@@ -22,6 +22,17 @@ users:
       networkPolicy:
         enabled: true
 
+  - name: bob
+    generation: 2
+    ownerSubject: d6ad23a7-bee3-4414-93d3-2be9fa0b2799
+    profiles: [custom-inference]
+    vaultPrefix: secret/data/hub
+    customInferenceURL: https://api.enmaas.devshift.net/v1
+    modelInputs:
+      inference.model: "rits/zai-org/glm-5-3"
+    values:
+      deployment: {mode: container}
+
 # Opt in only for users of a configured custom-inference endpoint. Match
 # the host of deploymentProfiles.custom-inference (overrides/governance-profiles.yaml).
 defaults:

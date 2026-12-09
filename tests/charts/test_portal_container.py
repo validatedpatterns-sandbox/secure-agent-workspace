@@ -38,6 +38,28 @@ def user():
             "values":{"deployment":{"mode":"container"}},"profiles":["data-science"],"pruneOnRemove":True}
 
 
+def test_projected_image_override_matches_bom_and_admission_slot():
+    spec = importlib.util.spec_from_file_location("workspace_image_contract", ROOT / "charts/saw-users/files/workspace.py")
+    workspace = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(workspace)
+    catalog = json.loads((ROOT / "charts/saw-users/files/profile-catalog.json").read_text())["profiles"]
+    site = copy.deepcopy(SITE)
+    site.pop("profileImageOverrides", None)
+    site["automaticEnrollment"]["enabled"] = False
+    image = "example/namespace-agent@sha256:" + "e" * 64
+    entry = {**user(), "imageOverrides": {"notebook": image}}
+    values = workspace.project_workspace(entry, {"global": GLOBAL}, site, catalog)
+
+    top = render("saw-users", "workspaces", "saw-installation", values)
+    resources = [r for a in top if a["kind"] == "Application" for r in child(a)]
+    bom, = [r for r in resources if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "saw-bom-profiles"]
+    sandboxes = yaml.safe_load(bom["data"]["profiles__data-science__default__sandbox.yaml"])["spec"]["sandboxes"]
+    assert next(sb for sb in sandboxes if sb["name"] == "notebook")["image"] == image
+    policy, = [r for r in resources if r["kind"] == "Application" and r["spec"]["source"]["path"] == "charts/saw-runtime-policies"]
+    slots = policy["spec"]["source"]["helm"]["valuesObject"]["slots"]
+    assert slots["default--notebook"]["image"] == image
+
+
 def test_container_has_own_gateway_credential_audit_and_policy():
     top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:SITE}})
     apps = [a for a in top if a["kind"]=="Application"]

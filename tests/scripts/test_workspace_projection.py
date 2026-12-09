@@ -40,6 +40,33 @@ def test_projection_uses_catalog_targets_and_preserves_callers_inputs():
     assert "enrollment" not in projected
 
 
+@pytest.mark.parametrize("mode", ["container", "kata"])
+@pytest.mark.parametrize("site_override", [None, {}, {"notebook": "example/site-agent@sha256:" + "d" * 64}])
+def test_user_image_override_matches_the_admission_target(mode, site_override):
+    owner, site = inputs()
+    owner["values"]["deployment"]["mode"] = mode
+    owner["imageOverrides"] = {"notebook": "example/owner-agent@sha256:" + "e" * 64}
+    site.pop("profileImageOverrides")
+    if site_override is not None:
+        site["profileImageOverrides"] = {"data-science": site_override}
+    if mode == "kata":
+        site["kataRuntimeClass"] = {"name": "saw-kata", "uid": owner["installationID"],
+                                    "sha256": "f" * 64}
+    before = copy.deepcopy((owner, site))
+
+    result = workspace.project_workspace(owner, {}, site, CATALOG)
+
+    # The BOM chart consumes the user map; admission consumes the slot image.
+    # These must agree before an immutable boundary can be enrolled.
+    effective = site_override or owner["imageOverrides"]
+    assert result["users"][0]["imageOverrides"] == effective
+    targets = result["containerSites"]["alice"]["targets"]
+    assert targets["default/notebook"]["image"] == effective["notebook"]
+    original = workspace.sandbox_targets("alice", owner["registration"], CATALOG["data-science"])
+    assert targets["cuda-dev/cuda-sandbox"]["image"] == original["cuda-dev/cuda-sandbox"]["image"]
+    assert (owner, site) == before
+
+
 @pytest.mark.parametrize("fault", ["subject", "profile", "identity", "endpoint"])
 def test_projection_rejects_unbound_input(fault):
     owner, site = inputs()

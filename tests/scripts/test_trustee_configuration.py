@@ -107,6 +107,32 @@ def test_resource_policy_requires_present_affirmative_claims_and_exact_path():
     assert "default allow := false" in policy
 
 
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+def test_three_registration_policy_fits_trustee_parser_line_limit(hardware):
+    import hashlib
+    bundle, config, now = approved(hardware)
+    original = bundle["registrations"][0]
+    resource = config["resources"][0]
+    bundle["registrations"], config["resources"] = [], []
+    for digit in "123":
+        digest = digit * 64
+        init_data = (digest + "0" * 32 if hardware == "intel-tdx" else
+                     hashlib.sha256(bytes(32) + bytes.fromhex(digest)).hexdigest()
+                     if hardware == "azure-peerpods" else digest)
+        owner = {"issuer": "https://identity.apps.cluster.example/realms/confidential-workspaces",
+                 "subject": f"{digit * 8}-{digit * 4}-{digit * 4}-{digit * 4}-{digit * 12}"}
+        current = dict(resource, name="saw-cc-" + digit * 56, registrationID=digit * 16, owner=owner)
+        config["resources"].append(current)
+        bundle["registrations"].append(dict(original, resource=current["name"],
+            registrationID=current["registrationID"], owner=owner,
+            initdataSHA256=digest, initData=init_data))
+    _, bindings = configure.validate_bundle(bundle, config, now)
+    policy = configure.resource_policy(hardware, bindings, bundle["expires"])
+    # The deployed Trustee parser rejects lines wider than 1024 columns.
+    # OPA accepts these lines, so its policy tests alone do not catch this.
+    assert max(len(line) for line in policy.splitlines()) <= 1024
+
+
 def test_two_registrations_cannot_share_the_same_measured_identity():
     bundle, config, now = approved()
     other = deepcopy(config["resources"][0])

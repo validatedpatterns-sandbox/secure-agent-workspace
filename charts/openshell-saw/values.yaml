@@ -454,8 +454,11 @@ egress:
 # Where the cleanup and credential-proxy CA hooks reach the Kubernetes API.
 # The EgressFirewall allows these `to` entries (EgressFirewall form) on this
 # port. The default is the control-plane nodes, selected by label, so no
-# cluster address is needed. On a hosted control plane, list the API instead:
-# [{dnsName: api.example.com}] or [{cidrSelector: 192.0.2.10/32}].
+# cluster address is needed. On a hosted control plane, list the API by address
+# instead: [{cidrSelector: 192.0.2.10/32}]. The workspace's NetworkPolicy then
+# excludes that address, so only the hooks reach it even when the API port is
+# also an outside port (443). A dnsName works only on a port the workspace
+# can't use otherwise.
 kubernetesApi:
   port: 6443
   to:
@@ -488,9 +491,10 @@ networkPolicy:
 
 # Keeps the workspace's pods (VM, CDI importer, credential proxy, hooks) from
 # reaching other pods in the cluster. Pods the NetworkPolicy above may reach
-# (DNS, registry, ingress, governance, this namespace, extraEgress peers) are
-# passed on to it; every other pod is denied. It needs no cluster addresses,
-# and goes with networkPolicy.enabled. Each workspace selects only its own
-# namespace, so workspaces share the priority.
+# (credential proxy, DNS, registry, ingress, governance, extraEgress selector
+# peers) are passed on to it on the same ports; every other pod is denied. An
+# extraEgress ipBlock is not passed, so name in-cluster endpoints by selector.
+# It needs no cluster addresses, and goes with networkPolicy.enabled. Each
+# workspace selects only its own namespace, so workspaces share the priority.
 adminNetworkPolicy:
   priority: 72

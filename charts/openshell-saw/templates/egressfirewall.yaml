@@ -53,6 +53,13 @@ spec:
     {{- if or (not (kindIs "map" .)) (ne (len .) 1) (not (or (hasKey . "nodeSelector") (hasKey . "cidrSelector") (hasKey . "dnsName"))) }}
     {{- fail "each kubernetesApi.to entry needs exactly one of nodeSelector, cidrSelector or dnsName" }}
     {{- end }}
+    {{- /* This rule is namespace-wide; the NetworkPolicy keeps it hook-only. On a
+           workload outside port that only works for an address it can except. */}}
+    {{- $outside := list }}
+    {{- range include "openshell-sandbox.networkPolicyExternalPorts" $ | fromJsonArray }}{{- $outside = append $outside (toString (int .)) }}{{- end }}
+    {{- if and $.Values.networkPolicy.enabled (not (hasKey . "cidrSelector")) (has (toString $apiPort) $outside) }}
+    {{- fail (printf "kubernetesApi.port %v is also an outside port of the workspace, so the API must be listed by address (cidrSelector) to keep it reachable only by the hooks" $apiPort) }}
+    {{- end }}
     - type: Allow
       to: {{ toJson . }}
       ports:

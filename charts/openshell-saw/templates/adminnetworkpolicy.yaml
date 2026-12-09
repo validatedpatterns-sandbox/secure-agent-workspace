@@ -5,39 +5,52 @@
 {{- if or (not (regexMatch "^[0-9]{1,2}$" $priority)) (gt (int $priority) 99) -}}
   {{- fail "adminNetworkPolicy.priority must be 0-99" -}}
 {{- end -}}
-{{- /* Pod peers the NetworkPolicy may reach are passed on to it. */ -}}
-{{- $pass := list (dict "namespaces" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Release.Namespace))) -}}
+{{- $tcp := dict "protocol" "TCP" -}}
+{{- /* Each pod peer the NetworkPolicy may reach is passed on to it on the same
+       ports the NetworkPolicy allows for it, so a passed pod can't also be
+       reached through the outside rule (0.0.0.0/0 on 443/80). */ -}}
+{{- $rules := list -}}
+{{- if include "openshell-sandbox.credentialProxyEnabled" . -}}
+  {{- $rules = append $rules (dict "name" "credential-proxy" "to" (list (dict "pods" (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Release.Namespace)) "podSelector" (dict "matchLabels" (dict "openshell.pattern/role" "credential-proxy"))))) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 3128)) (dict "portNumber" (dict "protocol" "TCP" "port" 8081)))) -}}
+{{- end -}}
 {{- if $np.allow.dns -}}
-  {{- $pass = append $pass (dict "namespaces" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "openshift-dns"))) -}}
+  {{- $rules = append $rules (dict "name" "dns" "to" (list (dict "namespaces" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "openshift-dns")))) "ports" (list (dict "portNumber" (dict "protocol" "UDP" "port" 5353)) (dict "portNumber" (dict "protocol" "TCP" "port" 5353)))) -}}
 {{- end -}}
 {{- if $np.allow.internalRegistry -}}
-  {{- $pass = append $pass (dict "pods" (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "openshift-image-registry")) "podSelector" (dict "matchLabels" (dict "docker-registry" "default")))) -}}
+  {{- $rules = append $rules (dict "name" "registry" "to" (list (dict "pods" (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "openshift-image-registry")) "podSelector" (dict "matchLabels" (dict "docker-registry" "default"))))) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 5000)))) -}}
 {{- end -}}
 {{- if $np.allow.ingressController -}}
-  {{- $pass = append $pass (dict "namespaces" (dict "matchLabels" (dict "policy-group.network.openshift.io/ingress" ""))) -}}
+  {{- $rules = append $rules (dict "name" "ingress-controller" "to" (list (dict "namespaces" (dict "matchLabels" (dict "policy-group.network.openshift.io/ingress" "")))) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 443)) (dict "portNumber" (dict "protocol" "TCP" "port" 80)))) -}}
 {{- end -}}
 {{- if $np.allow.governanceInterceptor -}}
-  {{- $pass = append $pass (dict "namespaces" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.governance.namespace))) -}}
+  {{- $rules = append $rules (dict "name" "governance" "to" (list (dict "namespaces" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.governance.namespace)))) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" (int .Values.governance.port))))) -}}
 {{- end -}}
-{{- /* extraEgress peers: a bare podSelector means this namespace. Passing an
-       ipBlock without its except is safe: the NetworkPolicy still applies it. */ -}}
-{{- range $rule := $np.extraEgress -}}
+{{- /* extraEgress selector peers, with the rule's own ports. A bare podSelector
+       means this namespace. ipBlock peers are not passed: an outside address is
+       never a pod, so the Deny below doesn't touch it, and an in-cluster pod
+       must be named by selector. */ -}}
+{{- range $i, $rule := $np.extraEgress -}}
   {{- include "openshell-sandbox.validateNetworkPolicyRule" (list "egress" $rule) -}}
+  {{- $to := list -}}
   {{- range $peer := $rule.to -}}
-    {{- if hasKey $peer "ipBlock" -}}
-      {{- $pass = append $pass (dict "networks" (list $peer.ipBlock.cidr)) -}}
-    {{- else if hasKey $peer "podSelector" -}}
+    {{- if hasKey $peer "podSelector" -}}
       {{- $ns := $peer.namespaceSelector | default (dict "matchLabels" (dict "kubernetes.io/metadata.name" $.Release.Namespace)) -}}
-      {{- $pass = append $pass (dict "pods" (dict "namespaceSelector" $ns "podSelector" $peer.podSelector)) -}}
+      {{- $to = append $to (dict "pods" (dict "namespaceSelector" $ns "podSelector" $peer.podSelector)) -}}
     {{- else if hasKey $peer "namespaceSelector" -}}
-      {{- $pass = append $pass (dict "namespaces" $peer.namespaceSelector) -}}
+      {{- $to = append $to (dict "namespaces" $peer.namespaceSelector) -}}
     {{- end -}}
+  {{- end -}}
+  {{- if $to -}}
+    {{- $entry := dict "name" (printf "extra-egress-%d" $i) "to" $to -}}
+    {{- if $rule.ports -}}{{- $_ := set $entry "ports" (include "openshell-sandbox.anpPorts" $rule.ports | fromJsonArray) -}}{{- end -}}
+    {{- $rules = append $rules $entry -}}
   {{- end -}}
 {{- end -}}
 # The NetworkPolicy's outside rule (0.0.0.0/0 on the external ports) carries no
 # cluster addresses, and the EgressFirewall only sees traffic that leaves the
 # cluster network. This policy closes the rest: the workspace's pods reach
-# only the pods the NetworkPolicy names, never any other pod in the cluster.
+# only the pods the NetworkPolicy names, on the ports it names, never any other
+# pod in the cluster.
 apiVersion: policy.networking.k8s.io/v1alpha1
 kind: AdminNetworkPolicy
 metadata:
@@ -53,9 +66,14 @@ spec:
       matchLabels:
         kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
   egress:
-    - name: networkpolicy-peers
+    {{- range $rules }}
+    - name: {{ .name }}
       action: Pass
-      to: {{ toJson $pass }}
+      to: {{ toJson .to }}
+      {{- with .ports }}
+      ports: {{ toJson . }}
+      {{- end }}
+    {{- end }}
     - name: other-pods
       action: Deny
       to:

@@ -478,6 +478,20 @@ AdminNetworkPolicy denies other pods. Link-local is always closed. */}}
 {{- toJson $cidrs -}}
 {{- end }}
 
+{{/* Addresses the workload's outside rule must not reach: the base except list
+plus every kubernetesApi.to cidrSelector, so a hosted API on an outside port
+stays reachable only by the hooks (kubernetesApiEgress uses the base list). */}}
+{{- define "openshell-sandbox.workloadExcept" -}}
+{{- $cidrs := include "openshell-sandbox.networkPolicyExcept" . | fromJsonArray -}}
+{{- range ((.Values.kubernetesApi | default dict).to | default list) -}}
+  {{- if and (kindIs "map" .) (hasKey . "cidrSelector") -}}
+    {{- include "openshell-sandbox.validateNetworkPolicyCIDR" .cidrSelector -}}
+    {{- if not (has .cidrSelector $cidrs) -}}{{- $cidrs = append $cidrs .cidrSelector -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- toJson $cidrs -}}
+{{- end }}
+
 {{/* The Kubernetes API port the hooks use, validated. */}}
 {{- define "openshell-sandbox.kubernetesApiPort" -}}
 {{- $api := .Values.kubernetesApi | default dict -}}
@@ -568,7 +582,7 @@ and CDI. The caller controls the outside ports: CDI only gets import ports. */}}
   {{- $rules = append $rules (dict "to" (list $peer) "ports" (list (dict "protocol" "TCP" "port" 443) (dict "protocol" "TCP" "port" 80))) -}}
 {{- end -}}
 {{- if gt (len $outsidePorts) 0 -}}
-  {{- $except := include "openshell-sandbox.networkPolicyExcept" $root | fromJsonArray -}}
+  {{- $except := include "openshell-sandbox.workloadExcept" $root | fromJsonArray -}}
   {{- $peer := dict "ipBlock" (dict "cidr" "0.0.0.0/0" "except" $except) -}}
   {{- $ports := list -}}
   {{- range $outsidePorts -}}{{- $ports = append $ports (dict "protocol" "TCP" "port" .) -}}{{- end -}}
@@ -684,3 +698,22 @@ key-less -meta copies; the issuer CA bundle and registry pull token as is. */}}
 {{- fail (printf "deployment.mode=%s is not implemented in this revision; no VM fallback (see docs/container-workspaces.md)" $mode) -}}
 {{- end -}}
 {{- end -}}
+
+{{/* NetworkPolicy rule ports as AdminNetworkPolicy ports. No ports means every
+port, as in a NetworkPolicy; a protocol without a port means every port of it. */}}
+{{- define "openshell-sandbox.anpPorts" -}}
+{{- $out := list -}}
+{{- range . -}}
+  {{- $protocol := .protocol | default "TCP" -}}
+  {{- if not (hasKey . "port") -}}
+    {{- $out = append $out (dict "portRange" (dict "protocol" $protocol "start" 1 "end" 65535)) -}}
+  {{- else if kindIs "string" .port -}}
+    {{- $out = append $out (dict "namedPort" .port) -}}
+  {{- else if .endPort -}}
+    {{- $out = append $out (dict "portRange" (dict "protocol" $protocol "start" (int .port) "end" (int .endPort))) -}}
+  {{- else -}}
+    {{- $out = append $out (dict "portNumber" (dict "protocol" $protocol "port" (int .port))) -}}
+  {{- end -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end }}

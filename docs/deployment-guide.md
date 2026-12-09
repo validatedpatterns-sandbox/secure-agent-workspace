@@ -349,9 +349,11 @@ time:
 
 The hooks reach the Kubernetes API on the control-plane nodes, selected by
 label (`kubernetesApi.to`). A hosted control plane does not serve the API from
-its own nodes: set `kubernetesApi.to` to the API host or address
-(`[{dnsName: api.example.com}]` or `[{cidrSelector: 192.0.2.10/32}]`) and
-`kubernetesApi.port` to its port. The API exception stays in the
+its own nodes: set `kubernetesApi.to` to the API address
+(`[{cidrSelector: 192.0.2.10/32}]`) and `kubernetesApi.port` to its port. The
+workspace's NetworkPolicy excludes that address from its outside rule, so only
+the hooks reach the API even on TCP 443. The chart refuses a `dnsName` or
+`nodeSelector` API entry on a port the workspace also uses outside. The API exception stays in the
 EgressFirewall through a temporary NetworkPolicy rollback, so restore
 isolation as soon as its scoped rules are correct. See
 [network troubleshooting](troubleshooting.md).
@@ -435,7 +437,7 @@ egress:
 
 > Rolling default-deny NetworkPolicy out on an existing deployment is a staged, one-user-at-a-time procedure — see [NetworkPolicy upgrade procedure](#networkpolicy-upgrade-procedure).
 
-The `openshell-saw` chart renders `saw-default-deny`, `saw-vm`, `saw-cdi-import`, `saw-credential-proxy`, and (when `cleanupOnDelete` is true) `saw-cleanup-hook` after NetworkPolicy is enabled for that SAW. The PreSync CA hook has its own temporary policy for API egress. These stable names make policy inspection and rollback consistent. The default-deny selects every pod; the VM allow policy selects only the `virt-launcher` pod carrying `openshell.pattern/role: gateway`. CDI importer pods get DNS, registry, router, and ingress from the CDI namespace; outside egress is added only for an HTTP import or a pod-pulled external registry. The cleanup hook may use the API Service port (443) and the API port while deleting the VM and PVCs; the EgressFirewall limits that to `kubernetesApi.to`. An AdminNetworkPolicy (`saw-vm-<namespace>`) covers every pod in the namespace: it passes the pods these policies name (this namespace, DNS, the registry, the ingress controller, governance, and `extraEgress` peers) on to the NetworkPolicy and denies every other pod in the cluster.
+The `openshell-saw` chart renders `saw-default-deny`, `saw-vm`, `saw-cdi-import`, `saw-credential-proxy`, and (when `cleanupOnDelete` is true) `saw-cleanup-hook` after NetworkPolicy is enabled for that SAW. The PreSync CA hook has its own temporary policy for API egress. These stable names make policy inspection and rollback consistent. The default-deny selects every pod; the VM allow policy selects only the `virt-launcher` pod carrying `openshell.pattern/role: gateway`. CDI importer pods get DNS, registry, router, and ingress from the CDI namespace; outside egress is added only for an HTTP import or a pod-pulled external registry. The cleanup hook may use the API Service port (443) and the API port while deleting the VM and PVCs; the EgressFirewall limits that to `kubernetesApi.to`. An AdminNetworkPolicy (`saw-vm-<namespace>`) covers every pod in the namespace: it passes the pods these policies name (the credential proxy, DNS, the registry, the ingress controller, governance, and `extraEgress` selector peers), on the ports they name, on to the NetworkPolicy and denies every other pod in the cluster. An `extraEgress` `ipBlock` is not passed: name in-cluster endpoints by selector.
 
 The VM can use DNS in `openshift-dns` on TCP/UDP 5353, the governance Service's pods on TCP 18081 (interceptor or APF engine), the internal registry on TCP 5000, the configured Keycloak issuer Route via the ingress controller on TCP 443/80, and approved outside destinations. The VM reaches its credential proxy on TCP 3128. The proxy policy permits DNS and bound HTTPS destinations; add scoped in-cluster peers to its `extraEgress` when needed. The in-VM dashboard proxy also uses that issuer Route; there is no direct Keycloak Service allow. Router ingress to the VM is limited to gateway, dashboard, webui, and configured sandbox UI ports. TCP 22 ingress is allowed only from `virt-api` pods in `openshift-cnv` so `virtctl ssh` and the VM SSH helper can use KubeVirt's port-forward tunnel. The outside IPv4 rule allows TCP 443/80 plus configured `networkPolicy.externalPorts` and automatically added issuer or disk URL ports. The EgressFirewall still decides which outside hostnames may answer. `networkPolicy.allow.*` toggles disable individual peers; `networkPolicy.extraIngress` and `extraEgress` add site-specific rules.
 

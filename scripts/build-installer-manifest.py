@@ -82,6 +82,8 @@ def validate_shared_core(data):
         raise SystemExit("installer must embed saw_ui_limit.py inside its signed artifact")
     if embedded_core(data["apply_bom.py"], "_SAW_UI_LIMIT_EMBEDDED_B64") != CORE_SOURCE.with_name("saw_ui_limit.py").read_bytes():
         raise SystemExit("rendered apply_bom.py does not embed canonical saw_ui_limit.py")
+    if "__CREDENTIAL_PROXY_PROFILES_JSON__" in data["apply_bom.py"]:
+        raise SystemExit("rendered apply_bom.py does not embed the credential-proxy profile ids")
 
 
 def build_manifest(data):

@@ -70,6 +70,10 @@ import yaml
 _SAW_CORE_EMBEDDED_B64 = "__SAW_CORE_SOURCE_BASE64__"
 _SAW_ADMIN_EMBEDDED_B64 = "__SAW_ADMIN_SOURCE_BASE64__"
 _SAW_UI_LIMIT_EMBEDDED_B64 = "__SAW_UI_LIMIT_SOURCE_BASE64__"
+# The profile ids whose hosts the namespace credential proxy binds a key to (a
+# JSON list Helm renders from the chart's provider profiles). Embedded here, in
+# the signed file, so golden images' verify-bundle covers it unchanged.
+_CREDENTIAL_PROXY_PROFILES_JSON = "__CREDENTIAL_PROXY_PROFILES_JSON__"
 
 
 def _load_saw_module(name, embedded):
@@ -892,20 +896,6 @@ def agent_mounts_planned(profiles):
                for _profile, ws in enabled_workspaces(profiles) for sb in ws.sandboxes)
 
 
-def governance_enabled(toml_path):
-    """Whether gateway.toml takes provider profiles from the governance
-    interceptor (openshell.gateway.provider_profile_sources has an
-    interceptor entry). False when the file is unreadable: the shipped
-    profiles are then the only catalog the installer can rely on."""
-    try:
-        gateway = tomllib.loads(Path(toml_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
-        return False
-    sources = gateway.get("openshell", {}).get("gateway", {}).get("provider_profile_sources")
-    return any(isinstance(src, dict) and src.get("type") == "interceptor"
-               for src in (sources or []))
-
-
 def check_driver_config_allowed(toml_path):
     """Agent trust volumes require caller driver config before any mutation."""
     try:
@@ -1216,7 +1206,7 @@ def resolve_sandbox_inference(ws, sb, secrets_dir, mode="proxy", forbidden=()):
             check_proxy_endpoint(url, f"{where}: inference baseUrl")
         installer = Path(__file__).resolve().parent
         profile_type = "nvidia" if provider.type == "build" else provider.type
-        shipped = (profile_type in provider_profiles(installer) or
+        shipped = (profile_type in proxy_host_profiles(installer) or
                    (installer.parent / "provider-profiles" / f"{profile_type}.yaml").is_file())
         if not shipped and secret_ref(spec.get("baseUrl")) != (provider.credential_secret, "url"):
             raise InstallerError(f"{where}: keyed provider type '{provider.type}' has no shipped "
@@ -2600,11 +2590,12 @@ class _VMWorkspaceSequence:
 
 
 class ProfileApplier:
-    def __init__(self, shell, cfg, creds, provider_profile_docs=None, harness=None):
+    def __init__(self, shell, cfg, creds, harness=None):
         self.sh = shell
         self.cfg = cfg
         self.creds = creds
-        self.provider_profiles = provider_profile_docs or {}   # id -> profile YAML
+        # id -> profile YAML, from the gateway's catalog (adopt_governed_profiles).
+        self.provider_profiles = {}
         self.gateway = cfg["mtlsGateway"]
         self.relay_gateway = cfg.get("relayGateway", "saw-relay")
         wiring = "|".join((cfg.get("credentialProxy") or {}).get(k, "") for k in ("url", "caFingerprint"))
@@ -2613,6 +2604,9 @@ class ProfileApplier:
         self.wiring_label = hashlib.sha256(wiring.encode()).hexdigest()[:16]
         self.gateway_ca_label = (cfg.get("gatewayPki") or {}).get("caFingerprint", "")[:16]
         self.skipped = set()          # (workspace, provider) the gateway had no profile for
+        # (workspace, type) of every enabled provider: a profile an earlier
+        # installer imported into the workspace stays while one still uses it.
+        self.profile_types_in_use = set()
         self.desired = {}             # (kind, workspace, name) -> profile name that wants it
         self.profile_name = ""
         prune = cfg.get("prune") or {}
@@ -2684,19 +2678,22 @@ class ProfileApplier:
     def register_gateway(self):
         """Use the per-run admin identity and persist only the user relay."""
         tls_dir = self.cfg.get("adminTlsDir")
-        if not tls_dir and not self.sh.dry_run:
+        if not tls_dir:
             raise InstallerError("admin TLS session was not prepared by apply")
-        tls_dir = tls_dir or "/run/user/0/saw-admin-dry-run/tls"
         log(f"Registering local mTLS gateway '{self.gateway}' (OU=openshell-admin)")
-        self.cli("gateway", "remove", self.gateway, check=False, quiet=True)
+        # force: these run in a dry run too. The entry lives only in the
+        # session's temporary config home, and the catalog reads a dry run
+        # still makes (governance_catalog) need it.
+        self.cli("gateway", "remove", self.gateway, check=False, quiet=True, force=True)
         self.cli("gateway", "add", f"https://127.0.0.1:{GATEWAY_PORT}",
-                 "--name", self.gateway, "--local", env={"OPENSHELL_LOCAL_TLS_DIR": str(tls_dir)})
+                 "--name", self.gateway, "--local", env={"OPENSHELL_LOCAL_TLS_DIR": str(tls_dir)},
+                 force=True)
         # TLS 1.3 can finish the client handshake before the server reports
         # UnknownIssuer. The gateway's CA watcher reloads asynchronously, so
         # require a successful RPC before applying anything to the workspace.
         deadline = time.monotonic() + 30
         while True:
-            result = self.cli("workspace", "list", check=False)
+            result = self.cli("workspace", "list", check=False, force=True)
             if result.ok:
                 break
             detail = (result.err + "\n" + result.out).lower()
@@ -2832,37 +2829,39 @@ class ProfileApplier:
             raise InstallerError("invalid profiles:\n  - " + "\n  - ".join(errors))
 
     def adopt_governed_profiles(self, ws, catalog_ws=None):
-        """Provider types the installer neither knows built-in nor ships must
-        be profiles the gateway's governance catalog serves (a deployment's
-        own, from overrides/governance-profiles). Their catalog records become
-        the profile docs, so the credential env var and credential names come
-        from the governed profile exactly as from a shipped one. A type the
-        catalog does not serve is an error here, before anything is created:
-        skipping it would leave a sandbox whose `inference.providerRef` names
-        a provider that does not exist.
+        """Every keyed provider's profile comes from the gateway's catalog,
+        which the governance interceptor serves (the governance-policy chart:
+        shipped and deployment profiles). Its record becomes the profile doc,
+        so the credential env var and credential names come from it. A type
+        that is not built-in and that the catalog does not serve is an error
+        here, before anything is created: skipping it would leave a sandbox
+        whose `inference.providerRef` names a provider that does not exist.
 
         catalog_ws: the workspace whose catalog to read (the interceptor's
         catalog is gateway-wide; before the workspaces exist, preflight reads
         it through the default workspace)."""
         catalog_ws = catalog_ws or ws
         for prov in ws.providers:
-            if (not prov.enabled or prov.credential_free or prov.type in PROVIDER_CRED_MAP
-                    or prov.type in self.provider_profiles):
+            if not prov.enabled or prov.credential_free or prov.type in self.provider_profiles:
                 continue
             self.governance_catalog(catalog_ws)
             record = (self.catalog_details.get(catalog_ws.name) or {}).get(prov.type)
             if not record:
+                if prov.type in PROVIDER_CRED_MAP:
+                    # A built-in OpenShell type with no profile in the catalog
+                    # (claude-code, codex, build): its env var is built in.
+                    continue
                 raise InstallerError(
                     f"provider '{prov.name}' in workspace '{ws.name}' has type '{prov.type}', "
-                    "which is neither a built-in type, a shipped provider profile, nor a profile "
-                    "the gateway's governance catalog serves; add the profile under "
-                    "overrides/governance-profiles (see docs/custom-inference.md) or fix the type")
+                    "which is neither a built-in type nor a profile the gateway's governance "
+                    "catalog serves; add it to deploymentProfiles in the governance-policy chart "
+                    "(see docs/custom-inference.md) or fix the type")
             self.provider_profiles[prov.type] = yaml.safe_dump(record, sort_keys=False)
             if not credential_env_name(prov.type, self.provider_profiles):
                 raise InstallerError(
                     f"provider '{prov.name}': governance profile '{prov.type}' declares no "
                     "credential env var (credentials[].env_vars), so no key can be passed to it")
-            log(f"Provider '{prov.name}': type '{prov.type}' is a governance-catalog profile "
+            log(f"Provider '{prov.name}': type '{prov.type}' from the governance catalog "
                 f"(credential via {credential_env_name(prov.type, self.provider_profiles)})")
 
     def apply_provider(self, ws, provider):
@@ -2898,16 +2897,12 @@ class ProfileApplier:
         create = ("provider", "create", "--name", provider.name, "--type", provider.type,
                   *ws_args(ws.name), *credential_args, *config)
         created = self.cli(*create, env=env, ok_if_exists=True, check=False)
-        if (not created.ok and NO_PROFILE_RE.search(created.out + " " + created.err)
-                and provider.type in self.provider_profiles):
-            self.import_provider_profile(ws, provider.type)
-            created = self.cli(*create, env=env, ok_if_exists=True, check=False)
         if not created.ok and NO_PROFILE_RE.search(created.out + " " + created.err):
             if self.cfg.get("credentialMigration"):
                 raise InstallerError(f"credential migration: provider profile missing for '{provider.name}'")
             log(f"WARN: skipping provider '{provider.name}': the gateway has no '{provider.type}' "
-                "provider profile (governed profiles come from the governance interceptor; "
-                "is governance enabled?)")
+                "provider profile (profiles come from the governance interceptor; is the "
+                "governance-policy chart serving it?)")
             self.skipped.add((ws.name, provider.name))
             # Remembered even though it is unusable this run: a transient
             # catalog gap (governance restarting, a brief profile outage)
@@ -2946,15 +2941,6 @@ class ProfileApplier:
         if refreshed:
             self.configure_refresh(ws, provider, env_name, fresh=not refresh_active)
         self.remember("provider", ws.name, provider.name)
-        if provider.type in self.provider_profiles:
-            # Keep an imported profile remembered on every run that still
-            # uses it, not only the run that imported it. Before this fix,
-            # the profile was only remembered when import_provider_profile
-            # ran (i.e. the gateway didn't have it yet); the very next apply
-            # (provider already exists) pruned the profile out from under
-            # the provider still using it, and the run after that
-            # re-imported it (PR #54 review, 6a).
-            self.remember("profile", ws.name, provider.type)
 
     def refresh_configured(self, ws, provider, credential_key):
         result = self.cli("provider", "refresh", "status", provider.name, *ws_args(ws.name),
@@ -3075,25 +3061,6 @@ class ProfileApplier:
                                      f"'{provider.type}': endpoint "
                                      f"'{endpoint.get('host')}' is not an in-cluster Service "
                                      "(credentialFree is for .svc hosts)")
-
-    def import_provider_profile(self, ws, profile_id):
-        """The gateway has no profile for this provider type (governed
-        profiles come from the governance interceptor, which may be off).
-        Import the copy shipped with the chart into the workspace."""
-        log(f"Gateway has no '{profile_id}' provider profile; importing the shipped one "
-            f"into workspace '{ws.name}'")
-        with tempfile.TemporaryDirectory(prefix="saw-profile-") as tmp:
-            path = Path(tmp) / f"{profile_id}.yaml"
-            path.write_text(self.provider_profiles[profile_id], encoding="utf-8")
-            result = self.cli("provider", "profile", "import", "-f", str(path), *ws_args(ws.name),
-                              ok_if_exists=True, check=False)
-        if not result.ok:
-            raise InstallerError(f"could not import the '{profile_id}' provider profile into "
-                                 f"workspace '{ws.name}'")
-        # Earlier custom providers may have cached the catalog before this import.
-        self.catalogs.pop(ws.name, None)
-        self.catalog_details.pop(ws.name, None)
-        self.remember("profile", ws.name, profile_id)
 
     # -- sandboxes -------------------------------------------------------
 
@@ -4730,6 +4697,7 @@ class ProfileApplier:
         default_ws = Workspace(name="default")
         for _, ws in enabled_workspaces(profiles):
             self.adopt_governed_profiles(ws, catalog_ws=default_ws)
+            self.profile_types_in_use |= {(ws.name, p.type) for p in ws.providers if p.enabled}
         for _, ws in enabled_workspaces(profiles):
             for provider in ws.providers:
                 for value in (*provider.credential_values.values(), *provider.refresh_material.values()):
@@ -5332,6 +5300,14 @@ class ProfileApplier:
                 if kind == "provider" and (workspace, name) in kept_providers:
                     log(f"keeping provider '{name}' in '{workspace}': a sandbox this apply "
                         "is keeping still uses it")
+                    continue
+                if kind == "profile" and (workspace, name) in self.profile_types_in_use:
+                    # Imported by an installer that shipped profiles (before
+                    # the interceptor served them all). Deleting it under a
+                    # provider of its type could break that provider; it goes
+                    # once no provider uses the type (PR #202 review).
+                    log(f"keeping imported profile '{name}' in '{workspace}': a provider "
+                        "still uses it")
                     continue
                 label = f"{kind} {workspace or '-'}/{name}"
                 labeled = self.managed_label_ok(kind, workspace, name, obj)
@@ -5960,8 +5936,7 @@ class Inputs:
             cfg["ownerSubject"] = subject
         profile_files, harness_files, index = read_profile_files(self.profiles)
         profiles = parse_profiles(profile_files)
-        validate_profiles(profiles, set(provider_profiles(self.installer)),
-                          governed=governance_enabled(self.installer / "gateway.toml"))
+        validate_profiles(profiles)
         check_profiles_against_bom(profiles, bom)
         creds = resolve_credentials(profiles, self.secrets, cfg["credentialProxy"], cfg["credentialMode"])
         bundles = parse_harness_files(harness_files)
@@ -6214,21 +6189,29 @@ def cmd_install(args):
         return 1
 
 
-def provider_profiles(installer_dir):
-    """Provider profiles shipped on the installer disk, by profile id
-    (provider-profile-<id>.yaml)."""
-    found = {}
-    for path in sorted(Path(installer_dir).glob("provider-profile-*.yaml")):
-        found[path.name[len("provider-profile-"):-len(".yaml")]] = path.read_text(encoding="utf-8")
-    return found
+def proxy_host_profiles(installer_dir=None):
+    """Profile ids whose hosts the namespace credential proxy binds a key to
+    (the chart's built-in profiles, embedded by Helm). Any other keyed type
+    binds to the host of the url in its Secret. Checked-out source and test
+    fixtures, which Helm did not render, read credential-proxy-profiles.json
+    from installer_dir instead."""
+    text = _CREDENTIAL_PROXY_PROFILES_JSON
+    if text == "__CREDENTIAL_PROXY_" + "PROFILES_JSON__":
+        try:
+            text = (Path(installer_dir) / "credential-proxy-profiles.json").read_text(encoding="utf-8")
+        except (OSError, TypeError):
+            return set()
+    try:
+        ids = json.loads(text)
+    except ValueError:
+        return set()
+    return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
 
 
-def plan_for_user(cfg, profiles, creds, dashboard_script,
-                  provider_profile_docs=None, harness=None):
+def plan_for_user(cfg, profiles, creds, dashboard_script, harness=None):
     harness = harness or {}
     return {"config": cfg, "profiles": [asdict(p) for p in profiles],
             "credentials": creds, "dashboardScript": str(dashboard_script),
-            "providerProfiles": provider_profile_docs or {},
             "harness": {"bundles": {k: asdict(v) for k, v
                                     in (harness.get("bundles") or {}).items()}}}
 
@@ -6291,11 +6274,18 @@ def cmd_apply(args):
         prune["ledgerPath"] = str(ledger_dir / "managed.json")
         cfg["prune"] = prune
         if args.dry_run:
-            # Nothing runs in a dry run, so no user switch is needed (the
-            # runtime user could not read /run/saw anyway).
-            apply_plan(json.loads(json.dumps(plan_for_user(
-                cfg, profiles, creds, inputs.dashboard_script,
-                provider_profiles(inputs.installer), harness))), True)
+            # Nothing changes in a dry run, so no user switch is needed (the
+            # runtime user could not read /run/saw anyway). It still reads the
+            # gateway's governance catalog (a keyed provider's profile comes
+            # from it), so it opens the same temporary admin session an apply
+            # does: without one there is no `saw-installer` gateway entry and
+            # the CLI answers "Unknown gateway" (PR #202 review). The session
+            # only adds its CA to the gateway's client-CA bundle while open.
+            with admin_session(cfg, home, owner, args.as_current_user) as (admin_tls, config_home):
+                cfg["adminTlsDir"] = str(admin_tls)
+                cfg["adminConfigHome"] = str(config_home)
+                apply_plan(json.loads(json.dumps(plan_for_user(
+                    cfg, profiles, creds, inputs.dashboard_script, harness))), True)
             return 0
         else:
             # A root-owned, world-readable copy the runtime user can execute.
@@ -6339,8 +6329,7 @@ def cmd_apply(args):
         with admin_session(cfg, home, owner, args.as_current_user) as (admin_tls, config_home):
             cfg["adminTlsDir"] = str(admin_tls)
             cfg["adminConfigHome"] = str(config_home)
-            plan = json.dumps(plan_for_user(cfg, profiles, creds, dash_copy,
-                                            provider_profiles(inputs.installer), harness))
+            plan = json.dumps(plan_for_user(cfg, profiles, creds, dash_copy, harness))
             result = subprocess.run(wrap(argv), input=plan, text=True, check=False)
             if result.returncode != 0:
                 raise InstallerError("applying profiles failed; see the log above")
@@ -6379,8 +6368,7 @@ def apply_plan(data, dry_run):
     cfg = data["config"]
     profiles = profiles_from_plan(data)
     shell = Shell(dry_run=dry_run)
-    applier = ProfileApplier(shell, cfg, data["credentials"], data.get("providerProfiles"),
-                             harness_from_plan(data))
+    applier = ProfileApplier(shell, cfg, data["credentials"], harness=harness_from_plan(data))
     apply_error = None
     if not list(enabled_workspaces(profiles)):
         log("No enabled workspaces in the SAW-BOM profiles; reconciling owner access")

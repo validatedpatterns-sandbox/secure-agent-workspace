@@ -178,23 +178,14 @@ clusterGroup:
       name: saw-telemetry
       namespace: openshell-agents
       path: charts/saw-telemetry
+    # Provider profiles: the chart's shipped catalog plus this deployment's
+    # own (deploymentProfiles in overrides/governance-profiles.yaml).
     governance-policy:
       name: governance-policy
       namespace: openshell-agents
       path: charts/governance-policy
-    # Provider profiles this deployment adds to the shipped catalog, from
-    # plain profile files in overrides/governance-profiles (kustomize
-    # ConfigMap generator); the interceptor mounts the result next to the
-    # shipped profiles. See that directory's kustomization.yaml.
-    governance-extra-profiles:
-      name: governance-extra-profiles
-      namespace: openshell-agents
-      path: overrides/governance-profiles
-      kustomize: true
-      syncPolicy:
-        automated:
-          prune: true
-          selfHeal: true
+      extraValueFiles:
+        - /overrides/governance-profiles.yaml
     # prune: switching global.governance.engine removes the interceptor's
     # Deployment and Service (APF takes over the Service name) and back.
     governance-interceptor:

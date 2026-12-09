@@ -1,6 +1,6 @@
 """A custom OpenAI-compatible endpoint (vLLM, Ollama, ...) on OpenShell 0.1.x:
-a `custom-inference` provider (the deployment's own governance profile, from
-overrides/governance-profiles) holds only the key; the endpoint and the model
+a `custom-inference` provider (the deployment's own governance profile,
+deploymentProfiles in the governance-policy chart) holds only the key; the endpoint and the model
 are the sandbox's `inference:` settings (protocol openai, baseUrl and model
 from the Secret), and OpenClaw is onboarded against that endpoint itself (no
 inference routes, no https://inference.local)."""
@@ -18,7 +18,12 @@ from conftest import marker, resolve
 URL = "https://vllm.models.svc.cluster.local/v1"
 MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 ROOT = Path(__file__).resolve().parents[2]
-EXTRA_PROFILE = ROOT / "overrides/governance-profiles/custom-inference.yaml"
+GOVERNANCE_VALUES = ROOT / "charts/governance-policy/values.yaml"
+
+
+def custom_inference_profile():
+    """deploymentProfiles.custom-inference, as the interceptor serves it."""
+    return yaml.safe_load(GOVERNANCE_VALUES.read_text())["deploymentProfiles"]["custom-inference"]
 # The optional model settings, as the inference Secret carries them.
 MODEL_SETTINGS = {"thinking": "high", "reasoning": "false", "max_tokens": "32768",
                   "context_window": "128000"}
@@ -29,8 +34,8 @@ DEFAULT_CATALOG = {"web-search": ["api.tavily.com", "api.search.brave.com", "reg
 @pytest.fixture
 def governed_catalog(fake_env):
     """The gateway's catalog with the deployment's custom-inference profile
-    (the file in overrides/governance-profiles, as the interceptor serves it)."""
-    record = yaml.safe_load(EXTRA_PROFILE.read_text())
+    (deploymentProfiles in the governance-policy chart, as the interceptor serves it)."""
+    record = custom_inference_profile()
     fake_env.set_catalog({**DEFAULT_CATALOG, "custom-inference": record})
     return record
 
@@ -54,11 +59,9 @@ def notebook(profiles):
 
 
 def test_profile_is_valid_and_reads_url_and_model_from_the_secret(ab, profiles, custom_secrets):
-    # The type is the deployment's governance profile: valid under governance
-    # (checked against the live catalog at apply), refused without it.
-    ab.validate_profiles(profiles, governed=True)
-    with pytest.raises(ab.InstallerError, match="unsupported type 'custom-inference'"):
-        ab.validate_profiles(profiles)
+    # The type is the deployment's governance profile: valid here, checked
+    # against the live catalog at apply.
+    ab.validate_profiles(profiles)
     creds = resolve(ab, profiles, custom_secrets)
     custom = next(p for p in profiles[0].workspaces[0].providers if p.name == "custom-inference")
     # The provider is only the credential...
@@ -169,12 +172,12 @@ def test_data_science_profile_is_unchanged(ab, shipped_profile_files, secrets_di
 def test_without_the_profile_in_the_catalog_the_apply_fails_before_creating_anything(
         ab, fake_env, config, profiles, custom_secrets):
     """A deployment that selects custom-inference but has not added the
-    profile under overrides/governance-profiles: the error names the fix.
+    profile to the governance-policy chart: the error names the fix.
     (Earlier, with `type: openai`, the provider was skipped with a warning
     and OpenClaw was onboarded without it - found live.)"""
     creds = resolve(ab, profiles, custom_secrets)
     applier = ab.ProfileApplier(ab.Shell(), config, creds)
-    with pytest.raises(ab.InstallerError, match="overrides/governance-profiles") as err:
+    with pytest.raises(ab.InstallerError, match="deploymentProfiles in the governance-policy chart") as err:
         applier.apply(profiles)
     assert "type 'custom-inference'" in str(err.value)
     calls = [" ".join(c) for c in fake_env.openshell_calls()]
@@ -193,32 +196,29 @@ def test_a_governed_profile_without_a_credential_env_var_is_refused(
 
 def test_the_profile_arriving_later_makes_the_next_apply_succeed(
         ab, fake_env, config, profiles, custom_secrets):
-    """Boot 1 before the governance-extra-profiles app synced: the apply
+    """Boot 1 before the governance-policy app synced: the apply
     fails (nothing half-built); boot 2, with the profile in the catalog,
     creates the provider and the sandbox with it."""
     creds = resolve(ab, profiles, custom_secrets)
     with pytest.raises(ab.InstallerError):
         ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
     fake_env.set_catalog({**DEFAULT_CATALOG,
-                          "custom-inference": yaml.safe_load(EXTRA_PROFILE.read_text())})
+                          "custom-inference": custom_inference_profile()})
     applier = ab.ProfileApplier(ab.Shell(), config, creds)
     applier.apply(profiles)
     assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["providers"] == ["custom-inference"]
     assert applier.verify(profiles) == []
 
 
-def test_the_extra_profile_file_is_a_complete_openshell_profile():
-    """overrides/governance-profiles/custom-inference.yaml: what the BOM's
-    `type: custom-inference` relies on."""
-    doc = yaml.safe_load(EXTRA_PROFILE.read_text())
+def test_the_default_deployment_profile_is_a_complete_openshell_profile():
+    """deploymentProfiles.custom-inference in the governance-policy chart:
+    what the BOM's `type: custom-inference` relies on."""
+    doc = custom_inference_profile()
     assert doc["id"] == "custom-inference" and doc["category"] == "inference"
     assert doc["credentials"][0]["env_vars"] == ["CUSTOM_INFERENCE_API_KEY"]
     assert doc["endpoints"] and all({"host", "port"} <= set(e) for e in doc["endpoints"])
-    # The default profile is published, but its placeholder alone grants no
-    # network access: an administrator must also set egress.extraAllow.
-    kustomization = yaml.safe_load((EXTRA_PROFILE.parent / "kustomization.yaml").read_text())
-    # custom-inference first; a deployment's own profiles follow it.
-    assert kustomization["configMapGenerator"][0]["files"][0] == "custom-inference.yaml"
+    # Served by default, but its placeholder alone grants no network access:
+    # an administrator must also set egress.extraAllow.
     assert doc["endpoints"][0]["host"] == "api.inference.example.com", "a placeholder, not a real host"
 
 
@@ -261,10 +261,10 @@ def test_under_governance_a_provider_is_named_after_its_type(ab):
         "providerRef: custom-inference", "providerRef: custom")
     profiles = ab.parse_profiles(files)
     with pytest.raises(ab.InstallerError, match="must be named after its type 'custom-inference'"):
-        ab.validate_profiles(profiles, governed=True)
+        ab.validate_profiles(profiles)
     # Shipped profiles all satisfy it.
     for name in ("custom-inference", "data-science"):
-        ab.validate_profiles(ab.parse_profiles(profile_files(name)), governed=True)
+        ab.validate_profiles(ab.parse_profiles(profile_files(name)))
 
 
 def test_reapply_replaces_saved_runtime_placeholder_with_provider_env_reference(

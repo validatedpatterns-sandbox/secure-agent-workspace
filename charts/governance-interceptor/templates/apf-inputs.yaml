@@ -1,4 +1,4 @@
-{{- if and .Values.enabled (eq (include "governance.engine" .) "apf") }}
+{{- if eq (include "governance.engine" .) "apf" }}
 {{- $bundle := .Files.Get "files/apf/bundle.tar.gz" }}
 {{- $pub := .Files.Get "files/apf/apf.pub" }}
 {{- if or (not $bundle) (not $pub) }}

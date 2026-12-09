@@ -376,15 +376,21 @@ Use your own model server (vLLM, Ollama, or any OpenAI-compatible API). A keyed
 endpoint must use HTTPS on port 443 with a publicly trusted certificate. Use
 the same host in every step.
 
-1. Approve the host in `overrides/governance-profiles/custom-inference.yaml`:
+1. Approve the host in the `governance-policy` chart: set
+   `deploymentProfiles.custom-inference` in `overrides/governance-profiles.yaml`,
+   the values file that application reads. With the APF engine, run
+   `make apf-bundle` afterwards; it signs the same file ([APF](docs/apf.md)).
 
    ```yaml
-   endpoints:
-     - host: api.inference.example.com
-       port: 443
-       protocol: rest
-       enforcement: enforce
-       access: read-write
+   # overrides/governance-profiles.yaml
+   deploymentProfiles:
+     custom-inference:
+       endpoints:
+         - host: api.inference.example.com
+           port: 443
+           protocol: rest
+           enforcement: enforce
+           access: read-write
    ```
 
 2. For VM users, allow egress to the same host in `overrides/saw-users.yaml`:

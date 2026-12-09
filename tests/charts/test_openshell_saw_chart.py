@@ -523,9 +523,14 @@ def test_disabled_oidc_suppresses_sandbox_ui_routes(tmp_path):
 
 
 @pytest.mark.ci_external
-def test_governance_can_be_disabled():
-    _, toml = gateway_files(render("--set", "governance.enabled=false"))
-    assert "interceptors" not in toml["openshell"].get("gateway", {})
+def test_the_gateway_always_takes_profiles_from_the_interceptor(default_docs):
+    """Governance is always on: no setting drops the interceptor."""
+    _, toml = gateway_files(default_docs)
+    gateway = toml["openshell"]["gateway"]
+    assert gateway["provider_profile_sources"] == [{"type": "interceptor", "name": "governance"}]
+    assert gateway["interceptors"][0]["name"] == "governance"
+    values = yaml.safe_load((ROOT / "charts/openshell-saw/values.yaml").read_text())
+    assert "enabled" not in values["governance"]
 
 
 @pytest.mark.ci_external
@@ -822,6 +827,11 @@ def test_installer_configmap_ships_the_real_files(default_docs, ab):
         assert source.count(marker) == 1
         source = source.replace(marker, field+' = "'+base64.b64encode(shared).decode("ascii")+'"')
         assert "saw_"+name+".py" not in data
+    # The credential-proxy profile ids, embedded the same way (PR #202 review, 3).
+    marker = '_CREDENTIAL_PROXY_PROFILES_JSON = "__CREDENTIAL_PROXY_PROFILES_JSON__"'
+    assert source.count(marker) == 1
+    ids = sorted(p.stem for p in (CHART / "files/provider-profiles").glob("*.yaml"))
+    source = source.replace(marker, "_CREDENTIAL_PROXY_PROFILES_JSON = " + json.dumps(json.dumps(ids, separators=(",", ":"))))
     assert data["apply_bom.py"] == source
     assert data["setup-dashboard.sh"] == (CHART / "files" / "installer" / "setup-dashboard.sh").read_text()
     bom = yaml.safe_load(data["installer-bom.yaml"])
@@ -1169,13 +1179,36 @@ def test_governance_policy_configmap_ships_tool_actions():
     assert "policy.yaml" in policy["data"]
 
 
-def test_installer_disk_ships_provider_profiles(default_docs, ab, tmp_path):
+def test_the_signed_installer_embeds_the_credential_proxy_profile_ids(default_docs):
+    """The installer reads every profile from the gateway (the interceptor's
+    catalog). The ids the credential proxy binds by host are embedded in the
+    signed apply_bom.py, not shipped as a new file: golden images' verifier
+    checks a fixed set of files (PR #202 review, 3)."""
+    import ast
     data = installer_data(default_docs)
-    assert data["provider-profile-brave.yaml"] == (SAW_PROFILES / "brave.yaml").read_text()
-    for key, value in data.items():
-        (tmp_path / key).write_text(value)
+    assert not any(key.startswith("provider-profile-") for key in data)
+    assert "credential-proxy-profiles.json" not in data
+    tree = ast.parse(data["apply_bom.py"])
+    embedded, = [node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                 and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["_CREDENTIAL_PROXY_PROFILES_JSON"]]
     shipped = {p.stem for p in (ROOT / "charts/governance-policy/profiles").glob("*.yaml")}
-    assert set(ab.provider_profiles(tmp_path)) == shipped
+    assert set(json.loads(embedded)) == shipped
+
+
+def test_the_installer_manifest_set_is_what_golden_images_verify(default_docs):
+    """The files the signer covers are exactly the verifier's fixed set (no
+    file a released verify-bundle would not hash)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("bim", ROOT / "scripts/build-installer-manifest.py")
+    bim = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bim)
+    covered = [line.split("  ", 1)[1] for line in bim.build_manifest(installer_data(default_docs)).splitlines()]
+    verifier = (ROOT / "charts/openshell-saw/files/guest/verify-bundle").read_text()
+    fixed = re.search(r'files=\(([^)]*)\)', verifier).group(1).split()
+    extras = re.search(r'for extra in (tool-actions[^;]*);', verifier).group(1).split()
+    assert sorted(covered) == sorted(fixed + extras)
+    image_copy = ROOT / "image-builder-charts/helm/openshell-gateway-image/files/verify-bundle"
+    assert image_copy.read_text() == verifier
 
 
 @pytest.mark.ci_external

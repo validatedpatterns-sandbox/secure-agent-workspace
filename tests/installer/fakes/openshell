@@ -85,6 +85,11 @@ if "--" in args:
 else:
     head = args
 op = " ".join(head[:2])
+# Like the CLI: OPENSHELL_GATEWAY names an entry under XDG_CONFIG_HOME, and
+# the installer's admin gateway lives only in its per-run session config home.
+if head[:1] != ["gateway"] and os.environ.get("OPENSHELL_GATEWAY") == "saw-installer":
+    if (state.get("registered") or {}).get("saw-installer") != os.environ.get("XDG_CONFIG_HOME", ""):
+        fail("Error: Unknown gateway 'saw-installer'")
 if op in deny or " ".join(head[:3]) in deny:
     fail("Error: permission denied (requires platform admin)")
 if op == "workspace create" and (state_dir / "rbac").exists():
@@ -152,11 +157,14 @@ if head[0] == "gateway":
         roles = cert_roles(tls_dir) if tls_dir else ["openshell-user"]
         state["gateways"].append({"name": opt("--name"), "endpoint": head[2], "local": "--local" in head,
                                   "roles": roles})
+        state.setdefault("registered", {})[opt("--name")] = os.environ.get("XDG_CONFIG_HOME", "")
         if opt("--name") == "saw-installer" and tls_dir:
             state["admin_gateway"] = {"roles": roles, "tls_dir": tls_dir,
                                       "config_home": os.environ.get("XDG_CONFIG_HOME", "")}
     elif head[1] == "remove":
         state["gateways"] = [g for g in state["gateways"] if g["name"] != head[2]]
+        if (state.get("registered") or {}).get(head[2]) == os.environ.get("XDG_CONFIG_HOME", ""):
+            del state["registered"][head[2]]
     elif head[1] == "select":
         state["selected"] = head[2]
 elif op == "workspace list":
@@ -200,13 +208,15 @@ elif op == "workspace member":
             fail("Error: member already exists")
         state["members"].append(member)
 elif op == "provider list-profiles":
-    # catalog.json: {"<profile id>": ["<endpoint host>", ...]}; the default
-    # stands in for the governance interceptor's catalog.
-    catalog = (json.loads((state_dir / "catalog.json").read_text())
-               if (state_dir / "catalog.json").exists() else {
-                   "web-search": ["api.tavily.com", "api.search.brave.com", "registry.npmjs.org"],
-                   "brave": ["api.search.brave.com"], "nvidia": ["integrate.api.nvidia.com"],
-                   "github": ["api.github.com"]})
+    # catalog.json: {"<profile id>": ["<endpoint host>", ...] or a full
+    # record}. The default is what the governance interceptor serves: the
+    # governance-policy chart's shipped profiles, in full.
+    if (state_dir / "catalog.json").exists():
+        catalog = json.loads((state_dir / "catalog.json").read_text())
+    else:
+        import yaml
+        shipped = Path(os.environ["FAKE_GOVERNANCE_PROFILES"])
+        catalog = {p.stem: yaml.safe_load(p.read_text()) for p in sorted(shipped.glob("*.yaml"))}
     # A value may also be a full profile record (credentials, endpoints),
     # as a keyless provider's profile needs.
     print(json.dumps([entry if isinstance(entry, dict) else

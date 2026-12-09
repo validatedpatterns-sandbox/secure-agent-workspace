@@ -165,12 +165,13 @@ def test_agent_slot_still_requires_its_gate():
 
 
 def test_github_profile_reaches_one_repository_without_graphql_merge_or_delete():
-    profile = yaml.safe_load((ROOT / "overrides/governance-profiles/github-demo.yaml").read_text())
-    # Published by the deployment (like custom-inference), not shipped: the
-    # container runtime accepts it without a new image.
+    profile = deployment_profiles()["github-demo"]
+    # Published by the deployment (a deploymentProfiles entry of the
+    # governance-policy chart), not shipped: the container runtime accepts it
+    # without a new image.
     assert not (ROOT / "charts/openshell-saw/files/provider-profiles/github-demo.yaml").exists()
-    listed = yaml.safe_load((ROOT / "overrides/governance-profiles/kustomization.yaml").read_text())
-    assert "github-demo.yaml" in listed["configMapGenerator"][0]["files"]
+    assert not (ROOT / "charts/governance-policy/profiles/github-demo.yaml").exists()
+    assert profile["id"] == "github-demo"
     assert len(profile["credentials"]) == 1 and profile["credentials"][0]["env_vars"][0] == "GH_TOKEN"
     for endpoint in profile["endpoints"]:
         assert endpoint["enforcement"] == "enforce" and "access" not in endpoint
@@ -203,10 +204,17 @@ def test_the_boundary_check_probes_the_one_repository_rule():
         assert f'probe "{probe}' in script, probe
 
 
+DEPLOYMENT_PROFILES = "overrides/governance-profiles.yaml"
+
+
+def deployment_profiles(root=ROOT):
+    return yaml.safe_load((root / DEPLOYMENT_PROFILES).read_text())["deploymentProfiles"]
+
+
 def _demo_sources_copy(tmp_path):
     """A repository copy holding what `demo-sources.sh github` reads and writes."""
     root = tmp_path / "repo"
-    for rel in ["demo/demo-sources.sh", "overrides/governance-profiles/github-demo.yaml"]:
+    for rel in ["demo/demo-sources.sh", DEPLOYMENT_PROFILES]:
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, root / rel)
     shutil.copytree(ROOT / "demo/github-demo", root / "demo/github-demo")
@@ -214,25 +222,53 @@ def _demo_sources_copy(tmp_path):
 
 
 def test_the_demo_repository_is_a_placeholder_until_github_profile_names_it(tmp_path):
-    for path in [ROOT / "overrides/governance-profiles/github-demo.yaml",
+    for path in [ROOT / DEPLOYMENT_PROFILES,
                  *(ROOT / "demo/github-demo").rglob("*")]:
         if path.is_file():
             assert "sauagarwa" not in path.read_text(errors="ignore"), path
     root = _demo_sources_copy(tmp_path)
-    profile = root / "overrides/governance-profiles/github-demo.yaml"
     for repo in ["acme/kudos", "other-org/github-demo"]:  # a second run replaces the first
         result = subprocess.run(["bash", str(root / "demo/demo-sources.sh"), "github-profile", repo],
                                 capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-        text = profile.read_text()
+        text = (root / DEPLOYMENT_PROFILES).read_text()
         assert "REPLACE-ME/github-demo" not in text
         if repo != "acme/kudos":
             assert "acme/kudos" not in text
-        paths = [r["allow"]["path"] for e in yaml.safe_load(text)["endpoints"] for r in e["rules"]]
+        github = deployment_profiles(root)["github-demo"]
+        paths = [r["allow"]["path"] for e in github["endpoints"] for r in e["rules"]]
         assert paths and all(p.startswith((f"/repos/{repo}", f"/{repo}")) for p in paths), paths
     bad = subprocess.run(["bash", str(root / "demo/demo-sources.sh"), "github-profile", "not a repo"],
                          capture_output=True, text=True)
     assert bad.returncode != 0 and "owner/name" in bad.stderr
+
+
+def test_profiles_writes_the_source_profiles_into_deployment_profiles(tmp_path):
+    """`demo-sources.sh profiles` renders mailpit, mattermost and calendar for
+    the cluster domain into deploymentProfiles; a second run (a new domain)
+    replaces them and leaves the other profiles as they were."""
+    root = _demo_sources_copy(tmp_path)
+    shutil.copytree(ROOT / "demo/profiles", root / "demo/profiles")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    oc = bindir / "oc"
+    before = deployment_profiles(root)["github-demo"]
+    for domain in ("one.example.com", "two.example.com"):
+        oc.write_text(f"#!/bin/sh\necho apps.{domain}\n")
+        oc.chmod(0o755)
+        result = subprocess.run(["bash", str(root / "demo/demo-sources.sh"), "profiles"],
+                                capture_output=True, text=True,
+                                env={"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path)})
+        assert result.returncode == 0, result.stderr
+        profiles = deployment_profiles(root)
+        assert set(profiles) == {"github-demo", "mailpit", "mattermost", "calendar"}
+        assert profiles["github-demo"] == before
+        for name in ("mailpit", "mattermost", "calendar"):
+            assert profiles[name]["id"] == name
+            hosts = {e["host"] for e in profiles[name]["endpoints"]}
+            assert hosts and all(domain in h or h.endswith(".svc") or "." not in h or "cluster.local" in h
+                                 for h in hosts), hosts
+    assert "one.example.com" not in (root / DEPLOYMENT_PROFILES).read_text()
 
 
 def test_github_creates_and_populates_an_empty_repository(tmp_path):
@@ -270,7 +306,7 @@ exec {real_git} "$@"
     agents = (pushed / "AGENTS.md").read_text()
     assert "acme/kudos" in agents and "REPLACE-ME" not in agents
     assert not any("REPLACE-ME" in p.read_text(errors="ignore") for p in pushed.rglob("*") if p.is_file())
-    assert "/repos/acme/kudos/issues" in (root / "overrides/governance-profiles/github-demo.yaml").read_text()
+    assert "/repos/acme/kudos/issues" in (root / DEPLOYMENT_PROFILES).read_text()
 
 
 def test_developer_profile_configures_opencode_and_has_no_package_registry():
@@ -290,9 +326,9 @@ def test_developer_profile_configures_opencode_and_has_no_package_registry():
     assert "x-access-token:" in mine and "Authorization: Basic" in mine
     # No profile the deployment publishes lets a sandbox download packages.
     registries = {"pypi.org", "files.pythonhosted.org", "registry.npmjs.org"}
-    for path in (ROOT / "overrides/governance-profiles").glob("*.yaml"):
-        doc = yaml.safe_load(path.read_text()) or {}
-        assert not registries & {e["host"] for e in doc.get("endpoints") or []}, path.name
+    chart = yaml.safe_load((ROOT / "charts/governance-policy/values.yaml").read_text())
+    for pid, doc in {**chart["deploymentProfiles"], **deployment_profiles()}.items():
+        assert not registries & {e.get("host") for e in doc.get("endpoints") or []}, pid
     for profile in ("demo-developer", "opencode"):
         providers = (ROOT / f"charts/saw-bom/profiles/{profile}/default/providers.yaml").read_text()
         assert "packages-readonly" not in providers, profile

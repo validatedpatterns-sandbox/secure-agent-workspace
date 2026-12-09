@@ -37,18 +37,20 @@ def _github_profiles(ab):
     return [ab.Profile(name="test", workspaces=[workspace])]
 
 
-def test_profile_backed_type_passes_validation_only_when_its_profile_ships(ab):
+def test_a_profile_backed_provider_must_be_named_after_its_type(ab):
+    """Every profile comes from the governance catalog, checked at apply time;
+    validation only requires the name the interceptor matches on."""
     profiles = _github_profiles(ab)
-    # Accepted when the profile ships with the chart.
-    ab.validate_profiles(profiles, known_profiles={"github"})
-    # Rejected when neither a built-in type nor a shipped profile exists.
-    with pytest.raises(ab.InstallerError, match="unsupported type 'github'"):
+    with pytest.raises(ab.InstallerError, match="must be named after its type 'github'"):
         ab.validate_profiles(profiles)
+    profiles[0].workspaces[0].providers[0].name = "github"
+    profiles[0].workspaces[0].sandboxes[0].providers = ["github"]
+    ab.validate_profiles(profiles)
 
 
 def test_github_provider_is_created_with_the_profile_env_var(ab, fake_env, config):
-    applier = ab.ProfileApplier(ab.Shell(), config, {"default": {"gh": "ghp-test"}},
-                                provider_profile_docs={"github": GH_PROFILE})
+    fake_env.serve_profiles({"github": GH_PROFILE})
+    applier = ab.ProfileApplier(ab.Shell(), config, {"default": {"gh": "ghp-test"}})
     applier.apply(_github_profiles(ab))
     created = fake_env.openshell_state()["providers"]["default/gh"]
     assert created["type"] == "github"

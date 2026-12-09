@@ -27,7 +27,7 @@ def test_every_shipped_profile_has_the_same_strict_and_legacy_normalization(ab, 
     strict = ab.parse_profiles(files, strict=True)
     legacy = ab.parse_profiles(files)
     assert [asdict(p) for p in strict] == [asdict(p) for p in legacy]
-    ab.validate_profiles(strict, governed=True)
+    ab.validate_profiles(strict)
     for _, workspace in ab.enabled_workspaces(strict):
         for provider in workspace.providers:
             assert provider.credential_values == {}
@@ -80,7 +80,7 @@ def test_strict_profile_preserves_supported_inputs_without_resolving_secrets(ab,
                              "model": {"secretKeyRef": {"name": "inference", "key": "model"}},
                              "timeoutSeconds": 300}}
     profiles = ab.parse_profiles(files_for(providers=[provider], sandboxes=[sandbox]), strict=True)
-    ab.validate_profiles(profiles, governed=True)
+    ab.validate_profiles(profiles)
     workspace = profiles[0].workspaces[0]
     assert workspace.providers[0].credentials_spec == provider["credentials"]
     assert workspace.providers[0].credential_values == {}

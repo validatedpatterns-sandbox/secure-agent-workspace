@@ -2,7 +2,6 @@
 from conftest import TEST_PROXY
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -12,11 +11,6 @@ from test_custom_endpoint import custom_secrets as _custom_secrets  # noqa: F401
 def _harness(ab):
     return {"bundles": {}}
 
-
-SHIPPED_OPENAI_PROFILE = (
-    Path(__file__).resolve().parents[2]
-    / "charts" / "openshell-saw" / "files" / "provider-profiles" / "openai.yaml"
-)
 
 
 @pytest.fixture
@@ -191,27 +185,9 @@ def custom_inference_profiles(ab):
     return parsed
 
 
-def _apply_on(ab, config, creds, profiles, ledger, docs=None):
+def _apply_on(ab, config, creds, profiles, ledger):
     cfg = {**config, "prune": {"mode": "on", "sandboxes": False, "ledgerPath": str(ledger)}}
-    ab.ProfileApplier(ab.Shell(), cfg, creds, docs, harness=_harness(ab)).apply(profiles)
-
-
-def test_imported_profile_is_not_pruned_while_its_provider_still_uses_it(
-        ab, fake_env, config, custom_inference_profiles, custom_secrets, tmp_path):
-    """6a: import_provider_profile only remembered the profile on the run
-    that imported it. The next apply (provider already exists, so no
-    re-import) pruned the profile out from under the provider still using
-    it, and the run after that re-imported it."""
-    fake_env.without_profiles("openai")
-    creds = ab.resolve_credentials(custom_inference_profiles, custom_secrets, TEST_PROXY)
-    ledger = tmp_path / "managed.json"
-    docs = {"openai": SHIPPED_OPENAI_PROFILE.read_text()}
-    _apply_on(ab, config, creds, custom_inference_profiles, ledger, docs)  # imports, adopts
-    _apply_on(ab, config, creds, custom_inference_profiles, ledger, docs)  # provider exists: bug pruned it here
-    state = fake_env.openshell_state()
-    assert "openai" in state.get("imported_profiles", {}).get("default", []), state.get("imported_profiles")
-    pruned = json.loads(ledger.read_text())["lastPrune"]["pruned"]
-    assert not any("profile" in p for p in pruned), pruned
+    ab.ProfileApplier(ab.Shell(), cfg, creds, harness=_harness(ab)).apply(profiles)
 
 
 def test_skipped_provider_is_not_pruned_on_a_transient_catalog_gap(
@@ -542,3 +518,29 @@ def test_kept_sandbox_providers_are_protected_when_listing_fails(
     state = fake_env.openshell_state()
     assert "cuda-dev/cuda-sandbox" in state["sandboxes"]
     assert "cuda-dev/nvidia" in state["providers"], "provider pruned despite a kept sandbox using it"
+
+
+def test_an_upgraded_ledger_keeps_imported_profiles_while_a_provider_uses_them(
+        ab, fake_env, config, profiles, creds, tmp_path):
+    """PR #202 review: earlier installers imported shipped profiles and
+    recorded them in the ledger; this one never does. A ledger entry whose
+    type a provider still uses stays (deleting it could break that provider);
+    one nothing uses is pruned."""
+    ledger = tmp_path / "managed.json"
+    _apply_on(ab, config, creds, profiles, ledger)
+    used = next(p.type for _, ws in ab.enabled_workspaces(profiles) if ws.name == "default"
+                for p in ws.providers if p.enabled and not p.credential_free)
+    data = json.loads(ledger.read_text())
+    data["objects"] += [{"kind": "profile", "workspace": "default", "name": used, "profile": "old"},
+                        {"kind": "profile", "workspace": "default", "name": "retired", "profile": "old"}]
+    ledger.write_text(json.dumps(data))
+    state = fake_env.openshell_state()
+    state.setdefault("imported_profiles", {})["default"] = [used, "retired"]
+    fake_env.set_openshell_state(state)
+
+    _apply_on(ab, config, creds, profiles, ledger)
+
+    deletes = [c for c in fake_env.openshell_calls() if c[:3] == ["provider", "profile", "delete"]]
+    assert [c[3] for c in deletes] == ["retired"], deletes
+    kept = {(o["kind"], o["name"]) for o in json.loads(ledger.read_text())["objects"]}
+    assert ("profile", used) in kept and ("profile", "retired") not in kept

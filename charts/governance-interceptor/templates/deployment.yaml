@@ -1,4 +1,4 @@
-{{- if and .Values.enabled (eq (include "governance.engine" .) "interceptor") }}
+{{- if eq (include "governance.engine" .) "interceptor" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -56,15 +56,7 @@ spec:
           configMap:
             name: governance-interceptor-policy
         - name: profiles
-          # The shipped catalog plus the deployment's own profiles
-          # (overrides/governance-profiles, the governance-extra-profiles
-          # app). The extra ConfigMap is optional: with no extra profiles the
-          # app renders nothing and the pod still starts.
-          projected:
-            sources:
-              - configMap:
-                  name: governance-interceptor-profiles
-              - configMap:
-                  name: {{ .Values.extraProfilesConfigMap }}
-                  optional: true
+          # The governance-policy chart's catalog: shipped and deployment profiles.
+          configMap:
+            name: governance-interceptor-profiles
 {{- end }}

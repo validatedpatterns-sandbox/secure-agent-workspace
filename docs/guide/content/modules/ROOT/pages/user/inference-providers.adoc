@@ -1,0 +1,208 @@
+= Inference providers
+
+// Sources:
+// saw:README.md:349-358
+// saw:README.md:360-368
+// saw:README.md:371-427
+// saw:charts/saw-bom/profiles/data-science/default/providers.yaml:7-25
+// saw:charts/saw-bom/profiles/data-science/default/sandbox.yaml:12-51
+// saw:values-secret.yaml.template:22-65
+// saw:charts/governance-policy/profiles/examples/custom-inference.yaml:1-42
+// saw:docs/credential-isolation.md:1-15
+// openshell:docs/how-it-works/providers/overview.mdx:11-18
+
+Each SAW workspace connects to an inference provider that serves the AI model for agents.
+The provider determines which models you can use and where inference requests are sent.
+In the default proxy mode, OpenShell manages provider credentials through the credential proxy, so API keys stay outside the VM.
+Ask your administrator which credential mode your workspace uses.
+
+== Supported providers
+
+SAW supports the following inference providers.
+NVIDIA Build is the default.
+
+[cols="1,1,1",options="header"]
+|===
+| Provider | Key | Example model
+
+| NVIDIA Build (default)
+| `build`
+| `nvidia/nemotron-3.5-lightning-30b-a3b`
+
+| Google Gemini
+| `gemini`
+| `gemini-2.5-flash`
+
+| Anthropic
+| `anthropic`
+| `claude-sonnet-4-6`
+
+| OpenAI
+| `openai`
+| `gpt-4o`
+
+| OpenRouter
+| `openrouter`
+| `anthropic/claude-sonnet-4-6`
+
+| Ollama
+| `ollama`
+| `llama3`
+
+| Your own OpenAI-compatible endpoint
+| `custom-inference`
+| the model it serves
+|===
+
+The **Key** column shows the value used in the `inference` Secret and in profile configuration files.
+Your administrator selects the provider during installation or through the SAW-BOM profile.
+
+== Add a provider to the notebook sandbox
+
+By default, the `notebook` sandbox uses the NVIDIA Build provider.
+An administrator can enable additional providers (such as OpenAI or Anthropic) so that you can switch models in the notebook chat.
+
+The following steps require administrator access to the SAW repository.
+
+. Set `enabled: true` for the provider in `charts/saw-bom/profiles/data-science/default/providers.yaml`.
++
+For example, to enable OpenAI:
++
+[source,yaml]
+----
+- name: openai
+  type: openai
+  enabled: true
+  credentialSecret: inference-openai
+  credentialSecretKey: api_key
+----
+
+. Add the provider name to `notebook.providers` in `sandbox.yaml` in the same directory.
++
+Uncomment the provider entry under `providers:`:
++
+[source,yaml]
+----
+providers:
+  - nvidia
+  - openai
+----
+
+. Add the matching Secret entry from `values-secret.yaml.template` to your secrets file.
++
+For OpenAI:
++
+[source,yaml]
+----
+- name: inference-openai
+  fields:
+  - name: provider
+    value: openai
+  - name: api_key
+    path: ~/.openai-api-key
+----
++
+For Anthropic:
++
+[source,yaml]
+----
+- name: inference-anthropic
+  fields:
+  - name: provider
+    value: anthropic
+  - name: api_key
+    path: ~/.anthropic-api-key
+----
+
+. Run the profile catalog generator, then commit and push.
++
+[source,bash]
+----
+uv run --locked scripts/saw-profile-catalog.py
+git add charts/saw-bom
+git commit -m "Enable additional inference provider"
+git push
+----
+
+After the change syncs, pick the model in the notebook chat's model picker.
+
+== Use a custom inference endpoint
+
+You can bring your own model server (vLLM, Ollama, NIM, or any OpenAI-compatible API) instead of a cloud provider.
+A keyed endpoint must use HTTPS on port 443 with a publicly trusted certificate.
+
+. Approve the host in `overrides/governance-profiles/custom-inference.yaml`.
++
+Set `endpoints` to your server:
++
+[source,yaml]
+----
+endpoints:
+  - host: api.inference.example.com
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    access: read-write
+----
+
+. For VM users, allow egress to the same host in `overrides/saw-users.yaml`.
++
+[source,yaml]
+----
+defaults:
+  openshellSaw:
+    egress:
+      extraAllow:
+        - api.inference.example.com
+----
+
+. Give the user `profiles: [custom-inference]` in their user entry.
++
+Container users also set `customInferenceURL` and `modelInputs`.
+
+. For VM users, set the endpoint in the `inference` entry of your secrets file.
++
+[source,yaml]
+----
+- name: inference
+  fields:
+    - name: url
+      value: https://api.inference.example.com/v1
+    - name: model
+      value: <served-model>
+    - name: api_key
+      path: ~/.custom-inference-api-key
+----
++
+Replace `<served-model>` with the model name your server uses.
+
+. Load the secrets and push.
++
+[source,bash]
+----
+./pattern.sh make load-secrets
+git add overrides
+git commit -m "Configure custom inference"
+git push
+----
+
+An existing VM picks up the change after `make saw-restart OPENSHELL_SAW_NAME=<name>`.
+
+[NOTE]
+====
+One governance profile covers one credential.
+If you run a second server with its own API key, create a second profile file with its own `id`.
+The governance interceptor matches sandbox providers by profile ID.
+====
+
+== How provider credentials work
+
+OpenShell manages provider credentials as first-class entities called providers.
+Provider profiles define which credentials a provider accepts, which endpoints can use them, and how to refresh them.
+
+In default proxy mode, the credential proxy keeps API keys outside the VM.
+In direct mode, provider Secrets are mounted into the VM.
+The agent sees only a nonsecret marker (for example `saw-cred.inference.api_key`).
+When the proxy forwards an outbound request to an approved endpoint, it replaces the marker with the real key from the mounted Kubernetes Secret.
+
+For the full credential flow, see xref:admin/credentials.adoc[Credential management].

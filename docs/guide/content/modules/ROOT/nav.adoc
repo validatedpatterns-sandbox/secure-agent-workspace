@@ -1,0 +1,27 @@
+* xref:index.adoc[Secure Agent Workspace]
+* Overview
+** xref:architecture.adoc[Architecture]
+* Admin guide
+** xref:admin/index.adoc[Overview]
+** xref:admin/prerequisites.adoc[Prerequisites]
+** xref:admin/installation.adoc[Installation]
+** xref:admin/quickstart.adoc[Quickstart]
+** xref:admin/user-management.adoc[User management]
+** xref:admin/governance.adoc[Governance]
+** xref:admin/credentials.adoc[Credential management]
+** xref:admin/network-security.adoc[Network security]
+** xref:admin/day2.adoc[Day-2 operations]
+* User guide
+** xref:user/index.adoc[Overview]
+** xref:user/getting-started.adoc[Getting started]
+** xref:user/using-agents.adoc[Using agents]
+** xref:user/inference-providers.adoc[Inference providers]
+** xref:user/self-service.adoc[Self-service portal]
+** xref:user/workspace-backends.adoc[Workspace backends]
+* Reference
+** xref:reference/index.adoc[Overview]
+** xref:reference/configuration.adoc[Configuration]
+** xref:reference/bom-profiles.adoc[SAW-BOM profiles]
+** xref:reference/make-targets.adoc[Make targets]
+** xref:reference/security.adoc[Security model]
+** xref:reference/troubleshooting.adoc[Troubleshooting]

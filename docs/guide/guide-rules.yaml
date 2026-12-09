@@ -1,0 +1,83 @@
+rules:
+  - glob: "content/modules/ROOT/pages/index.adoc"
+    require:
+      - "Validated Pattern"
+      - "OpenShell"
+      - "OpenShift"
+  - glob: "content/modules/ROOT/pages/architecture.adoc"
+    require:
+      - "gateway"
+      - "supervisor"
+      - "sandbox"
+  - glob: "content/modules/ROOT/pages/admin/prerequisites.adoc"
+    require:
+      - "4.22"
+      - "OVN-Kubernetes"
+      - "cluster-admin"
+  - glob: "content/modules/ROOT/pages/admin/installation.adoc"
+    require:
+      - "fork"
+      - "make saw-init"
+      - "pattern.sh"
+    forbid:
+      - "docker"
+  - glob: "content/modules/ROOT/pages/admin/quickstart.adoc"
+    require:
+      - "quickstart"
+  - glob: "content/modules/ROOT/pages/admin/user-management.adoc"
+    require:
+      - "saw-users.yaml"
+      - "keycloak-add-users"
+      - "pruneOnRemove"
+  - glob: "content/modules/ROOT/pages/admin/governance.adoc"
+    require:
+      - "governance"
+      - "fail-closed"
+      - "profile"
+  - glob: "content/modules/ROOT/pages/admin/credentials.adoc"
+    require:
+      - "credential proxy"
+      - "Vault"
+      - "External Secrets"
+  - glob: "content/modules/ROOT/pages/admin/network-security.adoc"
+    require:
+      - "NetworkPolicy"
+      - "EgressFirewall"
+      - "default-deny"
+  - glob: "content/modules/ROOT/pages/admin/day2.adoc"
+    require:
+      - "saw-list"
+      - "saw-status"
+  - glob: "content/modules/ROOT/pages/user/getting-started.adoc"
+    require:
+      - "make login"
+      - "make saw-configure"
+  - glob: "content/modules/ROOT/pages/user/using-agents.adoc"
+    require:
+      - "sandbox-ui"
+      - "openclaw-tui"
+      - "nemoclaw-tui"
+  - glob: "content/modules/ROOT/pages/user/inference-providers.adoc"
+    require:
+      - "NVIDIA Build"
+  - glob: "content/modules/ROOT/pages/user/self-service.adoc"
+    require:
+      - "Developer Hub"
+  - glob: "content/modules/ROOT/pages/user/workspace-backends.adoc"
+    require:
+      - "VM"
+      - "Container"
+      - "Kata"
+  - glob: "content/modules/ROOT/pages/reference/bom-profiles.adoc"
+    require:
+      - "data-science"
+      - "SAW-BOM"
+  - glob: "content/modules/ROOT/pages/reference/configuration.adoc"
+    require:
+      - "values-global.yaml"
+      - "values-secret.yaml"
+  - glob: "content/modules/ROOT/pages/reference/security.adoc"
+    require:
+      - "seven layers"
+      - "fail-closed"
+      - "OCSF"

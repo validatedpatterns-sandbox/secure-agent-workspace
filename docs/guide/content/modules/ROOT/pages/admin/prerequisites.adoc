@@ -1,0 +1,128 @@
+= Prerequisites
+
+// Sources:
+// saw:README.md:60-73
+// saw:README.md:88-111
+// openshell:docs/kubernetes/openshift.mdx:24-26
+// openshell:docs/kubernetes/openshift.mdx:30-40
+// saw:docs/arm64.md:1-4
+
+Verify that your cluster, workstation, and accounts meet these requirements before you install Secure Agent Workspace.
+
+== Cluster requirements
+
+SAW requires the following cluster configuration.
+
+[cols="1,2",options="header"]
+|===
+| Requirement | Detail
+
+| OpenShift version
+| 4.22 or later on x86_64 or arm64
+
+| Network plugin
+| OVN-Kubernetes
+
+| Cluster access
+| cluster-admin for the install
+|===
+
+OpenShell requires OpenShift 4.19 or later because RHCOS kernels in OpenShift 4.16 through 4.18 are built without Landlock, and sandbox startup fails its Landlock probe on those releases.
+SAW sets its minimum at 4.22.
+
+OVN-Kubernetes is required because OpenShell creates `NetworkPolicy` resources to isolate sandbox workloads.
+Kubernetes does not verify that the CNI applies them.
+Without a CNI that enforces ingress and egress `NetworkPolicy`, sandbox workloads may bypass supervisor network policy through direct connections.
+
+[WARNING]
+====
+Your cluster must enforce ingress and egress `NetworkPolicy` in every sandbox namespace.
+OVN-Kubernetes on OpenShift satisfies this requirement.
+====
+
+arm64 clusters are supported.
+OpenShift Virtualization runs guests on the host architecture.
+On an arm64 cluster, the golden VM disk, in-VM components, sandbox images, and pattern pods must all have arm64 builds.
+See the xref:reference/troubleshooting.adoc[Troubleshooting] page for arm64-specific considerations.
+
+== Resource requirements
+
+Each VM workspace and the platform itself need the following resources.
+
+[cols="1,1,1,1",options="header"]
+|===
+| Resource | Per VM workspace | Platform | Total (one workspace)
+
+| CPU
+| 4 cores
+| 8 cores
+| 12 cores
+
+| Memory
+| 8 GiB
+| 16 GiB
+| 24 GiB
+
+| Storage
+| 40 GiB
+| 50 GiB
+| 90 GiB
+|===
+
+These values come from the SAW requirements table.
+Scale the cluster by adding the per-VM-workspace column for each additional user.
+
+== CLI tools
+
+Install the following tools on the machine where you run the deployment.
+
+[cols="1,2",options="header"]
+|===
+| Tool | Version
+
+| `oc`
+| OpenShift CLI matching your cluster version
+
+| `helm`
+| 3.x
+
+| `jq`
+| Any current release
+
+| `curl`
+| Any current release
+
+| `openssl`
+| Any current release
+
+| `uv`
+| Any current release
+
+| Podman
+| Any current release
+
+| `openshell` CLI
+| 0.1.x (from the {openshell-repo}/releases[OpenShell releases page])
+|===
+
+== Accounts and access
+
+cluster-admin privileges::
+The installer creates namespaces, operators, custom resources, and cluster-scoped RBAC.
+You need cluster-admin for the full installation and for the quickstart.
+End users do not need cluster-admin; they only need their Keycloak account and the `openshell` CLI.
+
+Inference provider key::
+You need a key for at least one inference provider, or your own OpenAI-compatible endpoint.
+Provider keys are stored in Vault and injected into workspaces through External Secrets.
+
+== Optional components
+
+Kata workspaces::
+Kata workspaces require OpenShift sandboxed containers.
+The pattern installs its operator.
+Kata registration requires its installed CSV to be `Succeeded`, in addition to runtime and worker readiness.
+
+Trustee::
+The optional Red Hat build of Trustee installation is controlled by `global.confidential.enabled`.
+It defaults to false and does not activate confidential workspaces by itself.

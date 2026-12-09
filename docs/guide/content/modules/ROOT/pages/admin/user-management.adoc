@@ -1,0 +1,194 @@
+= User management
+
+// Sources:
+// saw:README.md:166-192
+// saw:README.md:198-290
+// saw:README.md:292-305
+// saw:README.md:573-601
+
+Every workspace belongs to a user defined in `overrides/saw-users.yaml`.
+This page covers adding users, managing their Keycloak credentials, removing users, and hardening the Keycloak realm.
+
+== Add a user
+
+Adding a user creates a workspace namespace (`saw-<name>`) and a Keycloak account.
+User names are lowercase and at most 19 characters.
+
+The entry format in `overrides/saw-users.yaml` depends on the workspace type.
+
+=== VM workspace
+
+. Add an entry to `overrides/saw-users.yaml`:
++
+[source,yaml]
+----
+users:
+  - name: alice
+----
+
+. Create the Keycloak account, then commit and push:
++
+[source,bash]
+----
+make keycloak-add-users
+git add overrides/saw-users.yaml
+git commit -m "Add alice"
+git push
+----
+
+. Wait until the workspace is synced and healthy, then confirm the in-guest installer finishes.
++
+Check: the application shows `Synced` and `Healthy`, and the installer logs end with `apply: Done`.
++
+[source,bash]
+----
+oc -n vp-gitops get application saw-alice
+make saw-logs OPENSHELL_SAW_NAME=alice
+----
+// expect: contains "Done"
+
+=== Container workspace
+
+. Create the Keycloak account and retrieve the user's subject:
++
+[source,bash]
+----
+make keycloak-add-users
+make keycloak-user-info KC_USER=alice
+----
+
+. Create a secrets file for the user's inference key.
+Secret names must be unique within a file, even with different `vaultPrefixes`.
+Do not append a second `inference` entry to the installation's secrets file.
++
+[source,yaml]
+----
+version: "2.0"
+secrets:
+  - name: inference
+    vaultPrefixes:
+      - hub/saw-alice
+    fields:
+      - name: api_key
+        path: ~/.alice-inference-key
+----
++
+If web search is enabled, also copy the `web-search` entry from `values-secret.yaml.template` into this file with `vaultPrefixes: [hub/saw-alice]`.
+Then load the user's file:
++
+[source,bash]
+----
+VALUES_SECRET="$HOME/values-secret-alice.yaml" ./pattern.sh make load-secrets
+----
++
+To share an existing key instead, add `hub/saw-alice` to that entry's `vaultPrefixes` (for example, `[hub, hub/saw-alice]`) and load the installation's secrets file.
+
+. Add the entry to `overrides/saw-users.yaml`:
++
+[source,yaml]
+----
+users:
+  - name: alice
+    ownerSubject: <subject from step 1>
+    profiles: [custom-inference]
+    vaultPrefix: secret/data/hub
+    customInferenceURL: https://<inference host>/v1
+    modelInputs:
+      inference.model: <model name>
+    values:
+      deployment: {mode: container}
+----
++
+Replace `<subject from step 1>` with the subject printed by `make keycloak-user-info`, `<inference host>` with your inference endpoint, and `<model name>` with the model to use.
+
+. Commit, push, and verify:
++
+[source,bash]
+----
+git add overrides/
+git commit -m "Add alice (container)"
+git push
+----
++
+Check: the user's applications appear in Argo CD.
++
+[source,bash]
+----
+oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-alice|saw-c-'
+----
+// expect: exit 0
+
+[NOTE]
+====
+New container workspaces wait for an operator review before they start.
+On a demo or development cluster, skip the review by listing `/overrides/saw-container-demo.yaml` after `/overrides/saw-container-defaults.yaml`.
+Never do this in production.
+====
+
+=== Kata workspace
+
+Kata workspaces are container workspaces that run in OpenShift sandboxed containers.
+Follow the <<container-workspace,container workspace>> steps, but set `mode: kata` in the entry:
+
+[source,yaml]
+----
+    values:
+      deployment: {mode: kata}
+----
+
+The Kata runtime must be enabled on the cluster's workers before you add a Kata workspace.
+The pattern already installs the OpenShift sandboxed containers operator; enabling the `saw-kata` application reboots the workers once.
+
+== Manage passwords
+
+Each Keycloak account gets a random strong password, stored in a Secret in the Keycloak namespace.
+Production has no demo users, and self-registration is off.
+
+Retrieve or reset a password with these targets:
+
+[source,bash]
+----
+make keycloak-password KC_USER=carol         # copy a password (never printed)
+make keycloak-reset-password KC_USER=carol   # set a new one
+make keycloak-passwords                      # list users with stored passwords
+----
+
+Each entry in `overrides/saw-users.yaml` can also set `email`, `firstName`, `lastName`, and `roles` (default `[openshell-user]`).
+
+[CAUTION]
+====
+Give `openshell-admin` only to operators.
+It grants admin access to every gateway.
+====
+
+To test as two users, sign in as the second user in a private browser window.
+
+== Remove a user
+
+Removing a user works differently for each workspace type.
+
+Container and Kata workspaces::
+Delete the entry from `overrides/saw-users.yaml` and push.
+The workspace is removed with it.
+Audit receipts are kept in the history namespace.
+
+VM workspaces::
+A VM entry only removes its Argo CD applications and leaves the VM running.
+To delete the VM too, first set `pruneOnRemove: true` on the entry and push, then remove the entry.
+
+=== Start over (container and Kata)
+
+To recreate a container or Kata workspace, remove the entry and push.
+Wait until Argo CD has deleted `saw-<name>`, then add the entry back with a higher `generation:` (for example `generation: 2`) and push.
+
+== Harden Keycloak
+
+On a realm imported by an older release, apply the current password, lockout, and session settings:
+
+[source,bash]
+----
+make keycloak-harden
+make keycloak-session-max
+----
+
+These targets update the realm configuration to match the current release defaults.

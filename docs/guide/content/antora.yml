@@ -1,0 +1,6 @@
+name: guide
+title: "Secure Agent Workspace"
+version: ~
+start_page: ROOT:index.adoc
+nav:
+- modules/ROOT/nav.adoc

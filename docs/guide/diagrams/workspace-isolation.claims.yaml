@@ -1,0 +1,113 @@
+diagram: workspace-isolation
+claims:
+  # --- frames ---------------------------------------------------------------
+  - id: cluster
+    kind: contains
+    elements: [f_cluster, f_cluster__title]
+    text: All three workspace backends run on an OpenShift 4.22+ cluster with OVN-Kubernetes.
+    sources: ["saw:README.md:96-98"]
+  - id: vm-backend
+    kind: contains
+    elements: [f_vm, f_vm__title]
+    text: The VM backend is the default; it holds the supervisor and the sandbox inside one OpenShift Virtualization VM per user.
+    sources: ["saw:README.md:10-12"]
+  - id: container-backend
+    kind: contains
+    elements: [f_ct, f_ct__title]
+    text: The Container backend holds the supervisor and the sandbox as Pods in a per-user namespace, using the OpenShell Kubernetes driver.
+    sources: ["saw:README.md:10-13"]
+  - id: kata-backend
+    kind: contains
+    elements: [f_kt, f_kt__title]
+    text: The Kata backend holds container workspaces in OpenShift sandboxed containers.
+    sources: ["saw:README.md:10-14", "saw:README.md:105-107"]
+
+  # --- what each backend runs as -------------------------------------------
+  - id: vm-runs-as
+    kind: label
+    elements: [b_vm_runs]
+    text: A VM workspace runs as one OpenShift Virtualization VM per user.
+    sources: ["saw:README.md:10-12"]
+  - id: container-runs-as
+    kind: label
+    elements: [b_ct_runs]
+    text: A container workspace runs as Pods in per-user namespaces, using the OpenShell Kubernetes driver.
+    sources: ["saw:README.md:10-13"]
+  - id: kata-runs-as
+    kind: label
+    elements: [b_kt_runs]
+    text: A Kata workspace is a container workspace running in OpenShift sandboxed containers.
+    sources: ["saw:README.md:10-14"]
+
+  # --- where the supervisor runs -------------------------------------------
+  - id: vm-supervisor
+    kind: label
+    elements: [b_vm_sup]
+    text: The VM workspace's gateway uses the podman compute driver, and for Podman the supervisor runs in its own container.
+    sources: ["saw:docs/governance-interceptor.md:166-170", "openshell:docs/about/architecture.mdx:111-115"]
+  - id: container-supervisor
+    kind: label
+    elements: [b_ct_sup]
+    text: For the Kubernetes runtime the supervisor runs in its own Pod.
+    sources: ["openshell:docs/about/architecture.mdx:111-116"]
+  - id: kata-supervisor
+    kind: label
+    elements: [b_kt_sup]
+    text: Kata workspaces use the same OpenShell Kubernetes driver, so the supervisor runs in its own Pod there too.
+    sources: ["saw:README.md:10-14", "openshell:docs/about/architecture.mdx:111-116"]
+
+  # --- where the sandbox runs ----------------------------------------------
+  - id: vm-sandbox
+    kind: label
+    elements: [b_vm_sbx]
+    text: In a VM workspace the agent's sandbox is a podman container inside the user's VM.
+    sources: ["saw:docs/governance-interceptor.md:166-170", "saw:docs/deployment-guide.md:20-39"]
+  - id: container-sandbox
+    kind: label
+    elements: [b_ct_sbx]
+    text: In a container workspace the agent's sandbox is the workload Pod in the user's namespace.
+    sources: ["saw:README.md:10-13", "openshell:docs/about/architecture.mdx:111-116"]
+  - id: kata-sandbox
+    kind: label
+    elements: [b_kt_sbx]
+    text: In a Kata workspace the workload Pod is backed by its own VM through OpenShift sandboxed containers.
+    sources: ["saw:README.md:10-14"]
+
+  # --- how the supervisor reaches the sandbox -------------------------------
+  - id: vm-channel
+    kind: connects
+    elements: [a_vm, l_vm]
+    text: With the Podman runtime the supervisor talks to the sandbox over an authenticated Unix socket on a driver-owned volume.
+    sources: ["openshell:docs/about/architecture.mdx:111-115"]
+  - id: container-channel
+    kind: connects
+    elements: [a_ct, l_ct]
+    text: With the Kubernetes runtime the supervisor talks to the sandbox over a private Service with server-authenticated TLS and a sandbox JWT.
+    sources: ["openshell:docs/about/architecture.mdx:111-116"]
+  - id: kata-channel
+    kind: connects
+    elements: [a_kt, l_kt]
+    text: Kata workspaces use the Kubernetes runtime, so the same private Service with server-authenticated TLS and a sandbox JWT carries the channel.
+    sources: ["saw:README.md:10-14", "openshell:docs/about/architecture.mdx:111-116"]
+
+  # --- what blocks direct egress -------------------------------------------
+  - id: vm-egress
+    kind: label
+    elements: [b_vm_egr]
+    text: With the Podman runtime the workload container has networking turned off, so it has no direct egress.
+    sources: ["openshell:docs/about/architecture.mdx:111-115"]
+  - id: container-egress
+    kind: label
+    elements: [b_ct_egr]
+    text: With the Kubernetes runtime a NetworkPolicy allows only the supervisor Service.
+    sources: ["openshell:docs/about/architecture.mdx:111-116"]
+  - id: kata-egress
+    kind: label
+    elements: [b_kt_egr]
+    text: Kata workspaces keep the Kubernetes NetworkPolicy restriction and add VM-backed Pod isolation.
+    sources: ["openshell:docs/about/architecture.mdx:111-116", "saw:README.md:10-14"]
+
+  # --- legend ---------------------------------------------------------------
+  - id: legend
+    kind: legend
+    elements: [lg_title, lg_tx0, lg_tx1, lg_tx2]

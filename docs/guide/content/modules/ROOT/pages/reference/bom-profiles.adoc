@@ -1,0 +1,302 @@
+= SAW-BOM profiles
+
+// Sources:
+// saw:charts/saw-bom/Chart.yaml:1-5
+// saw:charts/saw-bom/values.yaml:1-27
+// saw:charts/saw-bom/profiles/data-science/default/workspace.yaml:1-7
+// saw:charts/saw-bom/profiles/data-science/default/providers.yaml:1-25
+// saw:charts/saw-bom/profiles/data-science/default/sandbox.yaml:1-71
+// saw:charts/saw-bom/profiles/data-science/cuda-dev/workspace.yaml:1-7
+// saw:charts/saw-bom/profiles/data-science/cuda-dev/providers.yaml:1-9
+// saw:charts/saw-bom/profiles/data-science/cuda-dev/sandbox.yaml:1-46
+// saw:charts/saw-bom/profiles/custom-inference/default/workspace.yaml:1-6
+// saw:charts/saw-bom/profiles/custom-inference/default/providers.yaml:1-19
+// saw:charts/saw-bom/profiles/custom-inference/default/sandbox.yaml:1-35
+// saw:charts/saw-bom/profiles/personal-assistant/personal-assistant/workspace.yaml:1-6
+// saw:charts/saw-bom/profiles/personal-assistant/personal-assistant/providers.yaml:1-25
+// saw:charts/saw-bom/profiles/personal-assistant/personal-assistant/sandbox.yaml:1-33
+// saw:charts/saw-bom/profiles/ci-nvidia/default/workspace.yaml:1-7
+// saw:charts/saw-bom/profiles/ci-nvidia/default/providers.yaml:1-12
+// saw:charts/saw-bom/profiles/ci-nvidia/default/sandbox.yaml:1-41
+
+A SAW-BOM profile defines the workspaces, sandboxes, and providers that the installer deploys for each user assigned to that profile.
+Profiles live under `charts/saw-bom/profiles/`, each in its own directory.
+The `profiles` list in `charts/saw-bom/values.yaml` controls which profiles are active on the instance; the default is `data-science`.
+
+Each profile directory contains one or more workspace subdirectories.
+Every workspace subdirectory holds three files:
+
+`workspace.yaml`::
+The workspace name and description.
+A workspace named `default` uses the gateway's default workspace; any other name creates an additional workspace.
+
+`providers.yaml`::
+The inference and tool providers available to that workspace's sandboxes, with their credential Secrets and types.
+
+`sandbox.yaml`::
+The sandbox images, enabled state, provider attachments, inference settings, harness bundle references, and UI route configuration.
+
+For task-oriented instructions on selecting a profile, see xref:admin/user-management.adoc[User management].
+For configuration of the secrets each profile needs, see xref:reference/configuration.adoc[Configuration].
+
+== `data-science` (default)
+
+The `data-science` profile ships two workspaces: `default` (the notebook workspace) and `cuda-dev` (a CUDA development workspace).
+
+=== Workspace: `default`
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| Data science workspace with NVIDIA inference and web search
+
+| Sandbox: `notebook`
+| Type `openclaw`, enabled. Providers: `nvidia`. Harness bundle: `ds-default`. UI route: enabled.
+
+| Sandbox: `cuda-sandbox`
+| Type `nemoclaw`, disabled by default. Provider: `nvidia`.
+
+| Sandbox: `toolbox`
+| Type `generic`, disabled by default. Image: `base`. Provider: `nvidia`.
+|===
+
+Providers in the default workspace:
+
+[cols="1,1,1,1",options="header"]
+|===
+| Name | Type | Credential Secret | Enabled
+
+| `nvidia`
+| `nvidia`
+| `inference`
+| Yes
+
+| `brave`
+| `brave`
+| `web-search`
+| Yes
+
+| `openai`
+| `openai`
+| `inference-openai`
+| No (opt-in)
+
+| `anthropic`
+| `anthropic`
+| `inference-anthropic`
+| No (opt-in)
+|===
+
+The `notebook` sandbox uses the `nvidia` provider for inference by default.
+Its default model is `nvidia/nemotron-3.5-lightning-30b-a3b`, read from the `inference` Secret's `model` key (or falling back to the default).
+When the optional `openai` or `anthropic` providers are enabled and listed in the sandbox's `providers`, additional model choices become available, each read from their own Secret and key.
+
+=== Workspace: `cuda-dev`
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| CUDA development workspace with NVIDIA inference
+
+| Sandbox: `cuda-sandbox`
+| Type `nemoclaw`, enabled. Agent: `openclaw`. Provider: `nvidia`. Harness bundle: none. UI route: enabled.
+
+| Sandbox: `toolbox`
+| Type `generic`, disabled by default. Image: `base`. Provider: `nvidia`.
+|===
+
+The `cuda-dev` workspace has a single provider (`nvidia`) with the `inference` credential Secret.
+
+The `cuda-sandbox` reads its model from the `inference` Secret's `cuda_model` key, falling back to `nvidia/nemotron-3.5-lightning-30b-a3b`.
+GPU passthrough is disabled by default (`gpu.enabled: false`, `gpu.count: 1`).
+
+== `custom-inference`
+
+The `custom-inference` profile configures one workspace (`default`) backed by a user-supplied OpenAI-compatible endpoint (for example, vLLM or Ollama).
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| Agent workspace backed by a custom OpenAI-compatible endpoint (vLLM, Ollama, ...)
+
+| Sandbox: `notebook`
+| Type `openclaw`, enabled. Provider: `custom-inference`. UI route: enabled.
+|===
+
+Providers:
+
+[cols="1,1,1",options="header"]
+|===
+| Name | Type | Credential Secret
+
+| `custom-inference`
+| `custom-inference`
+| `inference`
+
+| `brave`
+| `brave`
+| `web-search`
+|===
+
+The `notebook` sandbox reads the endpoint URL from the `inference` Secret's `url` key and the model name from its `model` key.
+The inference protocol is explicitly set to `openai`.
+A `timeoutSeconds` of `"300"` is configured to allow for slower self-hosted models.
+
+The `custom-inference` provider type requires a matching governance profile in `overrides/governance-profiles/` that names the endpoint's hostname.
+See xref:admin/governance.adoc[Governance] for details on custom provider profiles.
+
+== `personal-assistant`
+
+The `personal-assistant` profile creates a workspace named `personal-assistant` with a NemoClaw agent configured for Slack and Gmail integration.
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| Personal assistant: NemoClaw agent with NVIDIA inference and a daily Slack and Gmail briefing
+
+| Sandbox: `assistant`
+| Type `nemoclaw`, enabled. Agent: `openclaw`. Providers: `nvidia`, `slack`, `gmail`. Harness bundle: `daily-briefing`. Harness required: yes. UI route: enabled.
+|===
+
+Providers:
+
+[cols="1,1,1,1",options="header"]
+|===
+| Name | Type | Credential Secret | Extra fields
+
+| `nvidia`
+| `nvidia`
+| `inference`
+| `nemoclawProvider: build`, `model: nvidia/nemotron-3-super-120b-a12b`
+
+| `slack`
+| `slack`
+| `slack`
+| Credential key: `bot_token`
+
+| `gmail`
+| `gmail`
+| `gmail`
+| Credential key: `access_token`, refresh strategy: `oauth2_refresh_token`
+|===
+
+The `nvidia` provider in this profile sets `nemoclawProvider: build` and specifies a model (`nvidia/nemotron-3-super-120b-a12b`) directly in the provider definition.
+The `assistant` sandbox requires the `daily-briefing` harness bundle (`harnessRequired: true`), so users assigned to this profile receive `harnessEnabled` automatically.
+
+== `ci-nvidia`
+
+The `ci-nvidia` profile mirrors the `data-science` sandbox layout in a single `default` workspace, intended for CI pipelines.
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| CI workspace with NVIDIA inference
+
+| Sandbox: `notebook`
+| Type `openclaw`, enabled. Provider: `nvidia`. Harness bundle: `ds-default`. UI route: enabled.
+
+| Sandbox: `cuda-sandbox`
+| Type `nemoclaw`, disabled by default. Provider: `nvidia`.
+
+| Sandbox: `toolbox`
+| Type `generic`, disabled by default. Image: `base`. Provider: `nvidia`.
+|===
+
+The single provider is `nvidia`, with `nemoclawProvider: build` and `model: nvidia/nemotron-3.5-lightning-30b-a3b` set directly in the provider definition.
+
+== Profile structure
+
+Each profile directory follows this layout:
+
+[source,text]
+----
+charts/saw-bom/profiles/<profile-name>/
+├── <workspace-name>/
+│   ├── workspace.yaml     # workspace metadata
+│   ├── providers.yaml     # inference and tool providers
+│   └── sandbox.yaml       # sandbox images, settings, harness
+└── <workspace-name>/      # additional workspaces (optional)
+    ├── workspace.yaml
+    ├── providers.yaml
+    └── sandbox.yaml
+----
+
+The `data-science` profile, for example, has two workspace directories (`default` and `cuda-dev`).
+Other profiles have one workspace directory each.
+
+== Creating a custom profile
+
+To create a custom profile:
+
+. Create a directory under `charts/saw-bom/profiles/` named after the profile.
+
+. Inside it, create a workspace subdirectory (use `default` for the gateway's default workspace, or a custom name for an additional workspace).
+
+. Add `workspace.yaml` with the workspace metadata:
++
+[source,yaml]
+----
+apiVersion: saw.redhat.com/v1alpha1
+kind: Workspace
+metadata:
+  name: default
+  description: "Description of the workspace"
+----
+
+. Add `providers.yaml` listing the providers and their credential Secrets:
++
+[source,yaml]
+----
+apiVersion: saw.redhat.com/v1alpha1
+kind: Providers
+metadata:
+  profile: <profile-name>
+spec:
+  providers:
+    - name: nvidia
+      type: nvidia
+      credentialSecret: inference
+      credentialSecretKey: api_key
+----
+
+. Add `sandbox.yaml` with at least one enabled sandbox:
++
+[source,yaml]
+----
+apiVersion: saw.redhat.com/v1alpha1
+kind: Sandboxes
+metadata: {}
+spec:
+  sandboxes:
+    - name: notebook
+      type: openclaw
+      enabled: true
+      image: <sandbox image by digest>
+      providers:
+        - nvidia
+----
+
+. Add the profile name to the `profiles` list in `charts/saw-bom/values.yaml`:
++
+[source,yaml]
+----
+profiles:
+  - data-science
+  - <profile-name>
+----
+
+. If the profile uses a custom provider type, add a matching governance profile under `overrides/governance-profiles/`.
+See xref:admin/governance.adoc[Governance] for the governance profile format.
+
+. Assign users to the profile by setting `profiles: [<profile-name>]` in their entry in `overrides/saw-users.yaml`.
+See xref:admin/user-management.adoc[User management] for details.

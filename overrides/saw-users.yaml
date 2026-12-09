@@ -18,6 +18,9 @@
 # users: []
 users:
   - name: alice
+    values:
+      networkPolicy:
+        enabled: true
 
 # Opt in only for users of a configured custom-inference endpoint. Match
 # the host of deploymentProfiles.custom-inference (overrides/governance-profiles.yaml).

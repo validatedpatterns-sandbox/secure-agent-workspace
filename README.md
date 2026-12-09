@@ -307,19 +307,16 @@ containers: the agent and its supervisor each get their own Kata VM.
 
 ## Use your workspace
 
-Sign in and connect the CLI to your workspace:
+Get the user's password, then sign in and connect the CLI to the workspace:
 
 ```bash
-make login                               # opens the browser for Keycloak sign-in
+make keycloak-password KC_USER=alice     # copies alice's password (SHOW=1 prints it)
+make login                               # opens the browser; sign in as alice
 export OPENSHELL_SAW_NAME=alice
 make saw-configure                       # registers the gateway and signs you in
 openshell sandbox list
 openshell sandbox list --workspace cuda-dev
 ```
-
-To get the user's password for the sign-in, run
-`make keycloak-password KC_USER=alice`. It copies the password without printing
-it.
 
 Open an agent:
 

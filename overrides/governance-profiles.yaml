@@ -26,6 +26,13 @@
 # reviewed boundary of container workspaces: approve it again
 # (docs/container-installation.md).
 deploymentProfiles:
+  custom-inference:
+    endpoints:
+      - host: api.enmaas.devshift.net
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: read-write
   # GitHub for the agentic SDLC demo (the demo-developer profile), limited to
   # ONE repository. The repository below starts as a placeholder
   # (owner REPLACE-ME): `demo/demo-sources.sh github <owner>/<repo>` creates

@@ -15,7 +15,9 @@
 #       inference.model: <public model name>
 #     values:
 #       deployment: {mode: container}
-users: []
+# users: []
+users:
+  - name: alice
 
 # Opt in only for users of a configured custom-inference endpoint. Match
 # the host of deploymentProfiles.custom-inference (overrides/governance-profiles.yaml).

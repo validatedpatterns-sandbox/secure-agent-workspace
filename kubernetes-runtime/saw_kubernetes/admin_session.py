@@ -160,9 +160,17 @@ class TrustBundle:
 
 
 class GatewaySessions:
-    def __init__(self, trust, endpoint, runtime="/run/saw-admin", *, gateway_factory=GrpcGateway):
+    # The gateway reloads its client CA file as soon as it changes, but the
+    # kubelet refreshes Secret volumes on its own schedule: about two minutes
+    # on a busy OpenShift node. With a 180s wait each session gave up just
+    # before its CA was mounted and minted a new one, so it never caught up.
+    TRUST_TIMEOUT = 600
+
+    def __init__(self, trust, endpoint, runtime="/run/saw-admin", *, gateway_factory=GrpcGateway,
+                 trust_timeout=TRUST_TIMEOUT):
         self.trust, self.endpoint, self.runtime = trust, endpoint, runtime
         self.gateway_factory = gateway_factory
+        self.trust_timeout = trust_timeout
 
     @contextmanager
     def _exclusive(self):
@@ -210,7 +218,7 @@ class GatewaySessions:
                         # outran the kubelet's Secret propagation.
                         if exc.code not in TRUST_PENDING: raise
                         return False
-                admin.wait_for_trust(accepted)
+                admin.wait_for_trust(accepted, timeout=self.trust_timeout)
                 gateway.timeout = 20
                 yield gateway
             finally:

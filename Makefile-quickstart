@@ -598,7 +598,13 @@ e2e-workspace: .check-saw-name .check-deployment-mode ## Check one workspace end
 test-dependencies: ## Validate rendered charts and deployment dependencies
 	@uv run --locked scripts/ci/deployment_validation.py --report deployment-validation.json
 
-.PHONY: kata-operator-check kata-worker-check
+.PHONY: kata-enable kata-disable kata-operator-check kata-worker-check
+kata-enable: ## Turn on the Kata runtime for Kata workspaces (reboots the workers once)
+	@python3 scripts/kata_enable.py $(if $(filter 1 yes true,$(YES)),--yes)
+
+kata-disable: ## Turn off the Kata runtime (reboots the workers once)
+	@python3 scripts/kata_enable.py --disable $(if $(filter 1 yes true,$(YES)),--yes)
+
 kata-operator-check: ## Check the installed OSC Subscription and CSV before adding Kata users
 	@python3 scripts/check-sandboxed-operator.py
 

@@ -77,15 +77,33 @@ opt-in. For the separate Trustee installation, see [Trustee setup](trustee.md).
 The `saw-kata` application (`charts/saw-kata`) creates the KataConfig below
 when enabled, selecting plain workers only (never control-plane nodes, even
 where they are schedulable). It is off by default because it reboots the
-selected nodes. Enable it per cluster with an override on that application:
+selected nodes. The switch is `global.kata.enabled`. On a running install:
+
+```bash
+make kata-enable          # asks for confirmation; YES=1 skips the prompt
+make kata-disable         # removes the runtime again (another reboot)
+```
+
+`make kata-enable` checks the operator, then probes every plain worker (the
+same nodes the KataConfig selects: worker role, not control-plane) for
+`/dev/kvm` through its machine-config-daemon pod, and stops without changing
+anything if one lacks it. It then shows the cluster and the workers that will
+reboot, asks for confirmation, and sets `global.kata.enabled=true` in the
+Pattern's `extraParameters`, keeping the other parameters. It needs
+cluster-admin. For a custom worker pool (the chart's `poolSelector` overridden), check it
+with `make kata-worker-check` and `KATA_NODE_SELECTOR` (above) and set the
+switch in Git instead. A later
+`./pattern.sh make install` re-applies `extraParameters` and drops it, so run
+`make kata-enable` again after a re-install, or set it in Git instead:
 
 ```yaml
-clusterGroup:
-  applications:
-    saw-kata:
-      overrides:
-        - {name: enabled, value: "true"}
+# values-global.yaml
+global:
+  kata:
+    enabled: true
 ```
+
+Follow the rollout with `oc get kataconfig saw-kata-pool -w` and `oc get mcp`.
 See the [Red Hat installation procedure](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.12/html/deploying_openshift_sandboxed_containers_on_bare-metal_servers/install-osc-overview_metal-osc).
 
 Install the local Kata runtime on an approved worker pool with a platform-owned

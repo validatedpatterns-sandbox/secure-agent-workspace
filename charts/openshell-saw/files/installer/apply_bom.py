@@ -442,6 +442,13 @@ def load_config(path):
         raise InstallerError("installer config: proxy mode requires credentialProxy.url")
     if mode == "direct" and (proxy.get("url") or proxy["secrets"]):
         raise InstallerError("installer config: direct mode requires an empty proxy url and no bindings")
+    if type(proxy.get("runtimeCatalog", False)) is not bool:
+        raise InstallerError("installer config: credentialProxy.runtimeCatalog must be a boolean")
+    if mode == "direct" and proxy.get("runtimeCatalog"):
+        egress = merged.get("refreshEgress")
+        if (not isinstance(egress, dict) or type(egress.get("enabled")) is not bool
+                or not isinstance(egress.get("allowHosts"), list)):
+            raise InstallerError("installer config: direct mode requires refreshEgress settings")
     key_generation = proxy.get("keyGeneration", 1)
     if type(key_generation) is not int or key_generation < 1:
         raise InstallerError("installer config: credentialProxy.keyGeneration must be a positive integer")
@@ -961,24 +968,53 @@ def check_profiles_against_bom(profiles, bom):
 # Credentials
 # ---------------------------------------------------------------------------
 
-def check_provider_type(provider, configured):
+def canonical_proxy_type(provider_type):
+    return "nvidia" if provider_type == "build" else provider_type
+
+
+def check_provider_type(provider, configured, runtime_catalog=False):
     """The Secret may carry a `provider` key naming the service the key is
     for. Refuse to hand, say, a Gemini key to an NVIDIA provider."""
     if not configured:
         return
     valid = {provider.type, nemoclaw_provider(provider)}
+    if runtime_catalog:
+        configured = canonical_proxy_type(configured)
+        valid = {canonical_proxy_type(candidate) for candidate in valid}
     if configured not in valid:
         raise InstallerError(
             f"provider '{provider.name}' expects a {' or '.join(sorted(valid))} "
             f"credential, but its Secret '{provider.credential_secret}' is for '{configured}'")
 
 
-def check_binding_provider(provider, configured, binding):
+def check_binding_provider(provider, configured, binding, runtime_catalog=False):
     allowed = set(binding["providers"])
+    expected = {provider.type, nemoclaw_provider(provider)}
+    if runtime_catalog:
+        configured = canonical_proxy_type(configured)
+        allowed = {canonical_proxy_type(candidate) for candidate in allowed}
+        expected = {canonical_proxy_type(candidate) for candidate in expected}
+        if not configured and len(allowed) != 1:
+            raise InstallerError(f"Secret '{binding['name']}' must set provider when its binding permits multiple types")
     if ((configured and configured not in allowed) or
-            (not configured and not allowed.intersection({provider.type, nemoclaw_provider(provider)}))):
+            (not configured and not allowed.intersection(expected))):
         raise InstallerError(f"Secret '{provider.credential_secret}' provider type is not allowed "
                              "by credentialProxy.secrets")
+
+
+def validate_refresh_issuer(token_url, egress):
+    try:
+        if not isinstance(token_url, str) or re.search(r"[\s?#]", token_url):
+            raise ValueError
+        issuer = urlsplit(token_url)
+        if (issuer.scheme != "https" or issuer.username is not None or issuer.port not in (None, 443)
+                or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::443)?", issuer.netloc)):
+            raise ValueError
+    except ValueError:
+        return "refresh token URL must be HTTPS on port 443 without userinfo, query or fragment"
+    if egress.get("enabled") and issuer.hostname not in egress.get("allowHosts", []):
+        return "refresh token URL host is not in the VM egress allowlist"
+    return None
 
 
 def check_proxy_endpoint(url, what):
@@ -1013,7 +1049,7 @@ def resolve_credentials(profiles, secrets_dir, proxy, mode="proxy"):
         for sb in ws.sandboxes:
             if sb.enabled:
                 sb.inference_values = (resolve_sandbox_inference(
-                    ws, sb, secrets_dir, mode, forbidden) if sb.inference else {})
+                    ws, sb, secrets_dir, mode, forbidden, proxy.get("runtimeCatalog", False)) if sb.inference else {})
     return creds
 
 
@@ -1111,8 +1147,9 @@ def _resolve_proxy(profiles, secrets_dir, proxy):
                 raise InstallerError(f"metadata Secret '{p.credential_secret}-meta' is not mounted")
             type_file = base / "provider"
             configured = type_file.read_text(encoding="utf-8").strip() if type_file.is_file() else ""
-            check_provider_type(p, configured)
-            check_binding_provider(p, configured, binding)
+            runtime_catalog = proxy.get("runtimeCatalog", False)
+            check_provider_type(p, configured, runtime_catalog)
+            check_binding_provider(p, configured, binding, runtime_catalog)
             if p.model_secret_key:
                 p.model = read_secret_value(base, p.model_secret_key) or p.model
             if p.base_url_secret_key:
@@ -1138,7 +1175,7 @@ def _resolve_proxy(profiles, secrets_dir, proxy):
                     raise InstallerError(f"Secret '{p.credential_secret}' credential key '{skey}' "
                                          "is present on a VM disk; provider keys belong only to "
                                          "the credential proxy")
-                check_binding_provider(p, configured, bindings[p.credential_secret, skey])
+                check_binding_provider(p, configured, bindings[p.credential_secret, skey], runtime_catalog)
                 p.credential_values[cname] = _saw_core.credential_marker(prefix, p.credential_secret, skey)
             creds.setdefault(ws.name, {})[p.name] = _saw_core.credential_marker(
                 prefix, p.credential_secret, p.credential_secret_key)
@@ -1198,12 +1235,14 @@ def resolve_input(src, secrets_dir, what, forbidden=()):
                              what, forbidden)
 
 
-def resolve_sandbox_inference(ws, sb, secrets_dir, mode="proxy", forbidden=()):
+def resolve_sandbox_inference(ws, sb, secrets_dir, mode="proxy", forbidden=(), runtime_catalog=False):
     def validate_endpoint(url, spec, provider, where):
         if mode != "proxy" or not provider or provider.credential_free:
             return
         if url:
             check_proxy_endpoint(url, f"{where}: inference baseUrl")
+        if runtime_catalog:
+            return
         installer = Path(__file__).resolve().parent
         profile_type = "nvidia" if provider.type == "build" else provider.type
         shipped = (profile_type in proxy_host_profiles(installer) or
@@ -2786,13 +2825,24 @@ class ProfileApplier:
         errors = []
         for profile, ws in enabled_workspaces(profiles):
             where = f"{profile.name}/{ws.name}"
+            runtime_catalog = self.cfg.get("credentialProxy", {}).get("runtimeCatalog", False)
             if (self.cfg.get("credentialMode", "proxy") == "direct"
-                    and self.cfg.get("governanceEngine") == "apf"):
+                    and (runtime_catalog or self.cfg.get("governanceEngine") == "apf")):
                 refreshed = [p for p in ws.providers if p.enabled and p.refresh_strategy]
                 if refreshed:
                     self.governance_catalog(Workspace(name="default"))
                 for p in refreshed:
                     record = self.catalog_details.get("default", {}).get(p.type, {})
+                    if runtime_catalog:
+                        env_name = credential_env_name(p.type, self.provider_profiles)
+                        material = next((c.get("refresh") or {} for c in record.get("credentials", [])
+                                         if isinstance(c, dict) and env_name in (c.get("env_vars") or [])), {})
+                        issue = (validate_refresh_issuer(material.get("token_url"), self.cfg.get("refreshEgress", {}))
+                                 if material.get("strategy") == p.refresh_strategy
+                                 else "matching OAuth refresh metadata is missing from governance")
+                        if issue:
+                            errors.append(f"{where}: direct-mode refresh provider '{p.name}': {issue}")
+                        continue
                     if not any((c.get("refresh") or {}).get("strategy") == p.refresh_strategy
                                for c in record.get("credentials", []) if isinstance(c, dict)):
                         errors.append(f"{where}: direct-mode refresh provider '{p.name}' requires "

@@ -28,6 +28,12 @@ spec:
           podSelector:
             matchLabels:
               kubevirt.io: virt-launcher
+        - namespaceSelector:
+            matchLabels:
+              {{ .Values.sawNamespaceLabel.key }}: {{ .Values.sawNamespaceLabel.value | quote }}
+          podSelector:
+            matchLabels:
+              openshell.pattern/role: credential-proxy
         {{- range .Values.kubernetesGateways }}
         {{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (.namespace | default ""))) (gt (len .namespace) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (.gatewayId | default ""))) (gt (len .gatewayId) 19) }}
         {{- fail "kubernetesGateways requires exact namespace and gatewayId DNS labels" }}

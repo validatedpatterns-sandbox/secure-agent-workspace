@@ -1,6 +1,6 @@
 FROM registry.access.redhat.com/ubi9/go-toolset:latest AS builder
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /tmp/saw-credential-proxy ./cmd/saw-credential-proxy

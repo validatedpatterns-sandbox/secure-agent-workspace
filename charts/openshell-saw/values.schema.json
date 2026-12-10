@@ -5,6 +5,15 @@
     "deployment"
   ],
   "properties": {
+    "credentialProxy": {
+      "type": "object",
+      "properties": {
+        "runtimeCatalog": {
+          "type": "boolean",
+          "description": "Load provider profiles from governance with a matching credential proxy image."
+        }
+      }
+    },
     "deployment": {
       "type": "object",
       "additionalProperties": false,

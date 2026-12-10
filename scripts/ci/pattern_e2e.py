@@ -1171,6 +1171,7 @@ class Runner:
              f"docker://{registry}/openshell-gateway@{digests['openshell-gateway']}"),
             ("defaults.openshellSaw.credentialProxy.image",
              f"{registry}/saw-credential-proxy@{digests['saw-credential-proxy']}"),
+            ("defaults.openshellSaw.credentialProxy.runtimeCatalog", "true"),
             ("defaults.openshellSaw.registry.host", REGISTRY_HOST),
             ("defaults.openshellSaw.registry.caBundleBase64", registry_ca),
             ("defaults.openshellSaw.registry.authSecret", "registry-pull"),

@@ -196,6 +196,25 @@ for the release and mirror commands. The proxy CA hook creates a namespace
 CA Secret and its public ConfigMap before the VM and proxy Deployment. The
 CA ConfigMap is a required VM disk in proxy mode.
 
+For runtime-catalog validation, set `defaults.openshellSaw.credentialProxy.runtimeCatalog: true`
+alongside the digest of the matching test build. Do not pair this setting with
+the legacy default image. In this mode the proxy uses the same governance Service
+as the VM gateway. It checks the served profile and the VM egress allowlist;
+the Secret's `url` is not an authorization rule. Give a Secret with multiple
+allowed provider types an explicit `provider`, or split the binding and Secret
+by provider. `build` and `nvidia` count as one type.
+
+The proxy polls every 30 seconds and exposes `catalogRevision` and `catalogStale`
+on `/healthz` and `/readyz` (port 8081). Before the first valid revision it serves
+no keys. On a later outage it keeps the last good revision without widening
+egress. Validate on a fresh OpenShift cluster using the [Pattern installation
+steps](../README.md#installation) and [container enrollment](container-installation.md#pattern-and-rhdh-enablement).
+Change only the governance profile and measure from when governance starts
+serving the new revision. The VM proxy must apply the change within one poll
+plus its five-second RPC deadline, with its pod unchanged and no user-chart
+sync. Also verify a container workspace still uses native providers. Keep the
+legacy profile mirror until both engines pass, including Gmail refresh on APF.
+
 Before a production rollout, verify the deployed OpenShell gateway accepts
 `https_proxy`, `proxy_ca_bundle`, and `proxy_connect_by_hostname`; that the
 supervisor accepts proxy-signed HTTP/1.1 TLS; and that OpenClaw and NemoClaw

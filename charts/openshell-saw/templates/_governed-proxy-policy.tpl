@@ -36,6 +36,9 @@
     {{- fail "credentialProxy.secrets[].refresh must be a boolean" -}}
   {{- end -}}
   {{- $binding := dict "secret" .name "key" .key "providers" .providers -}}
+  {{- if $.runtime -}}
+  {{- $_ := set $binding "refresh" (.refresh | default false) -}}
+  {{- else -}}
   {{- if .refresh -}}
     {{- if ne (len .providers) 1 -}}{{- fail "refresh binding requires exactly one provider type" -}}{{- end -}}
     {{- $type := first .providers -}}
@@ -44,9 +47,11 @@
     {{- if ne .key $entry.credential -}}{{- fail "refresh binding key must match the profile credential" -}}{{- end -}}
     {{- $_ := set $binding "refresh" $entry.spec -}}
   {{- end -}}
+  {{- end -}}
   {{- $bindings = append $bindings $binding -}}
   {{- end -}}
 {{- end -}}
-{{- $policy := dict "markerPrefix" "saw-cred" "allowHosts" .allowHosts "profiles" $profiles "bindings" $bindings -}}
+{{- $policy := dict "markerPrefix" "saw-cred" "allowHosts" .allowHosts "bindings" $bindings -}}
+{{- if not .runtime -}}{{- $_ := set $policy "profiles" $profiles -}}{{- end -}}
 {{ $policy | toJson }}
 {{- end -}}

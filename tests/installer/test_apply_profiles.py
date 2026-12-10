@@ -599,6 +599,27 @@ def test_rendered_installer_uses_the_embedded_credential_proxy_profile_ids(ab, t
     assert ab.proxy_host_profiles(tmp_path) == {"brave", "github"}
 
 
+def test_runtime_binding_requires_one_effective_provider(ab):
+    provider = ab.Provider(name="inference", type="nvidia", credential_secret="inference")
+    with pytest.raises(ab.InstallerError, match="must set provider"):
+        ab.check_binding_provider(provider, "", {"name": "inference", "providers": ["build", "nvidia", "custom-inference"]}, True)
+    ab.check_binding_provider(provider, "", {"name": "inference", "providers": ["build", "nvidia"]}, True)
+    ab.check_provider_type(provider, "build", True)
+    ab.check_binding_provider(provider, "build", {"name": "inference", "providers": ["nvidia", "custom-inference"]}, True)
+
+
+@pytest.mark.parametrize("issuer,allowed,expected", [
+    ("https://oauth2.googleapis.com/token", True, None),
+    ("https://oauth2.googleapis.com/token", False, "allowlist"),
+    ("https://oauth2.googleapis.com:8443/token", True, "port 443"),
+    ("https://oauth2.googleapis.com/token?x=y", True, "without userinfo"),
+    ("https://user@oauth2.googleapis.com/token", True, "without userinfo"),
+])
+def test_direct_refresh_issuer_remains_egress_checked(ab, issuer, allowed, expected):
+    issue = ab.validate_refresh_issuer(issuer, {"enabled": True, "allowHosts": ["oauth2.googleapis.com"] if allowed else []})
+    assert issue is None if expected is None else expected in issue
+
+
 def test_verify_fails_when_openclaw_cannot_run_in_the_sandbox(ab, fake_env, config, profiles, creds):
     """A gate that cannot be enabled fails the apply before gateway startup."""
     fake_env.exec_fails_in("notebook")

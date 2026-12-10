@@ -69,6 +69,14 @@ def helm_values(application):
     return yaml.safe_load(application["spec"]["source"]["helm"]["values"])
 
 
+@pytest.mark.parametrize("parameter,expected", [("true", True), ("false", False)])
+def test_runtime_catalog_pattern_parameter_is_rendered_as_a_boolean(tmp_path, parameter, expected):
+    docs = docs_from(render_file(tmp_path, [ALICE], {
+        "defaults": {"openshellSaw": {"credentialProxy": {"runtimeCatalog": parameter}}},
+    }))
+    assert helm_values(app(docs, "saw-alice"))["credentialProxy"]["runtimeCatalog"] is expected
+
+
 def test_container_credentials_are_bound_by_secret_and_type(tmp_path):
     site = yaml.safe_load((ROOT / "tests/fixtures/container-site.yaml").read_text())["portal"]["containerSites"]["alice"]
     site.pop("credentialBindings", None)

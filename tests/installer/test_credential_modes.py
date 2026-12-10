@@ -255,3 +255,28 @@ def test_direct_apf_refresh_requires_live_gateway_metadata(ab, config, fake_env,
         with pytest.raises(ab.InstallerError, match="APF does not advertise"):
             a.preflight(profiles)
     assert fake_env.openshell_calls() == []
+
+
+@pytest.mark.parametrize("issuer,error", [
+    ("https://oauth2.googleapis.com/token", None),
+    ("https://outside.example.test/token", "not in the VM egress allowlist"),
+    ("https://oauth2.googleapis.com:8443/token", "HTTPS on port 443"),
+    (None, "missing from governance"),
+])
+def test_direct_runtime_catalog_checks_refresh_before_provider_changes(ab, config, fake_env, issuer, error):
+    profiles, _, _ = small_profile(ab, credential_secret_key="custom-key", refresh_strategy="oauth2_refresh_token")
+    cfg = direct(config)
+    cfg["credentialProxy"]["runtimeCatalog"] = True
+    cfg["refreshEgress"] = {"enabled": True, "allowHosts": ["oauth2.googleapis.com"]}
+    applier = ab.ProfileApplier(ab.Shell(), cfg, {})
+    applier.catalogs["default"] = {"nvidia": {"integrate.api.nvidia.com"}}
+    credential = {"name": "api_key", "env_vars": ["NVIDIA_API_KEY"]}
+    if issuer:
+        credential["refresh"] = {"strategy": "oauth2_refresh_token", "token_url": issuer}
+    applier.catalog_details["default"] = {"nvidia": {"credentials": [credential]}}
+    if error:
+        with pytest.raises(ab.InstallerError, match=error):
+            applier.preflight(profiles)
+    else:
+        applier.preflight(profiles)
+    assert fake_env.openshell_calls() == []

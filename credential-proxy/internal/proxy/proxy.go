@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,17 +32,26 @@ type Server struct {
 	Roots        *x509.CertPool
 }
 
+func (s *Server) Ready(w http.ResponseWriter, _ *http.Request) {
+	s.writeStatus(w, nil)
+}
+
 func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
-	if err := s.CA.Ready(); err != nil {
-		http.Error(w, "proxy CA unavailable", http.StatusServiceUnavailable)
-		return
+	_, _, err := s.Store.Snapshot()
+	s.writeStatus(w, err)
+}
+
+func (s *Server) writeStatus(w http.ResponseWriter, bindingErr error) {
+	status := s.Store.CatalogStatus()
+	healthy := status.Revision != "" && s.CA.Ready() == nil && bindingErr == nil
+	w.Header().Set("Content-Type", "application/json")
+	if !healthy {
+		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	if _, _, err := s.Store.Snapshot(); err != nil {
-		http.Error(w, "credential binding unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, "ok\n")
+	_ = json.NewEncoder(w).Encode(struct {
+		config.CatalogStatus
+		Healthy bool `json:"healthy"`
+	}{status, healthy})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -56,11 +66,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	host = strings.ToLower(host)
 	policy, bindings, err := s.Store.Snapshot()
-	if err != nil {
+	if errors.Is(err, config.ErrCatalogUnavailable) {
 		http.Error(w, "credential binding unavailable", http.StatusBadGateway)
 		return
 	}
-	if !config.Allowed(host, policy, bindings) {
+	if !config.Allowed(host, policy) {
 		http.Error(w, "host not allowlisted", http.StatusForbidden)
 		return
 	}
@@ -185,7 +195,7 @@ func (s *Server) intercept(client net.Conn, host string) {
 			}
 			log.Printf("method=%s host=%s path=%q binding=%s status=%d", r.Method, host, path, binding, status.code)
 		}()
-		if snapshotErr != nil || !config.Allowed(host, policy, bindings) {
+		if errors.Is(snapshotErr, config.ErrCatalogUnavailable) || !config.Allowed(host, policy) {
 			http.Error(status, "credential binding unavailable", http.StatusBadGateway)
 			return
 		}

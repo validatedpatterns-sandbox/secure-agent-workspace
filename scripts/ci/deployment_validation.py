@@ -100,11 +100,12 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
             flags += ["--set-string", "peerPods.initdata=H4sIpublicfixture"]
         return flags
     if name == "openshell-saw":
+        flags = ["-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"), "--set", "sandboxName=ciowner"]
         if mode == "direct":
-            return ["-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                    "--set", "sandboxName=ciowner", "--set", "credentialProxy.enabled=false"]
-        return ["-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
-                "--set", "sandboxName=ciowner"]
+            flags += ["--set", "credentialProxy.enabled=false"]
+        if mode == "runtime-catalog":
+            flags += ["--set", "credentialProxy.runtimeCatalog=true"]
+        return flags
     if name == "saw-users":
         return ["-f", str(ROOT / "tests/fixtures/deployment-validation-users.yaml")]
     if name == "openshell-keycloak":
@@ -159,7 +160,7 @@ def render_charts(result: Validation, output_dir: Path) -> None:
     portal_input.write_text(json.dumps(portal_values), encoding="utf-8")
     variants = [(path, mode) for path in charts()
                 if path.parent.name not in CONTAINER_CHILD_CHARTS
-                for mode in (["proxy", "direct"] if path.parent.name == "openshell-saw" else ["proxy"])]
+                for mode in (["proxy", "direct", "runtime-catalog"] if path.parent.name == "openshell-saw" else ["proxy"])]
     for name in ("saw-kata", "saw-trustee"):
         variants.extend((ROOT / "charts" / name / "Chart.yaml", hardware)
                         for hardware in ("amd-snp", "amd-snp-offline", "intel-tdx", "intel-tdx-offline", "azure-peerpods"))

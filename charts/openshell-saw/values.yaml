@@ -199,7 +199,7 @@ credentialProxy:
   enabled: true
   # Increase only after rotating/revoking credentials exposed in direct mode.
   keyGeneration: 1
-  # credential-proxy source: de58f4c031a6256dc8e9ac54e857e5588bed6808
+  # credential-proxy source: d6630b32421b6d62582f835f9dc7c6f6d1c8081f
   image: ghcr.io/validatedpatterns-sandbox/saw-credential-proxy@sha256:73f271de2eb6166315603fbb72c800b939a14770a69c86debaabbd29a46a0f93
   replicas: 1
   # secrets[].refresh: true mints the bound credential in this proxy from

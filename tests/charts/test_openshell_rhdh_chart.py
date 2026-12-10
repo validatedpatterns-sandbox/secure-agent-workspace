@@ -755,9 +755,11 @@ def test_container_choices_are_approved_catalog_profiles_in_both_forms():
 
 @pytest.mark.ci_external
 @pytest.mark.parametrize("mode", ["container", "kata"])
-def test_inline_auto_enrollment_exposes_catalog_profiles(mode):
+# Pattern parameters can arrive as strings; enrollment accepts both spellings.
+@pytest.mark.parametrize("auto_approve", [True, "true"])
+def test_inline_auto_enrollment_exposes_catalog_profiles(mode, auto_approve):
     site = {"subject": "11111111-1111-1111-1111-111111111111",
-            "automaticEnrollment": {"autoApprove": True}}
+            "automaticEnrollment": {"autoApprove": auto_approve}}
     if mode == "kata":
         site["kataRuntimeClass"] = {"name": "saw-kata", "uid": site["subject"], "sha256": "a" * 64}
     docs = render("--set-json", "portal.deploymentModes=" + json.dumps(["vm", mode]),

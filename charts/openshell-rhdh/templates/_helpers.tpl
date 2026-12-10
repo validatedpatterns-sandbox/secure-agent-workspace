@@ -228,7 +228,7 @@ The server still verifies the authenticated owner's exact profile approval. */ -
 {{- $mode = "kata" -}}
 {{- end -}}
 {{- $enrollment := $site.automaticEnrollment | default dict -}}
-{{- if eq (toJson $enrollment.autoApprove) "true" -}}
+{{- if eq (toString ($enrollment.autoApprove | default false)) "true" -}}
 {{- range $id := $step.properties.profile.enum -}}
 {{- $_ := set (index $approved $mode) $id true -}}
 {{- end -}}

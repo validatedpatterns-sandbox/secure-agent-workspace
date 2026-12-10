@@ -1,0 +1,8 @@
+trustee:
+  hardware:
+    profile: intel-tdx
+    baremetal: true
+    snp: false
+    tdx: true
+  tls:
+    serviceCA: true

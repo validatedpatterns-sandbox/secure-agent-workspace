@@ -1,0 +1,6 @@
+**
+!openshell-confidential-carry
+!openshell-confidential-carry/native-supervisor.patch
+!openshell-confidential-carry/native-credentials.rs
+!openshell-supervisor-carry
+!openshell-supervisor-carry/Dockerfile

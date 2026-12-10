@@ -103,11 +103,44 @@ endif
 endif
 SAW_INSTALL_PARAMETERS += global.webSearch.enabled=$(WEB_SEARCH_ENABLED)
 endif
+ifneq ($(findstring $(origin INSTALL_WITH_TRUSTEE),command line environment),)
+export INSTALL_WITH_TRUSTEE
+ifneq ($(INSTALL_WITH_TRUSTEE),true)
+ifneq ($(INSTALL_WITH_TRUSTEE),false)
+$(error INSTALL_WITH_TRUSTEE must be true or false)
+endif
+endif
+ifeq ($(INSTALL_WITH_TRUSTEE),true)
+ifeq ($(filter amd-snp intel-tdx azure-peerpods,$(CONFIDENTIAL_HARDWARE)),)
+$(error INSTALL_WITH_TRUSTEE=true requires CONFIDENTIAL_HARDWARE=amd-snp, intel-tdx or azure-peerpods)
+endif
+endif
+SAW_INSTALL_PARAMETERS += global.confidential.enabled=$(INSTALL_WITH_TRUSTEE)
+endif
+ifneq ($(findstring $(origin CONFIDENTIAL_HARDWARE),command line environment),)
+export CONFIDENTIAL_HARDWARE
+ifneq ($(filter amd-snp intel-tdx azure-peerpods,$(CONFIDENTIAL_HARDWARE)),$(CONFIDENTIAL_HARDWARE))
+$(error CONFIDENTIAL_HARDWARE must be amd-snp, intel-tdx or azure-peerpods)
+endif
+ifeq ($(strip $(CONFIDENTIAL_HARDWARE)),)
+$(error CONFIDENTIAL_HARDWARE must be amd-snp, intel-tdx or azure-peerpods)
+endif
+SAW_INSTALL_PARAMETERS += global.confidential.hardware=$(CONFIDENTIAL_HARDWARE)
+endif
+ifneq ($(findstring $(origin CONFIDENTIAL_AIRGAP),command line environment),)
+export CONFIDENTIAL_AIRGAP
+ifneq ($(CONFIDENTIAL_AIRGAP),true)
+ifneq ($(CONFIDENTIAL_AIRGAP),false)
+$(error CONFIDENTIAL_AIRGAP must be true or false)
+endif
+endif
+SAW_INSTALL_PARAMETERS += global.confidential.airgap=$(CONFIDENTIAL_AIRGAP)
+endif
 # Pair each name=value with a contiguous index; neither knob reserves a slot.
 # --set-string keeps false a string in the Pattern CR's extraParameter value.
 saw_install_parameter = --set main.extraParameters[$(word 1,$(subst =, ,$(1)))].name=$(word 2,$(subst =, ,$(1))) --set-string main.extraParameters[$(word 1,$(subst =, ,$(1)))].value=$(word 3,$(subst =, ,$(1)))
 ifneq ($(strip $(SAW_INSTALL_PARAMETERS)),)
-SAW_INSTALL_PARAMETER_INDICES := $(wordlist 1,$(words $(SAW_INSTALL_PARAMETERS)),0 1)
+SAW_INSTALL_PARAMETER_INDICES := $(wordlist 1,$(words $(SAW_INSTALL_PARAMETERS)),0 1 2 3 4)
 export EXTRA_HELM_OPTS := $(EXTRA_HELM_OPTS) $(foreach p,$(join $(addsuffix =,$(SAW_INSTALL_PARAMETER_INDICES)),$(SAW_INSTALL_PARAMETERS)),$(call saw_install_parameter,$(p)))
 endif
 
@@ -117,7 +150,7 @@ endif
         governance-interceptor-build governance-interceptor-build-local \
         keycloak-deploy keycloak-delete keycloak-check \
         keycloak-register keycloak-redirects keycloak-redirects-sync \
-        keycloak-passwords keycloak-harden keycloak-session-max keycloak-add-users keycloak-add-user keycloak-password keycloak-reset-password keycloak-user-info saw-init \
+        keycloak-passwords keycloak-harden keycloak-session-max keycloak-add-users keycloak-add-user keycloak-password keycloak-reset-password keycloak-user-info saw-init virtiofs-check peerpods-azure-network peerpods-initdata \
         login whoami logout saw-create saw-configure saw-list saw-logs saw-status \
         saw-restart saw-restart-pending saw-vm-ssh saw-ssh saw-tui saw-gui saw-delete \
         sandbox-pre-delete quickstart-delete status test test-deployment test-dependencies test-pattern-e2e test-pattern-e2e-install test-pattern-e2e-live test-pattern-e2e-cleanup test-harness-e2e e2e-workspace lint \
@@ -139,6 +172,15 @@ quickstart-prereqs-check: ## Check tools, capacity, CNV, and RHBK before quickst
 
 storage-class-check: ## Ensure a default StorageClass exists for the VM disks (offers to reuse one or enable HPP)
 	@$(SCRIPTS_DIR)/storage-class-check.sh
+
+peerpods-initdata: ## Generate measured Azure initdata (pass explicit inputs with INITDATA_ARGS)
+	@$(SCRIPTS_DIR)/peerpods-initdata.sh $(INITDATA_ARGS)
+
+peerpods-azure-network: ## Inspect Azure peer-pod network settings (read-only)
+	@$(SCRIPTS_DIR)/peerpods-azure-network.sh
+
+virtiofs-check: ## Check VM workspaces' virtiofs volumes (before OpenShift 4.22: offers the KubeVirt gate; ENABLE=1 enables it)
+	@$(SCRIPTS_DIR)/virtiofs-check.sh $(if $(filter 1,$(ENABLE)),--enable)
 
 saw-init: storage-class-check ## Prepare the cluster before install: storage, SSH keys, OIDC CA check, gateway image, container prerequisites
 	@$(SCRIPTS_DIR)/saw-init.sh

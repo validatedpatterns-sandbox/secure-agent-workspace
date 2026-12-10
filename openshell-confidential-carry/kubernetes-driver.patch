@@ -1,0 +1,382 @@
+diff --git a/crates/openshell-driver-kubernetes/src/config.rs b/crates/openshell-driver-kubernetes/src/config.rs
+index 82f98cdb..3a795c0b 100644
+--- a/crates/openshell-driver-kubernetes/src/config.rs
++++ b/crates/openshell-driver-kubernetes/src/config.rs
+@@ -430,6 +430,10 @@ pub struct KubernetesComputeConfig {
+     /// by the gateway administrator; sandbox creators cannot change it, and
+     /// it never inherits the workload class. Empty (default) = omit the field.
+     pub supervisor_runtime_class_name: String,
++    /// Opt-in dedicated confidential supervisors; no shared/plain fallback.
++    pub confidential_mode: bool,
++    /// Administrator-owned entries keyed by namespace/Sandbox CR name.
++    pub confidential_supervisors: BTreeMap<String, ConfidentialSupervisor>,
+     /// Pod annotation keys that sandbox templates may set. Each entry is an
+     /// exact key (`example.com/team`) or a prefix wildcard (`example.com/*`).
+     /// Empty (default) rejects every caller-supplied pod annotation.
+@@ -552,6 +556,8 @@ impl Default for KubernetesComputeConfig {
+             workspace_storage_class: String::new(),
+             default_runtime_class_name: String::new(),
+             supervisor_runtime_class_name: String::new(),
++            confidential_mode: false,
++            confidential_supervisors: BTreeMap::new(),
+             allowed_pod_annotations: Vec::new(),
+             allowed_pod_labels: Vec::new(),
+             sa_token_ttl_secs: 3600,
+@@ -562,9 +568,18 @@ impl Default for KubernetesComputeConfig {
+     }
+ }
+ 
++#[derive(Clone, Debug, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct ConfidentialSupervisor {
++    pub init_data: String,
++    pub bootstrap_json: String,
++    pub image: String,
++}
++
+ impl KubernetesComputeConfig {
+     /// Validate startup configuration without connecting to Kubernetes.
+     pub fn validate_configuration(&self) -> Result<(), String> {
++        self.validate_confidential_supervisors()?;
+         self.validate_bootstrap_windows()?;
+         self.validate_supervisor_topology()?;
+         self.validate_workspace_mode()?;
+@@ -577,6 +592,29 @@ impl KubernetesComputeConfig {
+         self.ipv6_egress_config().validate()
+     }
+ 
++    fn validate_confidential_supervisors(&self) -> Result<(), String> {
++        if !self.confidential_mode {
++            return if self.confidential_supervisors.is_empty() { Ok(()) }
++                else { Err("confidential configuration needs explicit opt-in".into()) };
++        }
++        if !["kata-cc", "kata-remote"].contains(&self.supervisor_runtime_class_name.as_str())
++            || self.shared_supervisor.is_some()
++            || self.confidential_supervisors.is_empty() || self.confidential_supervisors.len() > 32 {
++            return Err("confidential mode requires dedicated approved supervisors".into());
++        }
++        for (key, item) in &self.confidential_supervisors {
++            if key.split('/').count() != 2 || key.len() > 255
++                || item.image != self.supervisor_image || !item.image.contains("@sha256:")
++                || item.init_data.is_empty() || item.init_data.len() > 256 * 1024
++                || !item.init_data.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
++                || item.bootstrap_json.len() > 64 * 1024
++                || serde_json::from_str::<serde_json::Value>(&item.bootstrap_json).is_err() {
++                return Err("confidential supervisor approval is invalid".into());
++            }
++        }
++        Ok(())
++    }
++
+     fn validate_bootstrap_windows(&self) -> Result<(), String> {
+         for (name, value) in [
+             (
+@@ -2355,3 +2393,36 @@ mod tests {
+         assert!(al.remove("ns1"));
+     }
+ }
++
++#[cfg(test)]
++mod confidential_tests {
++    use super::*;
++    fn approved() -> KubernetesComputeConfig {
++        let image = format!("example.test/supervisor@sha256:{}", "a".repeat(64));
++        KubernetesComputeConfig {
++            confidential_mode: true,
++            supervisor_runtime_class_name: "kata-cc".into(),
++            supervisor_image: image.clone(),
++            confidential_supervisors: BTreeMap::from([("saw-alice/default--notebook".into(), ConfidentialSupervisor {
++                image, init_data: "H4sIapproved".into(), bootstrap_json: "{}".into(),
++            })]),
++            ..KubernetesComputeConfig::default()
++        }
++    }
++    #[test]
++    fn confidential_default_does_not_change_ordinary_startup() {
++        assert!(KubernetesComputeConfig::default().validate_confidential_supervisors().is_ok());
++        let mut cfg = approved(); cfg.confidential_mode = false;
++        assert!(cfg.validate_confidential_supervisors().is_err());
++    }
++    #[test]
++    fn confidential_requires_an_approved_class_and_image() {
++        assert!(approved().validate_confidential_supervisors().is_ok());
++        let mut cfg = approved(); cfg.supervisor_runtime_class_name = "kata".into();
++        assert!(cfg.validate_confidential_supervisors().is_err());
++        let mut cfg = approved(); cfg.supervisor_image = "example.test/foreign:latest".into();
++        assert!(cfg.validate_confidential_supervisors().is_err());
++        let mut cfg = approved(); cfg.confidential_supervisors.clear();
++        assert!(cfg.validate_confidential_supervisors().is_err());
++    }
++}
+diff --git a/crates/openshell-driver-kubernetes/src/driver.rs b/crates/openshell-driver-kubernetes/src/driver.rs
+index 63621d01..25a630da 100644
+--- a/crates/openshell-driver-kubernetes/src/driver.rs
++++ b/crates/openshell-driver-kubernetes/src/driver.rs
+@@ -3371,6 +3371,7 @@ impl KubernetesComputeDriver {
+                         names,
+                         &sandbox.id,
+                         &sandbox.name,
++                        cr_name,
+                         dependent_owner,
+                         agent_uid,
+                         agent_gid,
+@@ -3526,6 +3527,7 @@ impl KubernetesComputeDriver {
+         names: &SandboxRuntimeNames,
+         sandbox_id: &str,
+         sandbox_name: &str,
++        cr_name: &str,
+         owner: OwnerReference,
+         agent_uid: u32,
+         agent_gid: u32,
+@@ -3540,7 +3542,7 @@ impl KubernetesComputeDriver {
+             .ensure_network_additional_ca_config_map(namespace)
+             .await?;
+         let pods: Api<Pod> = Api::namespaced(self.client.clone(), namespace);
+-        let pod = crate::sandbox_runtime::with_runtime_class(
++        let mut pod = crate::sandbox_runtime::with_runtime_class(
+             crate::app_listener::configure_supervisor_pod(
+                 supervisor_pod(
+                     namespace,
+@@ -3586,6 +3588,29 @@ impl KubernetesComputeDriver {
+             ),
+             &self.config.supervisor_runtime_class_name,
+         );
++        if self.config.confidential_mode {
++            let key = format!("{namespace}/{cr_name}");
++            let approval = self.config.confidential_supervisors.get(&key)
++                .ok_or_else(|| KubernetesDriverError::Message("confidential supervisor is not approved".into()))?;
++            let spec = pod.spec.as_mut().ok_or_else(|| KubernetesDriverError::Message("supervisor spec missing".into()))?;
++            if spec.containers.len() != 1 || spec.containers[0].image.as_deref() != Some(approval.image.as_str()) {
++                return Err(KubernetesDriverError::Message("confidential supervisor image changed".into()));
++            }
++            let env = spec.containers[0].env.get_or_insert_default();
++            if env.iter().any(|e| e.name == "SAW_CONFIDENTIAL_BOOTSTRAP_JSON") {
++                return Err(KubernetesDriverError::Message("confidential bootstrap duplicated".into()));
++            }
++            env.push(k8s_openapi::api::core::v1::EnvVar {
++                name: "SAW_CONFIDENTIAL_BOOTSTRAP_JSON".into(),
++                value: Some(approval.bootstrap_json.clone()), value_from: None,
++            });
++            let annotations = pod.metadata.annotations.get_or_insert_default();
++            if annotations.insert("io.katacontainers.config.hypervisor.cc_init_data".into(), approval.init_data.clone()).is_some() {
++                return Err(KubernetesDriverError::Message("confidential initdata duplicated".into()));
++            }
++            crate::sandbox_runtime::configure_confidential_memory(&mut pod)
++                .map_err(KubernetesDriverError::Message)?;
++        }
+         pods.create(&PostParams::default(), &pod)
+             .await
+             .map_err(KubernetesDriverError::from_kube)?
+@@ -4461,6 +4486,7 @@ impl KubernetesComputeDriver {
+                         &names,
+                         sandbox_id,
+                         &sandbox_name,
++                        cr_name,
+                         sandbox_runtime_sandbox_owner_reference(
+                             cr_name,
+                             cr_uid,
+diff --git a/crates/openshell-driver-kubernetes/src/main.rs b/crates/openshell-driver-kubernetes/src/main.rs
+index 9f2b1806..a373693d 100644
+--- a/crates/openshell-driver-kubernetes/src/main.rs
++++ b/crates/openshell-driver-kubernetes/src/main.rs
+@@ -336,6 +336,8 @@ async fn main() -> Result<()> {
+                 "OPENSHELL_K8S_SUPERVISOR_RUNTIME_CLASS_NAME",
+             )
+             .unwrap_or_default(),
++            confidential_mode: false,
++            confidential_supervisors: Default::default(),
+             allowed_pod_annotations: args.allowed_pod_annotations,
+             allowed_pod_labels: args.allowed_pod_labels,
+             sa_token_ttl_secs: args.sa_token_ttl_secs,
+diff --git a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
+index 807a021f..c53f65fd 100644
+--- a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
++++ b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
+@@ -645,6 +645,187 @@ pub fn supervisor_pod(
+     })
+ }
+ 
++/// Reserve native TEE VM RAM and keep its writable temporary files in guest memory.
++/// Called only for explicitly confidential dedicated supervisors.
++pub fn configure_confidential_memory(pod: &mut Pod) -> Result<(), String> {
++    let Some(spec) = pod.spec.as_mut() else {
++        return Err("confidential supervisor spec missing".into());
++    };
++    if spec.runtime_class_name.as_deref() != Some("kata-cc") {
++        return Ok(());
++    }
++    if spec.containers.len() != 1 {
++        return Err("confidential supervisor requires one container".into());
++    }
++    let volumes = spec
++        .volumes
++        .as_mut()
++        .ok_or("confidential supervisor volumes missing")?;
++    for name in ["run", "logs"] {
++        let matching: Vec<_> = volumes.iter().filter(|volume| volume.name == name).collect();
++        let expected = Volume {
++            name: name.into(),
++            empty_dir: Some(EmptyDirVolumeSource::default()),
++            ..Default::default()
++        };
++        if matching.len() != 1 || *matching[0] != expected {
++            return Err("confidential supervisor temporary volume is not approved".into());
++        }
++    }
++    let annotations = pod.metadata.annotations.get_or_insert_default();
++    let key = "io.katacontainers.config.hypervisor.default_memory";
++    if annotations.contains_key(key) {
++        return Err("confidential supervisor memory override is not approved".into());
++    }
++    annotations.insert(key.into(), "2048".into());
++    // Service-derived environment variables vary as workspace Services appear.
++    // Native guest policies approve the declared environment and explicit API
++    // endpoint; do not inject unrelated per-namespace Service discovery values.
++    spec.enable_service_links = Some(false);
++    // Kata maps medium=Memory to tmpfs inside the confidential VM, rather than
++    // sharing host memory or relying on CDH's encrypted block-volume tools.
++    for volume in volumes
++        .iter_mut()
++        .filter(|volume| matches!(volume.name.as_str(), "run" | "logs"))
++    {
++        volume.empty_dir.as_mut().unwrap().medium = Some("Memory".into());
++    }
++    use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
++    spec.containers[0].resources = Some(k8s_openapi::api::core::v1::ResourceRequirements {
++        requests: Some(BTreeMap::from([
++            ("cpu".into(), Quantity("1".into())),
++            ("memory".into(), Quantity("3Gi".into())),
++        ])),
++        limits: Some(BTreeMap::from([("memory".into(), Quantity("3Gi".into()))])),
++        ..Default::default()
++    });
++    Ok(())
++}
++
++#[cfg(test)]
++mod confidential_memory_tests {
++    use super::*;
++
++    fn native_pod() -> Pod {
++        Pod {
++            spec: Some(PodSpec {
++                runtime_class_name: Some("kata-cc".into()),
++                containers: vec![Container::default()],
++                volumes: Some(vec![empty_dir_volume("run"), empty_dir_volume("logs")]),
++                ..Default::default()
++            }),
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn native_vm_reservation_covers_pinned_ram_and_overhead() {
++        let mut pod = native_pod();
++        pod.spec.as_mut().unwrap().enable_service_links = Some(true);
++        configure_confidential_memory(&mut pod).unwrap();
++        assert_eq!(pod.spec.as_ref().unwrap().enable_service_links, Some(false));
++        assert_eq!(
++            pod.metadata.annotations.as_ref().unwrap()["io.katacontainers.config.hypervisor.default_memory"],
++            "2048"
++        );
++        let resources = pod.spec.as_ref().unwrap().containers[0]
++            .resources
++            .as_ref()
++            .unwrap();
++        assert_eq!(resources.requests.as_ref().unwrap()["memory"].0, "3Gi");
++        assert_eq!(resources.limits.as_ref().unwrap()["memory"].0, "3Gi");
++        assert!(configure_confidential_memory(&mut pod).is_err());
++    }
++
++    #[test]
++    fn native_temporary_files_stay_in_guest_memory() {
++        let mut pod = native_pod();
++        let bootstrap = Volume {
++            name: "bootstrap".into(),
++            secret: Some(SecretVolumeSource {
++                secret_name: Some("bootstrap-identity".into()),
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        pod.spec
++            .as_mut()
++            .unwrap()
++            .volumes
++            .as_mut()
++            .unwrap()
++            .push(bootstrap.clone());
++        configure_confidential_memory(&mut pod).unwrap();
++        let volumes = pod.spec.unwrap().volumes.unwrap();
++        for volume in volumes.iter().filter(|v| matches!(v.name.as_str(), "run" | "logs")) {
++            assert_eq!(
++                volume.empty_dir.as_ref().unwrap().medium.as_deref(),
++                Some("Memory")
++            );
++            assert!(volume.host_path.is_none());
++        }
++        assert_eq!(
++            volumes.iter().find(|v| v.name == "bootstrap"),
++            Some(&bootstrap)
++        );
++    }
++
++    #[test]
++    fn native_temporary_volume_changes_fail_closed() {
++        for change in [
++            "missing",
++            "duplicate",
++            "host-path",
++            "multiple-sources",
++            "changed-medium",
++        ] {
++            let mut pod = native_pod();
++            let volumes = pod.spec.as_mut().unwrap().volumes.as_mut().unwrap();
++            match change {
++                "missing" => {
++                    volumes.pop();
++                }
++                "duplicate" => volumes.push(empty_dir_volume("run")),
++                "host-path" | "multiple-sources" => {
++                    volumes[0].host_path = Some(k8s_openapi::api::core::v1::HostPathVolumeSource {
++                        path: "/tmp/host".into(),
++                        ..Default::default()
++                    });
++                    if change == "host-path" {
++                        volumes[0].empty_dir = None;
++                    }
++                }
++                _ => volumes[0].empty_dir.as_mut().unwrap().medium = Some("HugePages".into()),
++            }
++            assert!(configure_confidential_memory(&mut pod).is_err(), "{change}");
++        }
++    }
++
++    #[test]
++    fn ordinary_runtime_volumes_are_unchanged() {
++        let mut pod = native_pod();
++        pod.spec.as_mut().unwrap().runtime_class_name = Some("kata".into());
++        let before = serde_json::to_value(&pod).unwrap();
++        configure_confidential_memory(&mut pod).unwrap();
++        assert_eq!(serde_json::to_value(&pod).unwrap(), before);
++    }
++
++    #[test]
++    fn peer_pod_memory_is_left_to_its_cloud_configuration() {
++        let mut pod = Pod {
++            spec: Some(PodSpec {
++                runtime_class_name: Some("kata-remote".into()),
++                containers: vec![Container::default()],
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        let before = serde_json::to_value(&pod).unwrap();
++        configure_confidential_memory(&mut pod).unwrap();
++        assert_eq!(serde_json::to_value(&pod).unwrap(), before);
++    }
++}
++
+ #[allow(clippy::too_many_arguments)]
+ #[must_use]
+ pub fn sandbox_bootstrap_secret(

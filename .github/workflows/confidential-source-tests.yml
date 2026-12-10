@@ -1,0 +1,59 @@
+name: Confidential supervisor source tests
+on:
+  pull_request:
+    paths:
+      - .github/workflows/confidential-source-tests.yml
+      - openshell-confidential-carry/**
+      - openshell-supervisor-carry/**
+      - openshell-gateway-carry/**
+      - charts/saw-trustee/files/configure.py
+      - scripts/ci/check_confidential_policies.py
+      - scripts/ci/check_native_guest_policy.py
+      - tools/confidential/native-policy.py
+      - tools/confidential/policy-assets/**
+      - tests/fixtures/confidential-native-policy/**
+      - tests/scripts/test_confidential_native_policy.py
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test the canonical resolver
+        run: cargo +1.95.0 test --locked --manifest-path openshell-confidential-carry/native-credentials-test/Cargo.toml
+      - name: Check integration with the pinned downstream source
+        run: |
+          git clone --filter=blob:none https://github.com/opendatahub-io/openshell.git "$RUNNER_TEMP/openshell"
+          cd "$RUNNER_TEMP/openshell"
+          git checkout --detach c2775b8df05619cdd57cb354ea8cd829ec79ee40
+          git apply --check "$GITHUB_WORKSPACE/openshell-confidential-carry/native-supervisor.patch"
+          git apply "$GITHUB_WORKSPACE/openshell-confidential-carry/native-supervisor.patch"
+          git apply --check "$GITHUB_WORKSPACE/openshell-confidential-carry/kubernetes-driver.patch"
+          git apply "$GITHUB_WORKSPACE/openshell-confidential-carry/kubernetes-driver.patch"
+          cp "$GITHUB_WORKSPACE/openshell-confidential-carry/native-credentials.rs" crates/openshell-supervisor/src/confidential_credentials.rs
+          cargo test --locked -p openshell-driver-kubernetes --lib --no-default-features
+          cargo test --locked -p openshell-supervisor --lib --no-default-features --features defaults-without-telemetry confidential
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with: {python-version: '3.12'}
+      - name: Test hardware and resource policies
+        run: |
+          python scripts/ci/check_confidential_policies.py --output "$RUNNER_TEMP/policies"
+          for hardware in amd-snp intel-tdx azure-peerpods; do
+            docker run --rm -v "$RUNNER_TEMP/policies/$hardware:/policies:ro" openpolicyagent/opa:1.4.2-static test /policies
+          done
+      - name: Test the native supervisor guest policy
+        run: |
+          python scripts/ci/check_native_guest_policy.py --output "$RUNNER_TEMP/native-policy"
+          docker run --rm -v "$RUNNER_TEMP/native-policy:/policies:ro" openpolicyagent/opa:1.4.2-static test /policies

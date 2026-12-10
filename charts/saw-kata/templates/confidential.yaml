@@ -1,0 +1,50 @@
+{{- if eq (include "saw-kata.confidential" .) "true" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osc-feature-gates
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+data:
+  confidential: 'true'
+{{- if has .Values.global.confidential.hardware (list "amd-snp" "intel-tdx") }}
+{{- range $role := .Values.bareMetal.machineConfigRoles }}
+---
+# Node enablement adapted from coco-pattern c39c7ab1 (Apache-2.0).
+# Target only the explicitly selected MCP role. These changes may reboot it.
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  name: 99-saw-confidential-{{ $role }}
+  labels:
+    machineconfiguration.openshift.io/role: {{ $role }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+{{- if eq $.Values.global.confidential.hardware "intel-tdx" }}
+  kernelArguments: [nohibernate, kvm_intel.tdx=1]
+{{- end }}
+  config:
+    ignition: {version: 3.2.0}
+    storage:
+      files:
+        - path: /etc/modules-load.d/99-saw-vsock.conf
+          mode: 0644
+          contents:
+            source: {{ printf "data:text/plain;charset=utf-8;base64,%s" ("vhost_vsock\n" | b64enc) | quote }}
+{{- if eq $.Values.global.confidential.hardware "intel-tdx" }}
+        - path: /etc/kata-containers/kata-tdx/config.d/96-kata-kernel-config
+          mode: 0644
+          contents:
+            source: {{ printf "data:text/plain;charset=utf-8;base64,%s" ("[hypervisor.qemu]\ntdx_quote_generation_service_socket_port=0\n" | b64enc) | quote }}
+{{- end }}
+        # Guest image pulls can exceed Kata's default one-minute request limit.
+        # Match the bounded window used by the pinned CoCo example workloads.
+        - path: /etc/kata-containers/{{ ternary "kata-snp" "kata-tdx" (eq $.Values.global.confidential.hardware "amd-snp") }}/config.d/95-saw-container-create-timeout
+          mode: 0644
+          contents:
+            source: {{ printf "data:text/plain;charset=utf-8;base64,%s" ("[runtime]\ncreate_container_timeout=900\n" | b64enc) | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

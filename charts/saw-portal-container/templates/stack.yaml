@@ -127,6 +127,16 @@ the identical resolved values instead of its own chart defaults. */}}
 {{- $gateway := fromJson $values }}
 {{- $_ := set $gateway "deployment" (dict "mode" "kata") }}
 {{- $_ := set $gateway.kubernetes.workload "runtimeClassName" $site.kataRuntimeClass.name }}
+{{- with $site.supervisorRuntimeClass }}
+{{- $_ := set $gateway.kubernetes "supervisor" (merge (dict "runtimeClassName" .) ($gateway.kubernetes.supervisor | default dict)) }}
+{{- end }}
+{{- with $site.confidential }}
+{{- $approvals := dict }}
+{{- range $slot, $approval := required "confidential supervisor approvals required" $site.confidentialSupervisors }}
+{{- $_ := set $approvals (printf "%s/%s" $.Release.Namespace (replace "/" "--" $slot)) $approval }}
+{{- end }}
+{{- $_ := set $gateway.kubernetes "confidential" (dict "enabled" true "supervisors" $approvals) }}
+{{- end }}
 {{- $values = toJson $gateway }}
 {{- end }}
 {{- if eq $key "policy" }}
@@ -134,6 +144,7 @@ the identical resolved values instead of its own chart defaults. */}}
 {{- if $site.kataRuntimeClass }}
 {{- $_ := set $policy "mode" "kata" }}
 {{- $_ := set $policy "workloadRuntimeClassName" $site.kataRuntimeClass.name }}
+{{- with $site.supervisorRuntimeClass }}{{- $_ := set $policy "supervisorRuntimeClassName" . }}{{- end }}
 {{- end }}
 {{- $gw := $stack.gateway.values.kubernetes }}
 {{- $slots := dict }}
@@ -149,6 +160,9 @@ the identical resolved values instead of its own chart defaults. */}}
 {{- $_ := set $policy "runtimeImage" (dig "workload" "runtimeImage" "" $gw | default $.Values.driverDefaults.runtimeImage) }}
 {{- $_ := set $policy "supervisorCommand" (list "/openshell-supervisor" "--backend-descriptor-file" "/.openshell/supervisor/runtime-descriptor.json" "--auth-bundle-file" "/.openshell/supervisor/auth.json" "--workdir" "/sandbox" "--health-socket-path" "/run/openshell/health.sock" "--health-port" "5501") }}
 {{- $_ := set $policy.network "publicHTTPS" true }}
+{{- with $site.confidential }}
+{{- $_ := set $policy "confidentialSupervisors" $site.confidentialSupervisors }}
+{{- end }}
 {{- with $site.telemetry }}{{- if .ocsfEndpoint }}
 {{- /* Supervisors export their own OCSF events to the same collector. */}}
 {{- $rule := dict "name" "ocsf-collector" "to" (list (dict "pods" (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .collector.namespace)) "podSelector" (dict "matchLabels" .collector.podLabels)))) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" (int .collector.port)))) }}

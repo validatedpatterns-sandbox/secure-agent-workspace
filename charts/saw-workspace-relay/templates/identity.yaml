@@ -73,6 +73,10 @@ kind: ConfigMap
 metadata: {name: {{ $script }}, namespace: {{ $v.keycloakNamespace }}}
 immutable: true
 data:
+  {{- with $v.caBundle }}
+  issuer-ca.crt: |
+{{ . | indent 4 }}
+  {{- end }}
   identity.py: |
 {{ .Files.Get "files/identity.py" | indent 4 }}
 {{- if $v.publishSubject }}
@@ -122,6 +126,9 @@ spec:
         command: [python3, /scripts/identity.py]
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
         env:
+        {{- if $v.caBundle }}
+        - {name: SSL_CERT_FILE, value: /scripts/issuer-ca.crt}
+        {{- end }}
         {{- if eq $action "delete" }}
         - {name: DELETE_BOUND_CLIENT, value: "true"}
         - {name: REGISTRATION, value: {{ $v.cleanupRegistration | quote }}}

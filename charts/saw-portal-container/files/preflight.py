@@ -487,6 +487,16 @@ def verify_kata_platform(site, runtime_class, kata_configs, nodes, api_readiness
     eligible = []
     if not isinstance(nodes, list):
         raise PreflightError("KataWorkersNotReady")
+    single = site.get("singleNodeKata")
+    if single is not None:
+        # An explicit operator choice for SNO, never an automatic control-plane
+        # fallback. The complete inventory must contain exactly that one node.
+        if (not isinstance(single, dict) or set(single) != {"nodeName"}
+                or not isinstance(single["nodeName"], str) or not single["nodeName"]
+                or len(nodes) != 1 or not isinstance(nodes[0], dict)
+                or not isinstance(nodes[0].get("metadata"), dict)
+                or nodes[0]["metadata"].get("name") != single["nodeName"]):
+            raise PreflightError("KataWorkersNotReady")
     for node in nodes:
         if not isinstance(node, dict):
             continue
@@ -506,7 +516,9 @@ def verify_kata_platform(site, runtime_class, kata_configs, nodes, api_readiness
         spec = node.get("spec") or {}
         if (ready and isinstance(spec, dict) and not spec.get("unschedulable")
                 and labels.get("kubernetes.io/arch") == "amd64"
-                and "worker" in roles and not roles.intersection({"master", "control-plane"})
+                and "worker" in roles
+                and (not roles.intersection({"master", "control-plane"})
+                     or single is not None and metadata.get("name") == single["nodeName"])
                 and _matches_selector(labels, placement)):
             eligible.append(metadata.get("name"))
     if not eligible or not set(eligible).intersection(installed_nodes):

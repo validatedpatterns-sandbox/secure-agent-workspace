@@ -20,6 +20,17 @@
           "properties": {
             "enabled": {
               "type": "boolean"
+            },
+            "hardware": {
+              "enum": [
+                "",
+                "amd-snp",
+                "intel-tdx",
+                "azure-peerpods"
+              ]
+            },
+            "airgap": {
+              "type": "boolean"
             }
           }
         }
@@ -367,6 +378,45 @@
               }
             }
           ]
+        },
+        "configuration": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "referenceSecret": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "snpVcekSecrets": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "required": [
+                  "hwid",
+                  "secretName",
+                  "vaultPath"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "hwid": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{128}$"
+                  },
+                  "secretName": {
+                    "type": "string",
+                    "pattern": "^saw-vcek-[a-f0-9]{32}$"
+                  },
+                  "vaultPath": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_/-]+$"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

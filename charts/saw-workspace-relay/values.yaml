@@ -3,6 +3,8 @@ clientID: ""
 keycloakNamespace: ""
 keycloakProvisionerSecret: ""
 issuer: ""
+# Optional PEM trust for an issuer signed by the cluster/private CA.
+caBundle: ""
 audience: openshell-cli
 gatewayEndpoint: ""
 gatewayCA: ""

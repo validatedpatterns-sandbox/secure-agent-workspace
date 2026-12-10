@@ -121,6 +121,9 @@ from the release is enough and keeps renders stable.
 {{- if .Values.global.sshPublicKey -}}{{- $_ := set $g "sshPublicKey" .Values.global.sshPublicKey -}}{{- end -}}
 {{- /* The governance engine decides each gateway's bindings (docs/apf.md). */ -}}
 {{- if .Values.global.governance -}}{{- $_ := set $g "governance" (deepCopy .Values.global.governance) -}}{{- end -}}
+{{- /* Confidential sites must retain the operator's opt-in and hardware
+      selection through the generator, saw-users and workspace composition. */ -}}
+{{- if .Values.global.confidential -}}{{- $_ := set $g "confidential" (deepCopy .Values.global.confidential) -}}{{- end -}}
 {{- $_ := set $v "global" $g -}}
 {{- $_ := set $v "containerSites" (.Values.portal.containerSites | default dict) -}}
 {{- $labels := deepCopy (index $v "namespaceLabels" | default dict) -}}

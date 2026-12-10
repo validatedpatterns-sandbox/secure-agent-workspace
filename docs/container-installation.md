@@ -471,6 +471,11 @@ a standalone approval applies to RHDH only when their rendered data is identical
 `harnessEnabled` controls optional `harnessRef` bundles. Enrollment attaches the
 audited tool gate independently to each supported agent sandbox.
 
+For an OIDC issuer signed by a private CA, set the public PEM bundle in
+`automaticEnrollment.relay.caBundle`. The relay identity job, token refresh and
+browser login use this trust while retaining TLS certificate and hostname checks.
+Leave it empty for an issuer trusted by the container image’s system roots.
+
 The projector reads the immutable enrollment and relay publications; no one
 copies generated intent or resource UIDs back into Git. Argo then enables the
 reconciler, prepared mounts and owner-only browser relay. `make saw-create`

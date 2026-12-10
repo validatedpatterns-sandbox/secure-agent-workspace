@@ -4,6 +4,7 @@ deployment:
 # Explicit opt-in: chart readiness is gateway readiness, not SAW feature parity.
 kubernetes:
   experimental: false
+  confidential: {enabled: false, supervisors: {}}
   # Kata VMs can need more time than the stock OpenShell startup windows.
   # The chart applies these values only when deployment.mode is kata.
   startupTimeouts:
@@ -18,6 +19,10 @@ kubernetes:
       limits: {memory: 1Gi}
   supervisor:
     image: quay.io/opendatahub/odh-openshell-supervisor@sha256:c2c8e9d3d19a1612074df0f637078064cff45b92d35c74b116a72fb503b3c1bc
+    # Kata only. Empty runs the supervisor in the workload's RuntimeClass.
+    # Set it (for example kata-remote) to give the supervisor a different
+    # VM, such as a confidential peer pod that can attest to Trustee.
+    runtimeClassName: ""
   workload:
     # Application image; set to an approved immutable sandbox image.
     image: ""

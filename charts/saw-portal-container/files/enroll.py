@@ -53,11 +53,14 @@ def build_slot(key, target, x, u, pvc, harnesses, receipt):
     return slot
 def once(x):
     u,r,sub,ident=x["user"],x["registration"],x["subject"],x["installation"]
+    conf=x.get("confidential")
+    if conf is not None and (not isinstance(conf,dict) or conf.get("registrationID")!=r):
+        raise ValueError("confidential approval must match the workspace registration")
     ns,t,hist="saw-"+u,"saw-ctl-"+r,"saw-history-"+r
     runtime=x.get("kataRuntimeClass")
     mode="kata" if runtime else "container"
     def obj(kind,name,namespace=ns):
-        if kind=="runtimeclass" and runtime and name==runtime["name"]:
+        if kind=="runtimeclass" and runtime and name in (runtime["name"],x.get("supervisorRuntimeClass")):
             return api("/apis/node.k8s.io/v1/runtimeclasses/"+name)
         if kind=="namespace":return api("/api/v1/namespaces/"+name)
         plural={"persistentvolumeclaim":"persistentvolumeclaims","configmap":"configmaps"}[kind]
@@ -70,8 +73,12 @@ def once(x):
         # workspace; the reconciler still rejects later boundary changes.
         published=api(f"/api/v1/namespaces/{t}/configmaps/saw-portal-enrollment")
         binding=(published.get("data") or {}).get("binding.json")
+        enrolled=json.loads(binding) if binding else {}
         if ((published["metadata"].get("labels") or {}).get("saw.redhat.com/runtime-owner")==ident
-                and binding and json.loads(binding).get("registration")==r):
+                and binding and enrolled.get("registration")==r):
+            previous=enrolled.get("intent",{}).get("bindings",{}).get("confidential")
+            if previous!=conf:
+                raise ValueError("confidential enrollment must match the registration approval")
             print("Registration "+r+" is already enrolled",flush=True)
             return
     if runtime:
@@ -110,9 +117,27 @@ def once(x):
             admission_discovery, "admissionregistration.k8s.io/v1",
             ("validatingadmissionpolicies", "validatingadmissionpolicybindings"))
         verify_kata_platform(x, runtime_class, configs, nodes, api_readiness, cluster_version)
+        if x.get("supervisorRuntimeClass"):
+            # A separate supervisor class (a confidential peer pod) must exist before
+            # the gateway is told to use it; its pods fail closed without it anyway.
+            try:obj("runtimeclass",x["supervisorRuntimeClass"])
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:raise PreflightError("SupervisorRuntimeClassUnavailable") from None
+                raise
+    if x.get("confidential"):
+        from saw_kubernetes.confidential import verify_runtime, credential_bindings, verify_launches
+        conf = x["confidential"]
+        if not runtime or x.get("supervisorRuntimeClass") != conf["runtimeClass"]["name"]:
+            raise ValueError("confidential supervisor placement required")
+        verify_runtime(conf["runtimeClass"], obj("runtimeclass", x["supervisorRuntimeClass"]), conf["hardware"])
+        credential_bindings({"confidential": conf, "mode": mode, "ownerID": ident, "ownerSubject": sub})
+        verify_launches(conf, x.get("confidentialSupervisors"), x["targets"], u)
     cfg=dict(namespace=ns,namespaceUID=nsobj["uid"],ownerID=ident,mode=mode,trustedNamespace=t,
              governanceNamespace=x["governance"],gateway=u,slotKeys=sorted(x["targets"]))
     if runtime: cfg["workloadRuntimeClass"]=runtime["name"]
+    if runtime and x.get("supervisorRuntimeClass"): cfg["supervisorRuntimeClass"]=x["supervisorRuntimeClass"]
+    elif x.get("supervisorRuntimeClass"): raise ValueError("a supervisor RuntimeClass needs kata placement")
+    if x.get("confidential"): cfg["confidential"] = x["confidential"]
     cache={}
     def get(p):
         if p not in cache:cache[p]=api(p)
@@ -144,6 +169,7 @@ def once(x):
     if runtime:
         bindings.update(workloadRuntimeClass=runtime["name"],workloadRuntimeClassUID=runtime["uid"],
                         workloadRuntimeClassDigest=runtime["sha256"])
+    if x.get("confidential"): bindings["confidential"] = x["confidential"]
     if x.get("credentialBindings"):
         bindings["credentialBindings"] = x["credentialBindings"]
     if x.get("customInferenceURL"):

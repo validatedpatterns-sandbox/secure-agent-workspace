@@ -78,6 +78,10 @@
           "properties": {
             "image": {
               "type": "string"
+            },
+            "runtimeClassName": {
+              "type": "string",
+              "pattern": "^$|^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
             }
           },
           "required": [
@@ -213,6 +217,49 @@
             "reconcilerNamespace",
             "reconcilerLabels"
           ]
+        },
+        "confidential": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "supervisors"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "supervisors": {
+              "type": "object",
+              "maxProperties": 32,
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "image",
+                  "init_data",
+                  "bootstrap_json"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "pattern": "^.+@sha256:[a-f0-9]{64}$"
+                  },
+                  "init_data": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 262144,
+                    "pattern": "^[A-Za-z0-9+/]+=*$"
+                  },
+                  "bootstrap_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "required": [

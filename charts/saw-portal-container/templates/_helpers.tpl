@@ -1,3 +1,11 @@
+{{- define "portal.controlNamespace" -}}
+{{- $legacy := printf "saw-ctl-%s" .Values.registration -}}
+{{- $stable := printf "saw-ctl-%s" (.Values.owner | sha256sum | trunc 20) -}}
+{{- $name := dig "controlNamespace" $legacy (.Values.site | default dict) -}}
+{{- if not (has $name (list $legacy $stable)) -}}{{ fail "invalid control namespace" }}{{- end -}}
+{{- $name -}}
+{{- end -}}
+
 {{/* Targets are derived from the selected BOM, never a fixed profile. */}}
 {{- define "portal.targets" -}}
 {{- $s := include "portal.site" . | fromJson -}}

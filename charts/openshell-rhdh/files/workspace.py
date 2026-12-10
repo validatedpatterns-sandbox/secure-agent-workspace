@@ -191,6 +191,22 @@ def approved_endpoint(profile, secrets):
     return custom_inference_url(endpoints.pop())
 
 
+CONTROL_NAMESPACE_LABEL = "saw.redhat.com/control-namespace"
+
+
+def owner_control_namespace(owner):
+    return "saw-ctl-" + hashlib.sha256(owner.encode()).hexdigest()[:20]
+
+
+def control_namespace(owner, registration, recorded=None):
+    legacy = "saw-ctl-" + registration
+    if recorded is None:
+        return legacy
+    if recorded not in (legacy, owner_control_namespace(owner)):
+        raise WorkspaceError("invalid control namespace")
+    return recorded
+
+
 def enrolled_site(site, ws, read):
     """Only the trusted bootstrap publishes bindings; images, code and endpoints always come from Git."""
     confidential = site.get("confidential")
@@ -201,7 +217,7 @@ def enrolled_site(site, ws, read):
     if not a or not read:
         return site
     reg, install = ws["registration"], ws["installationID"]
-    ns = "saw-ctl-" + reg
+    ns = control_namespace(ws["name"], reg, site.get("controlNamespace"))
     def publication(name):
         obj = read(f"/api/v1/namespaces/{ns}/configmaps/{name}")
         if not obj or not obj.get("data"):
@@ -366,7 +382,7 @@ def _project_workspace(workspace, defaults, site, catalog, read=None):
         ws["imageOverrides"] = overrides
     managed = ws.get("lifecycleVersion") == 1
     validate_model_audit(site, managed, catalog[selected])
-    site = {**site,
+    site = {**site, "controlNamespace": control_namespace(ws["name"], ws["registration"], ws.get("controlNamespace")),
             "targets": sandbox_targets(ws["name"], ws["registration"], catalog[selected],
                                        model_lifecycle=managed),
             "selectedDigest": automatic.get("approvedProfiles", {}).get(selected, ""),

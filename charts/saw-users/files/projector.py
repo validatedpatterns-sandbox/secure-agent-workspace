@@ -36,7 +36,7 @@ class Publications:
             context=ssl.create_default_context(cafile=str(self.root / "ca.crt"))))
 
     def __call__(self, path):
-        if not re.fullmatch(r"/api/v1/namespaces/saw-ctl-[a-f0-9]{16}/configmaps/[a-z0-9-]+", path):
+        if not re.fullmatch(r"/api/v1/namespaces/saw-ctl-(?:[a-f0-9]{16}|[a-f0-9]{20})/configmaps/[a-z0-9-]+", path):
             raise ProjectionError("publication is outside the workspace scope")
         return self.get(path, publication=True)
 
@@ -176,7 +176,7 @@ def verify_gitops_preflight(owner, site, mode, read):
             raise preflight.PreflightError("BoundaryPolicyUnavailable")
         digest = (preflight.validation_policy_digest(
             obj["spec"], name, owner["registration"], owner["installationID"],
-            sorted(site["targets"])) if key == "validation" else preflight.fingerprint(obj["spec"]))
+            sorted(site["targets"]), site.get("controlNamespace")) if key == "validation" else preflight.fingerprint(obj["spec"]))
         try:
             preflight.verify_boundary_hash(reference, key, digest)
         except preflight.PreflightError as exc:

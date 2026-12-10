@@ -4,7 +4,7 @@
 {{- $subject := required "resolved ownerSubject required" .Values.ownerSubject }}
 {{- if not (regexMatch "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" $subject) }}{{ fail "invalid ownerSubject" }}{{ end }}
 {{- $runtime := printf "saw-%s" $u }}
-{{- $trusted := printf "saw-ctl-%s" $id }}
+{{- $trusted := include "portal.controlNamespace" . }}
 {{- $apiSite := include "portal.site" . | fromJson }}
 {{- $hasUI := false }}
 {{- range $slot := ($apiSite.targets | default dict) }}

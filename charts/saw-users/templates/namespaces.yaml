@@ -12,6 +12,9 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     saw.redhat.com/runtime-owner: {{ required "installationID required" $user.installationID | quote }}
     saw.redhat.com/registration: {{ $user.registration | quote }}
+    {{- with (include "saw-users.containerSite" (dict "root" $ "user" $user) | fromJson).controlNamespace }}
+    saw.redhat.com/control-namespace: {{ . | quote }}
+    {{- end }}
     {{- else }}
     openshell.pattern/saw: "true"
     {{- end }}

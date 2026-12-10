@@ -4,7 +4,7 @@
 {{- $reg := .Values.registration }}
 {{- $u := .Values.owner }}
 {{- $ns := .Release.Namespace }}
-{{- $ctl := printf "saw-ctl-%s" $reg }}
+{{- $ctl := include "portal.controlNamespace" . }}
 {{- $history := printf "saw-history-%s" $reg }}
 {{- $b := $e.intent.bindings }}
 {{- if or (ne $b.ownerID .Values.installationID) (ne $b.ownerSubject .Values.ownerSubject) (ne $b.namespace $ns) (ne $b.mode (ternary "kata" "container" (not (empty $site.kataRuntimeClass)))) (ne $e.intent.profileRef.name "saw-bom-profiles") }}{{ fail "enrollment belongs to a different registration" }}{{ end }}

@@ -2,6 +2,7 @@
 """Read the public objects that form a site approval. No Kubernetes writes or Secret reads."""
 import argparse
 from functools import lru_cache
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -46,7 +47,12 @@ def main():
         parser.error("invalid installation identity")
     if meta.get("deletionTimestamp") or meta.get("labels", {}).get("saw.redhat.com/runtime-owner") != ident:
         parser.error("runtime namespace does not belong to this live registration")
-    config = dict(namespace=ns, namespaceUID=meta["uid"], trustedNamespace="saw-ctl-" + a.registration,
+    legacy = "saw-ctl-" + a.registration
+    stable = "saw-ctl-" + sha256(a.owner.encode()).hexdigest()[:20]
+    control = meta.get("labels", {}).get("saw.redhat.com/control-namespace", legacy)
+    if control not in (legacy, stable):
+        parser.error("invalid workspace control namespace")
+    config = dict(namespace=ns, namespaceUID=meta["uid"], trustedNamespace=control, registration=a.registration,
                   ownerID=ident, mode="container", governanceNamespace=a.governance_namespace,
                   gateway=a.owner, proxyPolicy=a.owner + "-proxy-policy")
     if a.kata_runtime_class:

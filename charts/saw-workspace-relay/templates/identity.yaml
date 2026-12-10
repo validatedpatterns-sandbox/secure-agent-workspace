@@ -137,6 +137,9 @@ spec:
         {{- if and $v.publishSubject (eq $action "create") }}
         - {name: PUBLIC_SUBJECT_MAP, value: {{ $v.publicSubjectMap | default "saw-portal-relay-subject" }}}
         - {name: PUBLIC_SUBJECT_NAMESPACE, value: {{ $v.trustedNamespace }}}
+        {{- with $v.workspaceRegistration }}
+        - {name: PUBLIC_REGISTRATION, value: {{ . | quote }}}
+        {{- end }}
         {{- end }}
         - {name: RUNTIME_NAMESPACE, value: {{ $v.gatewayNamespace | quote }}}
         - {name: PROOF_NAME, value: {{ $n }}-browser-proof}

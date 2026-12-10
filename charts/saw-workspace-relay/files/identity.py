@@ -1,5 +1,6 @@
 """Bootstrap one dedicated confidential client. Never log HTTP bodies or credentials."""
 import base64
+from hashlib import sha256
 import json
 import os
 import re
@@ -39,6 +40,19 @@ def api(url, *, ca=None, method="GET", token=None, body=None, form=None, patch=F
 def claims(token):
     part = token.split(".")[1]
     return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+
+
+def valid_publication(namespace, name, client_id, runtime, registration=None):
+    registration = registration or namespace.removeprefix("saw-ctl-")
+    if not re.fullmatch(r"[a-f0-9]{16}", registration) or not re.fullmatch(r"saw-portal-[a-f0-9]{16}", client_id):
+        return False
+    if namespace != "saw-ctl-" + registration:
+        if not re.fullmatch(r"saw-[a-z0-9](?:[-a-z0-9]{0,17}[a-z0-9])?", runtime):
+            return False
+        if namespace != "saw-ctl-" + sha256(runtime.removeprefix("saw-").encode()).hexdigest()[:20]:
+            return False
+    suffix = client_id.removeprefix("saw-portal-")
+    return (name == "saw-portal-relay-subject" and suffix == registration) or name == "saw-portal-relay-" + suffix
 
 
 def main():
@@ -158,9 +172,8 @@ def main():
         raise RuntimeError("unexpected relay token scope")
     if public_ns := os.environ.get("PUBLIC_SUBJECT_NAMESPACE"):
         name=os.environ.get("PUBLIC_SUBJECT_MAP","saw-portal-relay-subject")
-        suffix=cid.removeprefix("saw-portal-")
-        permitted=(name=="saw-portal-relay-subject" and suffix==public_ns[8:]) or name=="saw-portal-relay-"+suffix
-        if not re.fullmatch("saw-ctl-[a-f0-9]{16}",public_ns) or not re.fullmatch("saw-portal-[a-f0-9]{16}",cid) or not permitted:
+        if not valid_publication(public_ns, name, cid, os.environ["RUNTIME_NAMESPACE"],
+                                  os.environ.get("PUBLIC_REGISTRATION")):
             raise RuntimeError("invalid registration identity")
         path="https://kubernetes.default.svc/api/v1/namespaces/"+public_ns+"/configmaps/"+name
         opts=dict(token=(sa/"token").read_text(),ca=str(sa/"ca.crt"))

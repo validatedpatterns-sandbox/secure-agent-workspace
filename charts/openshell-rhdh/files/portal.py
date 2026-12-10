@@ -857,7 +857,7 @@ def check_live_boundary_approval(k8s, user, site, mode, profile, catalog):
         spec = obj["spec"]
         if normalize:
             digest = _preflight.validation_policy_digest(
-                spec, user, registration, owner_id, slots)
+                spec, user, registration, owner_id, slots, labels.get(_workspace.CONTROL_NAMESPACE_LABEL))
         else:
             digest = _preflight.fingerprint(spec)
         try:

@@ -1,5 +1,6 @@
 """Render the same owner request through both Helm levels and the stock component charts."""
 import copy
+import hashlib
 import importlib.util
 from pathlib import Path
 import json
@@ -540,7 +541,7 @@ def test_foundation_can_be_reviewed_without_placeholder_approval_or_workload():
     assert any(o.get("spec", {}).get("source", {}).get("path") == "charts/openshell-saw-kubernetes" for o in docs)
 
 
-def pull_grant_render(image, mode="container"):
+def pull_grant_render(image, mode="container", control_namespace=None):
     site = copy.deepcopy(SITE)
     if mode == "kata":
         site["kataRuntimeClass"] = {"name": "kata", "uid": "11111111-1111-4111-8111-111111111111",
@@ -548,6 +549,8 @@ def pull_grant_render(image, mode="container"):
         site["automaticEnrollment"]["reference"].update(sandboxPlacement="a" * 64, sandboxPlacementBinding="b" * 64)
     site["subjects"] = {"saw-portal-relay-subject": "22222222-2222-4222-8222-222222222222"}
     site["automaticEnrollment"]["image"] = image
+    if control_namespace:
+        site["controlNamespace"] = control_namespace
     site["enrollment"] = dict(
         registration=REG, image=image, buildNamespace="builds", revision="1" * 40,
         relay={"gatewayCA": "fixture-ca"},
@@ -567,10 +570,12 @@ def pull_grant_render(image, mode="container"):
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
-def test_enrolled_relay_shares_control_and_runtime_policies_stay_scoped(mode):
+@pytest.mark.parametrize("stable", [False, True])
+def test_enrolled_relay_shares_control_and_runtime_policies_stay_scoped(mode, stable):
     runtime = "saw-" + U
-    control = "saw-ctl-" + REG
-    resources = pull_grant_render("ghcr.io/example/runtime@sha256:" + "b" * 64, mode)
+    control = "saw-ctl-" + (hashlib.sha256(U.encode()).hexdigest()[:20] if stable else REG)
+    resources = pull_grant_render("ghcr.io/example/runtime@sha256:" + "b" * 64, mode,
+                                 control_namespace=control if stable else None)
     relay, = [o for o in resources if o["kind"] == "Application"
               and o["spec"]["source"]["path"] == "charts/saw-workspace-relay"]
     assert relay["spec"]["destination"]["namespace"] == control

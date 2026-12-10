@@ -1,4 +1,6 @@
 import shutil
+from hashlib import sha256
+from runpy import run_path
 import socket
 import subprocess
 import sys
@@ -11,6 +13,20 @@ from helm_cache import run_helm
 
 CHART = Path(__file__).resolve().parents[2] / "charts/saw-workspace-relay"
 pytestmark = [pytest.mark.ci_external, pytest.mark.skipif(not shutil.which("helm"), reason="Helm required")]
+
+
+def test_public_identity_binding_is_scoped_to_the_registration_and_owner():
+    check = run_path(str(CHART / "files/identity.py"))["valid_publication"]
+    registration = "0123456789abcdef"
+    legacy = "saw-ctl-" + registration
+    stable = "saw-ctl-" + sha256(b"alice").hexdigest()[:20]
+    client = "saw-portal-" + registration
+    name = "saw-portal-relay-subject"
+    assert check(legacy, name, client, "saw-alice")
+    assert check(stable, name, client, "saw-alice", registration)
+    assert not check(stable, name, client, "saw-alice")
+    assert not check(stable, name, client, "saw-bob", registration)
+    assert not check(stable, name, client, "saw-alice", "fedcba9876543210")
 
 
 @pytest.mark.parametrize("ca_bundle", ["", "public-issuer-ca-pem"])

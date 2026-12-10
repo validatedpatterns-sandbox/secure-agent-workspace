@@ -5,7 +5,7 @@
 {{- if not (regexMatch (include "portal.revisionPattern" $) ($r.revision | default "")) }}{{ fail "relay revision must be a full Git commit SHA (only autoApprove sites may follow a branch)" }}{{ end }}
 {{- $u := .Values.owner }}
 {{- $reg := .Values.registration }}
-{{- $ctl := printf "saw-ctl-%s" $reg }}
+{{- $ctl := include "portal.controlNamespace" . }}
 {{- $targets := include "portal.targets" . | fromJson }}
 {{- range $target := $targets }}{{- if $target.ui }}
 {{- $rid := $target.relayID }}
@@ -34,6 +34,7 @@ spec:
         paused: {{ eq $site.desiredState "Stopped" }}
         {{- end }}
         publishSubject: {{ $site.automaticEnrollment | empty | not }}
+        workspaceRegistration: {{ $reg | quote }}
         publicSubjectMap: {{ $target.subjectMap }}
         cleanupRegistration: {{ $rid | quote }}
         clientID: saw-portal-{{ $rid }}

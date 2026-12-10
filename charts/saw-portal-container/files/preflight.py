@@ -98,7 +98,7 @@ def fingerprint(value):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def validation_policy_digest(spec, owner, registration, installation_id, slot_keys):
+def validation_policy_digest(spec, owner, registration, installation_id, slot_keys, control_namespace=None):
     """Hash a live workspace policy with only registration names normalized."""
     if (not isinstance(spec, dict) or not isinstance(owner, str) or not owner
             or not isinstance(registration, str) or not re.fullmatch(r"[a-f0-9]{16}", registration)
@@ -110,7 +110,11 @@ def validation_policy_digest(spec, owner, registration, installation_id, slot_ke
     text = json.dumps(spec, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     if "@SAW_" in text:
         raise PreflightError("BoundaryApprovalInvalid")
-    text = text.replace("saw-ctl-" + registration, "@SAW_CONTROL_NS@")
+    legacy = "saw-ctl-" + registration
+    stable = "saw-ctl-" + hashlib.sha256(owner.encode()).hexdigest()[:20]
+    if control_namespace not in (None, legacy, stable):
+        raise PreflightError("BoundaryApprovalInvalid")
+    text = text.replace(control_namespace or legacy, "@SAW_CONTROL_NS@")
     text = text.replace(installation_id, "@SAW_INSTALLATION@")
     for slot in slot_keys:
         relay = (hashlib.sha256((registration + "/" + slot).encode()).hexdigest()[:16]

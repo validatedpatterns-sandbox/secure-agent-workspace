@@ -203,7 +203,8 @@ def check_live_boundary_approval(site, mode, user):
             raise preflight_checks.PreflightError("BoundaryPolicyUnavailable")
         if normalize:
             digest = preflight_checks.validation_policy_digest(
-                obj["spec"], owner, user["registration"], user["installationID"], slots)
+                obj["spec"], owner, user["registration"], user["installationID"], slots,
+                labels.get(workspace.CONTROL_NAMESPACE_LABEL))
         else:
             digest = preflight_checks.fingerprint(obj["spec"])
         preflight_checks.verify_boundary_hash(reference, key, digest)

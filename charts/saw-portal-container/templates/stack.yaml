@@ -6,7 +6,7 @@
 {{- $u := .Values.owner }}
 {{- $reg := .Values.registration }}
 {{- $runtime := .Release.Namespace }}
-{{- $trusted := printf "saw-ctl-%s" $reg }}
+{{- $trusted := include "portal.controlNamespace" . }}
 {{- $archive := printf "saw-history-%s" $reg }}
 {{- $g := .Values.global }}
 {{- $ownerID := required "installationID required" .Values.installationID }}

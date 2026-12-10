@@ -116,6 +116,7 @@ def native_allowance(config, api, registration):
                 "hardware": config["hardware"], "runtimeClass": runtime, "ownerIssuer": owner["issuer"],
                 "registrationID": rid, "initdataSHA256": registration["initdataSHA256"]}.items())):
         raise BridgeError("immutable native enrollment does not match the reviewed registration")
+    verify_supervisor_egress(config, api, ns, gateway)
     proof = rollout_ready(config, api)
     return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
             "metadata": {"name": config["trusteeName"] + "-supervisors-" + rid,
@@ -127,6 +128,42 @@ def native_allowance(config, api, registration):
                          "podSelector": {"matchLabels": {"openshell.ai/boundary-role": "supervisor",
                              "openshell.ai/gateway-id": gateway, "openshell.ai/managed-by": "openshell"}}}],
                          "ports": [{"protocol": "TCP", "port": 8080}]}]}}
+
+
+def verify_supervisor_egress(config, api, namespace, gateway):
+    """Require the live managed KBS destination before rendering native ingress.
+
+    The Service is HTTPS 443; OVN applies the pod peer at backend TCP 8080.
+    This verifies the declared path, not connectivity or every cluster policy.
+    """
+    name = f"saw-{namespace}-runtime-egress"
+    policy = api.request("GET", "/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/" + name)
+    spec = policy.get("spec", {})
+    subject = {"pods": {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+        "podSelector": {"matchLabels": {"openshell.ai/boundary-role": "supervisor",
+                                       "openshell.ai/gateway-id": gateway}}}}
+    if policy.get("metadata", {}).get("deletionTimestamp") or spec.get("subject") != subject:
+        raise BridgeError("supervisor KBS egress source does not match the registration")
+    expected = {"name": "trustee-kbs", "action": "Pass", "to": [{"pods": {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": config["namespace"]}},
+        "podSelector": {"matchLabels": {"app": "kbs"}}}}],
+        "ports": [{"portNumber": {"protocol": "TCP", "port": 8080}}]}
+    for rule in spec.get("egress", []):
+        if rule.get("action") == "Deny":
+            break
+        candidate = dict(rule)
+        candidate["name"] = expected["name"]
+        backend = expected["ports"][0]
+        service = {"portNumber": {"protocol": "TCP", "port": 443}}
+        # Existing reviewed registrations may explicitly name both the
+        # Service and backend ports. Checking them must not invalidate their
+        # immutable boundary solely because the rule has a different name.
+        if candidate.get("ports") in ([backend], [service, backend], [backend, service]):
+            candidate["ports"] = [backend]
+        if candidate == expected:
+            return
+    raise BridgeError("supervisor KBS egress requires the reviewed destination before any deny")
 
 
 def main():
@@ -143,7 +180,8 @@ def main():
                     if args.native_registration else allowance(config, OC(), args.cidr))
         with args.output.open("x") as output:
             output.write(json.dumps(manifest, indent=2) + "\n")
-        print("Reviewed configuration is deployed; inspect the generated workload allowance before applying.")
+        print("Reviewed configuration is deployed; inspect the generated workload allowance before applying. "
+              "Live guest connectivity must still be verified with all workspace policies enabled.")
     except (BridgeError, ConfidentialError, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
         print("Workload access refused: configuration, rollout or source addresses are not ready", file=sys.stderr)
         return 1

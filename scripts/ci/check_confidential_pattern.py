@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render both optional-Trustee states through the real clustergroup chart."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -115,13 +116,34 @@ def check(chart, directory):
             flags = ["--set", "global.confidential.enabled=true", "--set-string", "global.confidential.hardware=" + hardware,
                      "--set", "global.multiSourceSupport=" + multi,
                      "--set", "global.vpArgoNamespace=vp-gitops", "--set", "global.repoURL=https://github.com/example/saw.git",
-                     "--set", "global.targetRevision=main"]
+                     "--set", "global.targetRevision=main", "--set", "global.clusterDomain=cluster.example.com"]
             if multi == "true":
-                for name in ("saw-kata", "saw-trustee"):
+                for name in ("saw-kata", "saw-trustee", "saw-users", "openshell-rhdh"):
                     flags += ["--set", "clusterGroup.applications." + name + ".chartVersion=main"]
             overlays = ["-f", ROOT / "overrides/values-confidential.yaml", "-f",
                         ROOT / ("overrides/values-confidential-" + hardware + ".yaml")]
             docs = helm("template", "saw", chart, "--namespace", "vp-gitops", *base, *overlays, *flags)
+            # Installation parameters must survive the real parent chart, not
+            # only a direct render of RHDH. clustergroup's nested global values
+            # can otherwise stringify booleans before the generator sees them.
+            for name in ("saw-users", "openshell-rhdh"):
+                app, = [x for x in docs if x["kind"] == "Application" and x["metadata"]["name"] == name]
+                sources = app["spec"].get("sources") or [app["spec"]["source"]]
+                source, = [x for x in sources if x.get("path") == "charts/" + name]
+                params = {x["name"]: x for x in source["helm"]["parameters"]}
+                assert params["global.confidential.enabled"]["value"] == "true"
+                assert not params["global.confidential.enabled"].get("forceString")
+                assert params["global.confidential.hardware"]["value"] == hardware
+                assert params["global.confidential.airgap"]["value"] == "false"
+                assert not params["global.confidential.airgap"].get("forceString")
+                if name == "openshell-rhdh":
+                    portal = render_child(source, "rhdh")
+                    deployment, = [x for x in portal if x["kind"] == "Deployment"
+                                   and x["metadata"]["name"] == "saw-workspaces-generator"]
+                    value, = [e["value"] for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+                              if e["name"] == "SAW_USERS_VALUES"]
+                    assert json.loads(value)["global"]["confidential"] == {
+                        "enabled": True, "hardware": hardware, "airgap": False}
             for name, namespace in (("saw-kata", "openshift-sandboxed-containers-operator"),
                                     ("saw-trustee", "trustee-operator-system")):
                 app, = [x for x in docs if x["kind"] == "Application" and x["metadata"]["name"] == name]

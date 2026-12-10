@@ -149,6 +149,17 @@ clusterGroup:
         - name: global.webSearch.enabled
           value: '{{ .Values.global.webSearch.enabled }}'
           forceString: true
+        # Carry install-time confidential settings into static registrations.
+        # They may differ from the defaults committed in values-global.yaml.
+        - name: global.confidential.enabled
+          value: '{{ .Values.global.confidential.enabled }}'
+          forceString: false
+        - name: global.confidential.hardware
+          value: '{{ .Values.global.confidential.hardware }}'
+          forceString: true
+        - name: global.confidential.airgap
+          value: '{{ .Values.global.confidential.airgap }}'
+          forceString: false
       syncPolicy:
         automated:
           prune: true
@@ -167,6 +178,18 @@ clusterGroup:
         # and portal.deploymentModes come from the same files as saw-users.
         - /overrides/saw-container-defaults.yaml
         - /overrides/saw-users.yaml
+      overrides:
+        # The portal generator must receive the same operator selection as
+        # static saw-users registrations before projecting workspace values.
+        - name: global.confidential.enabled
+          value: '{{ .Values.global.confidential.enabled }}'
+          forceString: false
+        - name: global.confidential.hardware
+          value: '{{ .Values.global.confidential.hardware }}'
+          forceString: true
+        - name: global.confidential.airgap
+          value: '{{ .Values.global.confidential.airgap }}'
+          forceString: false
     # Kata runtime for Kata workspaces. Reboots the selected workers when
     # enabled (charts/saw-kata); off by default.
     saw-kata:

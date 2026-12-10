@@ -934,17 +934,34 @@ def test_a_generic_slot_refuses_model_selection():
         _slot({"toolGate": False, "modelInput": "inference.model"})
 
 
-def test_confidential_supervisor_uses_kbs_without_workspace_credential_secrets():
+def confidential_site(hardware="amd-snp"):
     site = copy.deepcopy(SITE)
     site["kataRuntimeClass"] = {"name": "saw-kata", "uid": "11111111-1111-4111-8111-111111111111", "sha256": "a" * 64}
-    site["supervisorRuntimeClass"] = "kata-cc"
+    runtime = "kata-remote" if hardware == "azure-peerpods" else "kata-cc"
+    site["supervisorRuntimeClass"] = runtime
     site["automaticEnrollment"]["autoApprove"] = True
-    site["confidential"] = {"hardware": "amd-snp", "runtimeClass": {"name": "kata-cc", "uid": "operator-id", "sha256": "b" * 64},
+    site["confidential"] = {"hardware": hardware, "runtimeClass": {"name": runtime, "uid": "operator-id", "sha256": "b" * 64},
         "ownerIssuer": "https://issuer.example", "registrationID": REG, "initdataSHA256": "c" * 64, "bindings": []}
     site["confidentialSupervisors"] = {slot: {"image": "example.test/supervisor@sha256:" + "d" * 64,
         "init_data": "H4sIapproved", "bootstrap_json": '{"schemaVersion":2}'} for slot in site["targets"]}
-    docs = render("saw-portal-container", U, "saw-"+U, dict(site=site, owner=U, ownerSubject=site["subject"],
-        registration=REG, installationID=user()["installationID"], vaultPrefix=user()["vaultPrefix"], **{"global": {**GLOBAL, "confidential": {"enabled": True, "hardware": "amd-snp"}}}))
+    site["stack"]["policy"]["values"]["network"]["egress"].append({
+        "name": "trustee-kbs", "to": [{"pods": {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "trustee-operator-system"}},
+            "podSelector": {"matchLabels": {"app": "kbs"}}}}],
+        "ports": [{"portNumber": {"protocol": "TCP", "port": 8080}}]})
+    return site
+
+
+def confidential_values(site):
+    return dict(site=site, owner=U, ownerSubject=site["subject"], registration=REG,
+        installationID=user()["installationID"], vaultPrefix=user()["vaultPrefix"],
+        **{"global": {**GLOBAL, "confidential": {"enabled": True, "hardware": site["confidential"]["hardware"]}}})
+
+
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+def test_confidential_supervisor_uses_kbs_without_workspace_credential_secrets(hardware):
+    site = confidential_site(hardware)
+    docs = render("saw-portal-container", U, "saw-"+U, confidential_values(site))
     assert not any(o["kind"] == "ExternalSecret" for o in docs)
     apps = {o["spec"]["source"]["path"]: o for o in docs if o["kind"] == "Application"}
     gateway = child(apps["charts/openshell-saw-kubernetes"])
@@ -952,5 +969,57 @@ def test_confidential_supervisor_uses_kbs_without_workspace_credential_secrets()
     assert "confidential_mode = true" in config
     assert "bootstrap_json = " in config and "init_data = " in config
     policy = child(apps["charts/saw-runtime-policies"])
+    anp, = [o for o in policy if o["kind"] == "AdminNetworkPolicy"]
+    assert anp["spec"]["subject"]["pods"]["podSelector"]["matchLabels"] == {
+        "openshell.ai/boundary-role": "supervisor", "openshell.ai/gateway-id": U}
+    rules = anp["spec"]["egress"]
+    kbs, = [rule for rule in rules if rule["name"] == "trustee-kbs"]
+    assert kbs == {"action": "Pass", **site["stack"]["policy"]["values"]["network"]["egress"][-1]}
+    assert rules.index(kbs) < next(i for i, rule in enumerate(rules) if rule["action"] == "Deny")
     checks = [v["expression"] for o in policy if o["kind"] == "ValidatingAdmissionPolicy" for v in o["spec"]["validations"]]
     assert any("cc_init_data" in check and "SAW_CONFIDENTIAL_BOOTSTRAP_JSON" in check for check in checks)
+
+
+@pytest.mark.parametrize("failure", ["missing", "namespace-wide", "every-pod", "every-port"])
+def test_confidential_enrollment_requires_narrow_supervisor_kbs_egress(failure):
+    site = confidential_site()
+    rules = site["stack"]["policy"]["values"]["network"]["egress"]
+    if failure == "missing": rules.pop()
+    elif failure == "namespace-wide": rules[-1]["to"] = [{"namespaces": {"matchLabels": {"kubernetes.io/metadata.name": "trustee-operator-system"}}}]
+    elif failure == "every-pod": rules[-1]["to"][0]["pods"]["podSelector"] = {}
+    elif failure == "every-port": rules[-1]["ports"] = []
+    with pytest.raises(AssertionError, match="confidential.*trustee-kbs"):
+        render("saw-portal-container", U, "saw-"+U, confidential_values(site))
+
+
+@pytest.mark.parametrize("prepublished", [False, True])
+def test_confidential_registration_must_match_before_rendering_or_reusing_enrollment(prepublished):
+    site = confidential_site()
+    if prepublished:
+        site["enrollment"] = {"registration": REG, "intent": {"bindings": {
+            "confidential": {**site["confidential"], "registrationID": "f" * 16}}}}
+    else:
+        site["confidential"]["registrationID"] = "f" * 16
+    with pytest.raises(AssertionError, match="confidential.*registration"):
+        render("saw-portal-container", U, "saw-"+U, confidential_values(site))
+
+
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+def test_rhdh_confidential_settings_reach_the_generated_workspace_composition(hardware):
+    site = confidential_site(hardware)
+    settings = {"enabled": True, "hardware": hardware, "airgap": False}
+    docs = render("openshell-rhdh", "portal", "rhdh", {
+        "global": {**GLOBAL, "confidential": settings},
+        "portal": {"deploymentModes": ["vm", "kata"], "containerSites": {U: site}}})
+    generator, = [o for o in docs if o["kind"] == "Deployment" and o["metadata"]["name"] == "saw-workspaces-generator"]
+    defaults = json.loads(next(e["value"] for e in generator["spec"]["template"]["spec"]["containers"][0]["env"]
+                              if e["name"] == "SAW_USERS_VALUES"))
+    assert defaults["global"]["confidential"] == settings
+    owner = user()
+    owner["values"]["deployment"]["mode"] = "kata"
+    defaults["users"] = [owner]
+    users = render("saw-users", "portal-ws-"+U, "saw-portal", defaults)
+    composition, = [o for o in users if o.get("spec", {}).get("source", {}).get("path") == "charts/saw-portal-container"]
+    apps = child(composition)
+    policy, = [o for o in apps if o.get("spec", {}).get("source", {}).get("path") == "charts/saw-runtime-policies"]
+    assert any(o["kind"] == "AdminNetworkPolicy" for o in child(policy))

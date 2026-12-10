@@ -236,12 +236,16 @@ credentials and mirror rules are not automatically inherited by a guest.
 
 Approve each supervisor's resource using the existing PR2 identity:
 `[installationID, owner.issuer, owner.subject, registrationID, supervisor, inference]`.
-Its resource is `default/saw-cc-<56 hex>/value`. Do not use one shared
+Its resource name is `saw-cc-<56 hex>`. The full KBS request path is
+`default/saw-cc-<56 hex>/value`, used by CDH as
+`kbs:///default/saw-cc-<56 hex>/value`. Do not use one shared
 `default/saw/<key>` resource for different registrations.
 
 An approved reference bundle contains `schemaVersion: 1`, `hardware`,
 `releaseImage` with digest, `sourceRevision`, `expires`, `referenceValues` and
-`registrations`. Each registration records the exact `resource`,
+`registrations`. Set `registrations[].resource` to the short resource name
+`saw-cc-<56 hex>`; the bundle validator rejects the full KBS request path in this
+field. Each registration also records the exact
 `registrationID`, immutable `owner`, `initdataSHA256` and platform-specific
 `initData`. Use `scripts/confidential-reference-bundle.py --help` to assemble
 reviewed outputs. It rejects partial, expired and mismatched approvals and

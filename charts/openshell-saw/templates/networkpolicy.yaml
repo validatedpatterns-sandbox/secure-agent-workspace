@@ -8,11 +8,6 @@
 {{- range $importTargets -}}
   {{- if not (has .port $cdiPorts) -}}{{- $cdiPorts = append $cdiPorts .port -}}{{- end -}}
 {{- end -}}
-{{- $globalGovernance := (.Values.global | default dict).governance | default dict -}}
-{{- $engine := $globalGovernance.engine | default (.Values.governance.engine | default "interceptor") -}}
-{{- if not (has $engine (list "interceptor" "apf")) -}}
-  {{- fail (printf "governance engine must be interceptor or apf, not %q" $engine) -}}
-{{- end -}}
 {{- if not (kindIs "slice" $np.extraEgress) -}}
   {{- fail "networkPolicy.extraEgress must be a list of NetworkPolicy rules" -}}
 {{- end -}}
@@ -96,21 +91,7 @@ spec:
         - {protocol: TCP, port: 8081}
     {{- end }}
     {{- if $np.allow.governanceInterceptor }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.governance.namespace | quote }}
-          podSelector:
-            matchLabels:
-              {{- if eq $engine "apf" }}
-              app.kubernetes.io/name: apf
-              app.kubernetes.io/instance: governance-interceptor
-              {{- else }}
-              app.kubernetes.io/name: governance-interceptor
-              {{- end }}
-      ports:
-        - protocol: TCP
-          port: {{ .Values.governance.port }}
+{{ include "openshell-sandbox.governanceEgress" . | indent 4 }}
     {{- end }}
     {{- range $np.extraEgress }}
     - {{ toYaml . | nindent 6 | trim }}
@@ -140,6 +121,9 @@ spec:
         - {protocol: TCP, port: 8081}
   egress:
 {{ include "openshell-sandbox.commonEgressRules" (list . (list 443)) | indent 4 }}
+    {{- if and .Values.credentialProxy.runtimeCatalog $np.allow.governanceInterceptor }}
+{{ include "openshell-sandbox.governanceEgress" . | indent 4 }}
+    {{- end }}
     {{- range $np.extraEgress }}
     - {{ toYaml . | nindent 6 | trim }}
     {{- end }}

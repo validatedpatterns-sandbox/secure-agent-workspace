@@ -19,16 +19,18 @@ def peers(output):
     return obj['spec']['ingress'][0]['from']
 
 
-def test_default_stays_vm_only_and_opt_in_adds_exact_combined_selector():
+def test_vm_proxy_and_opt_in_kubernetes_gateway_ingress_is_scoped():
     baseline = render()
     assert baseline.returncode == 0, baseline.stderr
     old = peers(baseline.stdout)
-    assert len(old) == 2
+    assert len(old) == 3
+    assert old[2] == {'namespaceSelector': {'matchLabels': {'openshell.pattern/saw': 'true'}},
+                      'podSelector': {'matchLabels': {'openshell.pattern/role': 'credential-proxy'}}}
     result = render('--set', 'kubernetesGateways[0].namespace=saw-k8s-test', '--set', 'kubernetesGateways[0].gatewayId=saw-k8s-test')
     assert result.returncode == 0, result.stderr
     new = peers(result.stdout)
-    assert new[:2] == old
-    assert new[2:] == [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'saw-k8s-test'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/instance': 'saw-k8s-test', 'openshell.pattern/role': 'gateway'}}}]
+    assert new[:3] == old
+    assert new[3:] == [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'saw-k8s-test'}}, 'podSelector': {'matchLabels': {'app.kubernetes.io/instance': 'saw-k8s-test', 'openshell.pattern/role': 'gateway'}}}]
 
 
 @pytest.mark.parametrize('namespace,gateway', [('', 'test'), ('test', ''), ('*', 'test'), ('test', '*'), ('a' * 64, 'test'), ('test', 'a' * 20)])

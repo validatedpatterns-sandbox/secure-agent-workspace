@@ -3,10 +3,8 @@ package config
 import (
 	"context"
 	"encoding/json"
-
 	"errors"
 	"fmt"
-	"github.com/validatedpatterns-sandbox/secure-agent-workspace/credential-proxy/internal/oauth"
 	"net"
 	"net/url"
 	"os"
@@ -14,25 +12,34 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/validatedpatterns-sandbox/secure-agent-workspace/credential-proxy/internal/oauth"
 )
 
 // The ConfigMap contains policy, never credential values. The projected Secret
 // files are read again for each request so kubelet's atomic symlink swaps are
 // visible without restarting the proxy.
 type Policy struct {
-	MarkerPrefix string              `json:"markerPrefix"`
-	AllowHosts   []string            `json:"allowHosts"`
-	Profiles     map[string][]string `json:"profiles"`
-	Bindings     []Binding           `json:"bindings"`
+	MarkerPrefix string    `json:"markerPrefix"`
+	AllowHosts   []string  `json:"allowHosts"`
+	Bindings     []Binding `json:"bindings"`
 }
 
-type Refresh = oauth.Refresh
-
 type Binding struct {
-	Refresh   *Refresh `json:"refresh,omitempty"`
+	Refresh   bool     `json:"refresh,omitempty"`
 	Secret    string   `json:"secret"`
 	Key       string   `json:"key"`
 	Providers []string `json:"providers"`
+}
+
+type Profile struct {
+	Hosts   []string
+	Refresh map[string]oauth.Refresh
+}
+
+type CatalogStatus struct {
+	Revision string `json:"catalogRevision"`
+	Stale    bool   `json:"catalogStale"`
 }
 
 type Resolved struct {
@@ -50,10 +57,15 @@ type Store struct {
 	secretsDir string
 	mu         sync.RWMutex
 	policy     Policy
+	profiles   map[string]Profile
+	status     CatalogStatus
 }
+
+var ErrCatalogUnavailable = errors.New("credential catalog unavailable")
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*[a-z0-9]$|^[a-z0-9]$`)
 var keyRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var dnsLabelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 func New(path, secretsDir string) (*Store, error) {
 	s := &Store{path: path, secretsDir: secretsDir, Broker: &oauth.Broker{}}
@@ -75,55 +87,15 @@ func (s *Store) Reload() error {
 	if p.MarkerPrefix == "" || !keyRE.MatchString(p.MarkerPrefix) {
 		return errors.New("invalid marker prefix")
 	}
-	if len(p.AllowHosts) == 0 || len(p.Bindings) == 0 {
-		return errors.New("allowHosts and bindings are required")
-	}
 	for _, h := range p.AllowHosts {
-		if !validPattern(h) {
+		if !validDNSHost(h) {
 			return fmt.Errorf("invalid allow host %q", h)
-		}
-	}
-	for typ, hosts := range p.Profiles {
-		if !nameRE.MatchString(typ) {
-			return fmt.Errorf("invalid provider type %q", typ)
-		}
-		for _, h := range hosts {
-			if !validPattern(h) {
-				return fmt.Errorf("invalid profile host %q", h)
-			}
 		}
 	}
 	seen := map[string]bool{}
 	for _, b := range p.Bindings {
-		if !nameRE.MatchString(b.Secret) || !keyRE.MatchString(b.Key) || len(b.Providers) == 0 {
+		if !nameRE.MatchString(b.Secret) || !validKey(b.Key) || len(b.Providers) == 0 {
 			return errors.New("invalid credential binding")
-		}
-		if b.Refresh != nil {
-			spec := b.Refresh
-			u, err := url.Parse(spec.TokenURL)
-			if err != nil || u.Scheme != "https" || !validDNSHost(u.Hostname()) ||
-				strings.Contains(u.Hostname(), "*") || u.User != nil || u.RawQuery != "" ||
-				u.ForceQuery || u.Fragment != "" || strings.Contains(spec.TokenURL, "#") ||
-				(u.Port() != "" && u.Port() != "443") ||
-				spec.Strategy != "oauth2_refresh_token" || len(b.Providers) != 1 ||
-				spec.RefreshBeforeSeconds < 0 || spec.RefreshBeforeSeconds >= spec.MaxLifetimeSeconds ||
-				spec.MaxLifetimeSeconds > 86400 {
-				return errors.New("invalid refresh binding")
-			}
-			allowed := false
-			for _, h := range p.AllowHosts {
-				if MatchHost(u.Hostname(), h) {
-					allowed = true
-				}
-			}
-			if !allowed {
-				return errors.New("refresh token host is not allowlisted")
-			}
-			for _, key := range []string{spec.Material.ClientID, spec.Material.ClientSecret, spec.Material.RefreshToken} {
-				if !keyRE.MatchString(key) || key == "." || key == ".." {
-					return errors.New("invalid refresh material key")
-				}
-			}
 		}
 		marker := p.MarkerPrefix + "." + b.Secret + "." + b.Key
 		if seen[marker] {
@@ -131,11 +103,8 @@ func (s *Store) Reload() error {
 		}
 		seen[marker] = true
 		for _, typ := range b.Providers {
-			if _, ok := p.Profiles[typ]; !ok {
-				// A custom URL may be the only endpoint of this provider.
-				if !nameRE.MatchString(typ) {
-					return fmt.Errorf("invalid provider type %q", typ)
-				}
+			if !nameRE.MatchString(typ) {
+				return fmt.Errorf("invalid provider type %q", typ)
 			}
 		}
 	}
@@ -145,115 +114,130 @@ func (s *Store) Reload() error {
 	return nil
 }
 
-func (s *Store) Prefix() string {
+func (s *Store) CatalogStatus() CatalogStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.policy.MarkerPrefix
+	return s.status
+}
+
+func (s *Store) SetCatalog(revision string, profiles map[string]Profile) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status.Revision != revision {
+		s.profiles = profiles
+	}
+	s.status = CatalogStatus{Revision: revision}
+}
+
+func (s *Store) CatalogFailed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.status.Stale = true
 }
 
 func (s *Store) Snapshot() (Policy, []Resolved, error) {
 	s.mu.RLock()
-	p := s.policy
+	p, profiles, revision := s.policy, s.profiles, s.status.Revision
 	s.mu.RUnlock()
-	resolved := make([]Resolved, 0, len(p.Bindings))
-	for _, b := range p.Bindings {
-		base := filepath.Join(s.secretsDir, b.Secret)
-		var value []byte
-		var err error
-		if b.Refresh != nil {
-			_, err = oauth.ReadMaterial(*b.Refresh, base)
-		} else {
-			value, err = os.ReadFile(filepath.Join(base, b.Key))
-		}
-		if err != nil {
-			return p, nil, fmt.Errorf("Secret %s key %s is missing or empty", b.Secret, b.Key)
-		}
-		providerRaw, _ := os.ReadFile(filepath.Join(base, "provider"))
-		typ := strings.TrimSpace(string(providerRaw))
-		types := b.Providers
-		if typ != "" {
-			permitted := false
-			for _, candidate := range b.Providers {
-				if candidate == typ {
-					permitted = true
-				}
-			}
-			if !permitted {
-				return p, nil, fmt.Errorf("Secret %s has no allowed provider type", b.Secret)
-			}
-			types = []string{typ}
-		}
-		// With no provider discriminator the cluster-owned binding permits
-		// every listed type; an explicit provider narrows that host set.
-		hosts := []string{}
-		seen := map[string]bool{}
-		for _, candidate := range types {
-			for _, host := range p.Profiles[candidate] {
-				if !seen[host] {
-					hosts = append(hosts, host)
-					seen[host] = true
-				}
-			}
-		}
-		plainHTTP := false
-		urlRaw, _ := os.ReadFile(filepath.Join(base, "url"))
-		if custom := strings.TrimSpace(string(urlRaw)); custom != "" {
-			u, err := url.Parse(custom)
-			if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-				(u.Scheme != "https" && u.Scheme != "http") {
-				return p, nil, fmt.Errorf("Secret %s has an invalid url", b.Secret)
-			}
-			if u.Scheme == "https" {
-				if (u.Port() != "" && u.Port() != "443") || !validPattern(strings.ToLower(u.Hostname())) ||
-					strings.Contains(u.Hostname(), "*") {
-					return p, nil, fmt.Errorf("Secret %s has an invalid HTTPS host or port", b.Secret)
-				}
-				hosts = append(hosts, strings.ToLower(u.Hostname()))
-			} else {
-				plainHTTP = true
-			}
-		}
-		// Keyless HTTP bypasses interception. It needs no resolved key and
-		// must not prevent the installer from starting the sandbox gateway.
-		if plainHTTP && (len(hosts) == 0 || strings.TrimSpace(string(value)) == "") {
-			continue
-		}
-		if b.Refresh == nil && strings.TrimSpace(string(value)) == "" {
-			return p, nil, fmt.Errorf("Secret %s key %s is missing or empty", b.Secret, b.Key)
-		}
-		if len(hosts) == 0 {
-			return p, nil, fmt.Errorf("Secret %s has no bound hosts", b.Secret)
-		}
-		var token func(context.Context) (string, error)
-		if b.Refresh != nil {
-			if s.Broker == nil {
-				return p, nil, errors.New("refresh broker unavailable")
-			}
-			spec, id := *b.Refresh, b.Secret+"/"+b.Key
-			token = func(ctx context.Context) (string, error) { return s.Broker.Token(ctx, id, spec, base) }
-		}
-		resolved = append(resolved, Resolved{Token: token,
-			Marker: p.MarkerPrefix + "." + b.Secret + "." + b.Key,
-			Secret: b.Secret, Key: b.Key, Hosts: hosts, Value: strings.TrimSpace(string(value)),
-		})
+	if revision == "" {
+		return p, nil, ErrCatalogUnavailable
 	}
-	return p, resolved, nil
+	resolved := make([]Resolved, 0, len(p.Bindings))
+	var failures []error
+	for _, b := range p.Bindings {
+		binding, err := s.resolve(p, profiles, b)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("binding %s/%s: %w", b.Secret, b.Key, err))
+		} else if binding != nil {
+			resolved = append(resolved, *binding)
+		}
+	}
+	return p, resolved, errors.Join(failures...)
 }
 
-func validPattern(host string) bool {
-	if strings.Count(host, "*") > 1 || strings.ContainsAny(host, "/:@ ") || net.ParseIP(host) != nil {
+func (s *Store) resolve(policy Policy, profiles map[string]Profile, binding Binding) (*Resolved, error) {
+	base := filepath.Join(s.secretsDir, binding.Secret)
+	providerRaw, err := os.ReadFile(filepath.Join(base, "provider"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("provider metadata unavailable")
+	}
+	providers := make(map[string]bool, len(binding.Providers))
+	for _, candidate := range binding.Providers {
+		providers[canonicalType(candidate)] = true
+	}
+	provider := canonicalType(strings.TrimSpace(string(providerRaw)))
+	if provider == "" && len(providers) == 1 {
+		for candidate := range providers {
+			provider = candidate
+		}
+	}
+	if !providers[provider] {
+		return nil, errors.New("Secret must select exactly one allowed provider type")
+	}
+	profile := profiles[provider]
+	resolved := &Resolved{Marker: policy.MarkerPrefix + "." + binding.Secret + "." + binding.Key,
+		Secret: binding.Secret, Key: binding.Key}
+	for _, host := range policy.AllowHosts {
+		for _, endpoint := range profile.Hosts {
+			if MatchHost(host, endpoint) {
+				resolved.Hosts = append(resolved.Hosts, host)
+				break
+			}
+		}
+	}
+	if !binding.Refresh {
+		value, readErr := os.ReadFile(filepath.Join(base, binding.Key))
+		resolved.Value = strings.TrimSpace(string(value))
+		if resolved.Value == "" || resolved.Value == "unused-key-for-keyless-provider" {
+			endpoint, _ := os.ReadFile(filepath.Join(base, "url"))
+			if readErr == nil && strings.HasPrefix(strings.TrimSpace(string(endpoint)), "http://") {
+				return nil, nil
+			}
+			return nil, errors.New("credential key missing or empty")
+		}
+		if len(resolved.Hosts) == 0 {
+			return nil, errors.New("no allowed profile hosts")
+		}
+		return resolved, nil
+	}
+	if len(resolved.Hosts) == 0 {
+		return nil, errors.New("no allowed profile hosts")
+	}
+	spec, exists := profile.Refresh[binding.Key]
+	if !exists || !validRefresh(policy, spec) {
+		return nil, errors.New("invalid or disallowed refresh specification")
+	}
+	if _, err := oauth.ReadMaterial(spec, base); err != nil {
+		return nil, errors.New("refresh material unavailable")
+	}
+	id := binding.Secret + "/" + binding.Key
+	resolved.Token = func(ctx context.Context) (string, error) { return s.Broker.Token(ctx, id, spec, base) }
+	return resolved, nil
+}
+
+func canonicalType(provider string) string {
+	if provider == "build" {
+		return "nvidia"
+	}
+	return provider
+}
+
+func validKey(key string) bool {
+	return keyRE.MatchString(key) && key != "." && key != ".."
+}
+
+func validRefresh(policy Policy, spec oauth.Refresh) bool {
+	issuer, err := url.Parse(spec.TokenURL)
+	if err != nil || issuer.Scheme != "https" || !validDNSHost(issuer.Hostname()) || issuer.User != nil ||
+		issuer.RawQuery != "" || issuer.ForceQuery || strings.Contains(spec.TokenURL, "#") ||
+		(issuer.Port() != "" && issuer.Port() != "443") || !Allowed(issuer.Hostname(), policy) ||
+		spec.Strategy != "oauth2_refresh_token" || spec.RefreshBeforeSeconds < 0 ||
+		spec.RefreshBeforeSeconds >= spec.MaxLifetimeSeconds || spec.MaxLifetimeSeconds > 86400 {
 		return false
 	}
-	if strings.Contains(host, "*") {
-		parts := strings.Split(host, ".")
-		if len(parts) < 3 || !strings.Contains(parts[0], "*") {
-			return false
-		}
-	}
-	return host == strings.ToLower(host) && strings.Contains(host, ".")
+	return validKey(spec.Material.ClientID) && validKey(spec.Material.ClientSecret) && validKey(spec.Material.RefreshToken)
 }
 
-// MatchHost uses one DNS label for *, like OpenShell's endpoint matching.
 func MatchHost(host, pattern string) bool {
 	host, pattern = strings.ToLower(host), strings.ToLower(pattern)
 	if host == pattern {
@@ -262,36 +246,38 @@ func MatchHost(host, pattern string) bool {
 	if !strings.Contains(pattern, "*") {
 		return false
 	}
-	h, p := strings.Split(host, "."), strings.Split(pattern, ".")
-	if len(h) != len(p) {
+	hostLabels, patternLabels := strings.Split(host, "."), strings.Split(pattern, ".")
+	if len(patternLabels) < 3 || len(hostLabels) < len(patternLabels) {
 		return false
 	}
-	for i := range h {
-		if !strings.Contains(p[i], "*") {
-			if h[i] != p[i] {
+	start := 0
+	if patternLabels[0] == "**" {
+		hostLabels = hostLabels[len(hostLabels)-len(patternLabels):]
+		start = 1
+	} else if len(hostLabels) != len(patternLabels) {
+		return false
+	}
+	for index := start; index < len(patternLabels); index++ {
+		label, match := hostLabels[index], patternLabels[index]
+		if !strings.Contains(match, "*") {
+			if label != match {
 				return false
 			}
 			continue
 		}
-		parts := strings.Split(p[i], "*")
-		if len(parts) != 2 || !strings.HasPrefix(h[i], parts[0]) || !strings.HasSuffix(h[i], parts[1]) || len(h[i]) < len(parts[0])+len(parts[1]) {
+		parts := strings.Split(match, "*")
+		if (index > 0 && match != "*") || len(parts) != 2 || !strings.HasPrefix(label, parts[0]) ||
+			!strings.HasSuffix(label, parts[1]) || len(label) < len(parts[0])+len(parts[1]) {
 			return false
 		}
 	}
 	return true
 }
 
-func Allowed(host string, p Policy, bindings []Resolved) bool {
-	for _, pattern := range p.AllowHosts {
-		if MatchHost(host, pattern) {
+func Allowed(host string, p Policy) bool {
+	for _, allowed := range p.AllowHosts {
+		if host == allowed {
 			return true
-		}
-	}
-	for _, b := range bindings {
-		for _, pattern := range b.Hosts {
-			if MatchHost(host, pattern) {
-				return true
-			}
 		}
 	}
 	return false
@@ -302,7 +288,7 @@ func validDNSHost(host string) bool {
 		return false
 	}
 	for _, label := range strings.Split(host, ".") {
-		if len(label) > 63 || !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`).MatchString(label) {
+		if len(label) > 63 || !dnsLabelRE.MatchString(label) {
 			return false
 		}
 	}

@@ -197,6 +197,7 @@ credentialProxy:
   # false mounts full provider Secrets into the VM (agent-process isolation
   # only; see docs/architecture-alignment.md); admin mTLS stays hardened.
   enabled: true
+  runtimeCatalog: false
   # Increase only after rotating/revoking credentials exposed in direct mode.
   keyGeneration: 1
   # credential-proxy source: de58f4c031a6256dc8e9ac54e857e5588bed6808

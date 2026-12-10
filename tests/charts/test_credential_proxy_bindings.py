@@ -24,6 +24,43 @@ def render(chart, *args):
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
+@pytest.mark.parametrize("engine", ["interceptor", "apf"])
+def test_runtime_proxy_renders_bindings_and_governance_network_without_mirror(tmp_path, engine):
+    chart = tmp_path / "chart"
+    shutil.copytree(SAW, chart, ignore=shutil.ignore_patterns("provider-profiles"))
+    docs = render(chart, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
+                  "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
+                  "--set", "credentialProxy.runtimeCatalog=true",
+                  "--set", f"global.governance.engine={engine}",
+                  "--set", "governance.namespace=governance-test,governance.port=17801",
+                  "--set-json", 'additionalProviderSecrets=["gmail","slack"]',
+                  "--set-json", 'credentialProxy.secrets=[{"name":"gmail","key":"access_token","providers":["gmail"],"refresh":true},'
+                  '{"name":"slack","key":"api_token","providers":["slack"]}]')
+    resources = {(item["kind"], item["metadata"]["name"]): item for item in docs}
+    config = resources["ConfigMap", "saw-test-credential-proxy-config"]
+    policy = json.loads(config["data"]["config.json"])
+    assert set(policy) == {"markerPrefix", "allowHosts", "bindings"}
+    assert policy["bindings"] == [
+        {"secret": "gmail", "key": "access_token", "providers": ["gmail"], "refresh": True},
+        {"secret": "slack", "key": "api_token", "providers": ["slack"], "refresh": False},
+    ]
+    deployment = resources["Deployment", "saw-test-credential-proxy"]
+    pod = deployment["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    container = pod["containers"][0]
+    assert container["env"] == [{"name": "SAW_GOVERNANCE_ENDPOINT",
+                                 "value": "http://governance-interceptor.governance-test.svc.cluster.local:17801"}]
+    assert container["readinessProbe"]["httpGet"]["path"] == "/readyz"
+    expected_selector = {"app.kubernetes.io/name": "governance-interceptor"}
+    if engine == "apf":
+        expected_selector = {"app.kubernetes.io/name": "apf", "app.kubernetes.io/instance": "governance-interceptor"}
+    assert {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "governance-test"}},
+                    "podSelector": {"matchLabels": expected_selector}}],
+            "ports": [{"protocol": "TCP", "port": 17801}]} in resources["NetworkPolicy", "saw-credential-proxy"]["spec"]["egress"]
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_proxy_policy_matches_all_keyed_profile_copies():
     docs = render(SAW, "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
                   "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))

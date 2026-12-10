@@ -1,4 +1,6 @@
+{{- if not .Values.credentialProxy.runtimeCatalog }}
 {{- include "openshell-sandbox.validateRefreshEgress" . -}}
+{{- end }}
 {{- /*
 Everything the in-guest installer needs except credentials. Attached to the
 VM as a read-only disk and mounted at /run/saw/installer on every boot, so
@@ -162,6 +164,10 @@ the gateway, which the interceptor serves. */ -}}
               "enabled" (eq (toString $trusted.enabled) "true")
               "cidrs" ($trusted.cidrs | default (list "127.0.0.1/32" "::1/128"))
               "deviceAutoApprove" (ne (toString $trusted.deviceAutoApprove) "false"))) }}
+{{- if .Values.credentialProxy.runtimeCatalog }}
+{{- $_ := set $config.credentialProxy "runtimeCatalog" true }}
+{{- $_ := set $config "refreshEgress" (dict "enabled" .Values.egress.enabled "allowHosts" (include "openshell-sandbox.egressHosts" . | fromJsonArray)) }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

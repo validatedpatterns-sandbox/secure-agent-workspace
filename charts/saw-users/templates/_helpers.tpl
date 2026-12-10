@@ -164,6 +164,13 @@ user's `values` on top. Nested maps merge; the user's keys win.
 {{- $base = mergeOverwrite $base $overlay -}}
 {{- $proxy := index $base "credentialProxy" | default dict -}}
 {{- $_ := set $proxy "enabled" (eq (include "saw-users.credentialProxyEnabled" .) "true") -}}
+{{- if hasKey $proxy "runtimeCatalog" -}}
+{{- $runtime := toString $proxy.runtimeCatalog -}}
+{{- if not (has $runtime (list "true" "false")) -}}
+{{- fail "credentialProxy.runtimeCatalog must be true or false" -}}
+{{- end -}}
+{{- $_ := set $proxy "runtimeCatalog" (eq $runtime "true") -}}
+{{- end -}}
 {{- $_ := set $base "credentialProxy" $proxy -}}
 {{- toYaml $base -}}
 {{- end -}}

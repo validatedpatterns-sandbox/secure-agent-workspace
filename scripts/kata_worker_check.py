@@ -10,15 +10,18 @@ def oc(*args):
     return subprocess.check_output(["oc", "--request-timeout=30s", *args], text=True)
 
 
-def workers(items):
+def workers(items, *, single_node=None):
     if not items:
         raise ValueError("worker selector matched no nodes")
+    if single_node is not None and (not isinstance(single_node, str) or not single_node
+            or len(items) != 1 or items[0].get("metadata", {}).get("name") != single_node):
+        raise ValueError("single-node approval must match exactly one named node")
     for node in items:
         meta = node["metadata"]
         labels = meta["labels"]
         roles = {k.removeprefix("node-role.kubernetes.io/") for k in labels
                  if k.startswith("node-role.kubernetes.io/")}
-        if "worker" not in roles or roles & {"master", "control-plane"}:
+        if "worker" not in roles or (roles & {"master", "control-plane"} and single_node is None):
             raise ValueError(f"{meta['name']}: selector must match dedicated workers only")
         if labels.get("kubernetes.io/arch") != "amd64":
             raise ValueError(f"{meta['name']}: this preflight qualifies x86_64 workers only")
@@ -38,14 +41,19 @@ if test -c /dev/kvm; then echo KVM; else echo missing-KVM; fi
 """
 
 
-def check(expected, selector):
+def check(expected, selector, *, single_node=None):
     selector = (selector or "").strip()
     expected = (expected or "").strip()
     if not selector or not expected:
         raise ValueError("set KATA_API_SERVER and KATA_NODE_SELECTOR")
     if oc("whoami", "--show-server").strip() != expected:
         raise ValueError("unexpected OpenShift API server")
-    names = workers(json.loads(oc("get", "nodes", "--selector", selector, "-o", "json"))["items"])
+    if single_node is not None:
+        all_nodes = json.loads(oc("get", "nodes", "-o", "json"))["items"]
+        if len(all_nodes) != 1 or all_nodes[0].get("metadata", {}).get("name") != single_node:
+            raise ValueError("single-node approval requires a cluster with exactly that one node")
+    names = workers(json.loads(oc("get", "nodes", "--selector", selector, "-o", "json"))["items"],
+                    single_node=single_node)
     ns = "openshift-machine-config-operator"
     passed = True
     for name in names:
@@ -69,7 +77,7 @@ def check(expected, selector):
 def main():
     selector = os.environ.get("KATA_NODE_SELECTOR", "").strip()
     expected = os.environ.get("KATA_API_SERVER", "").strip()
-    check(expected, selector)
+    check(expected, selector, single_node=os.environ.get("KATA_SINGLE_NODE") or None)
 
 
 if __name__ == "__main__":

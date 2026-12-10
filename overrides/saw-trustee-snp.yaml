@@ -1,0 +1,8 @@
+trustee:
+  hardware:
+    profile: amd-snp
+    baremetal: true
+    snp: true
+    tdx: false
+  tls:
+    serviceCA: true

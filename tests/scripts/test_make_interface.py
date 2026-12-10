@@ -961,6 +961,31 @@ def test_both_install_knobs_get_contiguous_parameter_indices():
         "--set-string", "main.extraParameters[1].value=false"]
 
 
+def test_confidential_install_propagates_all_five_parameters():
+    result = install_opts("GOVERNANCE_ENGINE=interceptor", "WEB_SEARCH_ENABLED=false",
+                          "INSTALL_WITH_TRUSTEE=true", "CONFIDENTIAL_HARDWARE=amd-snp",
+                          "CONFIDENTIAL_AIRGAP=true")
+    assert result.returncode == 0, result.stderr
+    fields = [("global.governance.engine", "interceptor"), ("global.webSearch.enabled", "false"),
+              ("global.confidential.enabled", "true"), ("global.confidential.hardware", "amd-snp"),
+              ("global.confidential.airgap", "true")]
+    expected = []
+    for i, (key, value) in enumerate(fields):
+        expected += ["--set", f"main.extraParameters[{i}].name={key}",
+                     "--set-string", f"main.extraParameters[{i}].value={value}"]
+    assert result.stdout.split() == expected
+
+
+@pytest.mark.parametrize("args", [
+    ["INSTALL_WITH_TRUSTEE=true"], ["INSTALL_WITH_TRUSTEE=maybe"],
+    ["CONFIDENTIAL_HARDWARE=amd-snp other"], ["CONFIDENTIAL_HARDWARE=%"],
+    ["CONFIDENTIAL_AIRGAP=maybe"], ["CONFIDENTIAL_HARDWARE="],
+])
+def test_invalid_confidential_install_fails_before_setup(args):
+    result = install_opts(*args)
+    assert result.returncode != 0
+
+
 @pytest.mark.parametrize("value", ["maybe", "", "true false"])
 def test_an_invalid_web_search_switch_stops_the_install(value):
     result = install_opts(f"WEB_SEARCH_ENABLED={value}")

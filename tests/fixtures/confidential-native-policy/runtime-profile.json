@@ -1,0 +1,6 @@
+{
+  "name": "crio-1.35-oci-1.3.0-v1",
+  "handler": "kata-snp",
+  "pauseImage": "quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:f74e945b6b49e42b07a9305993a9f0cc5a8d7e4f3fc1f2204a48eb8c174affc1",
+  "apiServiceIP": "172.30.0.1"
+}

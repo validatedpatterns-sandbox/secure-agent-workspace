@@ -231,6 +231,23 @@ def test_kata_uses_stock_workload_runtime_default_and_named_read():
          'resourceNames': ['saw-kata']}]
 
 
+def test_kata_supervisor_can_use_its_own_runtime_class():
+    docs = render('--set', 'deployment.mode=kata', '--set', 'kubernetes.workload.runtimeClassName=saw-kata',
+                  '--set', 'kubernetes.supervisor.runtimeClassName=kata-remote')
+    driver = config(docs)['drivers']['kubernetes']
+    assert driver['default_runtime_class_name'] == 'saw-kata'
+    assert driver['supervisor_runtime_class_name'] == 'kata-remote'
+    rules = docs['ClusterRole', 'saw-test-saw-test-gateway']['rules']
+    assert [r['resourceNames'] for r in rules if 'runtimeclasses' in r['resources']] == [['saw-kata', 'kata-remote']]
+
+
+@pytest.mark.parametrize('name', ['bad/class', 'Kata'])
+def test_kata_supervisor_runtime_class_must_be_a_name(name):
+    result = template('--set', 'deployment.mode=kata', '--set', 'kubernetes.workload.runtimeClassName=saw-kata',
+                      '--set', 'kubernetes.supervisor.runtimeClassName=' + name)
+    assert result.returncode != 0
+
+
 def test_container_supervisors_keep_the_default_runtime():
     driver = config(render())['drivers']['kubernetes']
     assert 'supervisor_runtime_class_name' not in driver

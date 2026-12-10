@@ -6,6 +6,9 @@ gatewayServiceAccount: ""
 sandboxServiceAccount: ""
 mode: container
 workloadRuntimeClassName: ""
+# Kata only: the supervisor's RuntimeClass when it differs from the
+# workload's (for example kata-remote, a confidential peer pod).
+supervisorRuntimeClassName: ""
 network:
   # Required administrator allocation, unique among overlapping ANPs (0..99).
   priority: null
@@ -32,3 +35,6 @@ ocsfEndpoint: ""
 agentTraceEndpoint: ""
 preparationImage: ""
 forwarderImage: ""
+
+# Public measured launch contract; empty keeps the stock supervisor boundary.
+confidentialSupervisors: {}

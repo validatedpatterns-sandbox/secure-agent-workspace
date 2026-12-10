@@ -74,7 +74,13 @@ data:
     # Kata: the supervisor gets its own Kata VM too (OpenShell >= 0.1.10),
     # separate from the workload's, so agent traffic is handled behind a
     # second guest kernel.
-    supervisor_runtime_class_name = {{ .Values.kubernetes.workload.runtimeClassName | quote }}
+    {{- /* kubernetes.supervisor.runtimeClassName may place it in another class
+    (a confidential peer pod); empty keeps the workload's. A Helm comment, so
+    existing gateways render byte for byte the same. */}}
+    supervisor_runtime_class_name = {{ .Values.kubernetes.supervisor.runtimeClassName | default .Values.kubernetes.workload.runtimeClassName | quote }}
+    {{- end }}
+    {{- if .Values.kubernetes.confidential.enabled }}
+    confidential_mode = true
     {{- end }}
     workspace_storage_class = {{ .Values.kubernetes.storage.className | quote }}
     workspace_default_storage_size = {{ .Values.kubernetes.storage.workspaceSize | quote }}
@@ -90,6 +96,15 @@ data:
     proxy_connect_by_hostname = true
     proxy_ca_bundle = "/etc/openshell-tls/proxy-ca/ca.crt"
 {{- end }}
+    {{- if .Values.kubernetes.confidential.enabled }}
+    {{- if or (ne .Values.deployment.mode "kata") (not .Values.kubernetes.confidential.supervisors) }}{{ fail "confidential gateway requires Kata and approved supervisors" }}{{ end }}
+    {{- range $slot, $approval := .Values.kubernetes.confidential.supervisors }}
+    [openshell.drivers.kubernetes.confidential_supervisors.{{ $slot | quote }}]
+    image = {{ required "approved confidential supervisor image required" $approval.image | quote }}
+    init_data = {{ required "measured supervisor initdata required" $approval.init_data | quote }}
+    bootstrap_json = {{ required "public confidential bootstrap required" $approval.bootstrap_json | quote }}
+    {{- end }}
+    {{- end }}
     [openshell.drivers.kubernetes.resource_admission]
     enabled = true
     [openshell.drivers.kubernetes.resource_admission.required_labels]

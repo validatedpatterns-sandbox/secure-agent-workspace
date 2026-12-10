@@ -38,6 +38,8 @@ quickstart, and the supported-provider and secrets tables.
 overrides, certificate prerequisites, operator installation, and current scope.
 [Registration credential staging](trustee-credential-bridge.md) covers scoped
 Vault-to-KBS mappings, automatic reloads, and failure/retirement behavior.
+[Confidential supervisor credentials](confidential-supervisor.md) covers the
+three hardware profiles, measured launches, native resolution and qualification.
 
 | Doc | What it covers |
 |---|---|

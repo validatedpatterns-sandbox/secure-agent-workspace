@@ -192,6 +192,10 @@ def approved_endpoint(profile, secrets):
 
 def enrolled_site(site, ws, read):
     """Only the trusted bootstrap publishes bindings; images, code and endpoints always come from Git."""
+    confidential = site.get("confidential")
+    if confidential is not None and (not isinstance(confidential, dict)
+                                     or confidential.get("registrationID") != ws["registration"]):
+        raise WorkspaceError("confidential approval must match the workspace registration")
     a = site.get("automaticEnrollment")
     if not a or not read:
         return site
@@ -222,6 +226,8 @@ def enrolled_site(site, ws, read):
     if set(bound)!={"registration","intent","approved","gatewayCA"} or bound["registration"]!=reg or (not auto and set(bound["approved"])!=set(a["reference"])):
         raise WorkspaceError("invalid published enrollment")
     intent=bound["intent"]
+    if intent["bindings"].get("confidential") != confidential:
+        raise WorkspaceError("confidential enrollment must match the registration approval")
     if intent["bindings"]["ownerID"]!=install or intent["bindings"]["namespace"]!="saw-"+ws["name"] or intent["bindings"]["ownerSubject"]!=ws["ownerSubject"] or (not auto and intent["profileRef"]["sha256"]!=site.get("selectedDigest",a.get("profileSHA256"))):
         raise WorkspaceError("published intent does not belong to this workspace")
     subjects = {target["subjectMap"]:publication(target["subjectMap"]).get("subject", "")
@@ -350,7 +356,8 @@ def _project_workspace(workspace, defaults, site, catalog, read=None):
         definition = next((f for f in catalog[selected]["secrets"][secret]["fields"] if f["key"] == field), {})
         if definition.get("required") and not definition.get("default") and not (given or {}).get(key):
             raise WorkspaceError(f"{ws['name']}: set modelInputs.{key} (the model this profile requires)")
-    overrides = site.get("profileImageOverrides", {}).get(selected, {})
+    overrides = (site.get("profileImageOverrides", {}).get(selected, {})
+                 or ws.get("imageOverrides", {}))
     if overrides:
         ws["imageOverrides"] = overrides
     managed = ws.get("lifecycleVersion") == 1

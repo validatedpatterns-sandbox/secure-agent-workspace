@@ -9,7 +9,9 @@
 #   W2  sandbox is running (container/kata: supervisor + workload Ready;
 #       vm: VirtualMachineInstance Running and the gateway answers)
 #   W3  kata only: workload and supervisor Pods both run in the Kata
-#       RuntimeClass; each Kata Pod is its own VM, so that is two VMs
+#       RuntimeClass; each Kata Pod is its own VM, so that is two VMs.
+#       --supervisor-class names a different supervisor class (for example
+#       kata-remote, a confidential peer pod) when the site sets one
 #   W4  OpenClaw answers a real turn through the user's inference profile
 #       (a random nonce must come back, so a cached or canned reply fails;
 #       the turn also asks for one tool call, which the gate may deny)
@@ -20,7 +22,8 @@
 # Usage:
 #   scripts/e2e-workspace.sh --mode container|kata|vm --user NAME
 #                            [--sandbox notebook] [--workspace default]
-#                            [--kata-class saw-kata] [--argo-namespace vp-gitops]
+#                            [--kata-class saw-kata] [--supervisor-class CLASS]
+#                            [--argo-namespace vp-gitops]
 #   make e2e-workspace MODE=container SAW_USER=alice
 #
 # Needs: oc logged in with exec rights in the user's runtime namespace.
@@ -30,7 +33,7 @@
 set -euo pipefail
 
 MODE="" USER_NAME="" SANDBOX="${SANDBOX:-notebook}" WORKSPACE="${WORKSPACE:-default}"
-KATA_CLASS="${KATA_CLASS:-saw-kata}" ARGO_NS="${ARGO_NAMESPACE:-vp-gitops}"
+KATA_CLASS="${KATA_CLASS:-saw-kata}" SUPERVISOR_CLASS="${SUPERVISOR_CLASS:-}" ARGO_NS="${ARGO_NAMESPACE:-vp-gitops}"
 COLLECTOR_NS="${COLLECTOR_NS:-openshell-agents}"
 COLLECTOR_SELECTOR="${COLLECTOR_SELECTOR:-app.kubernetes.io/name=saw-ocsf-collector}"
 TURN_TIMEOUT="${TURN_TIMEOUT:-180}"
@@ -43,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --sandbox) SANDBOX="$2"; shift 2 ;;
     --workspace) WORKSPACE="$2"; shift 2 ;;
     --kata-class) KATA_CLASS="$2"; shift 2 ;;
+    --supervisor-class) SUPERVISOR_CLASS="$2"; shift 2 ;;
     --argo-namespace) ARGO_NS="$2"; shift 2 ;;
     -h|--help) sed -n '/^# Usage:/,/^$/p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
@@ -139,7 +143,8 @@ else
     rc="$(oc get pod -n "${NS}" "${WORKLOAD}" -o jsonpath='{.spec.runtimeClassName}')"
     [[ "${rc}" == "${KATA_CLASS}" ]] && pass "workload runs in ${KATA_CLASS}" || fail "workload runtimeClassName: ${rc:-none}"
     rc="$(oc get pod -n "${NS}" "${SUPERVISOR}" -o jsonpath='{.spec.runtimeClassName}' 2>/dev/null || true)"
-    [[ "${rc}" == "${KATA_CLASS}" ]] && pass "supervisor runs in its own ${KATA_CLASS} VM" || fail "supervisor runtimeClassName: ${rc:-none}"
+    want="${SUPERVISOR_CLASS:-${KATA_CLASS}}"
+    [[ "${rc}" == "${want}" ]] && pass "supervisor runs in its own ${want} VM" || fail "supervisor runtimeClassName: ${rc:-none} (want ${want})"
   fi
 
   AUDIT=/sandbox/.saw/audit/tool-actions.jsonl

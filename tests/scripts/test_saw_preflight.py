@@ -362,6 +362,37 @@ def test_kata_platform_rejects_no_ready_node_in_approved_placement():
         )
 
 
+@pytest.mark.parametrize('change', [None, 'not-approved', 'other-name', 'multiple-nodes',
+    'not-ready', 'cordoned', 'wrong-placement', 'not-installed', 'missing-operator', 'bad-approval'])
+def test_single_node_kata_requires_named_approval_and_all_existing_checks(change):
+    observed, approved = runtime_class()
+    site = {'kataRuntimeClass': approved, 'singleNodeKata': {'nodeName': 'sno-a'}}
+    nodes = [{'metadata': {'name': 'sno-a', 'labels': {'kubernetes.io/arch': 'amd64',
+        'node-role.kubernetes.io/worker': '', 'node-role.kubernetes.io/control-plane': '',
+        'node-role.kubernetes.io/master': '', 'workload': 'kata'}}, 'spec': {},
+        'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]}}]
+    configs = [{'status': {'conditions': [{'type': 'InProgress', 'status': 'False'}],
+        'kataNodes': {'nodeCount': 1, 'readyNodeCount': 1, 'installed': ['sno-a']}}}]
+    readiness = {key: True for key in ['sandboxedOperator', 'kataconfigs.kataconfiguration.openshift.io',
+        'sandboxes.agents.x-k8s.io', 'externalsecrets.external-secrets.io',
+        'adminnetworkpolicies.policy.networking.k8s.io', 'admissionregistration.k8s.io/v1']}
+    version = {'status': {'conditions': [{'type': 'Available', 'status': 'True'}], 'desired': {'version': '4.22.24'}}}
+    if change == 'not-approved': site.pop('singleNodeKata')
+    elif change == 'other-name': site['singleNodeKata']['nodeName'] = 'foreign'
+    elif change == 'multiple-nodes': nodes.append({'metadata': {'name': 'other'}})
+    elif change == 'not-ready': nodes[0]['status']['conditions'][0]['status'] = 'False'
+    elif change == 'cordoned': nodes[0]['spec']['unschedulable'] = True
+    elif change == 'wrong-placement': nodes[0]['metadata']['labels']['workload'] = 'general'
+    elif change == 'not-installed': configs[0]['status']['kataNodes']['installed'] = ['foreign']
+    elif change == 'missing-operator': readiness['sandboxedOperator'] = False
+    elif change == 'bad-approval': site['singleNodeKata'] = True
+    if change:
+        with pytest.raises(preflight.PreflightError):
+            preflight.verify_kata_platform(site, observed, configs, nodes, readiness, version)
+    else:
+        assert preflight.verify_kata_platform(site, observed, configs, nodes, readiness, version) == ('sno-a',)
+
+
 @pytest.mark.parametrize(("node_count", "ready_count", "in_progress"), [
     (1, 0, "True"),
     (2, 1, "False"),

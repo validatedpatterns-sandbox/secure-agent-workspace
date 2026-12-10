@@ -38,6 +38,28 @@ def user():
             "values":{"deployment":{"mode":"container"}},"profiles":["data-science"],"pruneOnRemove":True}
 
 
+def test_projected_image_override_matches_bom_and_admission_slot():
+    spec = importlib.util.spec_from_file_location("workspace_image_contract", ROOT / "charts/saw-users/files/workspace.py")
+    workspace = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(workspace)
+    catalog = json.loads((ROOT / "charts/saw-users/files/profile-catalog.json").read_text())["profiles"]
+    site = copy.deepcopy(SITE)
+    site.pop("profileImageOverrides", None)
+    site["automaticEnrollment"]["enabled"] = False
+    image = "example/namespace-agent@sha256:" + "e" * 64
+    entry = {**user(), "imageOverrides": {"notebook": image}}
+    values = workspace.project_workspace(entry, {"global": GLOBAL}, site, catalog)
+
+    top = render("saw-users", "workspaces", "saw-installation", values)
+    resources = [r for a in top if a["kind"] == "Application" for r in child(a)]
+    bom, = [r for r in resources if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "saw-bom-profiles"]
+    sandboxes = yaml.safe_load(bom["data"]["profiles__data-science__default__sandbox.yaml"])["spec"]["sandboxes"]
+    assert next(sb for sb in sandboxes if sb["name"] == "notebook")["image"] == image
+    policy, = [r for r in resources if r["kind"] == "Application" and r["spec"]["source"]["path"] == "charts/saw-runtime-policies"]
+    slots = policy["spec"]["source"]["helm"]["valuesObject"]["slots"]
+    assert slots["default--notebook"]["image"] == image
+
+
 def test_container_has_own_gateway_credential_audit_and_policy():
     top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:SITE}})
     apps = [a for a in top if a["kind"]=="Application"]
@@ -449,6 +471,35 @@ def test_kata_enrollment_has_only_namespace_scoped_operator_read_access():
                                     "namespace": "saw-ctl-" + REG}]
 
 
+@pytest.mark.parametrize("single_node", [None, "explicit-sno"])
+def test_kata_supervisor_runtime_class_reaches_gateway_policy_and_enrollment(single_node):
+    from copy import deepcopy
+    site = deepcopy(SITE)
+    site["kataRuntimeClass"] = {"name": "saw-kata", "uid": "11111111-1111-4111-8111-111111111111",
+                                "sha256": "a" * 64}
+    site["supervisorRuntimeClass"] = "kata-remote"
+    if single_node:
+        site["singleNodeKata"] = {"nodeName": single_node}
+    site["automaticEnrollment"]["autoApprove"] = True
+    docs = render("saw-portal-container", U, "saw-"+U, dict(
+        site=site, owner=U, ownerSubject=site["subject"], registration=REG,
+        installationID=user()["installationID"], vaultPrefix=user()["vaultPrefix"], **{"global": GLOBAL}))
+    apps = {o["spec"]["source"]["path"]: o for o in docs if o["kind"] == "Application"}
+    gateway = child(apps["charts/openshell-saw-kubernetes"])
+    toml, = [o["data"]["gateway.toml"] for o in gateway if "gateway.toml" in o.get("data", {})]
+    assert 'default_runtime_class_name = "saw-kata"' in toml
+    assert 'supervisor_runtime_class_name = "kata-remote"' in toml
+    policy = child(apps["charts/saw-runtime-policies"])
+    checks = [v["expression"] for o in policy if o["kind"] == "ValidatingAdmissionPolicy"
+              for v in o["spec"]["validations"]]
+    assert any('object.spec.runtimeClassName == "kata-remote"' in c and "'supervisor'" in c for c in checks)
+    bootstrap = [o for o in docs if o["kind"] == "ClusterRole" and o["metadata"]["name"].endswith("enroll-" + REG)]
+    assert any(r.get("resourceNames") == ["saw-kata", "kata-remote"] for o in bootstrap for r in o["rules"])
+    config, = [json.loads(o["data"]["config.json"]) for o in docs
+               if o["kind"] == "ConfigMap" and "config.json" in o.get("data", {})]
+    assert config.get("singleNodeKata") == site.get("singleNodeKata")
+
+
 def test_static_mixed_backends_keep_vm_resolution_in_the_root():
     values = {"global": GLOBAL, "users": [user(), {"name": "bob"}], "containerSites": {U: SITE},
               "ownerResolution": {"enabled": True},
@@ -508,6 +559,17 @@ def test_gate_preparation_waits_for_the_relay_browser_proof():
     assert jobs and all(j["spec"]["activeDeadlineSeconds"] == 1800 for j in jobs)
 
 
+def test_ledger_can_bind_when_storage_waits_for_its_first_consumer():
+    resources = pull_grant_render("ghcr.io/example/saw-kubernetes-runtime@sha256:" + "b" * 64)
+    ledger, = [r for r in resources if r["kind"] == "PersistentVolumeClaim"
+               and r["metadata"]["name"] == "portal-ledger"]
+    controller, = [r for r in resources if r["kind"] == "Application"
+                   and r["spec"]["source"]["path"] == "charts/saw-kubernetes-controller"]
+    wave = lambda r: int(r["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", "0"))
+    # An earlier wave waits for PVC health before the controller can schedule.
+    assert wave(ledger) == wave(controller)
+
+
 def test_a_published_runtime_image_needs_no_build_namespace():
     """A registry image needs no ImageStream pull grant, so nothing is created
     in buildNamespace (which need not exist) and the charts are told none."""
@@ -516,6 +578,14 @@ def test_a_published_runtime_image_needs_no_build_namespace():
     for app in (r for r in resources if r["kind"] == "Application"):
         values = app_values(app)
         assert values.get("imageBuildNamespace", "") == "", app["metadata"]["name"]
+
+
+def test_reviewed_relay_issuer_trust_reaches_the_child_chart(monkeypatch):
+    monkeypatch.setitem(SITE["automaticEnrollment"]["relay"], "caBundle", "public-issuer-ca-pem")
+    resources = pull_grant_render("ghcr.io/example/saw-kubernetes-runtime@sha256:" + "b" * 64)
+    relay, = [r for r in resources if r["kind"] == "Application"
+              and r["spec"]["source"]["path"] == "charts/saw-workspace-relay"]
+    assert app_values(relay)["caBundle"] == "public-issuer-ca-pem"
 
 
 @pytest.mark.parametrize("stream", ["saw-kubernetes-runtime", "custom-runtime"])
@@ -862,3 +932,94 @@ def test_a_gated_slot_binds_gate_and_audit_claims():
 def test_a_generic_slot_refuses_model_selection():
     with pytest.raises(ValueError, match="needs the tool gate"):
         _slot({"toolGate": False, "modelInput": "inference.model"})
+
+
+def confidential_site(hardware="amd-snp"):
+    site = copy.deepcopy(SITE)
+    site["kataRuntimeClass"] = {"name": "saw-kata", "uid": "11111111-1111-4111-8111-111111111111", "sha256": "a" * 64}
+    runtime = "kata-remote" if hardware == "azure-peerpods" else "kata-cc"
+    site["supervisorRuntimeClass"] = runtime
+    site["automaticEnrollment"]["autoApprove"] = True
+    site["confidential"] = {"hardware": hardware, "runtimeClass": {"name": runtime, "uid": "operator-id", "sha256": "b" * 64},
+        "ownerIssuer": "https://issuer.example", "registrationID": REG, "initdataSHA256": "c" * 64, "bindings": []}
+    site["confidentialSupervisors"] = {slot: {"image": "example.test/supervisor@sha256:" + "d" * 64,
+        "init_data": "H4sIapproved", "bootstrap_json": '{"schemaVersion":2}'} for slot in site["targets"]}
+    site["stack"]["policy"]["values"]["network"]["egress"].append({
+        "name": "trustee-kbs", "to": [{"pods": {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "trustee-operator-system"}},
+            "podSelector": {"matchLabels": {"app": "kbs"}}}}],
+        "ports": [{"portNumber": {"protocol": "TCP", "port": 8080}}]})
+    return site
+
+
+def confidential_values(site):
+    return dict(site=site, owner=U, ownerSubject=site["subject"], registration=REG,
+        installationID=user()["installationID"], vaultPrefix=user()["vaultPrefix"],
+        **{"global": {**GLOBAL, "confidential": {"enabled": True, "hardware": site["confidential"]["hardware"]}}})
+
+
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+def test_confidential_supervisor_uses_kbs_without_workspace_credential_secrets(hardware):
+    site = confidential_site(hardware)
+    docs = render("saw-portal-container", U, "saw-"+U, confidential_values(site))
+    assert not any(o["kind"] == "ExternalSecret" for o in docs)
+    apps = {o["spec"]["source"]["path"]: o for o in docs if o["kind"] == "Application"}
+    gateway = child(apps["charts/openshell-saw-kubernetes"])
+    config = next(o["data"]["gateway.toml"] for o in gateway if "gateway.toml" in o.get("data", {}))
+    assert "confidential_mode = true" in config
+    assert "bootstrap_json = " in config and "init_data = " in config
+    policy = child(apps["charts/saw-runtime-policies"])
+    anp, = [o for o in policy if o["kind"] == "AdminNetworkPolicy"]
+    assert anp["spec"]["subject"]["pods"]["podSelector"]["matchLabels"] == {
+        "openshell.ai/boundary-role": "supervisor", "openshell.ai/gateway-id": U}
+    rules = anp["spec"]["egress"]
+    kbs, = [rule for rule in rules if rule["name"] == "trustee-kbs"]
+    assert kbs == {"action": "Pass", **site["stack"]["policy"]["values"]["network"]["egress"][-1]}
+    assert rules.index(kbs) < next(i for i, rule in enumerate(rules) if rule["action"] == "Deny")
+    checks = [v["expression"] for o in policy if o["kind"] == "ValidatingAdmissionPolicy" for v in o["spec"]["validations"]]
+    assert any("cc_init_data" in check and "SAW_CONFIDENTIAL_BOOTSTRAP_JSON" in check for check in checks)
+
+
+@pytest.mark.parametrize("failure", ["missing", "namespace-wide", "every-pod", "every-port"])
+def test_confidential_enrollment_requires_narrow_supervisor_kbs_egress(failure):
+    site = confidential_site()
+    rules = site["stack"]["policy"]["values"]["network"]["egress"]
+    if failure == "missing": rules.pop()
+    elif failure == "namespace-wide": rules[-1]["to"] = [{"namespaces": {"matchLabels": {"kubernetes.io/metadata.name": "trustee-operator-system"}}}]
+    elif failure == "every-pod": rules[-1]["to"][0]["pods"]["podSelector"] = {}
+    elif failure == "every-port": rules[-1]["ports"] = []
+    with pytest.raises(AssertionError, match="confidential.*trustee-kbs"):
+        render("saw-portal-container", U, "saw-"+U, confidential_values(site))
+
+
+@pytest.mark.parametrize("prepublished", [False, True])
+def test_confidential_registration_must_match_before_rendering_or_reusing_enrollment(prepublished):
+    site = confidential_site()
+    if prepublished:
+        site["enrollment"] = {"registration": REG, "intent": {"bindings": {
+            "confidential": {**site["confidential"], "registrationID": "f" * 16}}}}
+    else:
+        site["confidential"]["registrationID"] = "f" * 16
+    with pytest.raises(AssertionError, match="confidential.*registration"):
+        render("saw-portal-container", U, "saw-"+U, confidential_values(site))
+
+
+@pytest.mark.parametrize("hardware", ["amd-snp", "intel-tdx", "azure-peerpods"])
+def test_rhdh_confidential_settings_reach_the_generated_workspace_composition(hardware):
+    site = confidential_site(hardware)
+    settings = {"enabled": True, "hardware": hardware, "airgap": False}
+    docs = render("openshell-rhdh", "portal", "rhdh", {
+        "global": {**GLOBAL, "confidential": settings},
+        "portal": {"deploymentModes": ["vm", "kata"], "containerSites": {U: site}}})
+    generator, = [o for o in docs if o["kind"] == "Deployment" and o["metadata"]["name"] == "saw-workspaces-generator"]
+    defaults = json.loads(next(e["value"] for e in generator["spec"]["template"]["spec"]["containers"][0]["env"]
+                              if e["name"] == "SAW_USERS_VALUES"))
+    assert defaults["global"]["confidential"] == settings
+    owner = user()
+    owner["values"]["deployment"]["mode"] = "kata"
+    defaults["users"] = [owner]
+    users = render("saw-users", "portal-ws-"+U, "saw-portal", defaults)
+    composition, = [o for o in users if o.get("spec", {}).get("source", {}).get("path") == "charts/saw-portal-container"]
+    apps = child(composition)
+    policy, = [o for o in apps if o.get("spec", {}).get("source", {}).get("path") == "charts/saw-runtime-policies"]
+    assert any(o["kind"] == "AdminNetworkPolicy" for o in child(policy))

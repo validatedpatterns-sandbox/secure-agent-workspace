@@ -191,8 +191,8 @@ class Reconciler:
         if plan.get("sourceRevision") != SOURCE_REVISION or plan.get("schemaVersion") != 1 or digest(body) != plan.get("revision"):
             raise ContractError("invalid or modified compiled plan", safe_reason="InvalidPlan")
         if plan.get("mode") not in ("container", "kata") or plan.get("requestedPlacement") != {
-                "supervisor": "container", "workload": plan["mode"]}:
-            raise ContractError("stock adapter requires an ordinary-container supervisor",
+                "supervisor": "confidential" if plan.get("confidential") else "container", "workload": plan["mode"]}:
+            raise ContractError("compiled supervisor placement differs from its approval",
                                 safe_reason="PlacementRejected")
         with self.store.locked():
             state = self.store.load()
@@ -249,7 +249,7 @@ class Reconciler:
             # Resolve platform scope explicitly (workspace_scope omitted). A
             # workspace administrator's same-name custom profile is not enough.
             profile = self.rpc.call("GetProviderProfile", {"id": provider_type}).get("profile", {})
-            credentialed = any(p.get("credentialRef") for w in plan["workspaces"] for p in w["providers"]
+            credentialed = any((p.get("credentialRef") or p.get("confidentialCredentialRef")) for w in plan["workspaces"] for p in w["providers"]
                                if p["type"] == provider_type)
             if credentialed:
                 # Trust the governance interceptor, as VM workspaces do: every
@@ -369,12 +369,18 @@ class Reconciler:
         scope = {"workspace_scope": {"workspace": ws["name"]}}
         pname = provider["metadata"]["name"]
         reference = f"{ws['name']}/{pname}"
-        ref = provider.get("credentialRef")
+        confidential = provider.get("confidentialCredentialRef")
+        if confidential and (provider.get("credentialRef") or provider.get("refresh")):
+            raise ContractError("confidential credentials cannot use a Secret or refresh fallback")
+        ref = confidential or provider.get("credentialRef")
         refresh = provider.get("refresh")
         # Only OpenShell Provider fields go to the gateway; it rejects unknown ones.
-        request = {k: v for k, v in provider.items() if k not in ("credentialRef", "refresh")}
+        request = {k: v for k, v in provider.items() if k not in ("credentialRef", "confidentialCredentialRef", "refresh")}
         source = None
-        if ref:
+        if confidential:
+            request["credentials"] = {self.credential_env[provider["type"]]: confidential["uri"]}
+            source = confidential["revision"]
+        elif ref:
             if not callable(self.read_credential):
                 raise ContractError("no credential source configured", safe_reason="ProviderRejected")
             if refresh:

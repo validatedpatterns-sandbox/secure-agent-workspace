@@ -22,7 +22,9 @@ data:
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: portal-ledger, namespace: {{ $ctl }}}
+# WaitForFirstConsumer storage binds only after the controller Pod schedules.
+# Apply the ledger alongside its consumer's Application to avoid a wave deadlock.
+metadata: {name: portal-ledger, namespace: {{ $ctl }}, annotations: {argocd.argoproj.io/sync-wave: '3'}}
 spec:
   {{- with $site.stack.audit.values.storageClass }}
   storageClassName: {{ . }}
@@ -105,7 +107,7 @@ spec:
 {{- end }}
 {{- end }}
 {{- $credentialSecrets := list }}
-{{- range ($site.credentialBindings | default list) }}{{- $credentialSecrets = append $credentialSecrets .secret }}{{- end }}
+{{- range (ternary list ($site.credentialBindings | default list) (not (empty $site.confidential))) }}{{- $credentialSecrets = append $credentialSecrets .secret }}{{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -137,11 +139,17 @@ spec:
           governanceNamespace: {{ $site.governanceNamespace }}
           # The Secrets this workspace's providers read from (External Secrets copies).
           credentialSecrets: {{ $credentialSecrets | uniq | sortAlpha | toJson }}
+{{- with $site.confidential }}
+          confidential: {{ . | toJson }}
+{{- end }}
           ownerID: {{ $b.ownerID }}
           namespaceUID: {{ $b.namespaceUID }}
           mode: {{ $b.mode }}
 {{- with $site.kataRuntimeClass }}
           workloadRuntimeClass: {{ .name | quote }}
+{{- end }}
+{{- with $site.supervisorRuntimeClass }}
+          supervisorRuntimeClass: {{ . | quote }}
 {{- end }}
           intent: saw-runtime-intent
           profile: saw-bom-profiles

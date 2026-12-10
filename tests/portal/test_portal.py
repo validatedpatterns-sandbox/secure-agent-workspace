@@ -2260,7 +2260,8 @@ def test_chat_readiness_requires_registered_owner_callback(portal, monkeypatch, 
     assert portal.owner_route_available(origin) is ready
 
 
-def test_generator_publishes_only_immutable_owner_bound_data(portal):
+@pytest.mark.parametrize("confidential", [False, True])
+def test_generator_publishes_only_immutable_owner_bound_data(portal, confidential):
     reg="a"*16; owner="9aaea20f-245f-407a-a0c3-fbd894615b90"
     sub="e05c1559-5009-4663-81fb-3c5facb5ced8"
     ws=dict(name="ada",registration=reg,installationID=owner,ownerSubject=sub)
@@ -2269,6 +2270,9 @@ def test_generator_publishes_only_immutable_owner_bound_data(portal):
     site={"automaticEnrollment":a}
     intent=dict(bindings=dict(ownerID=owner,namespace="saw-ada",ownerSubject=sub),profileRef=dict(sha256="bom"))
     body=dict(registration=reg,intent=intent,approved={"gateway":{}},gatewayCA="public")
+    if confidential:
+        site["confidential"] = {"registrationID": reg}
+        intent["bindings"]["confidential"] = {"registrationID": reg}
     meta={"labels":{"saw.redhat.com/runtime-owner":owner}}
     cm=dict(immutable=True,metadata=meta,data={})
     relay=dict(immutable=True,metadata=meta,data={"subject":"e5ed3695-4476-4b1f-8e5d-daf5f6ccfae3"})
@@ -2277,6 +2281,15 @@ def test_generator_publishes_only_immutable_owner_bound_data(portal):
         cm["data"]={"binding.json":json.dumps(body)}
         return relay if path.endswith("relay-subject") else cm
     assert portal.enrolled_site(site,ws,read)["enrollment"]["relay"]["subject"]==relay["data"]["subject"]
+    if confidential:
+        intent["bindings"]["confidential"]["registrationID"] = "f"*16
+        with pytest.raises(portal.PortalError, match="confidential enrollment"):
+            portal.enrolled_site(site,ws,read)
+        intent["bindings"]["confidential"] = {"registrationID": reg}
+        site["confidential"]["registrationID"] = "f"*16
+        with pytest.raises(portal.PortalError, match="confidential approval"):
+            portal.enrolled_site(site,ws,read)
+        site["confidential"]["registrationID"] = reg
     body["revision"]="caller-controlled"
     with pytest.raises(portal.PortalError):portal.enrolled_site(site,ws,read)
     del body["revision"]

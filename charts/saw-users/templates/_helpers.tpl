@@ -551,6 +551,16 @@ the portal. Returns JSON. */}}
 {{- if and $site (eq (dig "deployment" "mode" "vm" ($u.values | default dict)) "kata") (not $site.kataRuntimeClass) -}}
 {{- $_ := set $site "kataRuntimeClass" (dict "name" (($root.Values.kata | default dict).runtimeClassName | default "saw-kata")) -}}
 {{- end -}}
+{{- with $site.confidential -}}
+{{- if ne (.registrationID | default "") ($u.registration | default "") -}}
+{{- fail "confidential approval must match the workspace registration" -}}
+{{- end -}}
+{{- $conf := $root.Values.global.confidential | default dict -}}
+{{- if or (not $conf.enabled) (ne .hardware $conf.hardware) (ne (dig "deployment" "mode" "vm" ($u.values | default dict)) "kata") -}}
+{{- fail "confidential delivery requires the selected hardware and a Kata registration" -}}
+{{- end -}}
+{{- $_ := set $site "supervisorRuntimeClass" (ternary "kata-remote" "kata-cc" (eq .hardware "azure-peerpods")) -}}
+{{- end -}}
 {{- $rev := $root.Values.global.targetRevision -}}
 {{- if eq (toString (dig "automaticEnrollment" "autoApprove" false $site)) "true" -}}
 {{- $stack := $site.stack | default dict -}}

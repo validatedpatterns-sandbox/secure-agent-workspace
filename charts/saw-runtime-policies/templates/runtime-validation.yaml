@@ -156,6 +156,20 @@ spec:
         (!variables.gatewayCaller || (variables.runtimePod && oldObject.metadata.labels == object.metadata.labels &&
         oldObject.metadata.?annotations == object.metadata.?annotations)))
       message: Workspace Pod images, containers, volumes and ownership are immutable.
+{{- if .Values.confidentialSupervisors }}
+    - expression: >-
+        variables.role != 'supervisor' || (false
+{{- range $slot, $approval := .Values.confidentialSupervisors }}
+        || (variables.slot == {{ replace "/" "--" $slot | toJson }} &&
+            has(object.metadata.annotations) &&
+            'io.katacontainers.config.hypervisor.cc_init_data' in object.metadata.annotations &&
+            object.metadata.annotations['io.katacontainers.config.hypervisor.cc_init_data'] == {{ $approval.init_data | toJson }} &&
+            object.spec.containers[0].env.filter(e, e.name == 'SAW_CONFIDENTIAL_BOOTSTRAP_JSON').size() == 1 &&
+            object.spec.containers[0].env.exists(e, e.name == 'SAW_CONFIDENTIAL_BOOTSTRAP_JSON' && has(e.value) && e.value == {{ $approval.bootstrap_json | toJson }}))
+{{- end }}
+        )
+      message: Confidential supervisors require the exact measured launch contract.
+{{- end }}
     - expression: >-
         !variables.runtimePod || (variables.sandboxOwner && variables.pair.matches('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') &&
         has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
@@ -178,7 +192,8 @@ spec:
         'OPENSHELL_SSH_SOCKET_PATH','OPENSHELL_SSH_SOCKET_SHARED','OPENSHELL_PROXY_TLS_DIR','OPENSHELL_PROXY_CA_CERT',
         'OPENSHELL_PROXY_CA_KEY','OPENSHELL_LOG_LEVEL','OPENSHELL_TELEMETRY_ENABLED','OPENSHELL_NETWORK_RUNTIME_CAPABILITIES',
         'OPENSHELL_TLS_CA','OPENSHELL_GATEWAY_TLS_SERVER_NAME','OPENSHELL_GATEWAY_NAME',
-        'OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS'{{ if .Values.ocsfEndpoint }},
+        'OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS'{{ if .Values.confidentialSupervisors }},
+        'SAW_CONFIDENTIAL_BOOTSTRAP_JSON'{{ end }}{{ if .Values.ocsfEndpoint }},
         'OPENSHELL_OTLP_OCSF_ENDPOINT'{{ end }}{{ if .Values.agentTraceEndpoint }},
         'OPENSHELL_OTLP_AGENT_ENDPOINT'{{ end }}]) &&
         object.spec.containers[0].env.all(e, e.name != 'OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS' ||
@@ -285,7 +300,7 @@ spec:
       reason: Forbidden
     - expression: >-
 {{- if eq .Values.mode "kata" }}
-        variables.role != 'supervisor' || (has(object.spec.runtimeClassName) && object.spec.runtimeClassName == {{ .Values.workloadRuntimeClassName | toJson }})
+        variables.role != 'supervisor' || (has(object.spec.runtimeClassName) && object.spec.runtimeClassName == {{ .Values.supervisorRuntimeClassName | default .Values.workloadRuntimeClassName | toJson }})
       message: Kata supervisors require the approved RuntimeClass, in a VM of their own.
 {{- else }}
         variables.role != 'supervisor' || !has(object.spec.runtimeClassName) || object.spec.runtimeClassName == ''

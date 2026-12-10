@@ -1,0 +1,487 @@
+{
+  "OCI": {
+    "Annotations": {
+      "io.container.manager": "cri-o",
+      "io.katacontainers.config.hypervisor.default_memory": "2048",
+      "io.katacontainers.pkg.oci.bundle_path": "/run/containers/storage/overlay-containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960/userdata",
+      "io.katacontainers.pkg.oci.container_type": "pod_container",
+      "io.kubernetes.container.hash": "64f9651d",
+      "io.kubernetes.container.name": "supervisor",
+      "io.kubernetes.container.restartCount": "0",
+      "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+      "io.kubernetes.container.terminationMessagePolicy": "FallbackToLogsOnError",
+      "io.kubernetes.cri-o.Annotations": "{\"io.kubernetes.container.hash\":\"64f9651d\",\"io.kubernetes.container.restartCount\":\"0\",\"io.kubernetes.container.terminationMessagePath\":\"/dev/termination-log\",\"io.kubernetes.container.terminationMessagePolicy\":\"FallbackToLogsOnError\",\"io.kubernetes.pod.terminationGracePeriod\":\"30\"}",
+      "io.kubernetes.cri-o.ContainerID": "e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960",
+      "io.kubernetes.cri-o.ContainerType": "container",
+      "io.kubernetes.cri-o.Created": "2026-12-08T10:38:11.022445731Z",
+      "io.kubernetes.cri-o.IP.0": "10.128.0.34",
+      "io.kubernetes.cri-o.Image": "df2786cb74a2b3ceb11abf6d536670f9af14526b4ec3d101450c45a5170f61bc",
+      "io.kubernetes.cri-o.ImageName": "ghcr.io/mtalvi/saw-confidential-supervisor-validation@sha256:946f7dc1758e8b3b34370e85666be95cc72970a82bd0c08b09ac98e4b6521351",
+      "io.kubernetes.cri-o.ImageRef": "df2786cb74a2b3ceb11abf6d536670f9af14526b4ec3d101450c45a5170f61bc",
+      "io.kubernetes.cri-o.ImageRepoDigests": "ghcr.io/mtalvi/saw-confidential-supervisor-validation@sha256:946f7dc1758e8b3b34370e85666be95cc72970a82bd0c08b09ac98e4b6521351",
+      "io.kubernetes.cri-o.Labels": "{\"io.kubernetes.container.name\":\"supervisor\",\"io.kubernetes.pod.name\":\"cc-test-supervisor\",\"io.kubernetes.pod.namespace\":\"saw-confidential-validation\",\"io.kubernetes.pod.uid\":\"83440263-3c6b-4f7a-9bd1-3d034f9d446b\"}",
+      "io.kubernetes.cri-o.LogPath": "/var/log/pods/saw-confidential-validation_cc-test-supervisor_83440263-3c6b-4f7a-9bd1-3d034f9d446b/supervisor/0.log",
+      "io.kubernetes.cri-o.Metadata": "{\"name\":\"supervisor\"}",
+      "io.kubernetes.cri-o.MountPoint": "/var/lib/containers/storage/overlay/a58b251bd8439b3be4e66a4b4a8acefe35dc52352403fbb60c23b62b194d0982/merged",
+      "io.kubernetes.cri-o.Name": "k8s_supervisor_cc-test-supervisor_saw-confidential-validation_83440263-3c6b-4f7a-9bd1-3d034f9d446b_0",
+      "io.kubernetes.cri-o.ResolvPath": "/run/containers/storage/overlay-containers/2f6e5f7000f78d2024cfa74f50137a84e88cd39259513c637dacf33d2f109b3c/userdata/resolv.conf",
+      "io.kubernetes.cri-o.SandboxID": "2f6e5f7000f78d2024cfa74f50137a84e88cd39259513c637dacf33d2f109b3c",
+      "io.kubernetes.cri-o.SandboxName": "k8s_cc-test-supervisor_saw-confidential-validation_83440263-3c6b-4f7a-9bd1-3d034f9d446b_0",
+      "io.kubernetes.cri-o.SeccompProfilePath": "RuntimeDefault",
+      "io.kubernetes.cri-o.Stdin": "false",
+      "io.kubernetes.cri-o.StdinOnce": "false",
+      "io.kubernetes.cri-o.TTY": "false",
+      "io.kubernetes.cri-o.Volumes": "[{\"container_path\":\"/.openshell/supervisor\",\"host_path\":\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~empty-dir/bootstrap\",\"readonly\":true,\"recursive_read_only\":false,\"propagation\":0,\"selinux_relabel\":true},{\"container_path\":\"/run/openshell\",\"host_path\":\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~empty-dir/run\",\"readonly\":false,\"recursive_read_only\":false,\"propagation\":0,\"selinux_relabel\":true},{\"container_path\":\"/var/log\",\"host_path\":\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~empty-dir/logs\",\"readonly\":false,\"recursive_read_only\":false,\"propagation\":0,\"selinux_relabel\":true},{\"container_path\":\"/etc/hosts\",\"host_path\":\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/etc-hosts\",\"readonly\":false,\"recursive_read_only\":false,\"propagation\":0,\"selinux_relabel\":true},{\"container_path\":\"/dev/termination-log\",\"host_path\":\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/containers/supervisor/ca33e8e9\",\"readonly\":false,\"recursive_read_only\":false,\"propagation\":0,\"selinux_relabel\":true},{\"container_path\":\"/var/run/secrets/openshell\",\"host_path\":\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~projected/sa-token\",\"readonly\":true,\"recursive_read_only\":false,\"propagation\":0,\"selinux_relabel\":true}]",
+      "io.kubernetes.pod.name": "cc-test-supervisor",
+      "io.kubernetes.pod.namespace": "saw-confidential-validation",
+      "io.kubernetes.pod.terminationGracePeriod": "30",
+      "io.kubernetes.pod.uid": "83440263-3c6b-4f7a-9bd1-3d034f9d446b",
+      "kubernetes.io/config.seen": "2026-12-08T10:36:50.262167512Z",
+      "kubernetes.io/config.source": "api",
+      "openshell.ai/sandbox-id": "pair",
+      "openshift.io/scc": "restricted-v2",
+      "org.systemd.property.After": "['crio.service']",
+      "org.systemd.property.DefaultDependencies": "true",
+      "org.systemd.property.TimeoutStopUSec": "uint64 30000000",
+      "platform-runtime-path.crio.io": "",
+      "seccomp.security.alpha.kubernetes.io/pod": "runtime/default",
+      "security.openshift.io/validated-scc-subject-type": "user"
+    },
+    "Hooks": null,
+    "Hostname": "cc-test-supervisor",
+    "Linux": {
+      "CgroupsPath": "kubepods-burstable-pod83440263_3c6b_4f7a_9bd1_3d034f9d446b.slice:crio:e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960",
+      "Devices": [],
+      "GIDMappings": [],
+      "IntelRdt": null,
+      "MaskedPaths": [
+        "/proc/acpi",
+        "/proc/asound",
+        "/proc/interrupts",
+        "/proc/kcore",
+        "/proc/keys",
+        "/proc/latency_stats",
+        "/proc/sched_debug",
+        "/proc/scsi",
+        "/proc/timer_list",
+        "/proc/timer_stats",
+        "/sys/devices/virtual/powercap",
+        "/sys/firmware",
+        "/sys/fs/selinux"
+      ],
+      "MountLabel": "",
+      "Namespaces": [
+        {
+          "Path": "",
+          "Type": "ipc"
+        },
+        {
+          "Path": "",
+          "Type": "uts"
+        },
+        {
+          "Path": "",
+          "Type": "mount"
+        }
+      ],
+      "ReadonlyPaths": [
+        "/proc/bus",
+        "/proc/fs",
+        "/proc/irq",
+        "/proc/sys",
+        "/proc/sysrq-trigger"
+      ],
+      "Resources": {
+        "BlockIO": null,
+        "CPU": {
+          "Cpus": "",
+          "Mems": "",
+          "Period": 100000,
+          "Quota": 0,
+          "RealtimePeriod": 0,
+          "RealtimeRuntime": 0,
+          "Shares": 1024
+        },
+        "Devices": [],
+        "HugepageLimits": [
+          {
+            "Limit": 0,
+            "Pagesize": "2MB"
+          },
+          {
+            "Limit": 0,
+            "Pagesize": "1GB"
+          }
+        ],
+        "Memory": {
+          "DisableOOMKiller": false,
+          "Kernel": 0,
+          "KernelTCP": 0,
+          "Limit": 3221225472,
+          "Reservation": 0,
+          "Swap": 3221225472,
+          "Swappiness": 0
+        },
+        "Network": null,
+        "Pids": null
+      },
+      "RootfsPropagation": "",
+      "Seccomp": null,
+      "Sysctl": {},
+      "UIDMappings": []
+    },
+    "Mounts": [
+      {
+        "destination": "/proc",
+        "options": [
+          "nosuid",
+          "noexec",
+          "nodev"
+        ],
+        "source": "proc",
+        "type_": "proc"
+      },
+      {
+        "destination": "/dev",
+        "options": [
+          "nosuid",
+          "strictatime",
+          "mode=755",
+          "size=65536k"
+        ],
+        "source": "tmpfs",
+        "type_": "tmpfs"
+      },
+      {
+        "destination": "/dev/pts",
+        "options": [
+          "nosuid",
+          "noexec",
+          "newinstance",
+          "ptmxmode=0666",
+          "mode=0620",
+          "gid=5"
+        ],
+        "source": "devpts",
+        "type_": "devpts"
+      },
+      {
+        "destination": "/dev/mqueue",
+        "options": [
+          "nosuid",
+          "noexec",
+          "nodev"
+        ],
+        "source": "mqueue",
+        "type_": "mqueue"
+      },
+      {
+        "destination": "/sys",
+        "options": [
+          "nosuid",
+          "noexec",
+          "nodev",
+          "ro"
+        ],
+        "source": "sysfs",
+        "type_": "sysfs"
+      },
+      {
+        "destination": "/sys/fs/cgroup",
+        "options": [
+          "nosuid",
+          "noexec",
+          "nodev",
+          "relatime",
+          "ro"
+        ],
+        "source": "cgroup",
+        "type_": "cgroup"
+      },
+      {
+        "destination": "/dev/shm",
+        "options": [
+          "rbind"
+        ],
+        "source": "/run/kata-containers/sandbox/shm",
+        "type_": "bind"
+      },
+      {
+        "destination": "/etc/resolv.conf",
+        "options": [
+          "ro",
+          "bind",
+          "nodev",
+          "nosuid",
+          "noexec"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-c638f80f717e1428-resolv.conf",
+        "type_": "bind"
+      },
+      {
+        "destination": "/etc/hostname",
+        "options": [
+          "ro",
+          "bind"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-1c842a5fb378d0fb-hostname",
+        "type_": "bind"
+      },
+      {
+        "destination": "/run/.containerenv",
+        "options": [
+          "ro",
+          "bind"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-b3151503baeec0e3-.containerenv",
+        "type_": "bind"
+      },
+      {
+        "destination": "/etc/passwd",
+        "options": [
+          "rw",
+          "bind",
+          "nodev",
+          "nosuid",
+          "noexec"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-330883f10a55910c-passwd",
+        "type_": "bind"
+      },
+      {
+        "destination": "/etc/group",
+        "options": [
+          "rw",
+          "bind",
+          "nodev",
+          "nosuid",
+          "noexec"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-85433965995b5987-group",
+        "type_": "bind"
+      },
+      {
+        "destination": "/.openshell/supervisor",
+        "options": [
+          "rbind",
+          "rprivate",
+          "ro",
+          "bind"
+        ],
+        "source": "/run/kata-containers/sandbox/storage/MDow",
+        "type_": "bind"
+      },
+      {
+        "destination": "/run/openshell",
+        "options": [
+          "rbind",
+          "rprivate",
+          "rw",
+          "bind"
+        ],
+        "source": "/run/kata-containers/sandbox/storage/MDox",
+        "type_": "bind"
+      },
+      {
+        "destination": "/var/log",
+        "options": [
+          "rbind",
+          "rprivate",
+          "rw",
+          "bind"
+        ],
+        "source": "/run/kata-containers/sandbox/storage/MDoy",
+        "type_": "bind"
+      },
+      {
+        "destination": "/etc/hosts",
+        "options": [
+          "rbind",
+          "rprivate",
+          "rw",
+          "bind"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-26a88b025b1e2dd9-hosts",
+        "type_": "bind"
+      },
+      {
+        "destination": "/dev/termination-log",
+        "options": [
+          "rbind",
+          "rprivate",
+          "rw",
+          "bind"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-0a58f08b848226d9-termination-log",
+        "type_": "bind"
+      },
+      {
+        "destination": "/run/secrets",
+        "options": [
+          "bind",
+          "rprivate",
+          "bind"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-f2156776971530da-secrets",
+        "type_": "bind"
+      },
+      {
+        "destination": "/var/run/secrets/openshell",
+        "options": [
+          "rbind",
+          "rprivate",
+          "ro",
+          "bind"
+        ],
+        "source": "/run/kata-containers/shared/containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960-54716774d463488a-openshell",
+        "type_": "bind"
+      }
+    ],
+    "Process": {
+      "ApparmorProfile": "",
+      "Args": [
+        "/openshell-supervisor",
+        "--backend-descriptor-file",
+        "/.openshell/supervisor/runtime-descriptor.json",
+        "--auth-bundle-file",
+        "/.openshell/supervisor/auth.json",
+        "--workdir",
+        "/sandbox",
+        "--health-socket-path",
+        "/run/openshell/health.sock",
+        "--health-port",
+        "5501"
+      ],
+      "Capabilities": {
+        "Ambient": [],
+        "Bounding": [],
+        "Effective": [],
+        "Inheritable": [],
+        "Permitted": []
+      },
+      "ConsoleSize": null,
+      "Cwd": "/",
+      "Env": [
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "TERM=xterm",
+        "HOSTNAME=cc-test-supervisor",
+        "NSS_SDB_USE_CACHE=no",
+        "OPENSHELL_SSH_SOCKET_PATH=/run/openshell/ssh.sock",
+        "OPENSHELL_PROXY_CA_CERT=/.openshell/supervisor/proxy-ca.crt",
+        "OPENSHELL_PROXY_CA_KEY=/.openshell/supervisor/proxy-ca.key",
+        "OPENSHELL_LOG_LEVEL=info",
+        "OPENSHELL_ENDPOINT=https://gateway:8080",
+        "OPENSHELL_K8S_SA_TOKEN_FILE=/var/run/secrets/openshell/token",
+        "OPENSHELL_SSH_SOCKET_SHARED=true",
+        "OPENSHELL_TELEMETRY_ENABLED=false",
+        "OPENSHELL_GATEWAY_TLS_SERVER_NAME=gateway",
+        "SAW_CONFIDENTIAL_BOOTSTRAP_JSON={\"schemaVersion\":2,\"policy\":{\"markerPrefix\":\"saw-cred\",\"allowHosts\":[\"api.example.test\"],\"profiles\":{\"nvidia\":[\"api.example.test\"]},\"bindings\":[{\"secret\":\"inference\",\"key\":\"api_key\",\"providers\":[\"nvidia\"]}]},\"resources\":{\"inference\":\"default/saw-cc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/value\"},\"publicCAFile\":\"/run/openshell/saw-proxy-ca.pem\",\"nativeCredentials\":{\"schemaVersion\":2,\"owner\":\"cc-test\",\"registration\":\"0123456789abcdef\",\"bindings\":{\"NVIDIA_API_KEY\":{\"resource\":\"default/saw-cc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/value\",\"key\":\"api_key\",\"valueFormat\":\"raw\",\"endpoints\":[{\"host\":\"api.example.test\",\"port\":443,\"path\":\"/v1\"}]}}}}",
+        "OPENSHELL_SANDBOX_ID=pair",
+        "OPENSHELL_SANDBOX=demo",
+        "OPENSHELL_MAIN_PROCESS_SPEC={}",
+        "OPENSHELL_PROXY_TLS_DIR=/run/openshell/proxy-tls",
+        "OPENSHELL_NETWORK_RUNTIME_CAPABILITIES=",
+        "OPENSHELL_TLS_CA=/.openshell/supervisor/client-ca.crt",
+        "OPENSHELL_ADMITTED_ISOLATION_BACKEND=openshell-sandbox",
+        "KUBERNETES_PORT_443_TCP=tcp://172.30.0.1:443",
+        "KUBERNETES_PORT_443_TCP_PROTO=tcp",
+        "KUBERNETES_PORT_443_TCP_PORT=443",
+        "KUBERNETES_PORT_443_TCP_ADDR=172.30.0.1",
+        "KUBERNETES_SERVICE_HOST=172.30.0.1",
+        "KUBERNETES_SERVICE_PORT=443",
+        "KUBERNETES_SERVICE_PORT_HTTPS=443",
+        "KUBERNETES_PORT=tcp://172.30.0.1:443",
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "container=oci"
+      ],
+      "NoNewPrivileges": true,
+      "OOMScoreAdj": 995,
+      "Rlimits": [],
+      "SelinuxLabel": "",
+      "Terminal": false,
+      "User": {
+        "AdditionalGids": [
+          1000760000
+        ],
+        "GID": 1000760000,
+        "UID": 1000760000,
+        "Username": ""
+      }
+    },
+    "Root": {
+      "Path": "/run/kata-containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960/rootfs",
+      "Readonly": true
+    },
+    "Solaris": null,
+    "Version": "1.3.0",
+    "Windows": null
+  },
+  "container_id": "e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960",
+  "devices": [],
+  "exec_id": "e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960",
+  "sandbox_pidns": false,
+  "shared_mounts": [],
+  "stderr_port": 0,
+  "stdin_port": 0,
+  "stdout_port": 0,
+  "storages": [
+    {
+      "driver": "image_guest_pull",
+      "driver_options": [
+        "image_guest_pull={\"metadata\":{\"io.container.manager\":\"cri-o\",\"io.katacontainers.config.hypervisor.cc_init_data\":\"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\",\"io.katacontainers.config.hypervisor.default_memory\":\"2048\",\"io.katacontainers.pkg.oci.bundle_path\":\"/run/containers/storage/overlay-containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960/userdata\",\"io.katacontainers.pkg.oci.container_type\":\"pod_container\",\"io.kubernetes.container.hash\":\"64f9651d\",\"io.kubernetes.container.name\":\"supervisor\",\"io.kubernetes.container.restartCount\":\"0\",\"io.kubernetes.container.terminationMessagePath\":\"/dev/termination-log\",\"io.kubernetes.container.terminationMessagePolicy\":\"FallbackToLogsOnError\",\"io.kubernetes.cri-o.Annotations\":\"{\\\"io.kubernetes.container.hash\\\":\\\"64f9651d\\\",\\\"io.kubernetes.container.restartCount\\\":\\\"0\\\",\\\"io.kubernetes.container.terminationMessagePath\\\":\\\"/dev/termination-log\\\",\\\"io.kubernetes.container.terminationMessagePolicy\\\":\\\"FallbackToLogsOnError\\\",\\\"io.kubernetes.pod.terminationGracePeriod\\\":\\\"30\\\"}\",\"io.kubernetes.cri-o.ContainerID\":\"e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960\",\"io.kubernetes.cri-o.ContainerType\":\"container\",\"io.kubernetes.cri-o.Created\":\"2026-12-08T10:38:11.022445731Z\",\"io.kubernetes.cri-o.IP.0\":\"10.128.0.34\",\"io.kubernetes.cri-o.Image\":\"df2786cb74a2b3ceb11abf6d536670f9af14526b4ec3d101450c45a5170f61bc\",\"io.kubernetes.cri-o.ImageName\":\"ghcr.io/mtalvi/saw-confidential-supervisor-validation@sha256:946f7dc1758e8b3b34370e85666be95cc72970a82bd0c08b09ac98e4b6521351\",\"io.kubernetes.cri-o.ImageRef\":\"df2786cb74a2b3ceb11abf6d536670f9af14526b4ec3d101450c45a5170f61bc\",\"io.kubernetes.cri-o.ImageRepoDigests\":\"ghcr.io/mtalvi/saw-confidential-supervisor-validation@sha256:946f7dc1758e8b3b34370e85666be95cc72970a82bd0c08b09ac98e4b6521351\",\"io.kubernetes.cri-o.Labels\":\"{\\\"io.kubernetes.container.name\\\":\\\"supervisor\\\",\\\"io.kubernetes.pod.name\\\":\\\"cc-test-supervisor\\\",\\\"io.kubernetes.pod.namespace\\\":\\\"saw-confidential-validation\\\",\\\"io.kubernetes.pod.uid\\\":\\\"83440263-3c6b-4f7a-9bd1-3d034f9d446b\\\"}\",\"io.kubernetes.cri-o.LogPath\":\"/var/log/pods/saw-confidential-validation_cc-test-supervisor_83440263-3c6b-4f7a-9bd1-3d034f9d446b/supervisor/0.log\",\"io.kubernetes.cri-o.Metadata\":\"{\\\"name\\\":\\\"supervisor\\\"}\",\"io.kubernetes.cri-o.MountPoint\":\"/var/lib/containers/storage/overlay/a58b251bd8439b3be4e66a4b4a8acefe35dc52352403fbb60c23b62b194d0982/merged\",\"io.kubernetes.cri-o.Name\":\"k8s_supervisor_cc-test-supervisor_saw-confidential-validation_83440263-3c6b-4f7a-9bd1-3d034f9d446b_0\",\"io.kubernetes.cri-o.ResolvPath\":\"/run/containers/storage/overlay-containers/2f6e5f7000f78d2024cfa74f50137a84e88cd39259513c637dacf33d2f109b3c/userdata/resolv.conf\",\"io.kubernetes.cri-o.SandboxID\":\"2f6e5f7000f78d2024cfa74f50137a84e88cd39259513c637dacf33d2f109b3c\",\"io.kubernetes.cri-o.SandboxName\":\"k8s_cc-test-supervisor_saw-confidential-validation_83440263-3c6b-4f7a-9bd1-3d034f9d446b_0\",\"io.kubernetes.cri-o.SeccompProfilePath\":\"RuntimeDefault\",\"io.kubernetes.cri-o.Stdin\":\"false\",\"io.kubernetes.cri-o.StdinOnce\":\"false\",\"io.kubernetes.cri-o.TTY\":\"false\",\"io.kubernetes.cri-o.Volumes\":\"[{\\\"container_path\\\":\\\"/.openshell/supervisor\\\",\\\"host_path\\\":\\\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~empty-dir/bootstrap\\\",\\\"readonly\\\":true,\\\"recursive_read_only\\\":false,\\\"propagation\\\":0,\\\"selinux_relabel\\\":true},{\\\"container_path\\\":\\\"/run/openshell\\\",\\\"host_path\\\":\\\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~empty-dir/run\\\",\\\"readonly\\\":false,\\\"recursive_read_only\\\":false,\\\"propagation\\\":0,\\\"selinux_relabel\\\":true},{\\\"container_path\\\":\\\"/var/log\\\",\\\"host_path\\\":\\\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~empty-dir/logs\\\",\\\"readonly\\\":false,\\\"recursive_read_only\\\":false,\\\"propagation\\\":0,\\\"selinux_relabel\\\":true},{\\\"container_path\\\":\\\"/etc/hosts\\\",\\\"host_path\\\":\\\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/etc-hosts\\\",\\\"readonly\\\":false,\\\"recursive_read_only\\\":false,\\\"propagation\\\":0,\\\"selinux_relabel\\\":true},{\\\"container_path\\\":\\\"/dev/termination-log\\\",\\\"host_path\\\":\\\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/containers/supervisor/ca33e8e9\\\",\\\"readonly\\\":false,\\\"recursive_read_only\\\":false,\\\"propagation\\\":0,\\\"selinux_relabel\\\":true},{\\\"container_path\\\":\\\"/var/run/secrets/openshell\\\",\\\"host_path\\\":\\\"/var/lib/kubelet/pods/83440263-3c6b-4f7a-9bd1-3d034f9d446b/volumes/kubernetes.io~projected/sa-token\\\",\\\"readonly\\\":true,\\\"recursive_read_only\\\":false,\\\"propagation\\\":0,\\\"selinux_relabel\\\":true}]\",\"io.kubernetes.pod.name\":\"cc-test-supervisor\",\"io.kubernetes.pod.namespace\":\"saw-confidential-validation\",\"io.kubernetes.pod.terminationGracePeriod\":\"30\",\"io.kubernetes.pod.uid\":\"83440263-3c6b-4f7a-9bd1-3d034f9d446b\",\"kubernetes.io/config.seen\":\"2026-12-08T10:36:50.262167512Z\",\"kubernetes.io/config.source\":\"api\",\"openshell.ai/sandbox-id\":\"pair\",\"openshift.io/scc\":\"restricted-v2\",\"org.systemd.property.After\":\"['crio.service']\",\"org.systemd.property.DefaultDependencies\":\"true\",\"org.systemd.property.TimeoutStopUSec\":\"uint64 30000000\",\"platform-runtime-path.crio.io\":\"\",\"seccomp.security.alpha.kubernetes.io/pod\":\"runtime/default\",\"security.openshift.io/validated-scc-subject-type\":\"user\"}}"
+      ],
+      "fs_group": null,
+      "fstype": "overlay",
+      "mount_point": "/run/kata-containers/e6e80d13cbaf9326f50f6ea67091073d324de180262988968221e2852e53e960/rootfs",
+      "options": [],
+      "shared": false,
+      "source": "ghcr.io/mtalvi/saw-confidential-supervisor-validation@sha256:946f7dc1758e8b3b34370e85666be95cc72970a82bd0c08b09ac98e4b6521351"
+    },
+    {
+      "driver": "scsi",
+      "driver_options": [
+        "encryption_key=ephemeral"
+      ],
+      "fs_group": {
+        "group_change_policy": 0,
+        "group_id": 1000760000
+      },
+      "fstype": "ext4",
+      "mount_point": "/run/kata-containers/sandbox/storage/MDow",
+      "options": [],
+      "shared": true,
+      "source": "0:0"
+    },
+    {
+      "driver": "scsi",
+      "driver_options": [
+        "encryption_key=ephemeral"
+      ],
+      "fs_group": {
+        "group_change_policy": 0,
+        "group_id": 1000760000
+      },
+      "fstype": "ext4",
+      "mount_point": "/run/kata-containers/sandbox/storage/MDox",
+      "options": [],
+      "shared": true,
+      "source": "0:1"
+    },
+    {
+      "driver": "scsi",
+      "driver_options": [
+        "encryption_key=ephemeral"
+      ],
+      "fs_group": {
+        "group_change_policy": 0,
+        "group_id": 1000760000
+      },
+      "fstype": "ext4",
+      "mount_point": "/run/kata-containers/sandbox/storage/MDoy",
+      "options": [],
+      "shared": true,
+      "source": "0:2"
+    }
+  ],
+  "string_user": null
+}

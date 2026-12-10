@@ -193,6 +193,8 @@ from the owner directory; unset chart revisions follow the pattern branch. */}}
   value: {{ .Values.containerDefaults | default dict | toJson | quote }}
 - name: SAW_TARGET_REVISION
   value: {{ .Values.global.targetRevision | default "" | quote }}
+- name: SAW_PINNED_WORKSPACES
+  value: {{ keys (.Values.sawUsers.workspaceRevisions | default dict) | sortAlpha | toJson | quote }}
 {{- end -}}
 
 {{/* Generated forms have vm as their safe default; project the administrator's

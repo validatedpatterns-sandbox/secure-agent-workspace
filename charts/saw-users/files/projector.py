@@ -190,6 +190,32 @@ def verify_gitops_preflight(owner, site, mode, read):
                 raise preflight.PreflightError("AdmissionUnavailable:" + key)
 
 
+def resolve_control_namespace(owner, pinned, read):
+    name = owner["name"]
+    registration = owner["registration"]
+    runtime = read("/api/v1/namespaces/saw-" + name)
+    if runtime:
+        metadata = runtime["metadata"]
+        labels = metadata.get("labels", {})
+        if (metadata.get("deletionTimestamp") or labels.get("saw.redhat.com/registration") != registration
+                or labels.get("saw.redhat.com/runtime-owner") != owner["installationID"]):
+            raise ProjectionError("BoundaryApprovalIdentityMismatch")
+        recorded = labels.get(workspace.CONTROL_NAMESPACE_LABEL)
+    else:
+        recorded = None if pinned else workspace.owner_control_namespace(name)
+    control = workspace.control_namespace(name, registration, recorded)
+    if control == workspace.owner_control_namespace(name):
+        existing = read("/api/v1/namespaces/" + control)
+        if existing:
+            metadata = existing["metadata"]
+            labels = metadata.get("labels", {})
+            if (not runtime or metadata.get("deletionTimestamp")
+                    or labels.get("saw.redhat.com/registration") != registration
+                    or labels.get("saw.redhat.com/runtime-owner") != owner["installationID"]):
+                raise ProjectionError("ControlNamespaceInUse")
+    return control
+
+
 def parameters(config, catalog, read):
     """Project the whole desired set atomically; errors never mean deletion."""
     if not isinstance(config, dict) or not isinstance(config.get("users"), list):
@@ -217,11 +243,16 @@ def parameters(config, catalog, read):
             preflight.verify_profile_image_access(site, profile, catalog)
             if owner.get("values", {}).get("deployment", {}).get("mode") == "kata":
                 site = bind_runtime_class(site, getattr(read, "preflight_resource", None))
-            values = workspace.project_workspace(owner, defaults, site, catalog, read, getattr(read, "previous", None))
             live_read = getattr(read, "preflight_resource", None)
+            if callable(live_read):
+                control = resolve_control_namespace(owner, name in defaults.get("workspaceRevisions", {}), live_read)
+                owner = {**owner, "controlNamespace": control}
+            values = workspace.project_workspace(owner, defaults, site, catalog, read, getattr(read, "previous", None))
             if callable(live_read):
                 mode = owner["values"]["deployment"]["mode"]
                 verify_gitops_preflight(owner, values["containerSites"][name], mode, live_read)
+        except ProjectionError:
+            raise
         except preflight.PreflightError as exc:
             raise ProjectionError("workspace " + name + ": preflight failed: " + exc.reason) from None
         except workspace.WorkspaceError as exc:

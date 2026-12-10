@@ -125,7 +125,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: {{ $name }}-preflight}
 rules:
-- {apiGroups: [""], resources: [namespaces], resourceNames: [{{ range $user := $users }}{{ printf "saw-%s" $user.name | quote }},{{ end }}], verbs: [get]}
+- {apiGroups: [""], resources: [namespaces], resourceNames: [{{ range $user := $users }}{{ printf "saw-%s" $user.name | quote }},{{ printf "saw-ctl-%s" ($user.name | sha256sum | trunc 20) | quote }},{{ end }}], verbs: [get]}
 - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [{{ range $user := $users }}{{ printf "saw-saw-%s-runtime" $user.name | quote }},{{ printf "saw-saw-%s-runtime-kata" $user.name | quote }},{{ end }}], verbs: [get]}
 {{- if $classes }}
 - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: {{ $classes | uniq | toJson }}, verbs: [get]}

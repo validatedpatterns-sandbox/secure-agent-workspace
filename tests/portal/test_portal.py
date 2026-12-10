@@ -4,6 +4,7 @@ Runs portal.py against small fake Kubernetes and Vault HTTP servers, with
 Backstage tokens signed by a throwaway P-256 key.
 """
 import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -2025,7 +2026,8 @@ def test_portal_accepts_documented_site_without_generated_provider_policy(
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
-def test_container_portal_register_update_delete(portal, world, monkeypatch, mode):
+@pytest.mark.parametrize("pinned", [False, True])
+def test_container_portal_register_update_delete(portal, world, monkeypatch, mode, pinned):
     fake, signer = world
     subject = "478fdd1f-8db9-41e8-97ad-b563215c89e9"
     monkeypatch.setenv("SAW_DEPLOYMENT_MODES", json.dumps(["vm", mode]))
@@ -2033,17 +2035,23 @@ def test_container_portal_register_update_delete(portal, world, monkeypatch, mod
         "subject": subject, "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a"*64}},
     }, mode)
     monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
+    monkeypatch.setenv("SAW_PINNED_WORKSPACES", json.dumps(["alice"] if pinned else []))
+    stable = "saw-ctl-" + hashlib.sha256(b"alice").hexdigest()[:20]
+    control = "saw-ctl-" + GEN[0] if pinned else stable
     for i in [1, 2]:
         fake.request("saw-req-" + str(i), ds_request(signer, deploymentMode=mode,
                     profile="audited-openclaw", **{"inference.api_key":f"test-{i}"}))
         assert portal.main(["create", "saw-req-" + str(i)]) == 0
         entry = portal.read_entry(fake.objects[REGISTRY])
         assert entry["intentGeneration"] == i and portal.entry_generation("alice", entry) == GEN[0]
+        assert entry.get("controlNamespace") == (None if pinned else stable)
         assert fake.vault == {f"{KEYS}/inference":{"api_key":f"test-{i}", "provider":"openai"}}
         assert portal.generator_params([{**entry,"ownerSubject":"other-subject"}], {}) == []
         output = portal.generator_params([{**entry,"ownerSubject":subject}], {},
                                          catalog=portal.load_catalog(os.environ["CATALOG_PATH"]))[0]
-        user = json.loads(output["values"])["users"][0]
+        values = json.loads(output["values"])
+        user = values["users"][0]
+        assert values["containerSites"]["alice"]["controlNamespace"] == control
         assert user["values"]["deployment"]["mode"] == mode
         assert user["installationID"] == portal.installation_id("alice", GEN[0])
         assert "test-" not in output["values"]
@@ -2055,10 +2063,13 @@ def test_container_portal_register_update_delete(portal, world, monkeypatch, mod
             assert legacy in entry["uiNamespaces"]
     fake.request("saw-req-3", {"token":signer.token(), "action":"delete", "workspace":"component:default/saw-alice"})
     assert portal.main(["delete","saw-req-3"]) == 0
-    ns = f"/api/v1/namespaces/saw-ctl-{GEN[0]}"
+    ns = f"/api/v1/namespaces/{control}"
     fake.objects[ns] = {"metadata":{"name":ns.split("/")[-1]}}
     gone, detail = portal.removal_status(portal.kube(), "alice", "vp-gitops", entry)
     assert not gone and ns.split("/")[-1] in detail
+    if not pinned:
+        assert portal.main(["finish-delete", "alice"]) == 1
+        assert fake.vault and REGISTRY in fake.objects
     del fake.objects[ns]
     legacy_path = f"/api/v1/namespaces/{legacy}"
     fake.objects[legacy_path] = {"metadata": {"name": legacy}}
@@ -2070,6 +2081,12 @@ def test_container_portal_register_update_delete(portal, world, monkeypatch, mod
     assert portal.main(["finish-delete","alice"]) == 0
     assert not fake.vault and REGISTRY not in fake.objects
     assert history in fake.objects
+    monkeypatch.setenv("SAW_PINNED_WORKSPACES", "[]")
+    fake.request("saw-req-4", ds_request(signer, deploymentMode=mode, profile="audited-openclaw"))
+    assert portal.main(["create", "saw-req-4"]) == 0
+    replacement = portal.read_entry(fake.objects[REGISTRY])
+    assert portal.entry_generation("alice", replacement) == GEN[1]
+    assert replacement["controlNamespace"] == stable
 
 
 def test_kata_portal_preflight_rejects_changed_runtime_before_vault(portal, world, monkeypatch, capsys):
@@ -2258,11 +2275,15 @@ def test_kata_portal_preflight_accepts_the_approved_live_boundary(
     install_live_boundary_fixtures(portal, fake, site)
     monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","kata"]')
     monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
+    existing = portal.registry_entry("alice", "audited-openclaw", GEN[0], "kata")
+    portal.put_configmap(portal.kube(), "saw-portal", "saw-ws-alice",
+                         {"user.json": json.dumps(existing)}, {portal.WORKSPACE_LABEL: "true"})
     fake.request("saw-req-boundaryok", ds_request(
         signer, deploymentMode="kata", profile="audited-openclaw"))
 
     assert portal.main(["create", "saw-req-boundaryok"]) == 0
     assert fake.vault and REGISTRY in fake.objects
+    assert "controlNamespace" not in portal.read_entry(fake.objects[REGISTRY])
 
 
 def test_container_portal_preflight_rejects_sealed_vault_before_vault_write(portal, world, monkeypatch, capsys):

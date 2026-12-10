@@ -1527,7 +1527,8 @@ def removal_status(k8s, user, argo_ns, entry=None):
         ui_names=entry.get("uiNamespaces",[f"saw-ui-{reg}"])
         if any(not re.fullmatch("saw-ui-[a-f0-9]{16}", n) for n in ui_names):
             raise PortalError("invalid portal UI namespace reference")
-        for scoped in [f"saw-ctl-{reg}", *ui_names]:
+        control = _workspace.control_namespace(user, reg, entry.get("controlNamespace"))
+        for scoped in [control, *ui_names]:
             if k8s.call("GET", "/api/v1/namespaces/" + scoped, ok404=True) is not None:
                 left.append("namespace " + scoped)
     return not left, ("removed" if not left else "Argo CD is removing " + ", ".join(left))
@@ -1838,6 +1839,17 @@ def handle(action, request_name):
             prefix = vault_prefix(user, generation)
             entry = registry_entry(user, profile, generation, mode)
             if mode in KUBERNETES_MODES:
+                control = previous.get("controlNamespace")
+                if not cm and user not in json.loads(os.environ.get("SAW_PINNED_WORKSPACES", "[]")):
+                    control = _workspace.owner_control_namespace(user)
+                    if k8s.call("GET", f"/apis/argoproj.io/v1alpha1/namespaces/{env('ARGO_NAMESPACE')}/applications/portal-ws-{user}",
+                                ok404=True) is not None:
+                        raise PortalError(f"workspace Application portal-ws-{user} must be removed before registration")
+                    for namespace in (f"saw-{user}", control):
+                        if k8s.call("GET", f"/api/v1/namespaces/{namespace}", ok404=True) is not None:
+                            raise PortalError(f"workspace namespace {namespace} must be removed before registration")
+                if control is not None:
+                    entry["controlNamespace"] = _workspace.control_namespace(user, generation, control)
                 if lifecycle:
                     entry["lifecycleVersion"] = 1
                     entry["initialModelInputs"] = previous.get("initialModelInputs", models)
@@ -1942,7 +1954,12 @@ def finish_delete(user):
         raise PortalError(f"{name} is not this run's deletion any more "
                           f"({'re-created' if not is_deleting(cm) else 'taken over by ' + owner}); "
                           "its entry and keys are left alone")
-    prefix = vault_prefix(user, entry_generation(user, read_entry(cm)))
+    entry = read_entry(cm)
+    if entry.get("controlNamespace"):
+        gone, detail = removal_status(k8s, user, env("ARGO_NAMESPACE"), entry)
+        if not gone:
+            raise PortalError(detail)
+    prefix = vault_prefix(user, entry_generation(user, entry))
     if os.environ.get("DELETE_VAULT_SECRETS", "true") == "true":
         vault = vault_client()
         for secret in sorted({s for p in catalog.values() for s in p.get("secrets", {})}):

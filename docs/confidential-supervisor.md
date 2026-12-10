@@ -304,6 +304,53 @@ registration-specific KBS resource policy.
 
 ## Runtime contract and images
 
+Before enrolling a confidential registration, add a reviewed `trustee-kbs`
+rule to its `stack.policy.values.network.egress` list (under the operator's
+`containerDefaults` or `containerSites.<owner>`). Keep the existing DNS, gateway
+and workload destinations: lists replace rather than merge. For the managed
+in-cluster KBS, append:
+
+```yaml
+- name: trustee-kbs
+  to:
+    - pods:
+        namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: trustee-operator-system
+        podSelector:
+          matchLabels:
+            app: kbs
+  ports:
+    - portNumber:
+        protocol: TCP
+        port: 8080
+```
+
+The generated AdminNetworkPolicy selects only this workspace's supervisor
+Pods and passes the destination before its private-network and final denies.
+The HTTPS Service accepts TCP 443 and maps to the selected KBS Pods on TCP
+8080; the OVN pod peer uses that backend port. Ordinary agent egress is
+unchanged. Custom KBS deployments need their own reviewed exact namespace,
+nonempty pod labels and TCP port; namespace-wide or unrestricted rules do not
+satisfy this enrollment requirement.
+
+Enrollment refuses a missing or broad rule before publishing immutable inputs.
+The native workload-access helper also checks the live supervisor policy for
+the managed KBS destination before rendering ingress. Both sides are needed:
+Trustee ingress does not override a supervisor AdminNetworkPolicy deny. The
+helper verifies the declared policies and rollout, not end-to-end connectivity
+or every cluster-wide policy. Verify the HTTPS path from a fresh native guest
+with the standard workspace policies enabled, and confirm that an ordinary
+agent still cannot reach KBS. Let policy selection reconcile before collecting
+a negative-control result; initial Pod startup alone does not prove enforcement.
+
+The confidential approval's `registrationID` must equal the actual workspace
+registration. This is checked during chart rendering, publication and reuse of
+an existing enrollment. A KBS URI and bootstrap that agree with each other are
+insufficient if both identify another registration. Correct a rejected approval
+before publishing it; preserve existing immutable enrollments and use the
+documented retirement/replacement process for an incorrect publication.
+
 A confidential site supplies a public `confidential` approval with `hardware`,
 the reviewed `runtimeClass: {name, uid, sha256}`, `ownerIssuer`, `registrationID`,
 `initdataSHA256`, and one static inference binding

@@ -53,6 +53,9 @@ def build_slot(key, target, x, u, pvc, harnesses, receipt):
     return slot
 def once(x):
     u,r,sub,ident=x["user"],x["registration"],x["subject"],x["installation"]
+    conf=x.get("confidential")
+    if conf is not None and (not isinstance(conf,dict) or conf.get("registrationID")!=r):
+        raise ValueError("confidential approval must match the workspace registration")
     ns,t,hist="saw-"+u,"saw-ctl-"+r,"saw-history-"+r
     runtime=x.get("kataRuntimeClass")
     mode="kata" if runtime else "container"
@@ -70,8 +73,12 @@ def once(x):
         # workspace; the reconciler still rejects later boundary changes.
         published=api(f"/api/v1/namespaces/{t}/configmaps/saw-portal-enrollment")
         binding=(published.get("data") or {}).get("binding.json")
+        enrolled=json.loads(binding) if binding else {}
         if ((published["metadata"].get("labels") or {}).get("saw.redhat.com/runtime-owner")==ident
-                and binding and json.loads(binding).get("registration")==r):
+                and binding and enrolled.get("registration")==r):
+            previous=enrolled.get("intent",{}).get("bindings",{}).get("confidential")
+            if previous!=conf:
+                raise ValueError("confidential enrollment must match the registration approval")
             print("Registration "+r+" is already enrolled",flush=True)
             return
     if runtime:

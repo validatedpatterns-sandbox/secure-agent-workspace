@@ -378,9 +378,22 @@ def native_access_fixture(monkeypatch):
                "/api/v1/namespaces/saw-ctl-" + "1" * 16 + "/configmaps/saw-portal-enrollment": enrollment}
 
     class ReadOnlyAPI:
+        def __init__(self):
+            self.objects = objects
+
         def request(self, method, path, body=None):
             assert method == "GET" and body is None
-            return objects[path]
+            return self.objects[path]
+
+    objects["/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/saw-saw-alice-runtime-egress"] = {
+        "spec": {"subject": {"pods": {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "saw-alice"}},
+            "podSelector": {"matchLabels": {"openshell.ai/boundary-role": "supervisor", "openshell.ai/gateway-id": "alice"}}}},
+            "egress": [{"name": "trustee-kbs", "action": "Pass", "to": [{"pods": {
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "trustee-system"}},
+                "podSelector": {"matchLabels": {"app": "kbs"}}}}],
+                "ports": [{"portNumber": {"protocol": "TCP", "port": 8080}}]},
+                {"name": "deny-other-egress", "action": "Deny", "to": [{"networks": ["0.0.0.0/0", "::/0"]}]}]}}
 
     monkeypatch.setattr(access, "configuration_plan", lambda config, api: ([], {}, bundle))
     monkeypatch.setattr(access, "rollout_ready", lambda config, api: {"approvalDigest": "f" * 64})
@@ -388,8 +401,13 @@ def native_access_fixture(monkeypatch):
     return access, config, ReadOnlyAPI(), registration, namespace, runtime, enrollment, bundle
 
 
-def test_native_allowance_survives_pod_replacement_without_allowing_the_agent(monkeypatch):
+@pytest.mark.parametrize("legacy_rule", [False, True])
+def test_native_allowance_survives_pod_replacement_without_allowing_the_agent(monkeypatch, legacy_rule):
     access, config, api, registration, *_ = native_access_fixture(monkeypatch)
+    if legacy_rule:
+        rule = api.objects["/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/saw-saw-alice-runtime-egress"]["spec"]["egress"][0]
+        rule["name"] = "trustee"
+        rule["ports"].insert(0, {"portNumber": {"protocol": "TCP", "port": 443}})
     policy = access.native_allowance(config, api, registration)
     peer, = policy["spec"]["ingress"][0]["from"]
     assert peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == "saw-alice"
@@ -399,6 +417,21 @@ def test_native_allowance_survives_pod_replacement_without_allowing_the_agent(mo
     assert "ipBlock" not in peer
     assert policy["spec"]["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 8080}]
     assert policy["metadata"]["annotations"]["saw.redhat.com/reviewed-source-namespace-uid"] == registration["namespaceUID"]
+
+
+@pytest.mark.parametrize("failure", ["missing-rule", "wrong-namespace", "wrong-port", "wrong-pods", "after-deny", "agent-source"])
+def test_native_allowance_requires_the_live_supervisor_kbs_egress(monkeypatch, failure):
+    access, config, api, registration, *_ = native_access_fixture(monkeypatch)
+    policy = api.objects["/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/saw-saw-alice-runtime-egress"]["spec"]
+    rule = policy["egress"][0]
+    if failure == "missing-rule": policy["egress"].pop(0)
+    elif failure == "wrong-namespace": rule["to"][0]["pods"]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] = "other-trustee"
+    elif failure == "wrong-port": rule["ports"][0]["portNumber"]["port"] = 443
+    elif failure == "wrong-pods": rule["to"][0]["pods"]["podSelector"]["matchLabels"] = {"app": "other"}
+    elif failure == "after-deny": policy["egress"].reverse()
+    elif failure == "agent-source": policy["subject"]["pods"]["podSelector"]["matchLabels"].pop("openshell.ai/boundary-role")
+    with pytest.raises(bridge.BridgeError, match="supervisor.*egress"):
+        access.native_allowance(config, api, registration)
 
 
 @pytest.mark.parametrize("failure", ["azure", "namespace-replaced", "namespace-retiring", "foreign-label",

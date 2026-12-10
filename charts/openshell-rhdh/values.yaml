@@ -192,6 +192,8 @@ defaults: {}
 
 # Stubs for `helm template`; the pattern sets these.
 global:
+  # Empty is disabled; the Pattern forwards the operator's explicit selection.
+  confidential: {}
   repoURL: https://example.com/secure-agent-workspace.git
   targetRevision: main
   clusterDomain: example.com

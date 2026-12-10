@@ -1,7 +1,9 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy -}}
 {{- $anp := .Values.adminNetworkPolicy | default dict -}}
-{{- $priority := printf "%v" ($anp.priority | default "") -}}
+{{- /* Not `default`: it treats an explicit 0 (a valid priority) as unset. */ -}}
+{{- $priority := "" -}}
+{{- if hasKey $anp "priority" -}}{{- $priority = printf "%v" $anp.priority -}}{{- end -}}
 {{- if or (not (regexMatch "^[0-9]{1,2}$" $priority)) (gt (int $priority) 99) -}}
   {{- fail "adminNetworkPolicy.priority must be 0-99" -}}
 {{- end -}}

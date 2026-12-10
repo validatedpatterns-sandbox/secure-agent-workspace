@@ -229,6 +229,12 @@ def test_admin_network_policy_denies_other_pods_without_cluster_addresses(tmp_pa
     for bad in ("100", "-1", "x"):
         result = helm_template("--set-string", f"adminNetworkPolicy.priority={bad}")
         assert result.returncode != 0 and "adminNetworkPolicy.priority" in result.stderr
+    # 0 and 99 are the ends of the valid range; 0 must not fall back to "unset".
+    for good in (0, 99):
+        docs = render("--set", f"adminNetworkPolicy.priority={good}")
+        assert docs[("AdminNetworkPolicy", "saw-vm-saw-alice")]["spec"]["priority"] == good
+    result = helm_template("--set", "adminNetworkPolicy=null")
+    assert result.returncode != 0 and "adminNetworkPolicy.priority" in result.stderr
 
 
 @pytest.mark.ci_external

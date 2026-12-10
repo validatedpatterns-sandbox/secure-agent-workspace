@@ -120,9 +120,8 @@ oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-alice|saw-c-'
 
 [NOTE]
 ====
-New container workspaces wait for an operator review before they start.
-On a demo or development cluster, skip the review by listing `/overrides/saw-container-demo.yaml` after `/overrides/saw-container-defaults.yaml`.
-Never do this in production.
+New container workspaces start without an operator review (`automaticEnrollment` in `overrides/saw-container.yaml`).
+In production, set `enabled` and `autoApprove` there to `false`: each new workspace then waits for an operator to review its boundary.
 ====
 
 === Kata workspace

@@ -104,7 +104,7 @@ Additional policies open only the traffic each component needs.
 | Allows the credential proxy Pod to reach DNS and bound HTTPS destinations.
 
 | `saw-cleanup-hook`
-| Allows the cleanup Pod exact API Service and backend peers while deleting the VM and PVCs (created only when `cleanupOnDelete` is true).
+| Allows the cleanup Pod the Kubernetes API (Service port 443 and `kubernetesApi.port`) while deleting the VM and PVCs (created only when `cleanupOnDelete` is true). The EgressFirewall limits it to `kubernetesApi.to`.
 |===
 
 Your cluster CNI must enforce NetworkPolicy for both ingress and egress.
@@ -113,10 +113,9 @@ Without enforcement, sandbox workloads may reach the network directly and bypass
 
 [IMPORTANT]
 ====
-The chart requires `networkPolicy.clusterNetworkCIDRs` and `networkPolicy.serviceNetworkCIDRs` from the target cluster.
-Quickstart discovers these values automatically.
-Direct Helm and GitOps users must supply them.
-An incomplete exclusion could allow in-cluster traffic through the outside rule.
+The chart needs no cluster addresses.
+An AdminNetworkPolicy (`saw-vm-<namespace>`) passes only the Pods these policies name, on the ports they name, to the NetworkPolicy, and denies every other Pod in the cluster.
+The cluster must serve the AdminNetworkPolicy API (`policy.networking.k8s.io`, OVN-Kubernetes); `make saw-init` checks it.
 ====
 
 === VM network access
@@ -127,11 +126,12 @@ The VM policy (`saw-vm`) allows the following traffic:
 * The governance interceptor Pods on TCP 18081.
 * The internal registry on TCP 5000.
 * The Keycloak issuer Route via the ingress controller on TCP 443/80.
-* The credential proxy on TCP 3128.
+* The credential proxy on TCP 3128 and 8081.
 * Approved outside destinations on TCP 443/80, plus any ports in `networkPolicy.externalPorts`.
 
-The outside rule excludes every Pod CIDR, Service CIDR, exact API endpoint IP, and `169.254.0.0/16`.
-The Kubernetes API Service, other tenants, and the metadata endpoint do not inherit outside access.
+The outside rule excludes `169.254.0.0/16`, any `networkPolicy.extraBlockedCIDRs`, and every `kubernetesApi.to` address (`cidrSelector`).
+The AdminNetworkPolicy keeps the outside rule away from other Pods, so the Kubernetes API Service, other tenants, and the metadata endpoint do not inherit outside access.
+Only the hooks reach the Kubernetes API.
 Router ingress to the VM is limited to gateway, dashboard, webui, and configured sandbox UI ports.
 SSH ingress (TCP 22) is allowed only from `virt-api` Pods in `openshift-cnv` for `virtctl ssh` and the VM SSH helper.
 
@@ -169,14 +169,16 @@ networkPolicy:
 
 . Push the change and wait for Argo CD to sync, or rerun the quickstart.
 
-The chart template rejects empty or malformed CIDR lists and broad custom rules.
+The chart template rejects malformed CIDRs and broad custom rules.
+The AdminNetworkPolicy passes the rule's selector peers on its ports.
+Name in-cluster endpoints by selector: an `ipBlock` peer is not passed, so it only reaches addresses outside the cluster network.
 
 == Upgrading network controls on existing sandboxes
 
 [WARNING]
 ====
-Before upgrading, compare the live cluster topology with this workspace's values.
-The chart has no assumed CIDR or API endpoint values.
+On a hosted control plane, set `kubernetesApi.to` to the API address (`cidrSelector`) and `kubernetesApi.port` to its port before upgrading.
+The chart refuses a `dnsName` or `nodeSelector` API entry on a port the workspace also uses outside (443/80), because the NetworkPolicy could not keep that API hook-only.
 ====
 
 === EgressFirewall upgrade
@@ -191,16 +193,11 @@ Calls to an unlisted host time out without an explicit denial message from OpenS
 Policies do not alter the VM's checksum or restart it.
 In-cluster custom inference, an in-cluster MCP server, or an npm mirror needs a `networkPolicy.extraEgress` rule for its namespace, Pods, and port before the policy sync.
 
-Verify the cluster topology before upgrading:
+Check that the cluster serves the AdminNetworkPolicy API before upgrading:
 
 [source,bash]
 ----
-oc get network.config cluster -o jsonpath='{.status.clusterNetwork[*].cidr} {.status.serviceNetwork[*]}'
-----
-
-[source,bash]
-----
-oc get service kubernetes -n default -o jsonpath='{.spec.clusterIP}{"\n"}'
+oc get crd adminnetworkpolicies.policy.networking.k8s.io
 ----
 
 [source,bash]

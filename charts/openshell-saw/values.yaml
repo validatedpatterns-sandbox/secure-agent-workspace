@@ -451,23 +451,29 @@ egress:
     - tuf-repo-cdn.sigstore.dev
   extraAllow: []
 
-# Backend addresses of the `default/kubernetes` Service. Quickstart discovers
-# these before creating a SAW. For direct Helm and GitOps installs, read the
-# Service and its EndpointSlices from the target cluster; API endpoint changes
-# require a values update before cleanup can reach the new address. Exact IPs
-# also keep an API on TCP 443 out of the VM/CDI outside rule.
-cleanupApi:
-  serviceIP: ""
-  endpoints: []  # [{ip: 192.0.2.10, port: 6443}]
+# Where the cleanup and credential-proxy CA hooks reach the Kubernetes API.
+# The EgressFirewall allows these `to` entries (EgressFirewall form) on this
+# port. The default is the control-plane nodes, selected by label, so no
+# cluster address is needed. On a hosted control plane, list the API by address
+# instead: [{cidrSelector: 192.0.2.10/32}]. The workspace's NetworkPolicy then
+# excludes that address, so only the hooks reach it even when the API port is
+# also an outside port (443). A dnsName works only on a port the workspace
+# can't use otherwise.
+kubernetesApi:
+  port: 6443
+  to:
+    - nodeSelector:
+        matchLabels:
+          node-role.kubernetes.io/control-plane: ""
 
-# Namespaced default-deny for the VM, CDI importer, and cleanup hook. These
-# CIDRs have no portable default. Quickstart discovers them. A direct Helm
-# render with NetworkPolicy enabled fails until the target cluster's values
-# are supplied; an incomplete exclusion could allow in-cluster traffic.
+# Namespaced default-deny for the VM, CDI importer, and hooks. Nothing in it
+# is cluster specific: outside traffic is narrowed to hostnames by the
+# EgressFirewall, and an AdminNetworkPolicy keeps these pods away from other
+# pods in the cluster (see adminNetworkPolicy).
 networkPolicy:
   enabled: true
-  clusterNetworkCIDRs: []
-  serviceNetworkCIDRs: []
+  # Optional addresses that must stay closed even though the EgressFirewall
+  # would allow them (link-local is always closed).
   extraBlockedCIDRs: []
   allow:
     dns: true
@@ -482,3 +488,13 @@ networkPolicy:
   # an in-cluster inference Service or npm mirror.
   extraEgress: []
   extraIngress: []
+
+# Keeps the workspace's pods (VM, CDI importer, credential proxy, hooks) from
+# reaching other pods in the cluster. Pods the NetworkPolicy above may reach
+# (credential proxy, DNS, registry, ingress, governance, extraEgress selector
+# peers) are passed on to it on the same ports; every other pod is denied. An
+# extraEgress ipBlock is not passed, so name in-cluster endpoints by selector.
+# It needs no cluster addresses, and goes with networkPolicy.enabled. Each
+# workspace selects only its own namespace, so workspaces share the priority.
+adminNetworkPolicy:
+  priority: 72

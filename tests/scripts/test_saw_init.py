@@ -41,7 +41,7 @@ def run(tmp_path, users, oidc_exit=0, defaults="containerDefaults: {}\n", storag
     users_file.write_text("users:\n" + "".join(
         f"  - name: {name}\n    values: {{deployment: {{mode: {mode}}}}}\n" for name, mode in users) if users
         else "users: []\n")
-    (repo / "overrides/saw-container-defaults.yaml").write_text(defaults)
+    (repo / "overrides/saw-container.yaml").write_text(defaults)
     env = {k: v for k, v in os.environ.items() if k not in ("DEPLOYMENT_MODE", "OPENSHELL_SAW_NAME")}
     env.update(PATH=f"{bin_dir}:{os.environ['PATH']}", SAW_INIT_SKIP_IMAGE_CHECK="1", **extra)
     result = subprocess.run([str(scripts / "saw-init.sh")], cwd=repo, env=env, capture_output=True, text=True)

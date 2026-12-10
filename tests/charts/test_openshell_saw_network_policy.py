@@ -15,10 +15,17 @@ HELM = shutil.which("helm")
 pytestmark = pytest.mark.skipif(not HELM, reason="helm is not installed")
 
 
+# The hooks' API rule: the EgressFirewall narrows it to the control-plane nodes.
+API_RULE = {"type": "Allow", "to": {"nodeSelector": {"matchLabels": {
+    "node-role.kubernetes.io/control-plane": ""}}},
+    "ports": [{"protocol": "TCP", "port": 6443}]}
+HOOK_EGRESS = [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["169.254.0.0/16"]}}],
+                "ports": [{"protocol": "TCP", "port": 443}, {"protocol": "TCP", "port": 6443}]}]
+
+
 def helm_template(*args):
     return run_helm(
         [HELM, "template", "saw-test", str(CHART), "-n", "saw-alice",
-         "-f", str(ROOT / "tests/fixtures/saw-network-topology.yaml"),
          "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
          "--set", "sandboxName=saw-test", *args],
         capture_output=True, text=True,
@@ -81,12 +88,8 @@ def test_default_deny_and_policy_scopes():
     assert ps["saw-cleanup-hook"]["spec"]["podSelector"] == {
         "matchLabels": {"openshell.pattern/role": "cleanup"}}
     assert ps["saw-cleanup-hook"]["spec"]["policyTypes"] == ["Egress"]
-    assert ps["saw-cleanup-hook"]["spec"]["egress"] == [
-        {"to": [{"ipBlock": {"cidr": "172.30.0.1/32"}}],
-         "ports": [{"protocol": "TCP", "port": 443}]},
-        {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
-         "ports": [{"protocol": "TCP", "port": 6443}]},
-    ]
+    assert ps["saw-cleanup-hook"]["spec"]["egress"] == HOOK_EGRESS
+    assert ps["saw-credential-proxy-ca-hook"]["spec"]["egress"] == HOOK_EGRESS
     assert docs[("Pod", "saw-test-cleanup")]["metadata"]["labels"]["openshell.pattern/role"] == "cleanup"
     assert docs[("Pod", "saw-test-cleanup")]["spec"]["activeDeadlineSeconds"] == 240
     script = docs[("Pod", "saw-test-cleanup")]["spec"]["containers"][0]["command"][-1]
@@ -98,57 +101,48 @@ def test_default_deny_and_policy_scopes():
 
 @pytest.mark.ci_external
 def test_json_number_api_port_renders_as_integer():
-    docs = render("--set-json", 'cleanupApi.endpoints=[{"ip":"192.0.2.10","port":6443}]')
-    assert {"type": "Allow", "to": {"cidrSelector": "192.0.2.10/32"},
-            "ports": [{"protocol": "TCP", "port": 6443}]} in (
-                docs[("EgressFirewall", "default")]["spec"]["egress"])
+    docs = render("--set-json", "kubernetesApi.port=6444")
+    assert {**API_RULE, "ports": [{"protocol": "TCP", "port": 6444}]} in (
+        docs[("EgressFirewall", "default")]["spec"]["egress"])
+    hook = policies(docs)["saw-cleanup-hook"]["spec"]["egress"]
+    assert hook[0]["ports"] == [{"protocol": "TCP", "port": 443}, {"protocol": "TCP", "port": 6444}]
 
 
 @pytest.mark.ci_external
 def test_cleanup_api_firewall_exception_survives_network_policy_rollback():
-    api_rule = {"type": "Allow", "to": {"cidrSelector": "192.0.2.10/32"},
-        "ports": [{"protocol": "TCP", "port": 6443}]}
     def firewall_rules(*args):
         return render(*args)[("EgressFirewall", "default")]["spec"]["egress"]
-    assert firewall_rules().count(api_rule) == 1
-    assert api_rule in firewall_rules("--set", "networkPolicy.enabled=false")
-    assert api_rule in firewall_rules("--set", "cleanupOnDelete=false")
-    fallback = firewall_rules("--set", "networkPolicy.enabled=false",
-                              "--set-json", "cleanupApi.endpoints=[]")
-    assert {"type": "Allow", "to": {"nodeSelector": {"matchLabels": {
-        "node-role.kubernetes.io/control-plane": ""}}},
-        "ports": [{"protocol": "TCP", "port": 6443}]} in fallback
+    assert firewall_rules().count(API_RULE) == 1
+    assert API_RULE in firewall_rules("--set", "networkPolicy.enabled=false")
+    assert API_RULE in firewall_rules("--set", "cleanupOnDelete=false")
 
 
 @pytest.mark.ci_external
-def test_topology_is_required_for_standalone_chart(tmp_path):
+def test_standalone_chart_needs_no_cluster_addresses(tmp_path):
     bare = run_helm([HELM, "template", "saw-test", str(CHART), "-n", "saw-alice",
-                           "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml")],
-                          capture_output=True, text=True)
-    assert bare.returncode != 0
-    assert "networkPolicy.clusterNetworkCIDRs must be a non-empty list" in bare.stderr
+                     "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml")],
+                    capture_output=True, text=True)
+    assert bare.returncode == 0, bare.stderr
+    assert "clusterNetworkCIDRs" not in bare.stdout and "cleanupApi" not in bare.stdout
     for overlay, error in (
-        ({"networkPolicy": {"clusterNetworkCIDRs": []}}, "clusterNetworkCIDRs"),
-        ({"networkPolicy": {"serviceNetworkCIDRs": []}}, "serviceNetworkCIDRs"),
-        ({"cleanupApi": {"serviceIP": ""}}, "cleanupApi.serviceIP is required"),
-        ({"cleanupApi": {"endpoints": []}}, "cleanupApi.endpoints is required"),
-        ({"cleanupApi": {"serviceIP": "not-an-ip"}}, "must be an IPv4 CIDR"),
-        ({"cleanupApi": {"endpoints": [{"ip": "192.0.2.10", "port": 65536}]}},
-         "invalid TCP port"),
+        ({"kubernetesApi": {"to": []}}, "kubernetesApi.to must list"),
+        ({"kubernetesApi": {"to": [{"dnsName": "api.example.net",
+                                    "cidrSelector": "192.0.2.10/32"}]}}, "exactly one of"),
+        ({"kubernetesApi": {"to": [{"podSelector": {}}]}}, "exactly one of"),
+        ({"kubernetesApi": {"port": 65536}}, "is not a TCP port"),
     ):
-        path = tmp_path / "topology.yaml"
+        path = tmp_path / "api.yaml"
         path.write_text(yaml.safe_dump(overlay))
         result = helm_template("-f", str(path))
         assert result.returncode != 0 and error in result.stderr, (overlay, result.stderr)
-    assert not policies(render("--set", "networkPolicy.enabled=false",
-                               "--set-json", "cleanupApi.endpoints=[]"))
+    assert not policies(render("--set", "networkPolicy.enabled=false"))
 
 
 @pytest.mark.ci_external
 def test_hosted_api_on_tcp_443_is_exactly_scoped(tmp_path):
     path = tmp_path / "hosted.yaml"
-    path.write_text(yaml.safe_dump({"cleanupApi": {
-        "serviceIP": "172.30.0.1", "endpoints": [{"ip": "198.51.100.20", "port": 443}]},
+    path.write_text(yaml.safe_dump({"kubernetesApi": {
+        "port": 443, "to": [{"cidrSelector": "198.51.100.20/32"}]},
         "source": {"httpURL": "https://images.example.net/disk.qcow2"}}))
     docs = render("-f", str(path))
     firewall = docs[("EgressFirewall", "default")]["spec"]["egress"]
@@ -156,12 +150,123 @@ def test_hosted_api_on_tcp_443_is_exactly_scoped(tmp_path):
             "ports": [{"protocol": "TCP", "port": 443}]} in firewall
     assert not any(rule["to"].get("nodeSelector", {}).get("matchLabels", {}).get(
         "node-role.kubernetes.io/control-plane") == "" for rule in firewall[1:])
-    for name in ("saw-vm", "saw-cdi-import"):
-        outside = next(rule for rule in policies(docs)[name]["spec"]["egress"]
-                       if rule["to"][0].get("ipBlock", {}).get("cidr") == "0.0.0.0/0")
-        assert "198.51.100.20/32" in outside["to"][0]["ipBlock"]["except"]
-    assert {"to": [{"ipBlock": {"cidr": "198.51.100.20/32"}}],
-            "ports": [{"protocol": "TCP", "port": 443}]} in policies(docs)["saw-cleanup-hook"]["spec"]["egress"]
+    assert policies(docs)["saw-cleanup-hook"]["spec"]["egress"][0]["ports"] == [
+        {"protocol": "TCP", "port": 443}]
+
+
+def tcp(*ports):
+    return [{"portNumber": {"protocol": "TCP", "port": port}} for port in ports]
+
+
+@pytest.mark.ci_external
+def test_admin_network_policy_denies_other_pods_without_cluster_addresses(tmp_path):
+    path = tmp_path / "extra.yaml"
+    path.write_text(yaml.safe_dump({"networkPolicy": {"extraEgress": [
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "models"}},
+                 "podSelector": {"matchLabels": {"app": "vllm"}}}],
+         "ports": [{"port": 8000, "protocol": "TCP"}]},
+        {"to": [{"podSelector": {"matchLabels": {"app": "mirror"}}}],
+         "ports": [{"port": 8080, "endPort": 8090}, {"port": "http"}, {"protocol": "UDP"}]},
+        {"to": [{"namespaceSelector": {"matchLabels": {"team": "data"}}}]},
+        {"to": [{"ipBlock": {"cidr": "10.0.0.0/8", "except": ["10.1.0.0/16"]}}]}]}}))
+    docs = render("-f", str(path))
+    anp = docs[("AdminNetworkPolicy", "saw-vm-saw-alice")]
+    assert anp["apiVersion"] == "policy.networking.k8s.io/v1alpha1"
+    assert anp["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "-30"
+    spec = anp["spec"]
+    assert spec["priority"] == 72
+    assert spec["subject"] == {"namespaces": {"matchLabels": {
+        "kubernetes.io/metadata.name": "saw-alice"}}}
+    *passed, denied = spec["egress"]
+    assert denied == {"name": "other-pods", "action": "Deny", "to": [{"namespaces": {}}]}
+    assert all(rule["action"] == "Pass" for rule in passed)
+    rules = {rule["name"]: rule for rule in passed}
+    # Every passed peer carries the NetworkPolicy's ports for it, so it can't
+    # also be reached through the outside rule on 443/80.
+    assert rules["credential-proxy"]["to"] == [{"pods": {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "saw-alice"}},
+        "podSelector": {"matchLabels": {"openshell.pattern/role": "credential-proxy"}}}}]
+    assert rules["credential-proxy"]["ports"] == tcp(3128, 8081)
+    assert rules["dns"]["ports"] == [{"portNumber": {"protocol": "UDP", "port": 5353}},
+                                     {"portNumber": {"protocol": "TCP", "port": 5353}}]
+    assert rules["registry"]["ports"] == tcp(5000)
+    assert rules["ingress-controller"]["ports"] == tcp(443, 80)
+    assert rules["governance"]["to"] == [{"namespaces": {"matchLabels": {
+        "kubernetes.io/metadata.name": "openshell-agents"}}}]
+    assert rules["governance"]["ports"] == tcp(18081)
+    assert rules["extra-egress-0"]["ports"] == tcp(8000)
+    assert rules["extra-egress-1"]["to"] == [{"pods": {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "saw-alice"}},
+        "podSelector": {"matchLabels": {"app": "mirror"}}}}]
+    assert rules["extra-egress-1"]["ports"] == [
+        {"portRange": {"protocol": "TCP", "start": 8080, "end": 8090}},
+        {"namedPort": "http"},
+        {"portRange": {"protocol": "UDP", "start": 1, "end": 65535}}]
+    # No ports on the NetworkPolicy rule means every port, as there.
+    assert "ports" not in rules["extra-egress-2"]
+    # An ipBlock is never passed: no rule with networks, so its except can't be lost.
+    assert "extra-egress-3" not in rules
+    assert not any("networks" in peer for rule in passed for peer in rule["to"])
+    # The namespace as a whole is not passed, only the credential proxy in it.
+    assert {"namespaces": {"matchLabels": {"kubernetes.io/metadata.name": "saw-alice"}}} not in [
+        peer for rule in passed for peer in rule["to"]]
+    # Peers the NetworkPolicy does not name are never passed.
+    trimmed = render("--set", "networkPolicy.allow.dns=false",
+                     "--set", "networkPolicy.allow.internalRegistry=false",
+                     "--set", "networkPolicy.allow.ingressController=false",
+                     "--set", "networkPolicy.allow.governanceInterceptor=false")
+    assert [rule["name"] for rule in trimmed[("AdminNetworkPolicy", "saw-vm-saw-alice")]["spec"]["egress"]] == [
+        "credential-proxy", "other-pods"]
+    direct = render("--set", "credentialProxy.enabled=false",
+                    "--set", "networkPolicy.allow.dns=false",
+                    "--set", "networkPolicy.allow.internalRegistry=false",
+                    "--set", "networkPolicy.allow.ingressController=false",
+                    "--set", "networkPolicy.allow.governanceInterceptor=false")
+    assert [rule["name"] for rule in direct[("AdminNetworkPolicy", "saw-vm-saw-alice")]["spec"]["egress"]] == [
+        "other-pods"]
+    assert not any(kind == "AdminNetworkPolicy"
+                   for kind, _ in render("--set", "networkPolicy.enabled=false"))
+    for bad in ("100", "-1", "x"):
+        result = helm_template("--set-string", f"adminNetworkPolicy.priority={bad}")
+        assert result.returncode != 0 and "adminNetworkPolicy.priority" in result.stderr
+    # 0 and 99 are the ends of the valid range; 0 must not fall back to "unset".
+    for good in (0, 99):
+        docs = render("--set", f"adminNetworkPolicy.priority={good}")
+        assert docs[("AdminNetworkPolicy", "saw-vm-saw-alice")]["spec"]["priority"] == good
+    result = helm_template("--set", "adminNetworkPolicy=null")
+    assert result.returncode != 0 and "adminNetworkPolicy.priority" in result.stderr
+
+
+@pytest.mark.ci_external
+def test_hosted_api_stays_hook_only(tmp_path):
+    hosted = tmp_path / "hosted.yaml"
+    hosted.write_text(yaml.safe_dump({"cleanupOnDelete": True, "kubernetesApi": {
+        "port": 443, "to": [{"cidrSelector": "192.0.2.10/32"}]}}))
+    docs = render("-f", str(hosted))
+    nps = policies(docs)
+    # The workload's outside rule excludes the API address; the hook's doesn't.
+    for name in ("saw-vm", "saw-credential-proxy"):
+        outside = [r for r in nps[name]["spec"]["egress"]
+                   if r["to"][0].get("ipBlock", {}).get("cidr") == "0.0.0.0/0"]
+        assert outside and all("192.0.2.10/32" in r["to"][0]["ipBlock"]["except"] for r in outside), name
+    hook = nps["saw-cleanup-hook"]["spec"]["egress"][0]["to"][0]["ipBlock"]
+    assert "192.0.2.10/32" not in hook["except"]
+    firewall = docs[("EgressFirewall", "default")]["spec"]["egress"]
+    assert {"type": "Allow", "to": {"cidrSelector": "192.0.2.10/32"},
+            "ports": [{"protocol": "TCP", "port": 443}]} in firewall
+    # A name or node selector can't be excepted, so it is refused on an outside port.
+    for entry in ({"dnsName": "api.example.com"},
+                  {"nodeSelector": {"matchLabels": {"node-role.kubernetes.io/control-plane": ""}}}):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text(yaml.safe_dump({"cleanupOnDelete": True,
+                                       "kubernetesApi": {"port": 443, "to": [entry]}}))
+        result = helm_template("-f", str(bad))
+        assert result.returncode != 0 and "cidrSelector" in result.stderr, entry
+    # On the API's own port (not an outside port) a name is fine.
+    ok = tmp_path / "ok.yaml"
+    ok.write_text(yaml.safe_dump({"cleanupOnDelete": True,
+                                  "kubernetesApi": {"port": 6443, "to": [{"dnsName": "api.example.com"}]}}))
+    assert helm_template("-f", str(ok)).returncode == 0
 
 
 @pytest.mark.ci_external
@@ -274,16 +379,14 @@ def test_no_high_risk_allow_peers_or_ports():
                         block = peer["ipBlock"]
                         assert block["cidr"] == "0.0.0.0/0"
                         assert block["except"]
-                        for excluded in ("10.128.0.0/14", "172.30.0.0/16", "169.254.0.0/16",
-                                         "192.0.2.10/32"):
+                        for excluded in ("169.254.0.0/16",):
                             assert ipaddress.ip_network(excluded).subnet_of(
                                 ipaddress.ip_network(block["cidr"]))
                             assert excluded in block["except"]
         assert not by_port(spec["egress"], 6443)
     cleanup = policies(render())["saw-cleanup-hook"]["spec"]["egress"]
     assert cleanup and all(rule.get("to") and rule.get("ports") for rule in cleanup)
-    assert {peer["ipBlock"]["cidr"] for rule in cleanup for peer in rule["to"]} == {
-        "172.30.0.1/32", "192.0.2.10/32"}
+    assert cleanup == HOOK_EGRESS
 
 
 @pytest.mark.ci_external
@@ -335,11 +438,9 @@ def test_toggles_and_custom_namespaces():
 
 @pytest.mark.ci_external
 @pytest.mark.parametrize("value,message", [
-    ({"clusterNetworkCIDRs": []}, "clusterNetworkCIDRs must be a non-empty list"),
-    ({"serviceNetworkCIDRs": []}, "serviceNetworkCIDRs must be a non-empty list"),
-    ({"clusterNetworkCIDRs": ["10.999.0.0/14"]}, "octet above 255"),
-    ({"serviceNetworkCIDRs": ["172.30.0.0/33"]}, "invalid prefix"),
     ({"extraBlockedCIDRs": ["not-a-cidr"]}, "must be an IPv4 CIDR"),
+    ({"extraBlockedCIDRs": ["10.999.0.0/14"]}, "octet above 255"),
+    ({"extraBlockedCIDRs": ["172.30.0.0/33"]}, "invalid prefix"),
     ({"extraEgress": {}}, "extraEgress must be a list"),
     ({"extraIngress": {}}, "extraIngress must be a list"),
     ({"extraEgress": [{}]}, "non-empty to list"),
@@ -358,11 +459,9 @@ def test_render_guards(tmp_path, value, message):
 
 
 @pytest.mark.ci_external
-def test_extra_rules_and_cidrs_render(tmp_path):
+def test_extra_rules_and_blocked_cidrs_render(tmp_path):
     path = tmp_path / "safe.yaml"
     path.write_text(yaml.safe_dump({"networkPolicy": {
-        "clusterNetworkCIDRs": ["10.232.0.0/14"],
-        "serviceNetworkCIDRs": ["172.231.0.0/16"],
         "extraBlockedCIDRs": ["100.64.0.0/10"],
         "extraEgress": [{"to": [{"namespaceSelector": {"matchLabels": {
             "kubernetes.io/metadata.name": "models"}},
@@ -375,9 +474,7 @@ def test_extra_rules_and_cidrs_render(tmp_path):
     assert by_port(vm["egress"], 8000)
     assert len(vm["ingress"]) == 3
     outside = next(r for r in vm["egress"] if "ipBlock" in r["to"][0])
-    assert set(outside["to"][0]["ipBlock"]["except"]) == {
-        "10.232.0.0/14", "172.231.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
-        "192.0.2.10/32"}
+    assert set(outside["to"][0]["ipBlock"]["except"]) == {"169.254.0.0/16", "100.64.0.0/10"}
     assert {p["port"] for p in outside["ports"]} == {443, 80, 8443}
 
 
@@ -393,7 +490,7 @@ def test_firewall_ports_are_in_network_policy_outside_rule(args):
     docs = render(*args)
     firewall = docs[("EgressFirewall", "default")]["spec"]["egress"]
     firewall_ports = {p["port"] for rule in firewall if rule["type"] == "Allow"
-                      and rule["to"].get("cidrSelector") != "192.0.2.10/32"
+                      and rule != API_RULE
                       for p in rule["ports"]}
     vm = policies(docs)["saw-vm"]["spec"]
     outside = next(r for r in vm["egress"] if "ipBlock" in r["to"][0])
@@ -410,6 +507,6 @@ def test_direct_mode_policies_and_api_firewall_exception(cleanup):
     assert "credential-proxy" not in str(ps)
     firewall = docs[("EgressFirewall", "default")]
     allows = [r for r in firewall["spec"]["egress"] if r["type"] == "Allow"]
-    api = [r for r in allows if r.get("to", {}).get("cidrSelector") == "192.0.2.10/32"]
+    api = [r for r in allows if r == API_RULE]
     assert bool(api) is cleanup
     assert firewall["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "-30"

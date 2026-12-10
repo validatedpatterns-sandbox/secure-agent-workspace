@@ -34,7 +34,6 @@ for tool in helm "${PYTHON}"; do
 done
 
 if helm template saw-test "${ROOT}/charts/openshell-saw" -n "${SAW_NS}" \
-    -f "${ROOT}/tests/fixtures/saw-network-topology.yaml" \
     -f "${ROOT}/tests/fixtures/credential-proxy-values.yaml" \
     --set sandboxName=saw-test >"${tmpdir}/rendered.yaml"; then
   pass "chart renders with NetworkPolicies enabled"
@@ -44,7 +43,7 @@ else
   exit $?
 fi
 
-if "${PYTHON}" - "${tmpdir}/rendered.yaml" <<'PY'
+if "${PYTHON}" - "${tmpdir}/rendered.yaml" "${SAW_NS}" <<'PY'
 import sys
 import yaml
 
@@ -58,9 +57,12 @@ assert vm['podSelector']['matchLabels'] == {'openshell.pattern/role': 'gateway'}
 assert policies['saw-cdi-import']['spec']['podSelector']['matchLabels'] == {'app': 'containerized-data-importer'}
 assert policies['saw-cleanup-hook']['spec']['podSelector']['matchLabels'] == {'openshell.pattern/role': 'cleanup'}
 assert policies['saw-cleanup-hook']['spec']['egress'] == [
-    {'to': [{'ipBlock': {'cidr': '172.30.0.1/32'}}], 'ports': [{'protocol': 'TCP', 'port': 443}]},
-    {'to': [{'ipBlock': {'cidr': '192.0.2.10/32'}}], 'ports': [{'protocol': 'TCP', 'port': 6443}]},
+    {'to': [{'ipBlock': {'cidr': '0.0.0.0/0', 'except': ['169.254.0.0/16']}}],
+     'ports': [{'protocol': 'TCP', 'port': 443}, {'protocol': 'TCP', 'port': 6443}]},
 ]
+anp = next(d for d in docs if d['kind'] == 'AdminNetworkPolicy')['spec']
+assert anp['subject'] == {'namespaces': {'matchLabels': {'kubernetes.io/metadata.name': sys.argv[2]}}}, anp
+assert anp['egress'][-1] == {'name': 'other-pods', 'action': 'Deny', 'to': [{'namespaces': {}}]}
 assert next(d for d in docs if d['kind'] == 'Pod' and d['metadata']['name'] == 'saw-test-cleanup')['metadata']['labels']['openshell.pattern/role'] == 'cleanup'
 for name in ('saw-vm', 'saw-credential-proxy', 'saw-cdi-import'):
     spec = policies[name]['spec']
@@ -74,7 +76,7 @@ for name in ('saw-vm', 'saw-credential-proxy', 'saw-cdi-import'):
                 if 'ipBlock' in peer:
                     block = peer['ipBlock']
                     assert block['cidr'] == '0.0.0.0/0' and block['except']
-                    assert {'10.128.0.0/14', '172.30.0.0/16', '169.254.0.0/16', '192.0.2.10/32'} <= set(block['except'])
+                    assert '169.254.0.0/16' in block['except']
 dns = next(r for r in vm['egress'] if {'protocol': 'UDP', 'port': 5353} in r.get('ports', []))
 assert {'protocol': 'TCP', 'port': 5353} in dns['ports']
 assert dns['to'][0]['namespaceSelector']['matchLabels']['kubernetes.io/metadata.name'] == 'openshift-dns'
@@ -85,21 +87,21 @@ ssh = next(r for r in vm['ingress'] if {'protocol': 'TCP', 'port': 22} in r.get(
 assert ssh['from'] == [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'openshift-cnv'}}, 'podSelector': {'matchLabels': {'kubevirt.io': 'virt-api'}}}]
 assert ssh['ports'] == [{'protocol': 'TCP', 'port': 22}]
 firewall = next(d for d in docs if d['kind'] == 'EgressFirewall')['spec']['egress']
-api_rules = [r for r in firewall if r.get('to', {}).get('cidrSelector') == '192.0.2.10/32']
-assert api_rules == [{'type': 'Allow', 'to': {'cidrSelector': '192.0.2.10/32'}, 'ports': [{'protocol': 'TCP', 'port': 6443}]}]
+api_to = {'nodeSelector': {'matchLabels': {'node-role.kubernetes.io/control-plane': ''}}}
+api_rules = [r for r in firewall if r.get('to') == api_to]
+assert api_rules == [{'type': 'Allow', 'to': api_to, 'ports': [{'protocol': 'TCP', 'port': 6443}]}]
 firewall_ports = {p['port'] for r in firewall if r['type'] == 'Allow' and r not in api_rules for p in r['ports']}
 outside = next(r for r in vm['egress'] if 'ipBlock' in r['to'][0])
 assert firewall_ports <= {p['port'] for p in outside['ports']}
 assert 6443 not in {p['port'] for p in outside['ports']}
 PY
 then
-  pass "default-deny, scoped peers, ingress, CIDRs and firewall port parity"
+  pass "default-deny, scoped peers, ingress, pod deny and firewall port parity"
 else
-  fail "default-deny, scoped peers, ingress, CIDRs and firewall port parity"
+  fail "default-deny, scoped peers, ingress, pod deny and firewall port parity"
 fi
 
 if helm template saw-test "${ROOT}/charts/openshell-saw" -n "${SAW_NS}" \
-    -f "${ROOT}/tests/fixtures/saw-network-topology.yaml" \
     -f "${ROOT}/tests/fixtures/credential-proxy-values.yaml" \
     --set sandboxName=saw-test --set networkPolicy.enabled=false 2>/dev/null \
     | grep -q 'kind: NetworkPolicy'; then
@@ -112,7 +114,6 @@ echo
 echo "== live cluster checks =="
 # Direct mode needs neither a proxy image nor either proxy NetworkPolicy.
 helm template saw-test "${ROOT}/charts/openshell-saw" -n "${SAW_NS}" \
-  -f "${ROOT}/tests/fixtures/saw-network-topology.yaml" \
   --set sandboxName=saw-test --set credentialProxy.enabled=false > "${tmpdir}/direct.yaml"
 "${PYTHON}" - "${tmpdir}/direct.yaml" <<'PYCHECK'
 import sys, yaml
@@ -171,7 +172,6 @@ for item in items:
                 if 'ipBlock' in peer and item['metadata']['name'] not in ('saw-cleanup-hook', 'saw-credential-proxy-ca-hook'):
                     assert peer['ipBlock'].get('except')
                 if item['metadata']['name'] == 'saw-cleanup-hook':
-                    assert peer.get('ipBlock', {}).get('cidr', '').endswith('/32')
                     assert rule.get('ports')
 PY
 then
@@ -180,31 +180,18 @@ else
   fail "live policies exist and have no allow-all rule"
 fi
 
-if oc get network.config cluster -o json >"${tmpdir}/network.json" && \
-    "${PYTHON}" - "${tmpdir}/network.json" "${tmpdir}/policies.json" <<'PY'
-import ipaddress, json, sys
-network = json.load(open(sys.argv[1]))['status']
-policies = {i['metadata']['name']: i for i in json.load(open(sys.argv[2]))['items']}
-for name in ('saw-vm', 'saw-credential-proxy', 'saw-cdi-import'):
-    rules = policies[name]['spec']['egress']
-    blocks = [peer['ipBlock'] for r in rules for peer in r['to'] if 'ipBlock' in peer]
-    if not blocks:
-        if name == 'saw-cdi-import':
-            continue
-        raise AssertionError(f'{name}: missing outside rule')
-    block = blocks[0]
-    excluded = [ipaddress.ip_network(c) for c in block['except']]
-    for field in ('clusterNetwork', 'serviceNetwork'):
-        for entry in network[field]:
-            value = entry['cidr'] if isinstance(entry, dict) else entry
-            actual = ipaddress.ip_network(value)
-            assert any(actual.subnet_of(e) for e in excluded), f'{name}: {value} is not excluded'
-    assert any(ipaddress.ip_network('169.254.0.0/16').subnet_of(e) for e in excluded)
+if oc get adminnetworkpolicy "saw-vm-${SAW_NS}" -o json >"${tmpdir}/anp.json" && \
+    "${PYTHON}" - "${tmpdir}/anp.json" "${SAW_NS}" <<'PY'
+import json, sys
+spec = json.load(open(sys.argv[1]))['spec']
+assert spec['subject'] == {'namespaces': {'matchLabels': {'kubernetes.io/metadata.name': sys.argv[2]}}}
+assert spec['egress'][-1]['action'] == 'Deny' and spec['egress'][-1]['to'] == [{'namespaces': {}}]
+assert all(rule['action'] == 'Pass' for rule in spec['egress'][:-1])
 PY
 then
-  pass "outside rules exclude every live pod/service CIDR and link-local"
+  pass "AdminNetworkPolicy denies other pods; outside rules carry no cluster CIDRs"
 else
-  fail "outside rules exclude every live pod/service CIDR and link-local"
+  fail "AdminNetworkPolicy denies other pods; outside rules carry no cluster CIDRs"
 fi
 
 vm_cmd() {

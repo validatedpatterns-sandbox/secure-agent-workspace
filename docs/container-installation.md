@@ -255,8 +255,9 @@ Job through GitOps.
 Public trust publication is asynchronous: the Kubernetes Secret volume must
 refresh, then the stock gateway must reload it. Initial TLS failures, including
 `BadSignature` while an older temporary CA is still mounted, can occur during
-this interval. Keep the configured bounded authenticated readiness wait; do not
-disable certificate verification. Confirm a subsequent successful operation and
+this interval, which can take a couple of minutes on a busy node. The controller
+waits up to 10 minutes for its session CA to be trusted; do not shorten that
+wait or disable certificate verification. Confirm a subsequent successful operation and
 fresh controller progress. Persistent errors or an exhausted wait are failures,
 not evidence of a harmless delay.
 
@@ -512,7 +513,7 @@ operator-owned; deleting the standalone Helm release does not erase it.
 ### Minimal static entries
 
 The pattern reads two files for `saw-users`. The platform admin sets the
-cluster-wide container settings once in `overrides/saw-container-defaults.yaml`
+cluster-wide container settings once in `overrides/saw-container.yaml`
 (`projection` and `containerDefaults`, the site every container user gets).
 Users only add an entry to `overrides/saw-users.yaml`:
 
@@ -537,22 +538,19 @@ The chart fills in the rest; an explicit value always wins:
 | site | `containerDefaults`, overlaid by `containerSites.<name>`; `subject` is the user's `ownerSubject` |
 | chart revisions | Reviewed sites: none. Set `stack.*.revision`, `automaticEnrollment.revision` and `relay.revision` to full commit SHAs; the workspace chart and preflight reject a branch or a missing revision. `autoApprove` sites: `global.targetRevision`, so they follow the pattern's branch like VM users. |
 
-Enrollment stays off unless a site sets `automaticEnrollment.enabled: true`
-(and `autoApprove` defaults to `false`): a new workspace deploys its foundation and waits for
-the reviewed flow below. After the review, set `enabled: true`, the reviewed
-`reference` and the `approvedProfiles` digest under
+By default (`overrides/saw-container.yaml`) enrollment is on with
+`autoApprove: true`: the enrollment Job still runs its health, admission and
+network checks, then publishes the boundary and BOM it observes instead of
+comparing them with a reviewed `reference` and `approvedProfiles` digest, and
+chart revisions follow the pattern's branch. Later changes to an enrolled
+boundary still fail closed; start a new `generation` to re-enroll.
+
+For production, set `automaticEnrollment.enabled` and `autoApprove` to `false`
+in `overrides/saw-container.yaml`: a new workspace deploys its foundation and
+waits for the reviewed flow below. After the review, set `enabled: true`, the
+reviewed `reference` and the `approvedProfiles` digest under
 `containerSites.<name>.automaticEnrollment`, and pin its chart revisions to
 full SHAs.
-
-Development and demo clusters can skip the review by listing
-`overrides/saw-container-demo.yaml` after `saw-container-defaults.yaml` in the
-`saw-users` and `openshell-rhdh` `extraValueFiles`. It sets `autoApprove: true`:
-the enrollment Job still runs its health, admission and network checks, then
-publishes the boundary and BOM it observes instead of comparing them with a
-reviewed `reference` and `approvedProfiles` digest. Later changes to an
-enrolled boundary still fail closed; start a new `generation` to re-enroll.
-`containerSites.<name>.automaticEnrollment.autoApprove: false` puts one user
-back on the reviewed flow. Never list the demo file in production values.
 
 **Upgrading from the credential-proxy controller.** Container workspaces
 enrolled before OpenShell-native providers cannot be upgraded in place: their
@@ -847,7 +845,7 @@ sandboxes through the browser relay. To let owners use the OpenShell CLI from
 their own machines, turn on a passthrough Route for the site:
 
 ```yaml
-# overrides/saw-container-defaults.yaml (or containerSites.<name>)
+# overrides/saw-container.yaml (or containerSites.<name>)
 containerDefaults:
   stack:
     gateway:

@@ -157,26 +157,22 @@ Check policy objects and use a positive control before concluding which layer de
 +
 See xref:admin/network-security.adoc[Network security].
 
-Cluster topology differs from the SAW values::
-When the cluster's pod CIDRs, Service CIDRs, or API endpoint IPs do not match the values in the SAW chart, the outside `ipBlock` exclusions are wrong and can allow or deny unintended traffic.
-+
-Compare live topology with the workspace values:
+A Pod outside the workspace is unreachable::
+The AdminNetworkPolicy `saw-vm-<namespace>` denies every Pod the NetworkPolicy does not name.
+An in-cluster endpoint needs a `networkPolicy.extraEgress` rule with a namespace or Pod selector and its port; an `ipBlock` peer is not enough.
 +
 [source,bash]
 ----
-oc get network.config cluster -o jsonpath='{.status.clusterNetwork[*].cidr} {.status.serviceNetwork[*]}'
-oc get service kubernetes -n default -o jsonpath='{.spec.clusterIP}{"\n"}'
-helm get values <name> -n saw-<name> -o json | jq '{networkPolicy, cleanupApi}'
+oc get adminnetworkpolicy saw-vm-saw-<name> -o yaml
+helm get values <name> -n saw-<name> -o json | jq '{networkPolicy, kubernetesApi}'
 ----
-+
-Run `make prereqs-check` to verify the topology and get a pasteable override snippet.
 
 Uninstall cleanup stalls::
-The cleanup Pod needs exact API endpoint IP and port rules in the EgressFirewall to reach the Kubernetes API.
+The cleanup Pod reaches the Kubernetes API through the EgressFirewall rule for `kubernetesApi.to` on `kubernetesApi.port` (by default the control-plane nodes on TCP 6443).
 Check the `saw-cleanup-hook` NetworkPolicy and the cleanup Pod's label `openshell.pattern/role=cleanup`.
 Inspect the Pod's failure reason before retrying deletion.
 +
-On hosted control planes, update `cleanupApi.endpoints` and sync when API backends rotate.
+On hosted control planes, set `kubernetesApi.to` to the API address (`cidrSelector`) and `kubernetesApi.port` to its port.
 
 == Web search not working
 

@@ -297,6 +297,34 @@ def test_trust_wait_is_bounded():
     assert elapsed[0] == 3
 
 
+def test_session_waits_longer_than_kubelet_secret_refresh(ca, tmp_path, monkeypatch):
+    """One session must outlast a slow Secret volume refresh instead of
+    replacing its CA every 180s and never being trusted."""
+    assert sessions.GatewaySessions.TRUST_TIMEOUT >= 300
+    timeouts = []
+    def wait_for_trust(probe, timeout):
+        timeouts.append(timeout)
+        assert probe()
+    monkeypatch.setattr(sessions.admin, "wait_for_trust", wait_for_trust)
+    class Gateway:
+        def __init__(self, *args, **kwargs): pass
+        def call(self, method, body): pass
+        def close(self): pass
+    monkeypatch.setattr(sessions.admin, "require_memory", lambda _: None)
+    identity_factory = sessions.admin.identity
+    def identity(base, runtime, **kwargs):
+        return identity_factory(base, runtime, require_tmpfs=False, erase=lambda p: p.unlink(), **kwargs)
+    monkeypatch.setattr(sessions.admin, "identity", identity)
+    api = Api(ca)
+    with sessions.GatewaySessions(api.trust(ca), "https://gateway:17670", tmp_path,
+                                  gateway_factory=Gateway).open():
+        pass
+    with sessions.GatewaySessions(api.trust(ca), "https://gateway:17670", tmp_path,
+                                  gateway_factory=Gateway, trust_timeout=42).open():
+        pass
+    assert timeouts == [sessions.GatewaySessions.TRUST_TIMEOUT, 42]
+
+
 def test_temporary_identity_authenticates_only_while_its_ca_is_trusted(ca, tmp_path):
     """Real TLS over memory BIOs; no sockets or gateway-specific reload simulation."""
     def handshake(identity, ca_bundle):

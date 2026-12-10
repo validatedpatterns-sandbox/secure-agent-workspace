@@ -187,7 +187,7 @@ from the release is enough and keeps renders stable.
   value: {{ .Values.portal.containerSites | default dict | toJson | quote }}
   {{- end }}
 {{- /* Shared site for every owner without their own entry (saw-users'
-containerDefaults, from overrides/saw-container-defaults.yaml). Subjects come
+containerDefaults, from overrides/saw-container.yaml). Subjects come
 from the owner directory; unset chart revisions follow the pattern branch. */}}
 - name: SAW_CONTAINER_DEFAULTS
   value: {{ .Values.containerDefaults | default dict | toJson | quote }}

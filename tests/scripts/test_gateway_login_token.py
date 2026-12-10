@@ -82,15 +82,18 @@ def test_configure_without_oidc_does_not_pass_literal_none(tmp_path):
     assert '--oidc-issuer' not in calls and '--oidc-client-id' not in calls
 
 
-def _container_oc(bindir, route_host, registration='0123456789abcdef', published=True):
+def _container_oc(bindir, route_host, registration='0123456789abcdef', published=True,
+                  control_namespace=''):
     oc = bindir / 'oc'
+    ca_namespace = control_namespace or f'saw-ctl-{registration}'
     oc.write_text(f'''#!/bin/sh
 case "$*" in
   "get virtualmachine"*) exit 1 ;;
   "get route"*) [ -n "{route_host}" ] && printf "{route_host}" || exit 1 ;;
-  "get namespace saw-test"*) printf "{registration}" ;;
+  "get namespace saw-test "*"/registration"*) printf '%s' "{registration}" ;;
+  "get namespace saw-test "*"/control-namespace"*) printf '%s' "{control_namespace}" ;;
   "get configmap -A"*) printf saw-ctl-ffffffffffffffff ;;
-  "get configmap test-gateway-ca -n saw-ctl-0123456789abcdef"*)
+  "get configmap test-gateway-ca -n {ca_namespace} "*)
     [ "{published}" = True ] && printf container-ca || {{ echo NotFound >&2; exit 1; }} ;;
   "get configmap test-gateway-ca -n "*) printf planted-ca ;;
   *) exit 2 ;;
@@ -111,10 +114,10 @@ def _configure_container(tmp_path, **oc):
     return result, home / '.config/openshell/gateways/test/mtls/ca.crt'
 
 
-def test_configure_takes_the_ca_only_from_the_workspace_registration(tmp_path):
-    # Another namespace's ConfigMap with the same name is never read: the CA
-    # namespace is saw-ctl-<the workspace namespace's registration label>.
-    result, ca = _configure_container(tmp_path)
+@pytest.mark.parametrize('control_namespace', ['', 'saw-ctl-9f86d081884c7d659a2f'],
+                         ids=['registration-fallback', 'owner-based'])
+def test_configure_takes_the_ca_only_from_the_workspace_control_namespace(tmp_path, control_namespace):
+    result, ca = _configure_container(tmp_path, control_namespace=control_namespace)
     assert result.returncode == 0, result.stderr
     assert ca.read_text() == 'container-ca'
 

@@ -857,7 +857,7 @@ def check_live_boundary_approval(k8s, user, site, mode, profile, catalog):
         spec = obj["spec"]
         if normalize:
             digest = _preflight.validation_policy_digest(
-                spec, user, registration, owner_id, slots)
+                spec, user, registration, owner_id, slots, labels.get(_workspace.CONTROL_NAMESPACE_LABEL))
         else:
             digest = _preflight.fingerprint(spec)
         try:
@@ -1527,7 +1527,8 @@ def removal_status(k8s, user, argo_ns, entry=None):
         ui_names=entry.get("uiNamespaces",[f"saw-ui-{reg}"])
         if any(not re.fullmatch("saw-ui-[a-f0-9]{16}", n) for n in ui_names):
             raise PortalError("invalid portal UI namespace reference")
-        for scoped in [f"saw-ctl-{reg}", *ui_names]:
+        control = _workspace.control_namespace(user, reg, entry.get("controlNamespace"))
+        for scoped in [control, *ui_names]:
             if k8s.call("GET", "/api/v1/namespaces/" + scoped, ok404=True) is not None:
                 left.append("namespace " + scoped)
     return not left, ("removed" if not left else "Argo CD is removing " + ", ".join(left))
@@ -1649,15 +1650,31 @@ def check_namespace_is_ours(k8s, user):
                           "(is the workspace declared in overrides/saw-users.yaml?)")
 
 
-def delete_application(k8s, user):
+def delete_application(k8s, user, registry_path, marker):
     """The ApplicationSet only creates and updates (a registry hiccup must
     not delete VMs), so delete removes the user's Application itself; its
     finalizer takes the user's apps (and, with pruneOnRemove, the VM) along."""
     argo = env("ARGO_NAMESPACE")
     path = f"/apis/argoproj.io/v1alpha1/namespaces/{argo}/applications/portal-ws-{user}"
-    if k8s.call("DELETE", path, ok404=True) is None:
+    app = k8s.call("GET", path, ok404=True)
+    if app is None:
         log(f"no Application portal-ws-{user} (not built yet?)")
-    else:
+        return
+    # Read the Application first, then confirm this request still owns the mark.
+    # Pin the delete to the observed UID if a replacement appears after that read.
+    current = k8s.call("GET", registry_path, ok404=True)
+    if not current or current["metadata"]["resourceVersion"] != marker["metadata"]["resourceVersion"]:
+        raise PortalError(f"workspace saw-{user} changed before deleting its Application")
+    try:
+        removed = k8s.call("DELETE", path, {
+            "apiVersion": "v1", "kind": "DeleteOptions",
+            "preconditions": {"uid": app["metadata"]["uid"]},
+        }, ok404=True)
+    except HttpError as exc:
+        if exc.code != 409:
+            raise
+        raise PortalError(f"Application portal-ws-{user} changed during deletion") from None
+    if removed is not None:
         log(f"Application portal-ws-{user} deleted; Argo CD removes the workspace")
 
 
@@ -1822,6 +1839,17 @@ def handle(action, request_name):
             prefix = vault_prefix(user, generation)
             entry = registry_entry(user, profile, generation, mode)
             if mode in KUBERNETES_MODES:
+                control = previous.get("controlNamespace")
+                if not cm and user not in json.loads(os.environ.get("SAW_PINNED_WORKSPACES", "[]")):
+                    control = _workspace.owner_control_namespace(user)
+                    if k8s.call("GET", f"/apis/argoproj.io/v1alpha1/namespaces/{env('ARGO_NAMESPACE')}/applications/portal-ws-{user}",
+                                ok404=True) is not None:
+                        raise PortalError(f"workspace Application portal-ws-{user} must be removed before registration")
+                    for namespace in (f"saw-{user}", control):
+                        if k8s.call("GET", f"/api/v1/namespaces/{namespace}", ok404=True) is not None:
+                            raise PortalError(f"workspace namespace {namespace} must be removed before registration")
+                if control is not None:
+                    entry["controlNamespace"] = _workspace.control_namespace(user, generation, control)
                 if lifecycle:
                     entry["lifecycleVersion"] = 1
                     entry["initialModelInputs"] = previous.get("initialModelInputs", models)
@@ -1836,8 +1864,11 @@ def handle(action, request_name):
                 if models:
                     entry["modelInputs"] = models
                 if "approvedProfiles" in site.get("automaticEnrollment",{}) or auto_approved(site):
-                    slots=sandbox_targets(user,generation,catalog[profile])
-                    entry["uiNamespaces"]=sorted({"saw-ui-"+slot["relayID"] for slot in slots.values() if slot["ui"]})
+                    # Pinned split-layout charts may still own these namespaces.
+                    slots = sandbox_targets(user, generation, catalog[profile])
+                    legacy_names = previous.get("uiNamespaces", [f"saw-ui-{generation}"] if previous else [])
+                    candidates = {f"saw-ui-{slot['relayID']}" for slot in slots.values() if slot["ui"]}
+                    entry["uiNamespaces"] = sorted(candidates.union(legacy_names))
                 entry["intentGeneration"] = previous.get("intentGeneration", 0) + 1
             cm = reserve_credentials(k8s, ns, name, cm, entry, user)
             vault = vault_client()
@@ -1875,13 +1906,13 @@ def handle(action, request_name):
                 cm["metadata"].setdefault("annotations", {})[DELETION_ANNOTATION] = run
                 put = ("PUT", f"/api/v1/namespaces/{ns}/configmaps/{name}", cm)  # cm has its resourceVersion
             try:
-                k8s.call(*put)
+                marked = k8s.call(*put)
             except HttpError as exc:
                 if exc.code != 409:
                     raise
                 raise PortalError(f"{name} changed while this request ran (a create?); request it again") from None
             log(f"workspace saw-{user} marked for deletion by {run}")
-            delete_application(k8s, user)
+            delete_application(k8s, user, f"/api/v1/namespaces/{ns}/configmaps/{name}", marked)
         write_result(user)
     except NotARequest:
         raise
@@ -1923,7 +1954,12 @@ def finish_delete(user):
         raise PortalError(f"{name} is not this run's deletion any more "
                           f"({'re-created' if not is_deleting(cm) else 'taken over by ' + owner}); "
                           "its entry and keys are left alone")
-    prefix = vault_prefix(user, entry_generation(user, read_entry(cm)))
+    entry = read_entry(cm)
+    if entry.get("controlNamespace"):
+        gone, detail = removal_status(k8s, user, env("ARGO_NAMESPACE"), entry)
+        if not gone:
+            raise PortalError(detail)
+    prefix = vault_prefix(user, entry_generation(user, entry))
     if os.environ.get("DELETE_VAULT_SECRETS", "true") == "true":
         vault = vault_client()
         for secret in sorted({s for p in catalog.values() for s in p.get("secrets", {})}):

@@ -4,7 +4,12 @@
 {{- $subject := required "resolved ownerSubject required" .Values.ownerSubject }}
 {{- if not (regexMatch "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" $subject) }}{{ fail "invalid ownerSubject" }}{{ end }}
 {{- $runtime := printf "saw-%s" $u }}
-{{- $trusted := printf "saw-ctl-%s" $id }}
+{{- $trusted := include "portal.controlNamespace" . }}
+{{- $apiSite := include "portal.site" . | fromJson }}
+{{- $hasUI := false }}
+{{- range $slot := ($apiSite.targets | default dict) }}
+{{- if $slot.ui }}{{- $hasUI = true }}{{- end }}
+{{- end }}
 {{- if ne .Release.Namespace $runtime }}{{ fail "release namespace must match workspace owner" }}{{ end }}
 {{- $prefix := required "owner-scoped vaultPrefix required" .Values.vaultPrefix }}
 {{- if not (regexMatch (printf "^[a-zA-Z0-9_-]+/data/([a-zA-Z0-9_-]+/)*saw-%s(/%s)?$" $u $id) $prefix) }}{{ fail "vaultPrefix must match the owner (…/saw-<owner>, or …/saw-<owner>/<registration> from the portal)" }}{{ end }}
@@ -13,6 +18,9 @@ kind: Namespace
 metadata:
   name: {{ $trusted }}
   labels:
+    {{- if $hasUI }}
+    openshell.pattern/saw: "true"
+    {{- end }}
     saw.redhat.com/runtime-owner: {{ required "installationID required" .Values.installationID | quote }}
     saw.redhat.com/portal-owner: {{ $u | quote }}
     saw.redhat.com/registration: {{ $id | quote }}
@@ -26,10 +34,7 @@ metadata:
 # Allow here is final and takes precedence over the default-deny below. It
 # comes after the runtime's own policy (priority 51), which only covers
 # sandbox supervisors, and never selects a sandbox pod.
-{{- $apiSite := include "portal.site" . | fromJson }}
 {{- $api := $apiSite.kubernetesApi | default dict }}
-{{- $apiNamespaces := list $runtime $trusted }}
-{{- range $slot := ($apiSite.targets | default dict) }}{{- if $slot.ui }}{{- $apiNamespaces = append $apiNamespaces (printf "saw-ui-%s" $slot.relayID) }}{{- end }}{{- end }}
 apiVersion: policy.networking.k8s.io/v1alpha1
 kind: AdminNetworkPolicy
 metadata:
@@ -41,7 +46,7 @@ spec:
     pods:
       namespaceSelector:
         matchExpressions:
-        - {key: kubernetes.io/metadata.name, operator: In, values: {{ $apiNamespaces | uniq | toJson }}}
+        - {key: kubernetes.io/metadata.name, operator: In, values: {{ list $runtime $trusted | toJson }}}
       podSelector:
         matchLabels: {saw.redhat.com/kubernetes-api: allow}
         matchExpressions: [{key: openshell.ai/boundary-role, operator: DoesNotExist}]

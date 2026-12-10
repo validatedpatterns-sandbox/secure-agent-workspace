@@ -14,7 +14,14 @@ from .boundary import BoundaryError, fingerprint, objects
 
 def contract(config, get):
     ns, trusted, owner = config["namespace"], config["trustedNamespace"], config["ownerID"]
-    if not re.fullmatch(r"saw-ctl-[0-9a-f]{16}", trusted):
+    if re.fullmatch(r"saw-ctl-[0-9a-f]{16}", trusted):
+        registration = trusted.removeprefix("saw-ctl-")
+        allowed = config.get("registration", registration) == registration
+    else:
+        registration = config.get("registration", "")
+        stable = "saw-ctl-" + hashlib.sha256(config["gateway"].encode()).hexdigest()[:20]
+        allowed = trusted == stable and re.fullmatch(r"[0-9a-f]{16}", registration)
+    if not allowed:
         raise BoundaryError("InvalidControlNamespace")
     output = {}
     for key,(path,field) in objects(config).items():
@@ -46,7 +53,6 @@ def contract(config, get):
         text=text.replace(trusted,"@SAW_CONTROL_NS@").replace(owner,"@SAW_INSTALLATION@")
         if key == "validation":
             slots = config.get("slotKeys", [])
-            registration = trusted.removeprefix("saw-ctl-")
             for slot in slots:
                 relay = hashlib.sha256((registration + "/" + slot).encode()).hexdigest()[:16] if len(slots) > 1 else registration
                 # Substitute only registered name forms. Keep slot, CA and spec

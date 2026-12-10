@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import subprocess
 from functools import lru_cache
 
@@ -27,6 +28,19 @@ def test_rebind_only_per_registration_identifiers():
     first,old,_=resources()
     second,new,_=resources("fedcba9876543210","87654321-1234-4123-a123-123456789012","10.0.0.99")
     verify_contract(second,new.__getitem__,contract(first,old.__getitem__))
+
+
+def test_reviewed_boundary_accepts_owner_control_namespace():
+    first, old, before = resources()
+    second, new, after = resources("fedcba9876543210")
+    second["registration"] = "fedcba9876543210"
+    second["trustedNamespace"] = "saw-ctl-" + hashlib.sha256(b"gw").hexdigest()[:20]
+    before("validation")["spec"] = {"namespace": first["trustedNamespace"]}
+    after("validation")["spec"] = {"namespace": second["trustedNamespace"]}
+    verify_contract(second, new.__getitem__, contract(first, old.__getitem__))
+    second["trustedNamespace"] = "saw-ctl-" + hashlib.sha256(b"another-owner").hexdigest()[:20]
+    with pytest.raises(BoundaryError, match="InvalidControlNamespace"):
+        verify_contract(second, new.__getitem__, contract(first, old.__getitem__))
 
 
 @pytest.mark.parametrize("change",["gatewayImage","servicePort","governanceUID","replacementIssuer","extra"])

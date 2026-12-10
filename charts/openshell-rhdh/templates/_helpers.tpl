@@ -193,6 +193,8 @@ from the owner directory; unset chart revisions follow the pattern branch. */}}
   value: {{ .Values.containerDefaults | default dict | toJson | quote }}
 - name: SAW_TARGET_REVISION
   value: {{ .Values.global.targetRevision | default "" | quote }}
+- name: SAW_PINNED_WORKSPACES
+  value: {{ keys (.Values.sawUsers.workspaceRevisions | default dict) | sortAlpha | toJson | quote }}
 {{- end -}}
 
 {{/* Generated forms have vm as their safe default; project the administrator's
@@ -225,8 +227,15 @@ The server still verifies the authenticated owner's exact profile approval. */ -
 {{- fail "Kata site requires a reviewed RuntimeClass name, UID and placement digest" -}}{{- end -}}
 {{- $mode = "kata" -}}
 {{- end -}}
-{{- range $id, $digest := ($site.automaticEnrollment | default dict).approvedProfiles | default dict -}}
+{{- $enrollment := $site.automaticEnrollment | default dict -}}
+{{- if eq (toString ($enrollment.autoApprove | default false)) "true" -}}
+{{- range $id := $step.properties.profile.enum -}}
+{{- $_ := set (index $approved $mode) $id true -}}
+{{- end -}}
+{{- else -}}
+{{- range $id, $digest := $enrollment.approvedProfiles | default dict -}}
 {{- if regexMatch "^[0-9a-f]{64}$" (toString $digest) -}}{{- $_ := set (index $approved $mode) $id true -}}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

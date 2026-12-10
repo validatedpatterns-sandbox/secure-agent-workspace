@@ -27,17 +27,24 @@ if oc get virtualmachine "${name}" -n "${namespace}" >/dev/null 2>&1; then
   NS="${namespace}" VM_NAME="${name}" \
     OUT_FILE="${config_dir}/mtls/ca.crt" "${script_dir}/extract-gateway-ca.sh"
 else
-  # Container or Kata workspace: the gateway CA is published next to its
-  # reconciler, in saw-ctl-<registration>; the registration is the workspace
-  # namespace's own label (never a cluster-wide search by name). Its Route
-  # exists only where the site turned it on (stack.gateway.values.route.enabled).
+  # Container or Kata publishes the gateway CA in the workspace's control namespace.
   registration="$(oc get namespace "${namespace}" \
     -o jsonpath='{.metadata.labels.saw\.redhat\.com/registration}' 2>/dev/null || true)"
   if [[ ! "${registration}" =~ ^[0-9a-f]{16}$ ]]; then
     echo "Error: ${namespace} has no saw.redhat.com/registration label; is the workspace enrolled?" >&2
     exit 1
   fi
-  ca_ns="saw-ctl-${registration}"
+  ca_ns="$(oc get namespace "${namespace}" \
+    -o jsonpath='{.metadata.labels.saw\.redhat\.com/control-namespace}' 2>/dev/null || true)"
+  legacy_ns="saw-ctl-${registration}"
+  ca_ns="${ca_ns:-${legacy_ns}}"
+  if [[ "${ca_ns}" != "${legacy_ns}" ]]; then
+    hash="$(printf '%s' "${name}" | sha256sum)"
+    if [[ "${ca_ns}" != "saw-ctl-${hash:0:20}" ]]; then
+      echo "Error: ${namespace} has an invalid control namespace label." >&2
+      exit 1
+    fi
+  fi
   mkdir -p "${config_dir}/mtls"
   if ! oc get configmap "${name}-gateway-ca" -n "${ca_ns}" -o jsonpath='{.data.ca\.crt}' \
       > "${config_dir}/mtls/ca.crt.tmp" 2>/dev/null; then

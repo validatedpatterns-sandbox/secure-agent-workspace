@@ -5,11 +5,11 @@
 {{- if not (regexMatch (include "portal.revisionPattern" $) ($r.revision | default "")) }}{{ fail "relay revision must be a full Git commit SHA (only autoApprove sites may follow a branch)" }}{{ end }}
 {{- $u := .Values.owner }}
 {{- $reg := .Values.registration }}
-{{- $ctl := printf "saw-ctl-%s" $reg }}
+{{- $ctl := include "portal.controlNamespace" . }}
 {{- $targets := include "portal.targets" . | fromJson }}
 {{- range $target := $targets }}{{- if $target.ui }}
 {{- $rid := $target.relayID }}
-{{- $ui := printf "saw-ui-%s" $rid }}
+{{- $release := printf "ui-%s" $rid }}
 {{- $ns := $.Release.Namespace }}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -21,19 +21,20 @@ metadata:
   finalizers: [resources-finalizer.argocd.argoproj.io/foreground]
 spec:
   project: {{ $site.project | default "default" }}
-  destination: {server: 'https://kubernetes.default.svc', namespace: {{ $ui }}}
+  destination: {server: 'https://kubernetes.default.svc', namespace: {{ $ctl }}}
   source:
     repoURL: {{ $.Values.global.repoURL | quote }}
     targetRevision: {{ required "pinned relay revision required" $r.revision | quote }}
     path: charts/saw-workspace-relay
     helm:
-      releaseName: {{ printf "ui-%s" $rid }}
+      releaseName: {{ $release }}
       valuesObject:
         enabled: true
         {{- if $site.lifecycleVersion }}
         paused: {{ eq $site.desiredState "Stopped" }}
         {{- end }}
         publishSubject: {{ $site.automaticEnrollment | empty | not }}
+        workspaceRegistration: {{ $reg | quote }}
         publicSubjectMap: {{ $target.subjectMap }}
         cleanupRegistration: {{ $rid | quote }}
         clientID: saw-portal-{{ $rid }}
@@ -60,7 +61,7 @@ spec:
   ignoreDifferences:
     - {group: "", kind: Secret, name: ui-{{ $rid }}-registration-state, namespace: {{ $r.keycloakNamespace }}, jsonPointers: [/data]}
     - {group: "", kind: Secret, name: ui-{{ $rid }}-browser-proof, namespace: {{ $ns }}, jsonPointers: [/data, /immutable]}
-    - {group: "", kind: Secret, name: relay-credentials, namespace: {{ $ui }}, jsonPointers: [/data]}
+    - {group: "", kind: Secret, name: {{ $release }}-credentials, namespace: {{ $ctl }}, jsonPointers: [/data]}
   syncPolicy:
     automated: {prune: true, selfHeal: true}
     retry: {limit: 6, refresh: true}

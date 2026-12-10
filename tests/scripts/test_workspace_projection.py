@@ -145,6 +145,29 @@ def test_auto_approve_accepts_the_observed_enrollment_but_still_binds_the_owner(
                                     lambda _: published(owner, subject="33333333-3333-4333-8333-333333333333"))
 
 
+def test_multi_ui_projection_validates_each_control_namespace_subject():
+    owner, _ = inputs()
+    site = auto_site(owner)
+    prefix = f"/api/v1/namespaces/saw-ctl-{owner['registration']}/configmaps/"
+    publication = published(owner)
+    targets = workspace.sandbox_targets(owner["name"], owner["registration"], CATALOG["data-science"])
+    subjects = {slot["subjectMap"]: f"33333333-3333-4333-8333-33333333333{i}"
+                for i, slot in enumerate(targets.values()) if slot["ui"]}
+    assert len(subjects) == 2
+    objects = {prefix + "saw-portal-enrollment": publication}
+    for name, subject in subjects.items():
+        objects[prefix + name] = {**publication, "data": {"subject": subject}}
+    projected = workspace.project_workspace(owner, {}, site, CATALOG, objects.get)["containerSites"]["alice"]
+    assert projected["subjects"] == subjects
+    assert {target["relayID"] for target in projected["targets"].values()} == {
+        target["relayID"] for target in targets.values()}
+
+    path = prefix + next(iter(subjects))
+    objects[path]["data"]["subject"] = owner["ownerSubject"]
+    with pytest.raises(workspace.WorkspaceError, match="invalid relay subject"):
+        workspace.project_workspace(owner, {}, site, CATALOG, objects.get)
+
+
 def test_custom_inference_uses_the_owners_own_url():
     owner, _ = inputs()
     owner.update(profiles=["custom-inference"])

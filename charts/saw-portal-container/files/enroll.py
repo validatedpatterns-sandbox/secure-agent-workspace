@@ -56,7 +56,7 @@ def once(x):
     conf=x.get("confidential")
     if conf is not None and (not isinstance(conf,dict) or conf.get("registrationID")!=r):
         raise ValueError("confidential approval must match the workspace registration")
-    ns,t,hist="saw-"+u,"saw-ctl-"+r,"saw-history-"+r
+    ns,t,hist="saw-"+u,x.get("controlNamespace","saw-ctl-"+r),"saw-history-"+r
     runtime=x.get("kataRuntimeClass")
     mode="kata" if runtime else "container"
     def obj(kind,name,namespace=ns):
@@ -67,6 +67,7 @@ def once(x):
         return api("/api/v1/namespaces/"+namespace+"/"+plural+"/"+name)
     nsobj=obj("namespace",ns)["metadata"]
     if nsobj["labels"].get("saw.redhat.com/runtime-owner")!=ident or nsobj.get("deletionTimestamp"):raise ValueError("namespace ownership")
+    if nsobj["labels"].get("saw.redhat.com/control-namespace", "saw-ctl-"+r)!=t:raise ValueError("control namespace ownership")
     if x.get("autoApprove"):
         # autoApprove publishes the first observation once. A rerun (new chart
         # inputs) must not compare it with today's, which includes the running
@@ -132,7 +133,7 @@ def once(x):
         verify_runtime(conf["runtimeClass"], obj("runtimeclass", x["supervisorRuntimeClass"]), conf["hardware"])
         credential_bindings({"confidential": conf, "mode": mode, "ownerID": ident, "ownerSubject": sub})
         verify_launches(conf, x.get("confidentialSupervisors"), x["targets"], u)
-    cfg=dict(namespace=ns,namespaceUID=nsobj["uid"],ownerID=ident,mode=mode,trustedNamespace=t,
+    cfg=dict(namespace=ns,namespaceUID=nsobj["uid"],ownerID=ident,mode=mode,trustedNamespace=t,registration=r,
              governanceNamespace=x["governance"],gateway=u,slotKeys=sorted(x["targets"]))
     if runtime: cfg["workloadRuntimeClass"]=runtime["name"]
     if runtime and x.get("supervisorRuntimeClass"): cfg["supervisorRuntimeClass"]=x["supervisorRuntimeClass"]

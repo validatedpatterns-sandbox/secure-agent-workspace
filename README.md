@@ -74,7 +74,7 @@ their own in Red Hat Developer Hub.
 | Namespace | Contents |
 |---|---|
 | `saw-<name>` | The user's workspace: the gateway VM, or the container sandbox and gateway |
-| `saw-ctl-<id>`, `saw-ui-<id>` | Container workspaces only: controller and browser relay |
+| `saw-ctl-<id>` | Container and Kata control components and browser relays |
 | `saw-history-<id>` | Container workspaces with audit receipts only: signed audit history, kept after deletion |
 | `openshell-agents` | Golden VM image, image builds, governance service |
 | `saw-keycloak` | Keycloak |

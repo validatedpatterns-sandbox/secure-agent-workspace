@@ -105,11 +105,12 @@ def public_model_inputs(profile, secrets):
             continue
         if not isinstance(value, str) or value in confidential:
             raise WorkspaceError("invalid public model selector")
-        # An official provider may publish a qualified model ID as this field's
-        # BOM default. Other qualified IDs require the custom endpoint contract.
+        # Official NVIDIA endpoints use nvidia/<model> for native model IDs.
+        nvidia_model = ("nvidia" in secret_providers(profile["secrets"][secret])
+                        and re.fullmatch(r"nvidia/[A-Za-z0-9][A-Za-z0-9._-]{0,92}", value))
         qualified = key in custom_models or value == definition.get("default")
         spelling = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}" if qualified else r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
-        if not re.fullmatch(spelling, value):
+        if not (nvidia_model or re.fullmatch(spelling, value)):
             raise WorkspaceError("invalid public model selector")
         values[key] = value
     # Optional model settings (thinking, reasoning, maxTokens, contextWindow):
@@ -190,6 +191,22 @@ def approved_endpoint(profile, secrets):
     return custom_inference_url(endpoints.pop())
 
 
+CONTROL_NAMESPACE_LABEL = "saw.redhat.com/control-namespace"
+
+
+def owner_control_namespace(owner):
+    return "saw-ctl-" + hashlib.sha256(owner.encode()).hexdigest()[:20]
+
+
+def control_namespace(owner, registration, recorded=None):
+    legacy = "saw-ctl-" + registration
+    if recorded is None:
+        return legacy
+    if recorded not in (legacy, owner_control_namespace(owner)):
+        raise WorkspaceError("invalid control namespace")
+    return recorded
+
+
 def enrolled_site(site, ws, read):
     """Only the trusted bootstrap publishes bindings; images, code and endpoints always come from Git."""
     confidential = site.get("confidential")
@@ -200,7 +217,7 @@ def enrolled_site(site, ws, read):
     if not a or not read:
         return site
     reg, install = ws["registration"], ws["installationID"]
-    ns = "saw-ctl-" + reg
+    ns = control_namespace(ws["name"], reg, site.get("controlNamespace"))
     def publication(name):
         obj = read(f"/api/v1/namespaces/{ns}/configmaps/{name}")
         if not obj or not obj.get("data"):
@@ -234,8 +251,11 @@ def enrolled_site(site, ws, read):
                 for target in site.get("targets",{}).values() if target["ui"]}
     fresh["subjects"] = subjects
     sub=subjects.get("saw-portal-relay-subject","") if site.get("targets") else publication("saw-portal-relay-subject").get("subject","")
-    if sub and (not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}",sub) or sub==ws["ownerSubject"]):
-        raise WorkspaceError("invalid relay subject")
+    for subject in (*subjects.values(), sub):
+        if subject and (not isinstance(subject, str)
+                        or not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", subject)
+                        or subject == ws["ownerSubject"]):
+            raise WorkspaceError("invalid relay subject")
     relay={**a["relay"],"gatewayCA":bound["gatewayCA"],"subject":sub,"workspaceID":""}
     fresh["enrollment"]={**{k:a[k] for k in ("revision","image","buildNamespace")},"registration":reg,"intent":intent,"approved":bound["approved"],"relay":relay}
     return fresh
@@ -362,7 +382,7 @@ def _project_workspace(workspace, defaults, site, catalog, read=None):
         ws["imageOverrides"] = overrides
     managed = ws.get("lifecycleVersion") == 1
     validate_model_audit(site, managed, catalog[selected])
-    site = {**site,
+    site = {**site, "controlNamespace": control_namespace(ws["name"], ws["registration"], ws.get("controlNamespace")),
             "targets": sandbox_targets(ws["name"], ws["registration"], catalog[selected],
                                        model_lifecycle=managed),
             "selectedDigest": automatic.get("approvedProfiles", {}).get(selected, ""),

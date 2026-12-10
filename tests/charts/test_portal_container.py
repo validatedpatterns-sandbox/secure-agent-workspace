@@ -1,5 +1,6 @@
 """Render the same owner request through both Helm levels and the stock component charts."""
 import copy
+import hashlib
 import importlib.util
 from pathlib import Path
 import json
@@ -180,7 +181,8 @@ def test_status_reader_keeps_rhdh_and_provisioner_access_with_static_observer():
                               "verbs": ["get"]}]
 
 
-def test_multiple_catalog_sandboxes_receive_distinct_storage_and_ui_namespaces():
+@pytest.mark.parametrize("ui_count,receipts", [(0, False), (1, True), (2, True)])
+def test_catalog_sandboxes_share_control_namespace(ui_count, receipts):
     import importlib.util
     spec = importlib.util.spec_from_file_location("portal_topology",ROOT/"charts/openshell-rhdh/files/portal.py")
     portal=importlib.util.module_from_spec(spec)
@@ -188,12 +190,20 @@ def test_multiple_catalog_sandboxes_receive_distinct_storage_and_ui_namespaces()
     catalog=json.loads((ROOT/"charts/saw-users/files/profile-catalog.json").read_text())["profiles"]
     targets=portal.sandbox_targets(U,REG,catalog["data-science"])
     assert set(targets)=={"default/notebook","cuda-dev/cuda-sandbox"}
-    site={**SITE,"targets":targets,"selectedDigest":"a"*64}
+    for i, target in enumerate(targets.values()):
+        target["ui"] = i < ui_count
+    site={**SITE,"targets":targets,"selectedDigest":"a"*64,"auditReceipts":receipts}
     docs=render("saw-portal-container",U,"saw-"+U,dict(site=site,owner=U,registration=REG,installationID=user()["installationID"],ownerSubject=SITE["subject"],vaultPrefix=user()["vaultPrefix"],**{"global":GLOBAL}))
     writers=[o for o in docs if o["kind"]=="Application" and o["spec"]["source"]["path"]=="charts/saw-audit-writer"]
     assert len(writers)==2
     assert {o["spec"]["source"]["helm"]["releaseName"] for o in writers}=={x["base"] for x in targets.values()}
-    assert {o["metadata"]["name"] for o in docs if o["kind"]=="Namespace" and o["metadata"]["name"].startswith("saw-ui-")}=={"saw-ui-"+x["relayID"] for x in targets.values()}
+    control = "saw-ctl-" + REG
+    namespaces = {o["metadata"]["name"]: o["metadata"] for o in docs if o["kind"] == "Namespace"}
+    assert set(namespaces) == ({control, "saw-history-" + REG} if receipts else {control})
+    assert (namespaces[control]["labels"].get("openshell.pattern/saw") == "true") == bool(ui_count)
+    deny, = [o for o in docs if o["kind"] == "NetworkPolicy"
+             and o["metadata"]["name"] == "default-deny" and o["metadata"]["namespace"] == control]
+    assert deny["spec"] == {"podSelector": {}, "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": []}
     for writer in writers:
         identity=writer["spec"]["source"]["helm"]["valuesObject"]["identity"]
         assert identity["workspace"]+"/"+identity["sandbox"] in targets
@@ -531,14 +541,22 @@ def test_foundation_can_be_reviewed_without_placeholder_approval_or_workload():
     assert any(o.get("spec", {}).get("source", {}).get("path") == "charts/openshell-saw-kubernetes" for o in docs)
 
 
-def pull_grant_render(image):
+def pull_grant_render(image, mode="container", control_namespace=None):
     site = copy.deepcopy(SITE)
+    if mode == "kata":
+        site["kataRuntimeClass"] = {"name": "kata", "uid": "11111111-1111-4111-8111-111111111111",
+                                    "sha256": "a" * 64}
+        site["automaticEnrollment"]["reference"].update(sandboxPlacement="a" * 64, sandboxPlacementBinding="b" * 64)
+    site["subjects"] = {"saw-portal-relay-subject": "22222222-2222-4222-8222-222222222222"}
     site["automaticEnrollment"]["image"] = image
+    if control_namespace:
+        site["controlNamespace"] = control_namespace
     site["enrollment"] = dict(
         registration=REG, image=image, buildNamespace="builds", revision="1" * 40,
+        relay={"gatewayCA": "fixture-ca"},
         approved={}, intent={"profileRef": {"name": "saw-bom-profiles"}, "bindings": {
             "ownerID": user()["installationID"], "ownerSubject": SITE["subject"],
-            "namespace": "saw-" + U, "namespaceUID": "fixture-uid", "mode": "container",
+            "namespace": "saw-" + U, "namespaceUID": "fixture-uid", "mode": mode,
             "bindings": {"default/notebook": {
                 "workspace": {"claimName": "workspace-" + U},
                 "toolGate": {"trusted": {"claimName": "saw-gate-" + U},
@@ -549,6 +567,42 @@ def pull_grant_render(image):
         site=site, owner=U, ownerSubject=SITE["subject"], registration=REG,
         installationID=user()["installationID"], intentGeneration=1,
         vaultPrefix=user()["vaultPrefix"], **{"global": GLOBAL}))
+
+
+@pytest.mark.parametrize("mode", ["container", "kata"])
+@pytest.mark.parametrize("stable", [False, True])
+def test_enrolled_relay_shares_control_and_runtime_policies_stay_scoped(mode, stable):
+    runtime = "saw-" + U
+    control = "saw-ctl-" + (hashlib.sha256(U.encode()).hexdigest()[:20] if stable else REG)
+    resources = pull_grant_render("ghcr.io/example/runtime@sha256:" + "b" * 64, mode,
+                                 control_namespace=control if stable else None)
+    relay, = [o for o in resources if o["kind"] == "Application"
+              and o["spec"]["source"]["path"] == "charts/saw-workspace-relay"]
+    assert relay["spec"]["destination"]["namespace"] == control
+    assert {"group": "", "kind": "Secret", "name": f"ui-{REG}-credentials",
+            "namespace": control, "jsonPointers": ["/data"]} in relay["spec"]["ignoreDifferences"]
+    route, = [o for o in child(relay) if o["kind"] == "Route"]
+    assert route["metadata"]["labels"]["saw.redhat.com/oidc-redirect"] == "true"
+    api, = [o for o in resources if o["kind"] == "AdminNetworkPolicy"]
+    subject = api["spec"]["subject"]["pods"]
+    assert set(subject["namespaceSelector"]["matchExpressions"][0]["values"]) == {runtime, control}
+    assert {"key": "openshell.ai/boundary-role", "operator": "DoesNotExist"} in subject["podSelector"]["matchExpressions"]
+    policy, = [o for o in resources if o["kind"] == "Application"
+               and o["spec"]["source"]["path"] == "charts/saw-runtime-policies"]
+    policies = child(policy)
+    admission = {o["metadata"]["name"]: o["spec"] for o in policies if o["kind"] == "ValidatingAdmissionPolicy"}
+    bindings = [o["spec"] for o in policies if o["kind"] == "ValidatingAdmissionPolicyBinding"]
+    assert len(bindings) == (2 if mode == "kata" else 1)
+    for binding in bindings:
+        assert binding["validationActions"] == ["Deny"]
+        assert admission[binding["policyName"]]["matchConstraints"]["namespaceSelector"]["matchLabels"] == {
+            "kubernetes.io/metadata.name": runtime}
+        if "matchResources" in binding:
+            assert binding["matchResources"]["namespaceSelector"]["matchLabels"] == {
+                "kubernetes.io/metadata.name": runtime}
+    network, = [o for o in policies if o["kind"] == "AdminNetworkPolicy"]
+    assert network["spec"]["subject"]["pods"]["namespaceSelector"]["matchLabels"] == {
+        "kubernetes.io/metadata.name": runtime}
 
 
 def test_gate_preparation_waits_for_the_relay_browser_proof():

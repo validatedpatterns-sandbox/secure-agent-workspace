@@ -39,9 +39,9 @@ Additional requirements:
   reuse a compatible platform-owned installation. Do not adopt an existing
   release or replace its CRDs from a per-workspace install.
 - Argo CD ApplicationSet plugin generators, a project permitting the configured
-  destinations/resource kinds, and permission for Argo to manage the workload,
-  control, UI and history namespaces. The standalone projector's namespace is
-  separate from Argo CD and labelled `argocd.argoproj.io/managed-by`.
+  destinations/resource kinds, and permission for Argo to manage the runtime,
+  shared control, and retained history namespaces. The standalone projector's
+  namespace is separate from Argo CD and labelled `argocd.argoproj.io/managed-by`.
 - RWO storage for gateway state, workspace data, the controller ledger and the
   tool gate's audit log. With [audit receipts](#audit-receipts), also a shared
   filesystem class for the audit exchange.
@@ -235,9 +235,11 @@ cleanup procedure before replacing its credentials.
 
 Component `values` accept the composition placeholders `@OWNER@`, `@SUBJECT@`,
 `@INSTALLATION@`, `@RUNTIME@`, `@TRUSTED@`, `@ARCHIVE@`, `@UI@` and `@DOMAIN@`.
-The composition substitutes these as data; it does not evaluate user input as
-Helm templates. Do not author `targets`, `enrollment`, `providerPolicy` or relay
-subjects manually; the common projector and trusted bootstrap derive them.
+Both `@UI@` and `@TRUSTED@` resolve to the workspace control namespace. Pair a network
+rule's UI namespace selector with a relay pod selector such as
+`role: relay` to keep the grant scoped to browser relays. The composition
+substitutes placeholders as data. The common projector and trusted bootstrap
+derive `targets`, `enrollment`, `providerPolicy` and relay subjects.
 
 The relay membership Job reads Pod identities and updates the named public
 client-trust Secret before connecting to OpenShell, so it reaches the
@@ -728,6 +730,49 @@ revisions are separate: retain the site's `global.targetRevision` fallback and
 use the map to move only reviewed owners. A source pin does not approve a new
 BOM, image, boundary or storage identity; those retain their normal checks.
 
+### Re-register a workspace with separate UI namespaces
+
+Container and Kata registrations created with the split layout can move to
+the shared layout through re-registration. Plan for downtime and new workspace
+PVCs.
+
+New registrations use `saw-ctl-` followed by the first 20 hex characters of
+the SHA-256 digest of the owner name. The runtime Namespace label
+`saw.redhat.com/control-namespace` records the selected name. Existing
+registrations keep their current namespace through upgrades and routine edits.
+Use the same re-registration procedure for an existing shared-layout workspace
+when it is time to move it to the owner-based name. The old control namespace
+must finish deletion before a replacement can reuse that name. Audit receipts
+remain in their separate registration-scoped history namespace.
+
+1. Before advancing shared charts, pin existing owners to their deployed
+   workspace revision with `workspaceRevisions` or
+   `sawUsers.workspaceRevisions`. Keep their site relay revisions on the
+   compatible split-layout chart until deletion is complete. Check the actual
+   revisions of the workspace and relay Applications in Argo CD.
+2. Export workspace data that must survive. Record the profile, owner site,
+   and storage inputs. Delete from the RHDH workspace form, via
+   `make saw-delete DEPLOYMENT_MODE=<container|kata> OPENSHELL_SAW_NAME=<owner>`
+   for the Make entry point, or by removing the owner from the static Git
+   configuration with foreground cleanup enabled. Wait for Argo to remove
+   the old workspace and relay Applications, UI Routes, `saw-ui-*` namespaces
+   for the old registration, and its runtime and control namespaces. Confirm
+   that the separate audit history namespace still exists if receipts were enabled.
+3. Select the current workspace and relay revisions. Remove any workspace
+   revision override that pins the owner to the legacy layout. Ensure the Argo
+   project permits relay resources in the owner’s control namespace and review any
+   site network peer that used the old UI namespace. Create a fresh registration
+   through the same entry point. For static Git or Make, increment `generation`
+   or supply a new registration ID if one is set explicitly. Re-submit
+   credentials as required and follow the site's normal boundary review and
+   enrollment procedure.
+4. Restore the exported data. Check that all relay Applications target the new
+   control namespace and the expected UI Routes accept owner login. Run
+   `make e2e-workspace` with the registration's `DEPLOYMENT_MODE` and
+   `OPENSHELL_SAW_NAME`.
+
+### Workspace updates
+
 Update public `modelInputs`, increment `intentGeneration` and
 `restartGeneration`, then reapply through the same entry point. Keep
 `initialModelInputs` and registration identity fixed. For stop/start, change
@@ -749,7 +794,7 @@ separate from this mechanism; a normal resync never rotates that identity.
 
 VM guest commands
 (`saw-vm-ssh`, installer logs and VM restart) remain VM-only. Container logs come
-from the reconciler in `saw-ctl-<registration>` and the application Pods; lifecycle
+from the reconciler in the control namespace and the application Pods. Lifecycle
 changes use public intent or RHDH. See the architecture page's
 [current boundaries](container-workspaces.md#current-boundaries) for the remaining
 security and access limitations.
@@ -814,8 +859,8 @@ containerDefaults:
 
 The host is added to the gateway's server certificate, so the CLI validates
 it. The owner then runs `make saw-configure OPENSHELL_SAW_NAME=<owner>`,
-which reads the gateway CA from the `<owner>-gateway-ca` ConfigMap in
-`saw-ctl-<registration>`, followed by `openshell gateway login`. The gateway
+which reads the gateway CA from the `<owner>-gateway-ca` ConfigMap in the control
+namespace. Then run `openshell gateway login`. The gateway
 still accepts only OIDC users of its workspace and its operator identities.
 Turning the Route on changes the enrolled identity and gateway values, so an
 existing workspace needs a new generation.

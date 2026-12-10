@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -51,6 +52,39 @@ def test_gitops_preflight_stops_stale_policy_before_projection(projector):
 
     with pytest.raises(projector.ProjectionError, match="BoundaryApprovalChanged:validation"):
         projector.parameters(cfg, catalog(), Reader())
+
+
+@pytest.mark.parametrize("layout", ["fresh", "legacy", "stable", "retiring"])
+def test_projection_picks_and_preserves_the_control_namespace(projector, layout):
+    cfg = config()
+    owner = cfg["users"][0]
+    runtime = "saw-" + owner["name"]
+    stable = "saw-ctl-" + hashlib.sha256(owner["name"].encode()).hexdigest()[:20]
+    legacy = "saw-ctl-" + owner["registration"]
+    cfg["containerSites"][owner["name"]]["automaticEnrollment"]["autoApprove"] = True
+    labels = {"saw.redhat.com/registration": owner["registration"],
+              "saw.redhat.com/runtime-owner": owner["installationID"]}
+
+    class Reader:
+        def __call__(self, path):
+            return {}
+
+        def preflight_resource(self, path):
+            if path == "/api/v1/namespaces/" + runtime and layout in {"legacy", "stable"}:
+                return {"metadata": {"labels": {**labels, **(
+                    {"saw.redhat.com/control-namespace": stable} if layout == "stable" else {})}}}
+            if path == "/api/v1/namespaces/" + stable and layout == "retiring":
+                return {"metadata": {"labels": {**labels, "saw.redhat.com/registration": "0" * 16},
+                                     "deletionTimestamp": "2026-12-10T00:00:00Z"}}
+            return {}
+
+    if layout == "retiring":
+        with pytest.raises(projector.ProjectionError, match="ControlNamespaceInUse"):
+            projector.parameters(cfg, catalog(), Reader())
+    else:
+        params, = projector.parameters(cfg, catalog(), Reader())
+        values = json.loads(params["workspaceValues"])
+        assert values["containerSites"][owner["name"]]["controlNamespace"] == (legacy if layout == "legacy" else stable)
 
 
 def test_gitops_rejects_nontraversable_image_before_projection(projector):

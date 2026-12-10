@@ -1,4 +1,6 @@
 import shutil
+from hashlib import sha256
+from runpy import run_path
 import socket
 import subprocess
 import sys
@@ -13,8 +15,23 @@ CHART = Path(__file__).resolve().parents[2] / "charts/saw-workspace-relay"
 pytestmark = [pytest.mark.ci_external, pytest.mark.skipif(not shutil.which("helm"), reason="Helm required")]
 
 
+def test_public_identity_binding_is_scoped_to_the_registration_and_owner():
+    check = run_path(str(CHART / "files/identity.py"))["valid_publication"]
+    registration = "0123456789abcdef"
+    legacy = "saw-ctl-" + registration
+    stable = "saw-ctl-" + sha256(b"alice").hexdigest()[:20]
+    client = "saw-portal-" + registration
+    name = "saw-portal-relay-subject"
+    assert check(legacy, name, client, "saw-alice")
+    assert check(stable, name, client, "saw-alice", registration)
+    assert not check(stable, name, client, "saw-alice")
+    assert not check(stable, name, client, "saw-bob", registration)
+    assert not check(stable, name, client, "saw-alice", "fedcba9876543210")
+
+
 @pytest.mark.parametrize("ca_bundle", ["", "public-issuer-ca-pem"])
-def test_secret_and_membership_boundaries(tmp_path, ca_bundle):
+@pytest.mark.parametrize("namespace", ["ui", "trusted"])
+def test_secret_and_membership_boundaries(tmp_path, namespace, ca_bundle):
     values = dict(enabled=True, clientID="site-agent", keycloakNamespace="kc", keycloakProvisionerSecret="kc-admin",
                   issuer="https://kc.example/realms/openshell", trustedNamespace="trusted", gatewayNamespace="runtime",
                   installationID="installation", gateway="gateway", workspace="agent", workspaceID="old-id",
@@ -24,14 +41,15 @@ def test_secret_and_membership_boundaries(tmp_path, ca_bundle):
     values["caBundle"] = ca_bundle
     path = tmp_path / "values.yaml"
     path.write_text(yaml.safe_dump(values))
-    output = run_helm(["helm","template","relay",str(CHART),"-n","ui","-f",str(path)],
+    output = run_helm(["helm","template","relay",str(CHART),"-n",namespace,"-f",str(path)],
                       capture_output=True,text=True)
     assert output.returncode == 0, output.stderr
     resources = list(yaml.safe_load_all(output.stdout))
     deployment = next(d for d in resources if d["kind"] == "Deployment")
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
-    assert {v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v} == {"relay-credentials"}
+    secret_name = "relay-credentials"
+    assert {v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v} == {secret_name}
     containers = {c["name"]:c for c in pod["containers"]}
     assert "credential" not in {v["name"] for v in containers["forward"]["volumeMounts"]}
     assert "--local 127.0.0.1:28789" in containers["forward"]["args"][0]
@@ -73,10 +91,27 @@ def test_secret_and_membership_boundaries(tmp_path, ca_bundle):
     assert runtime_role["rules"] == [{"apiGroups": [""], "resources": ["secrets"],
                                      "resourceNames": ["gateway-client-ca"], "verbs": ["get", "update"]}]
     binding = next(d for d in resources if d["kind"] == "RoleBinding" and d["metadata"]["name"] == "relay-admin-session")
-    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "relay", "namespace": "trusted"}]
+    bind_account = "relay-bind" if namespace == "trusted" else "relay"
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": bind_account, "namespace": "trusted"}]
+    assert jobs["trusted"]["serviceAccountName"] == bind_account
+    assert pod["serviceAccountName"] == "relay"
     assert [v["secret"]["secretName"] for v in jobs["kc"]["volumes"] if "secret" in v] == ["kc-admin"]
-    role = next(d for d in resources if d["kind"]=="Role" and d["metadata"].get("namespace", "ui") == "ui")
-    assert role["rules"] == [{"apiGroups":[""],"resources":["secrets"],"resourceNames":["relay-credentials"],"verbs":["get","patch"]}]
+    role = next(d for d in resources if d["kind"] == "Role" and d["metadata"]["name"] == "relay-identity")
+    assert role["rules"] == [{"apiGroups":[""],"resources":["secrets"],"resourceNames":[secret_name],"verbs":["get","patch"]}]
+    identity_env = {v["name"]: v["value"] for v in jobs["kc"]["containers"][0]["env"]}
+    assert identity_env["RELAY_CREDENTIALS_SECRET"] == secret_name
+    pull = next(d for d in resources if d["kind"] == "RoleBinding" and d["metadata"]["name"] == "relay-pull")
+    assert {(s["namespace"], s["name"]) for s in pull["subjects"]} == {(namespace, "relay"), ("trusted", bind_account)}
+    if namespace == "trusted":
+        peer = run_helm(["helm", "template", "peer", str(CHART), "-n", namespace, "-f", str(path)],
+                        capture_output=True, text=True)
+        assert peer.returncode == 0, peer.stderr
+        resources += list(yaml.safe_load_all(peer.stdout))
+        keys = [(d["kind"], d["metadata"].get("namespace", namespace), d["metadata"]["name"]) for d in resources]
+        assert len(keys) == len(set(keys))
+        assert {d["spec"]["podSelector"]["matchLabels"]["role"] for d in resources
+                if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].startswith("relay-")
+                and "Egress" in d["spec"]["policyTypes"]} == {"bind", "relay"}
 
 
 def test_rendered_transport_starts_beside_projected_token_module(tmp_path):

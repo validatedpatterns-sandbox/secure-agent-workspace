@@ -97,6 +97,10 @@ def test_validation_policy_hash_normalizes_registration_specific_names():
         spec(next_registration, next_installation), "alice", next_registration,
         next_installation, slots)
     assert first == second
+    control = "saw-ctl-" + preflight.hashlib.sha256(b"alice").hexdigest()[:20]
+    new_policy = {**spec(next_registration, next_installation), "controlNamespace": control}
+    assert preflight.validation_policy_digest(
+        new_policy, "alice", next_registration, next_installation, slots, control) == first
     assert len(first) == 64
 
 

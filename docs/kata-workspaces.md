@@ -349,14 +349,15 @@ values. These commands read workload state and component health.
 oc -n "saw-$OWNER" get sandboxes.agents.x-k8s.io \
   -o 'custom-columns=NAME:.metadata.name,MODE:.spec.operatingMode,READY:.status.conditions[?(@.type=="Ready")].status,REASON:.status.conditions[?(@.type=="Ready")].reason'
 oc -n "saw-$OWNER" get pods -o wide
-oc -n "saw-ctl-$REGISTRATION" get jobs
-oc -n vp-gitops get applications -o json | jq -r --arg prefix "saw-c-$REGISTRATION-relay-" \
-  '.items[] | select(.metadata.name | startswith($prefix)) | [.metadata.name, .status.sync.status, .status.health.status] | @tsv'
+CONTROL_NAMESPACE=$(oc get ns "saw-$OWNER" -o 'jsonpath={.metadata.labels.saw\.redhat\.com/control-namespace}')
+oc -n "${CONTROL_NAMESPACE:-saw-ctl-$REGISTRATION}" get jobs,deployments,routes
+oc -n vp-gitops get applications -o json | jq -r --arg prefix "saw-c-$REGISTRATION-relay" \
+  '.items[] | select(.metadata.name | startswith($prefix)) | [.metadata.name, .spec.destination.namespace, .status.sync.status, .status.health.status] | @tsv'
 ```
 
-The identity bootstrap creates the public gateway CA ConfigMap in
-`saw-ctl-<registration>`. The enrollment Job and runtime controller also run
-there. Separate Argo applications can start these components at different
+The identity bootstrap creates the public gateway CA ConfigMap in the control
+namespace. The enrollment Job, runtime controller, and browser
+relays also run there. Separate Argo applications can start these components at different
 times. A volume mount can fail before identity bootstrap creates the ConfigMap.
 Both components read the named CA through the Kubernetes API and retry if it is
 not ready. Grant each ServiceAccount `get` on that ConfigMap name in the

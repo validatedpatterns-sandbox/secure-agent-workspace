@@ -2355,15 +2355,17 @@ def test_model_input_cannot_publish_a_submitted_credential(portal):
 
 
 @pytest.mark.parametrize("field", ["model", "cuda_model"])
-def test_public_nvidia_selector_uses_its_catalog_field(portal, field):
+def test_public_nvidia_selector_accepts_default_and_alternate_models(portal, field):
     catalog = json.loads((PORTAL.parent / "profile-catalog.json").read_text())
     profile = catalog["profiles"]["data-science"]
     default = next(f["default"] for f in profile["secrets"]["inference"]["fields"]
                    if f["key"] == field)
     assert "/" in default
-    inputs = {"inference": {field: default, "api_key": "private-test-key"}}
-    assert portal.public_model_inputs(profile, inputs) == {"inference." + field: default}
-    for invalid in ("unapproved/model", "https://malicious.test/model", inputs["inference"]["api_key"]):
+    inputs = {"inference": {"api_key": "private-test-key"}}
+    for model in (default, "nvidia/nemotron-3.5-super-vl-120b-a12b"):
+        inputs["inference"][field] = model
+        assert portal.public_model_inputs(profile, inputs) == {"inference." + field: model}
+    for invalid in ("unapproved/model", "nvidia/path/model", "https://example.test/model", inputs["inference"]["api_key"]):
         inputs["inference"][field] = invalid
         with pytest.raises(portal.PortalError, match="invalid public model selector"):
             portal.public_model_inputs(profile, inputs)

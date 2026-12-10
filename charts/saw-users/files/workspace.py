@@ -105,11 +105,12 @@ def public_model_inputs(profile, secrets):
             continue
         if not isinstance(value, str) or value in confidential:
             raise WorkspaceError("invalid public model selector")
-        # An official provider may publish a qualified model ID as this field's
-        # BOM default. Other qualified IDs require the custom endpoint contract.
+        # Official NVIDIA endpoints use nvidia/<model> for native model IDs.
+        nvidia_model = ("nvidia" in secret_providers(profile["secrets"][secret])
+                        and re.fullmatch(r"nvidia/[A-Za-z0-9][A-Za-z0-9._-]{0,92}", value))
         qualified = key in custom_models or value == definition.get("default")
         spelling = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}" if qualified else r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
-        if not re.fullmatch(spelling, value):
+        if not (nvidia_model or re.fullmatch(spelling, value)):
             raise WorkspaceError("invalid public model selector")
         values[key] = value
     # Optional model settings (thinking, reasoning, maxTokens, contextWindow):

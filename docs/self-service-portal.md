@@ -13,9 +13,9 @@ OpenShell workers. An operator enables the deployment mode and supplies an
 approved owner site. Backend selection is recorded in the registration and
 cannot silently migrate an existing workspace.
 
-Container and Kata browser relays run in `saw-ctl-<registration>` alongside
-the control components. Sandboxes run in `saw-<user>`. Registrations that
-still have separate UI namespaces can move through the
+Container and Kata browser relays run alongside the control components.
+New workspaces use a control namespace named for the owner. Sandboxes run in
+`saw-<user>`. Existing workspaces can adopt the new layout through the
 [re-registration procedure](container-installation.md#re-register-a-workspace-with-separate-ui-namespaces).
 
 Owner sites can come from chart values or from a Kubernetes Secret. Use

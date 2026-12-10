@@ -235,7 +235,7 @@ cleanup procedure before replacing its credentials.
 
 Component `values` accept the composition placeholders `@OWNER@`, `@SUBJECT@`,
 `@INSTALLATION@`, `@RUNTIME@`, `@TRUSTED@`, `@ARCHIVE@`, `@UI@` and `@DOMAIN@`.
-Both `@UI@` and `@TRUSTED@` resolve to `saw-ctl-<registration>`. Pair a network
+Both `@UI@` and `@TRUSTED@` resolve to the workspace control namespace. Pair a network
 rule's UI namespace selector with a relay pod selector such as
 `role: relay` to keep the grant scoped to browser relays. The composition
 substitutes placeholders as data. The common projector and trusted bootstrap
@@ -736,6 +736,15 @@ Container and Kata registrations created with the split layout can move to
 the shared layout through re-registration. Plan for downtime and new workspace
 PVCs.
 
+New registrations use `saw-ctl-` followed by the first 20 hex characters of
+the SHA-256 digest of the owner name. The runtime Namespace label
+`saw.redhat.com/control-namespace` records the selected name. Existing
+registrations keep their current namespace through upgrades and routine edits.
+Use the same re-registration procedure for an existing shared-layout workspace
+when it is time to move it to the owner-based name. The old control namespace
+must finish deletion before a replacement can reuse that name. Audit receipts
+remain in their separate registration-scoped history namespace.
+
 1. Before advancing shared charts, pin existing owners to their deployed
    workspace revision with `workspaceRevisions` or
    `sawUsers.workspaceRevisions`. Keep their site relay revisions on the
@@ -749,8 +758,9 @@ PVCs.
    the old workspace and relay Applications, UI Routes, `saw-ui-*` namespaces
    for the old registration, and its runtime and control namespaces. Confirm
    that the separate audit history namespace still exists if receipts were enabled.
-3. Select the shared-layout workspace and relay revisions. Ensure the Argo
-   project permits relay resources in `saw-ctl-<registration>` and review any
+3. Select the current workspace and relay revisions. Remove any workspace
+   revision override that pins the owner to the legacy layout. Ensure the Argo
+   project permits relay resources in the owner’s control namespace and review any
    site network peer that used the old UI namespace. Create a fresh registration
    through the same entry point. For static Git or Make, increment `generation`
    or supply a new registration ID if one is set explicitly. Re-submit
@@ -784,7 +794,7 @@ separate from this mechanism; a normal resync never rotates that identity.
 
 VM guest commands
 (`saw-vm-ssh`, installer logs and VM restart) remain VM-only. Container logs come
-from the reconciler in `saw-ctl-<registration>` and the application Pods; lifecycle
+from the reconciler in the control namespace and the application Pods. Lifecycle
 changes use public intent or RHDH. See the architecture page's
 [current boundaries](container-workspaces.md#current-boundaries) for the remaining
 security and access limitations.
@@ -849,8 +859,8 @@ containerDefaults:
 
 The host is added to the gateway's server certificate, so the CLI validates
 it. The owner then runs `make saw-configure OPENSHELL_SAW_NAME=<owner>`,
-which reads the gateway CA from the `<owner>-gateway-ca` ConfigMap in
-`saw-ctl-<registration>`, followed by `openshell gateway login`. The gateway
+which reads the gateway CA from the `<owner>-gateway-ca` ConfigMap in the control
+namespace. Then run `openshell gateway login`. The gateway
 still accepts only OIDC users of its workspace and its operator identities.
 Turning the Route on changes the enrolled identity and gateway values, so an
 existing workspace needs a new generation.

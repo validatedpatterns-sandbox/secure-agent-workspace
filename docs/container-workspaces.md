@@ -61,8 +61,11 @@ existing component charts for both installation paths; its name does not imply
 a dependency on Developer Hub or a second BOM dialect.
 
 Each container or Kata registration has a runtime namespace (`saw-<owner>`)
-and a control namespace (`saw-ctl-<registration>`) that also hosts its browser
-relays. Audit receipts use a separate retained namespace
+and a control namespace that also hosts its browser relays. New registrations
+use a control name derived from the owner. The runtime Namespace label
+`saw.redhat.com/control-namespace` records the name. Existing registrations
+retain their original `saw-ctl-<registration>` name until re-registration.
+Audit receipts use a separate retained namespace
 (`saw-history-<registration>`). Controller state and provider Secrets live in
 the control namespace. Gateway administrator keys exist only in the controller
 or membership Job's memory-backed volume. Each browser Deployment has its own

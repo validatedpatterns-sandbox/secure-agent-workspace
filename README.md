@@ -275,12 +275,23 @@ history kept outside the workspace, see
    oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-bob|saw-c-'
    ```
 
-New container workspaces start without an operator review
-(`automaticEnrollment` in `overrides/saw-container.yaml`). In production, set
-`enabled` and `autoApprove` there to `false`: each new workspace then waits
-for an operator to review its boundary. For the review flow and all entry
-fields, see
-[Installing container workspaces](docs/container-installation.md#minimal-static-entries).
+> [!IMPORTANT]
+> **Container and Kata workspaces are approved automatically by default.**
+> `automaticEnrollment.enabled` and `autoApprove` are `true` in
+> `overrides/saw-container.yaml`, which every install loads (`values-prod.yaml`
+> is the pattern's only cluster group, not a production-only file). So:
+>
+> - a new workspace starts without an operator reviewing its boundary;
+> - its charts follow the pattern's Git branch (`global.targetRevision`), as VM
+>   workspaces do: whatever is merged to that branch reaches running workspaces
+>   at the next sync. Protect and review that branch, since it is the review
+>   point.
+>
+> **In production, set both to `false`** in `overrides/saw-container.yaml`.
+> Each new workspace then waits (`AwaitingApproval`) for an operator to review
+> its boundary, and its charts are pinned to reviewed commits. For the review
+> flow and all entry fields, see
+> [Installing container workspaces](docs/container-installation.md#minimal-static-entries).
 
 ### Kata workspace
 

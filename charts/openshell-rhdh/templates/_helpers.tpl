@@ -225,8 +225,15 @@ The server still verifies the authenticated owner's exact profile approval. */ -
 {{- fail "Kata site requires a reviewed RuntimeClass name, UID and placement digest" -}}{{- end -}}
 {{- $mode = "kata" -}}
 {{- end -}}
-{{- range $id, $digest := ($site.automaticEnrollment | default dict).approvedProfiles | default dict -}}
+{{- $enrollment := $site.automaticEnrollment | default dict -}}
+{{- if eq (toJson $enrollment.autoApprove) "true" -}}
+{{- range $id := $step.properties.profile.enum -}}
+{{- $_ := set (index $approved $mode) $id true -}}
+{{- end -}}
+{{- else -}}
+{{- range $id, $digest := $enrollment.approvedProfiles | default dict -}}
 {{- if regexMatch "^[0-9a-f]{64}$" (toString $digest) -}}{{- $_ := set (index $approved $mode) $id true -}}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

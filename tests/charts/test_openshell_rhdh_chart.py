@@ -754,6 +754,21 @@ def test_container_choices_are_approved_catalog_profiles_in_both_forms():
 
 
 @pytest.mark.ci_external
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_inline_auto_enrollment_exposes_catalog_profiles(mode):
+    site = {"subject": "11111111-1111-1111-1111-111111111111",
+            "automaticEnrollment": {"autoApprove": True}}
+    if mode == "kata":
+        site["kataRuntimeClass"] = {"name": "saw-kata", "uid": site["subject"], "sha256": "a" * 64}
+    docs = render("--set-json", "portal.deploymentModes=" + json.dumps(["vm", mode]),
+                  "--set-json", "portal.containerSites=" + json.dumps({"alice": site}))
+    form = yaml.safe_load(one(docs, "ConfigMap", "saw-rhdh-templates")["data"]["create-workspace.yaml"])
+    step, profiles = _deployment_profiles(form)
+    assert step["properties"]["deploymentMode"]["enum"] == ["vm", mode]
+    assert profiles[mode]["enum"] == profiles["vm"]["enum"]
+
+
+@pytest.mark.ci_external
 def test_secret_backed_site_approvals_feed_runtime_and_kata_form():
     docs = render("--set-string", "portal.containerSitesSecretName=site-approvals",
                   "--set-json", 'portal.admins=["admin"]')

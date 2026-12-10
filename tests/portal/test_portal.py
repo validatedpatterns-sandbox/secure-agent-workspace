@@ -730,6 +730,7 @@ def test_delete_removes_the_entry_and_the_keys(portal, world):
     fake, signer = world
     fake.request("saw-req-1", ds_request(signer))
     portal.main(["create", "saw-req-1"])
+    fake.objects[PORTAL_APP] = {"metadata": {"name": "portal-ws-alice", "uid": "old-app"}}
     fake.request("saw-req-2", {"action": "delete", "token": signer.token()})
     assert portal.main(["delete", "saw-req-2"]) == 0
     cm = fake.objects["/api/v1/namespaces/saw-portal/configmaps/saw-ws-alice"]
@@ -937,6 +938,7 @@ def test_delete_takes_the_entry_off_the_applicationset_first(portal, world, monk
     fake, signer = world
     fake.request("saw-req-1", ds_request(signer))
     portal.main(["create", "saw-req-1"])
+    fake.objects[PORTAL_APP] = {"metadata": {"name": "portal-ws-alice", "uid": "old-app"}}
     order = []
     real = portal.Http.call
 
@@ -953,6 +955,36 @@ def test_delete_takes_the_entry_off_the_applicationset_first(portal, world, monk
 
 
 REGISTRY = "/api/v1/namespaces/saw-portal/configmaps/saw-ws-alice"
+PORTAL_APP = "/apis/argoproj.io/v1alpha1/namespaces/vp-gitops/applications/portal-ws-alice"
+
+
+@pytest.mark.parametrize("replace_at", ["mark", "delete"])
+def test_delayed_application_delete_leaves_a_replacement(portal, world, monkeypatch, replace_at):
+    fake, signer = world
+    fake.request("saw-req-1", ds_request(signer))
+    assert portal.main(["create", "saw-req-1"]) == 0
+    fake.objects[PORTAL_APP] = {"metadata": {"name": "portal-ws-alice", "uid": "old-app"}}
+    fake.request("saw-req-2", {"action": "delete", "token": signer.token()})
+    original = portal.Http.call
+    replacement = {"metadata": {"name": "portal-ws-alice", "uid": "replacement-app"}}
+
+    def replace():
+        assert portal.is_deleting(fake.objects[REGISTRY])
+        fake.objects.pop(REGISTRY)
+        fake.objects[PORTAL_APP] = replacement
+
+    def call(self, method, path, *args, **kwargs):
+        if replace_at == "mark" and (method, path) == ("PUT", REGISTRY):
+            marked = original(self, method, path, *args, **kwargs)
+            replace()
+            return marked
+        if replace_at == "delete" and (method, path) == ("DELETE", PORTAL_APP):
+            replace()
+        return original(self, method, path, *args, **kwargs)
+
+    monkeypatch.setattr(portal.Http, "call", call)
+    assert portal.main(["delete", "saw-req-2"]) == 1
+    assert fake.objects.get(PORTAL_APP) == replacement
 
 
 def test_the_deletion_mark_stays_until_the_keys_are_gone(portal, world, monkeypatch):
@@ -1131,8 +1163,8 @@ def test_a_stale_create_does_not_clear_a_deletion_mark(portal, world):
 def test_a_half_done_delete_can_be_run_again(portal, world):
     """Entry gone, Application still there: a second delete finishes."""
     fake, signer = world
-    fake.objects["/apis/argoproj.io/v1alpha1/namespaces/vp-gitops/applications/portal-ws-alice"] = {
-        "metadata": {"name": "portal-ws-alice", "labels": {"saw.redhat.com/portal": "true"}}}
+    fake.objects[PORTAL_APP] = {
+        "metadata": {"name": "portal-ws-alice", "uid": "old-app", "labels": {"saw.redhat.com/portal": "true"}}}
     fake.request("saw-req-2", {"action": "delete", "token": signer.token()})
     assert portal.main(["delete", "saw-req-2"]) == 0
     assert "/apis/argoproj.io/v1alpha1/namespaces/vp-gitops/applications/portal-ws-alice" not in fake.objects
@@ -1151,7 +1183,7 @@ VM = "/apis/kubevirt.io/v1/namespaces/saw-alice/virtualmachines/alice"
 def add_apps(fake, user="alice", op_phase="Succeeded", message=""):
     for name in (f"portal-ws-{user}", f"saw-{user}-secrets", f"saw-{user}-bom", f"saw-{user}"):
         fake.objects[f"{ARGO}/{name}"] = {
-            "metadata": {"name": name, "labels": {"openshell.pattern/owner": user}},
+            "metadata": {"name": name, "uid": f"uid-{name}", "labels": {"openshell.pattern/owner": user}},
             "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"},
                        "operationState": {"phase": op_phase, "message": message}}}
 

@@ -1649,15 +1649,31 @@ def check_namespace_is_ours(k8s, user):
                           "(is the workspace declared in overrides/saw-users.yaml?)")
 
 
-def delete_application(k8s, user):
+def delete_application(k8s, user, registry_path, marker):
     """The ApplicationSet only creates and updates (a registry hiccup must
     not delete VMs), so delete removes the user's Application itself; its
     finalizer takes the user's apps (and, with pruneOnRemove, the VM) along."""
     argo = env("ARGO_NAMESPACE")
     path = f"/apis/argoproj.io/v1alpha1/namespaces/{argo}/applications/portal-ws-{user}"
-    if k8s.call("DELETE", path, ok404=True) is None:
+    app = k8s.call("GET", path, ok404=True)
+    if app is None:
         log(f"no Application portal-ws-{user} (not built yet?)")
-    else:
+        return
+    # Read the Application first, then confirm this request still owns the mark.
+    # Pin the delete to the observed UID if a replacement appears after that read.
+    current = k8s.call("GET", registry_path, ok404=True)
+    if not current or current["metadata"]["resourceVersion"] != marker["metadata"]["resourceVersion"]:
+        raise PortalError(f"workspace saw-{user} changed before deleting its Application")
+    try:
+        removed = k8s.call("DELETE", path, {
+            "apiVersion": "v1", "kind": "DeleteOptions",
+            "preconditions": {"uid": app["metadata"]["uid"]},
+        }, ok404=True)
+    except HttpError as exc:
+        if exc.code != 409:
+            raise
+        raise PortalError(f"Application portal-ws-{user} changed during deletion") from None
+    if removed is not None:
         log(f"Application portal-ws-{user} deleted; Argo CD removes the workspace")
 
 
@@ -1878,13 +1894,13 @@ def handle(action, request_name):
                 cm["metadata"].setdefault("annotations", {})[DELETION_ANNOTATION] = run
                 put = ("PUT", f"/api/v1/namespaces/{ns}/configmaps/{name}", cm)  # cm has its resourceVersion
             try:
-                k8s.call(*put)
+                marked = k8s.call(*put)
             except HttpError as exc:
                 if exc.code != 409:
                     raise
                 raise PortalError(f"{name} changed while this request ran (a create?); request it again") from None
             log(f"workspace saw-{user} marked for deletion by {run}")
-            delete_application(k8s, user)
+            delete_application(k8s, user, f"/api/v1/namespaces/{ns}/configmaps/{name}", marked)
         write_result(user)
     except NotARequest:
         raise

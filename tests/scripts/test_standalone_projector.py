@@ -89,12 +89,12 @@ def test_projection_picks_and_preserves_the_control_namespace(projector, layout)
 
 def test_gitops_rejects_nontraversable_image_before_projection(projector):
     cfg = config()
-    del cfg["containerSites"]["alice"]["profileImageOverrides"]["data-science"]["notebook"]
+    del cfg["containerSites"]["alice"]["profileImageOverrides"]["data-science"]["openclaw"]
     # Exercise the legacy image regardless of the current published default.
     profiles = catalog()
     for workspace in profiles["data-science"]["workspaces"]:
         for sandbox in workspace["sandboxes"]:
-            if sandbox["name"] == "notebook":
+            if sandbox["name"] == "openclaw":
                 sandbox["image"] = next(iter(projector.preflight.NON_TRAVERSABLE_WORKLOAD_IMAGES))
     with pytest.raises(projector.ProjectionError, match="WorkloadImageNotNamespaceAccessible"):
         projector.parameters(cfg, profiles, lambda _: {})
@@ -111,7 +111,7 @@ def test_gitops_kata_preflight_checks_live_runtime(projector):
         key: "a" * 64 for key in ("validation", "binding", "sandboxPlacement", "sandboxPlacementBinding")}},
         "kataRuntimeClass": {"name": "kata", "uid": runtime["metadata"]["uid"],
                              "sha256": projector.preflight.runtime_placement_digest(runtime)},
-        "targets": {"default/notebook": {}}}
+        "targets": {"default/openclaw": {}}}
     crd = {"status": {"conditions": [{"type": "Established", "status": "True"}]}}
     observed = {
         projector.preflight.OSC_SUBSCRIPTIONS_PATH: {"items": [{
@@ -229,7 +229,7 @@ def test_standalone_uses_exact_portal_projection_without_mutating_inputs(project
     assert json.loads(params["workspaceValues"]) == expected
     assert "values" not in params  # reserved by the ApplicationSet plugin protocol
     assert cfg == before
-    assert set(expected["containerSites"]["alice"]["targets"]) == {"default/notebook", "cuda-dev/cuda-sandbox"}
+    assert set(expected["containerSites"]["alice"]["targets"]) == {"default/openclaw", "cuda-dev/nemoclaw"}
 
 
 def test_standalone_uses_same_selected_revision_for_application_and_children(projector):

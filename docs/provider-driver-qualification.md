@@ -36,7 +36,7 @@ apiVersion: saw.redhat.com/v1alpha1
 kind: Sandboxes
 spec:
   sandboxes:
-    - name: notebook
+    - name: openclaw
       type: openclaw
       image: <approved-stock-openclaw-image>@sha256:<digest>
       providers: [anthropic]
@@ -79,7 +79,7 @@ With the owner's stock OpenShell CLI configured for that gateway:
 ```sh
 GATEWAY=<configured-gateway-name>
 WORKSPACE=default
-SANDBOX=notebook
+SANDBOX=openclaw
 PROVIDER=openai
 MODEL=gpt-4.1-mini-2025-04-14
 openshell --gateway "$GATEWAY" sandbox exec -n "$SANDBOX" \

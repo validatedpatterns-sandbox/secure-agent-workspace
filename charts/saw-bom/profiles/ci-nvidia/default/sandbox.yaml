@@ -3,7 +3,7 @@ kind: Sandboxes
 metadata: {}
 spec:
   sandboxes:
-    - name: notebook
+    - name: openclaw
       type: openclaw
       enabled: true
       # OpenClaw 2026.11.8 on the AIPCC runtime, prepared for OpenShift UIDs.
@@ -26,7 +26,7 @@ spec:
       # sandbox. Changing which sandboxes have a route restarts the VM.
       ui:
         route: true
-    - name: cuda-sandbox
+    - name: nemoclaw
       type: nemoclaw
       enabled: false
       agent: openclaw

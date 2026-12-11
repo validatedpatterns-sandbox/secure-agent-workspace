@@ -177,7 +177,7 @@ oc logs -n saw-portal deploy/saw-workspaces-generator --tail=20
    - `web-search: API key`: the Brave Search API key.
 
    "Sandbox web UIs" lists the sandboxes that get their own route
-   (`notebook (default)`).
+   (`openclaw (default)`).
 4. **Review** → **Create**.
 
 For container registrations the first two tasks, `register` and
@@ -240,7 +240,7 @@ Expected: Application `portal-ws-carol`, then `saw-carol-secrets`,
 `saw-carol-bom` and `saw-carol`, all `Synced`/`Healthy`; namespace
 `saw-carol` with label `saw.redhat.com/portal=true`; ExternalSecrets
 `SecretSynced`; VM `carol` `Running`; routes `carol-gateway`, `carol-webui`
-and `carol-default-notebook-ui`.
+and `carol-default-openclaw-ui`.
 
 Follow the VM's installer until `apply: Done` (about 10 minutes):
 
@@ -256,8 +256,8 @@ carol. Its description starts with the status: `Requested`, `Creating`,
 
 - **OpenShell web UI**: lists carol's OpenShell workspaces (`default`,
   `cuda-dev`) and their sandboxes;
-- **notebook UI (default)** and **cuda-sandbox UI (cuda-dev)**: the
-  OpenClaw control UI of the notebook and of the NemoClaw sandbox;
+- **openclaw UI (default)** and **nemoclaw UI (cuda-dev)**: the
+  OpenClaw control UI of the OpenClaw and the NemoClaw sandbox;
 - **Delete workspace**
 
 ## 5. Open the sandbox
@@ -278,8 +278,8 @@ The installer creates the profile's sandboxes; there is nothing to start.
 
 ### In the browser
 
-1. Open `saw-carol` in the RHDH catalog and click **notebook UI (default)**
-   (`https://carol-default-notebook-ui.apps.<domain>`).
+1. Open `saw-carol` in the RHDH catalog and click **openclaw UI (default)**
+   (`https://carol-default-openclaw-ui.apps.<domain>`).
 2. Sign in to Keycloak as carol (once per browser session).
 3. The OpenClaw control UI opens and connects without asking for a gateway
    token. Send a message to check the model answers.
@@ -305,7 +305,7 @@ export OPENSHELL_SAW_NAME=carol
 make saw-configure
 openshell gateway login carol          # sign in as carol in the browser
 openshell sandbox list
-make saw-tui SANDBOX_NAME=notebook
+make saw-tui SANDBOX_NAME=openclaw
 ```
 
 The TUI talks to the same OpenClaw gateway with the gateway password; it
@@ -322,7 +322,7 @@ must keep working with the UI's trusted-proxy mode.
 
 ```bash
 make saw-vm-ssh OPENSHELL_SAW_NAME=carol \
-  CMD='openshell sandbox exec -n notebook --no-tty -- sh -c "tail -20 /tmp/openclaw-gateway.log; grep -h trusted_proxy /tmp/openclaw/openclaw-*.log | tail -5"'
+  CMD='openshell sandbox exec -n openclaw --no-tty -- sh -c "tail -20 /tmp/openclaw-gateway.log; grep -h trusted_proxy /tmp/openclaw/openclaw-*.log | tail -5"'
 ```
 
 `authReason=trusted_proxy_user_not_allowed` means OpenClaw received a user it

@@ -343,10 +343,10 @@ Open an agent:
 
 ```bash
 make sandbox-ui                                   # browser URLs for profile UIs
-SANDBOX_NAME=notebook make saw-tui           # terminal UI
-SANDBOX_NAME=notebook GUI_PORT=18790 make saw-gui
-SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make saw-tui
-openshell sandbox exec -n notebook -- sh          # a shell in the sandbox
+SANDBOX_NAME=openclaw make saw-tui           # terminal UI
+SANDBOX_NAME=openclaw GUI_PORT=18790 make saw-gui
+SANDBOX_NAME=nemoclaw WORKSPACE=cuda-dev make saw-tui
+openshell sandbox exec -n openclaw -- sh          # a shell in the sandbox
 ```
 
 - **Signed out?** Tokens last up to 24 hours. Run
@@ -354,7 +354,7 @@ openshell sandbox exec -n notebook -- sh          # a shell in the sandbox
 - **Sign out:** run `make logout`.
 - **GUI tunnel password:** enter `gateway.auth.password` from the sandbox's
   `/sandbox/.openclaw/openclaw.json`.
-- **Known limits:** web search does not work in the default `notebook` sandbox
+- **Known limits:** web search does not work in the default `openclaw` sandbox
   ([details](docs/deployment-guide.md#web-search-in-the-default-sandbox)).
   `openshell sandbox connect` shows nothing; use `exec`
   ([details](docs/deployment-guide.md#shell-access)).
@@ -377,16 +377,16 @@ https://github.com/user-attachments/assets/d1e93830-ce8b-47c0-9b78-761971ee6067
 | Ollama | `ollama` | `llama3` |
 | Your own OpenAI-compatible endpoint | `custom-inference` | the model it serves |
 
-To add OpenAI or Anthropic to the default `notebook` sandbox:
+To add OpenAI or Anthropic to the default `openclaw` sandbox:
 
 1. Set `enabled: true` for it in
    `charts/saw-bom/profiles/data-science/default/providers.yaml`.
-2. Add it to `notebook.providers` in `sandbox.yaml` in the same directory.
+2. Add it to `openclaw.providers` in `sandbox.yaml` in the same directory.
 3. Add its `inference-openai` or `inference-anthropic` entry from
    `values-secret.yaml.template` to your secrets file.
 4. Run `uv run --locked scripts/saw-profile-catalog.py`, then commit and push.
 
-Pick the model in the notebook chat's model picker.
+Pick the model in the OpenClaw chat's model picker.
 
 ### Custom inference provider
 

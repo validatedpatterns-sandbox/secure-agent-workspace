@@ -283,7 +283,7 @@ the BOM, builds on the selected architecture, adds only directory traversal
 `USER`. It prints the digest from the completed Build and the ImageStream
 name used for scoped pull access. Each output supplies one architecture.
 
-Merge the emitted `profileImageOverrides.data-science.notebook` and
+Merge the emitted `profileImageOverrides.data-science.openclaw` and
 `imagePull` fields into each container owner's site before rendering or
 approving the BOM. Preserve other named sandbox overrides and ImageStream
 entries. Use the same notebook digest in the image-cache values if enabled,

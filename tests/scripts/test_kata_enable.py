@@ -154,3 +154,51 @@ def test_single_node_uses_the_named_node(monkeypatch):
     assert kata_enable.selector() == "kubernetes.io/hostname=sno-1"
     monkeypatch.delenv("KATA_SINGLE_NODE")
     assert kata_enable.selector() == kata_enable.WORKERS
+
+
+def test_disable_refuses_while_confidential_hardware_keeps_kata_on(monkeypatch):
+    params = [{"name": "global.kata.enabled", "value": "true"},
+              {"name": "global.confidential.enabled", "value": "true"},
+              {"name": "global.confidential.hardware", "value": "intel-tdx"}]
+    calls = []
+    def oc(*args, body=None):
+        calls.append(args)
+        if args[:2] == ("get", kata_enable.PATTERNS):
+            return __import__("json").dumps(pattern(params))
+        raise AssertionError(f"unexpected oc call {args}")
+    monkeypatch.setattr(kata_enable, "oc", oc)
+    monkeypatch.setattr(kata_enable.sys, "argv", ["kata_enable.py", "--disable", "--yes"])
+    with pytest.raises(SystemExit, match="confidential containers \\(intel-tdx\\)"):
+        kata_enable.main()
+    assert not [c for c in calls if c[0] == "patch"]
+
+
+@pytest.mark.parametrize("params, expected", [
+    ([{"name": "global.confidential.enabled", "value": "true"},
+      {"name": "global.confidential.hardware", "value": "amd-snp"}], "amd-snp"),
+    ([{"name": "global.confidential.enabled", "value": "false"},
+      {"name": "global.confidential.hardware", "value": "amd-snp"}], None),
+    ([{"name": "global.confidential.enabled", "value": "true"}], None),
+    ([], None),
+])
+def test_confidential_hardware_matches_the_chart(params, expected):
+    assert kata_enable.confidential_hardware(pattern(params)) == expected
+
+
+def test_confidential_hardware_list_matches_the_chart():
+    helpers = (ROOT / "charts/saw-kata/templates/_helpers.tpl").read_text()
+    assert 'list "amd-snp" "intel-tdx" "azure-peerpods"' in helpers
+    assert kata_enable.CONFIDENTIAL_HARDWARE == ("amd-snp", "intel-tdx", "azure-peerpods")
+
+
+def test_mco_hint_names_the_single_node_pool(monkeypatch):
+    clock = [0]
+    def get_json(kind, name):
+        return kataconfig(0, 0, True, waiting=True) if kind == "kataconfig" else {"status": {}}
+    monkeypatch.setattr(kata_enable, "get_json", get_json)
+    def sleep(seconds): clock[0] += seconds
+    monkeypatch.setenv("KATA_SINGLE_NODE", "sno-1")
+    assert "oc get mcp master" in kata_enable.wait_for_start(timeout=10, sleep=sleep, monotonic=lambda: clock[0])
+    monkeypatch.delenv("KATA_SINGLE_NODE")
+    clock[0] = 0
+    assert "oc get mcp kata-oc" in kata_enable.wait_for_start(timeout=10, sleep=sleep, monotonic=lambda: clock[0])

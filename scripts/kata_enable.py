@@ -24,6 +24,8 @@ KATACONFIG = "saw-kata-pool"  # charts/saw-kata values.yaml name
 # its one node explicitly with KATA_SINGLE_NODE, as make kata-worker-check does.
 WORKERS = ("node-role.kubernetes.io/worker,!node-role.kubernetes.io/control-plane,"
            "!node-role.kubernetes.io/master")
+# Confidential hardware turns saw-kata on by itself (charts/saw-kata saw-kata.enabled).
+CONFIDENTIAL_HARDWARE = ("amd-snp", "intel-tdx", "azure-peerpods")
 
 
 def oc(*args, body=None):
@@ -80,6 +82,26 @@ def kata_state(config):
     return started, ready, f"{ready_nodes}/{total} workers ready" + (", installing" if in_progress else "")
 
 
+def parameter(pattern, name):
+    for p in pattern["spec"].get("extraParameters") or []:
+        if p.get("name") == name:
+            return str(p.get("value", ""))
+    return ""
+
+
+def confidential_hardware(pattern):
+    """The hardware that keeps Kata on whatever global.kata.enabled says, or None."""
+    hardware = parameter(pattern, "global.confidential.hardware")
+    if parameter(pattern, "global.confidential.enabled") == "true" and hardware in CONFIDENTIAL_HARDWARE:
+        return hardware
+    return None
+
+
+def pool():
+    """The MachineConfigPool the KataConfig uses: the single node's master pool, else kata-oc."""
+    return "master" if single_node() else "kata-oc"
+
+
 def wait_for_start(timeout=300, sleep=time.sleep, monotonic=time.monotonic):
     """Wait until the KataConfig exists and the MCO has started on it. Returns a
     warning when it doesn't within the timeout; never raises for a slow cluster."""
@@ -94,7 +116,7 @@ def wait_for_start(timeout=300, sleep=time.sleep, monotonic=time.monotonic):
                         "parent application and check the saw-kata application.")
             problem = mco_problem(get_json("clusteroperator", "machine-config"))
             return ("The KataConfig exists but the Machine Config Operator has not started on it"
-                    + (f": {problem}" if problem else "; check oc get mcp kata-oc."))
+                    + (f": {problem}" if problem else f"; check oc get mcp {pool()}."))
         sleep(10)
 
 
@@ -168,6 +190,10 @@ def main():
         raise SystemExit(f"No Pattern {PATTERN} in {PATTERN_NS}: install the pattern first "
                          "(./pattern.sh make install).")
     pattern = json.loads(raw)
+    hardware = confidential_hardware(pattern)
+    if not enable and hardware:
+        raise SystemExit(f"Kata stays on: confidential containers ({hardware}) need the Kata runtime, "
+                         "so turning off global.kata.enabled would not remove it. Nothing changed.")
     patch = edits(pattern, "true" if enable else "false")
     if not patch:
         print(f"Kata is already {'on' if enable else 'off'}.")

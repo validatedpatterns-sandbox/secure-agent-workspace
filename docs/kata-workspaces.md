@@ -84,6 +84,11 @@ make kata-enable          # asks for confirmation; YES=1 skips the prompt
 make kata-disable         # removes the runtime again (another reboot)
 ```
 
+Confidential containers (`global.confidential.enabled` with `amd-snp`,
+`intel-tdx` or `azure-peerpods` hardware) need the Kata runtime and turn it on
+whatever `global.kata.enabled` says, so `make kata-disable` refuses while they
+are on.
+
 `make kata-enable` checks the operator, then probes every plain worker (the
 same nodes the KataConfig selects: worker role, not control-plane) for
 `/dev/kvm` through its machine-config-daemon pod, and stops without changing

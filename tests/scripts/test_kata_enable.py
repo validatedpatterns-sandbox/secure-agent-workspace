@@ -202,3 +202,45 @@ def test_mco_hint_names_the_single_node_pool(monkeypatch):
     monkeypatch.delenv("KATA_SINGLE_NODE")
     clock[0] = 0
     assert "oc get mcp kata-oc" in kata_enable.wait_for_start(timeout=10, sleep=sleep, monotonic=lambda: clock[0])
+
+
+def node(name, labels, ready=True, unschedulable=False):
+    return {"metadata": {"name": name, "labels": labels},
+            "spec": {"unschedulable": unschedulable},
+            "status": {"conditions": [{"type": "Ready", "status": "True" if ready else "False"}]}}
+
+
+def status_with(monkeypatch, nodes, selector):
+    """Wire report() to a ready KataConfig, a saw-kata RuntimeClass and these nodes."""
+    def get_json(kind, name):
+        if kind == "kataconfig":
+            return kataconfig(1, 1, False)
+        return {"scheduling": {"nodeSelector": selector}}
+    def oc(*args, body=None):
+        assert args[:3] == ("get", "nodes", "--selector")
+        wanted = dict(kv.split("=", 1) if "=" in kv else (kv, "") for kv in args[3].split(","))
+        items = [n for n in nodes if all(n["metadata"]["labels"].get(k) == v for k, v in wanted.items())]
+        return __import__("json").dumps({"items": items})
+    monkeypatch.setattr(kata_enable, "get_json", get_json)
+    monkeypatch.setattr(kata_enable, "oc", oc)
+
+
+def test_status_needs_a_node_the_runtime_class_can_use(monkeypatch, capsys):
+    # Single-node cluster: Kata installed on the master, saw-kata still selects kata-oc.
+    sno = [node("sno-1", {"node-role.kubernetes.io/master": "", "node-role.kubernetes.io/worker": ""})]
+    status_with(monkeypatch, sno, {"node-role.kubernetes.io/kata-oc": ""})
+    assert kata_enable.report() == 1
+    out = capsys.readouterr().out
+    assert "no Ready node" in out and "kata-single-node.example.yaml" in out
+    # With overrides/kata-single-node.example.yaml the RuntimeClass selects the master.
+    status_with(monkeypatch, sno, {"node-role.kubernetes.io/master": ""})
+    assert kata_enable.report() == 0
+    assert "Kata is ready" in capsys.readouterr().out
+
+
+def test_status_ignores_nodes_that_cannot_run_pods(monkeypatch):
+    pool = {"node-role.kubernetes.io/kata-oc": ""}
+    status_with(monkeypatch, [node("w-1", pool, ready=False), node("w-2", pool, unschedulable=True)], pool)
+    assert kata_enable.report() == 1
+    status_with(monkeypatch, [node("w-1", pool, ready=False), node("w-3", pool)], pool)
+    assert kata_enable.report() == 0

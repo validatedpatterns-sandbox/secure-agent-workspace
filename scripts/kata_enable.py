@@ -120,6 +120,19 @@ def wait_for_start(timeout=300, sleep=time.sleep, monotonic=time.monotonic):
         sleep(10)
 
 
+def schedulable(runtime_class):
+    """Ready, schedulable nodes the RuntimeClass's nodeSelector matches."""
+    labels = (runtime_class.get("scheduling") or {}).get("nodeSelector") or {}
+    if not labels:
+        return []
+    selector = ",".join(f"{k}={v}" if v else k for k, v in labels.items())
+    nodes = json.loads(oc("get", "nodes", "--selector", selector, "-o", "json"))["items"]
+    return sorted(n["metadata"]["name"] for n in nodes
+                  if not n["spec"].get("unschedulable")
+                  and any(c.get("type") == "Ready" and c.get("status") == "True"
+                          for c in n["status"].get("conditions", [])))
+
+
 def report():
     """Print where the installation is; exit 0 only when Kata users can be added."""
     state = kata_state(get_json("kataconfig", KATACONFIG))
@@ -128,9 +141,17 @@ def report():
         return 1
     started, ready, summary = state
     print(f"KataConfig {KATACONFIG}: {summary}")
-    if ready and get_json("runtimeclass", "saw-kata"):
-        print("Kata is ready: add users with deployment: {mode: kata}.")
-        return 0
+    runtime_class = get_json("runtimeclass", "saw-kata") if ready else None
+    if runtime_class:
+        if schedulable(runtime_class):
+            print("Kata is ready: add users with deployment: {mode: kata}.")
+            return 0
+        selector = (runtime_class.get("scheduling") or {}).get("nodeSelector") or {}
+        print(f"The runtime is installed, but the saw-kata RuntimeClass selects {selector}, "
+              "which no Ready node has, so Kata workspaces can't be scheduled.")
+        print("On a single-node cluster, load overrides/kata-single-node.example.yaml "
+              "(docs/kata-workspaces.md, \"Single-node clusters\").")
+        return 1
     if not started:
         problem = mco_problem(get_json("clusteroperator", "machine-config"))
         print("Waiting for the Machine Config Operator to start" + (f": {problem}" if problem else "."))
@@ -227,6 +248,10 @@ def main():
         print("WAIT before adding Kata users: the workers reboot one at a time, which takes")
         print("about 20 to 40 minutes. Check with: make kata-status")
         print("A Kata user added before it reports ready fails enrollment (KataConfigNotReady).")
+        if single_node():
+            print("Single node: load overrides/kata-single-node.example.yaml, and give each Kata "
+                  f"user's site singleNodeKata: {{nodeName: {single_node()}}} "
+                  "(docs/kata-workspaces.md, \"Single-node clusters\").")
     else:
         print("Kata is turning off; the workers reboot once more as the runtime is removed.")
 

@@ -95,7 +95,9 @@ same nodes the KataConfig selects: worker role, not control-plane) for
 anything if one lacks it. It then shows the cluster and the workers that will
 reboot, asks for confirmation, and sets `global.kata.enabled=true` in the
 Pattern's `extraParameters`, keeping the other parameters. It needs
-cluster-admin. On a single-node cluster (`overrides/confidential-single-node.example.yaml`), name the node: `KATA_SINGLE_NODE=<node> make kata-enable`. For a custom worker pool (the chart's `poolSelector` overridden), check it
+cluster-admin. On a single-node cluster, name the node:
+`KATA_SINGLE_NODE=<node> make kata-enable`, and see
+[Single-node clusters](#single-node-clusters). For a custom worker pool (the chart's `poolSelector` overridden), check it
 with `make kata-worker-check` and `KATA_NODE_SELECTOR` (above) and set the
 switch in Git instead. A later
 `./pattern.sh make install` re-applies `extraParameters` and drops it, so run
@@ -116,6 +118,34 @@ created the KataConfig or the operator has not picked it up. Then run
 adding Kata users; a Kata user added earlier fails enrollment with
 `KataConfigNotReady`. For detail: `oc get kataconfig saw-kata-pool -w` and
 `oc get mcp`.
+
+### Single-node clusters
+
+On a cluster with one schedulable control-plane node, the operator installs
+the Kata runtime on the master pool, and its own `kata` RuntimeClass selects
+the master node. Two settings let Kata workspaces use that node:
+
+1. Point the `saw-kata` RuntimeClass at the master node: load
+   `overrides/kata-single-node.example.yaml` for the `saw-kata` application
+   (its header shows where). Without it `saw-kata` selects the `kata-oc`
+   worker pool, which the cluster doesn't have, and `make kata-status` says so.
+   For confidential containers use `overrides/confidential-single-node.example.yaml`
+   instead; it also needs Node Feature Discovery's `runtime.kata` label.
+2. Name the node in each Kata user's site, an explicit choice so the
+   preflight never falls back to a control-plane node by itself:
+
+   ```yaml
+   # overrides/saw-users.yaml
+   containerSites:
+     alice:
+       singleNodeKata: {nodeName: <node>}
+   ```
+
+   Without it enrollment fails with `KataWorkersNotReady`.
+
+Installing the runtime reboots the only node, so the API, Argo CD and Vault
+are unavailable for a while (about 20 minutes on one test cluster). Changing
+only the RuntimeClass selector does not reboot.
 See the [Red Hat installation procedure](https://docs.redhat.com/en/documentation/openshift_sandboxed_containers/1.12/html/deploying_openshift_sandboxed_containers_on_bare-metal_servers/install-osc-overview_metal-osc).
 
 Install the local Kata runtime on an approved worker pool with a platform-owned

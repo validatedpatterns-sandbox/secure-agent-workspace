@@ -79,3 +79,15 @@ def test_the_pattern_installs_the_operator_and_leaves_the_pool_off():
     assert enabled == [{"name": "enabled", "value": "{{ .Values.global.kata.enabled }}", "forceString": True}]
     global_values = yaml.safe_load((ROOT / "values-global.yaml").read_text())["global"]
     assert global_values["kata"]["enabled"] is False
+
+
+def test_single_node_example_selects_the_master_only():
+    # overrides/kata-single-node.example.yaml: the operator installs Kata on a
+    # single node's master pool; saw-kata must select that node, not kata-oc.
+    result, docs = render("--set-string", "enabled=true",
+                          "-f", str(ROOT / "overrides/kata-single-node.example.yaml"))
+    assert result.returncode == 0, result.stderr
+    runtime, = [d for d in docs if d["kind"] == "RuntimeClass"]
+    assert runtime["scheduling"]["nodeSelector"] == {"node-role.kubernetes.io/master": ""}
+    assert runtime["handler"] == "kata"
+    assert runtime["metadata"]["labels"]["openshell.ai/sandbox-attachable"] == "true"

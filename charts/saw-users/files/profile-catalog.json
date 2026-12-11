@@ -29,7 +29,7 @@
               "enabled": true,
               "harnessRequired": false,
               "image": "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686",
-              "name": "notebook",
+              "name": "openclaw",
               "type": "openclaw",
               "uiRoute": true
             },
@@ -37,7 +37,7 @@
               "enabled": false,
               "harnessRequired": false,
               "image": "ghcr.io/validatedpatterns-sandbox/nemoclaw-sandbox@sha256:28457eec59e71eca310cd72fc4b57c71506c3fce4c30f2636a237dca85725dbd",
-              "name": "cuda-sandbox",
+              "name": "nemoclaw",
               "type": "nemoclaw",
               "uiRoute": false
             },
@@ -143,7 +143,7 @@
                 "reasoning": "inference.reasoning",
                 "thinking": "inference.thinking"
               },
-              "name": "notebook",
+              "name": "openclaw",
               "type": "openclaw",
               "uiRoute": true
             }
@@ -168,14 +168,14 @@
               "key": "model",
               "kind": "text",
               "required": false,
-              "title": "Model (notebook)"
+              "title": "Model (openclaw)"
             },
             {
               "default": "nvidia/nemotron-3.5-lightning-30b-a3b",
               "key": "cuda_model",
               "kind": "text",
               "required": false,
-              "title": "Model (cuda-sandbox)"
+              "title": "Model (nemoclaw)"
             }
           ],
           "provider": "nvidia",
@@ -209,7 +209,7 @@
               "harnessRequired": false,
               "image": "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686",
               "modelInput": "inference.model",
-              "name": "notebook",
+              "name": "openclaw",
               "type": "openclaw",
               "uiRoute": true
             },
@@ -217,7 +217,7 @@
               "enabled": false,
               "harnessRequired": false,
               "image": "ghcr.io/validatedpatterns-sandbox/nemoclaw-sandbox@sha256:28457eec59e71eca310cd72fc4b57c71506c3fce4c30f2636a237dca85725dbd",
-              "name": "cuda-sandbox",
+              "name": "nemoclaw",
               "type": "nemoclaw",
               "uiRoute": false
             },
@@ -241,7 +241,7 @@
               "harnessRequired": false,
               "image": "ghcr.io/validatedpatterns-sandbox/nemoclaw-sandbox@sha256:28457eec59e71eca310cd72fc4b57c71506c3fce4c30f2636a237dca85725dbd",
               "modelInput": "inference.cuda_model",
-              "name": "cuda-sandbox",
+              "name": "nemoclaw",
               "type": "nemoclaw",
               "uiRoute": true
             },
@@ -345,7 +345,7 @@
               "harnessRequired": true,
               "image": "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686",
               "modelInput": "inference.model",
-              "name": "notebook",
+              "name": "openclaw",
               "type": "openclaw",
               "uiRoute": true
             }

@@ -499,12 +499,12 @@ make governance-deploy           # Deploy governance policy and interceptor
 make saw-create OPENSHELL_SAW_NAME=my-saw
 
 # Access — NemoClaw sandbox
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=cuda-sandbox make saw-tui
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=cuda-sandbox GUI_PORT=18789 make saw-gui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=nemoclaw make saw-tui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=nemoclaw GUI_PORT=18789 make saw-gui
 
 # Access — OpenClaw sandbox
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=notebook make saw-tui
-OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=notebook GUI_PORT=18790 make saw-gui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=openclaw make saw-tui
+OPENSHELL_SAW_NAME=my-saw SANDBOX_NAME=openclaw GUI_PORT=18790 make saw-gui
 
 # SSH into a sandbox
 make saw-ssh OPENSHELL_SAW_NAME=my-saw
@@ -760,7 +760,7 @@ so an existing gateway's Brave provider may remain; inspect
 needed. Turning the switch off does not revoke its credential or promise
 to remove a provider already installed on a gateway.
 
-The `notebook` sandbox attaches only the NVIDIA provider, and its policy
+The `openclaw` sandbox attaches only the NVIDIA provider, and its policy
 allows only that provider's endpoints, so the agent's web search and web
 fetch calls fail even with web search on. Attaching the `brave` provider in
 `charts/saw-bom/profiles/data-science/default/sandbox.yaml` opens its endpoints.
@@ -773,8 +773,8 @@ change. The self-service portal still requires a web-search key in its form.
 `openshell sandbox connect` attaches to the sandbox's main process. In SAW sandboxes that process is `sleep infinity`, started without a terminal, so `connect` shows nothing. To get an interactive shell, use `openshell sandbox exec`:
 
 ```bash
-openshell sandbox exec -n notebook -- sh
-openshell sandbox exec -n cuda-sandbox --workspace cuda-dev -- sh
+openshell sandbox exec -n openclaw -- sh
+openshell sandbox exec -n nemoclaw --workspace cuda-dev -- sh
 ```
 
 ## Credential mode

@@ -47,7 +47,7 @@ set -euo pipefail
 
 GATEWAY="${OPENSHELL_SAW_NAME:-}"
 WORKSPACE="${WORKSPACE:-default}"
-SANDBOX="${HARNESS_SANDBOX:-notebook}"
+SANDBOX="${HARNESS_SANDBOX:-openclaw}"
 BUNDLE="${HARNESS_BUNDLE_EXPECT:-ds-default}"
 REVOKE_DRILL="no"
 BOM_RELEASE="${BOM_RELEASE:-saw-bom}"

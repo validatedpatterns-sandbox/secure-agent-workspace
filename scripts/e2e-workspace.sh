@@ -21,7 +21,7 @@
 #
 # Usage:
 #   scripts/e2e-workspace.sh --mode container|kata|vm --user NAME
-#                            [--sandbox notebook] [--workspace default]
+#                            [--sandbox openclaw] [--workspace default]
 #                            [--kata-class saw-kata] [--supervisor-class CLASS]
 #                            [--argo-namespace vp-gitops]
 #   make e2e-workspace MODE=container SAW_USER=alice
@@ -32,7 +32,7 @@
 
 set -euo pipefail
 
-MODE="" USER_NAME="" SANDBOX="${SANDBOX:-notebook}" WORKSPACE="${WORKSPACE:-default}"
+MODE="" USER_NAME="" SANDBOX="${SANDBOX:-openclaw}" WORKSPACE="${WORKSPACE:-default}"
 KATA_CLASS="${KATA_CLASS:-saw-kata}" SUPERVISOR_CLASS="${SUPERVISOR_CLASS:-}" ARGO_NS="${ARGO_NAMESPACE:-vp-gitops}"
 COLLECTOR_NS="${COLLECTOR_NS:-openshell-agents}"
 COLLECTOR_SELECTOR="${COLLECTOR_SELECTOR:-app.kubernetes.io/name=saw-ocsf-collector}"

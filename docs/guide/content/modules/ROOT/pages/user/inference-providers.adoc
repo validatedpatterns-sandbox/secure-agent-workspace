@@ -57,10 +57,10 @@ NVIDIA Build is the default.
 The **Key** column shows the value used in the `inference` Secret and in profile configuration files.
 Your administrator selects the provider during installation or through the SAW-BOM profile.
 
-== Add a provider to the notebook sandbox
+== Add a provider to the openclaw sandbox
 
-By default, the `notebook` sandbox uses the NVIDIA Build provider.
-An administrator can enable additional providers (such as OpenAI or Anthropic) so that you can switch models in the notebook chat.
+By default, the `openclaw` sandbox uses the NVIDIA Build provider.
+An administrator can enable additional providers (such as OpenAI or Anthropic) so that you can switch models in the OpenClaw chat.
 
 The following steps require administrator access to the SAW repository.
 
@@ -77,7 +77,7 @@ For example, to enable OpenAI:
   credentialSecretKey: api_key
 ----
 
-. Add the provider name to `notebook.providers` in `sandbox.yaml` in the same directory.
+. Add the provider name to `openclaw.providers` in `sandbox.yaml` in the same directory.
 +
 Uncomment the provider entry under `providers:`:
 +
@@ -124,7 +124,7 @@ git commit -m "Enable additional inference provider"
 git push
 ----
 
-After the change syncs, pick the model in the notebook chat's model picker.
+After the change syncs, pick the model in the OpenClaw chat's model picker.
 
 == Use a custom inference endpoint
 

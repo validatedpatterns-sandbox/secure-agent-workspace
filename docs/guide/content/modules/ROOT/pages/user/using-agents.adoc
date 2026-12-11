@@ -47,7 +47,7 @@ Use `openclaw-tui` for an OpenClaw sandbox and `nemoclaw-tui` for a NemoClaw san
 +
 [source,bash]
 ----
-SANDBOX_NAME=notebook make openclaw-tui
+SANDBOX_NAME=openclaw make openclaw-tui
 ----
 +
 The TUI opens in your terminal and connects to the OpenClaw gateway running inside the sandbox.
@@ -60,7 +60,7 @@ NemoClaw sandboxes require the `WORKSPACE` variable to identify the non-default 
 +
 [source,bash]
 ----
-SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make nemoclaw-tui
+SANDBOX_NAME=nemoclaw WORKSPACE=cuda-dev make nemoclaw-tui
 ----
 +
 The TUI opens in your terminal and connects to the same OpenClaw gateway.
@@ -80,7 +80,7 @@ The GUI target opens the OpenClaw web UI through an SSH tunnel from your worksta
 +
 [source,bash]
 ----
-SANDBOX_NAME=notebook GUI_PORT=18790 make openclaw-gui
+SANDBOX_NAME=openclaw GUI_PORT=18790 make openclaw-gui
 ----
 +
 The default port is `18789`.
@@ -100,14 +100,14 @@ To run commands directly inside a sandbox, use `openshell sandbox exec`.
 +
 [source,bash]
 ----
-openshell sandbox exec -n notebook -- sh
+openshell sandbox exec -n openclaw -- sh
 ----
 
 . For a sandbox in a non-default workspace, add the `--workspace` flag.
 +
 [source,bash]
 ----
-openshell sandbox exec -n cuda-sandbox --workspace cuda-dev -- sh
+openshell sandbox exec -n nemoclaw --workspace cuda-dev -- sh
 ----
 
 [IMPORTANT]

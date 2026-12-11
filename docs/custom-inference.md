@@ -98,16 +98,16 @@ model on the cluster. A tested hosted-API example uses `https://integrate.api.nv
    The [README walkthrough](../README.md#custom-inference-provider) shows
    the full command sequence and shared Secret example.
 
-### Open the notebook chat
+### Open the OpenClaw chat
 
 A GitOps entry does not automatically appear in the RHDH workspace catalog
-or create a Tekton run. The shipped custom-inference notebook also has no
+or create a Tekton run. The shipped custom-inference openclaw sandbox also has no
 UI Route enabled. Use the documented CLI tunnel after `apply: Done`:
 
 ```bash
 make saw-configure OPENSHELL_SAW_NAME=erin SAW_NS=saw-erin
 make saw-gui OPENSHELL_SAW_NAME=erin SAW_NS=saw-erin \
-  WORKSPACE=default SANDBOX_NAME=notebook GUI_PORT=28789
+  WORKSPACE=default SANDBOX_NAME=openclaw GUI_PORT=28789
 ```
 
 Replace `erin` and `saw-erin` with your user and namespace. Sign in as the

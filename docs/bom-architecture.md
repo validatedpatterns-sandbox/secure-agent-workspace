@@ -75,7 +75,7 @@ in [Versioned BOM installer](versioned-bom-installer.md).
 │  │     │           Podman containers            │                 │  │
 │  │     │                                        │                 │  │
 │  │     │  ┌─────────────────────────────────┐   │                 │  │
-│  │     │  │  cuda-sandbox (nemoclaw)        │   │                 │  │
+│  │     │  │  nemoclaw (nemoclaw)            │   │                 │  │
 │  │     │  │  Image: nemoclaw-sandbox:latest │   │                 │  │
 │  │     │  │  Workspace: cuda-dev            │   │                 │  │
 │  │     │  │  Provider: nvidia               │   │                 │  │
@@ -85,7 +85,7 @@ in [Versioned BOM installer](versioned-bom-installer.md).
 │  │     │  └─────────────────────────────────┘   │                 │  │
 │  │     │                                        │                 │  │
 │  │     │  ┌─────────────────────────────────┐   │                 │  │
-│  │     │  │  notebook (openclaw)             │  │                 │  │
+│  │     │  │  openclaw (openclaw)             │  │                 │  │
 │  │     │  │  Image: SAW OpenClaw 2026.11.8  │  │                 │  │
 │  │     │  │  Workspace: default              │  │                 │  │
 │  │     │  │  Provider: nvidia                │  │                 │  │
@@ -284,8 +284,8 @@ User → OpenClaw TUI/GUI
 
 | Target | Description | Example |
 |--------|-------------|---------|
-| `saw-tui` | Terminal UI for the selected sandbox | `make saw-tui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev` |
-| `saw-gui` | Web UI for the selected sandbox | `make saw-gui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=notebook GUI_PORT=18790` |
+| `saw-tui` | Terminal UI for the selected sandbox | `make saw-tui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=nemoclaw WORKSPACE=cuda-dev` |
+| `saw-gui` | Web UI for the selected sandbox | `make saw-gui OPENSHELL_SAW_NAME=alice SANDBOX_NAME=openclaw GUI_PORT=18790` |
 
 ### VM setup migration on upgrade
 

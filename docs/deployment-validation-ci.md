@@ -85,7 +85,7 @@ checks the built image digest references, requires both guest installer phases
 to finish, tests two-user access, makes a real NVIDIA inference request,
 checks network isolation, and uninstalls the Pattern twice.
 The NemoClaw sandbox image is built and checked in the deployed profile; the
-`cuda-sandbox` remains disabled in this first scope.
+`nemoclaw` remains disabled in this first scope.
 
 ## Rollout
 
@@ -130,8 +130,8 @@ or any PR that targets it, including a fork PR, before merge.
 | Deployment readiness | Check image digests | The interceptor and per-user credential proxy deployments, each user BOM and profile, and each VM gateway disk use the images built in this run. |
 | Guest installer | Check installer phases | Both users report `install` and `apply` phases as `Done`; either phase failing stops the run. |
 | Live cluster | Authenticate both users | Keycloak issues usable OIDC tokens for the owner and second user. |
-| Live cluster | List the sandbox | The owner can list the `notebook` sandbox through OpenShell. |
-| Live cluster | Execute in the sandbox | The owner can run a command in `notebook` and confirm `/sandbox` exists. |
+| Live cluster | List the sandbox | The owner can list the `openclaw` sandbox through OpenShell. |
+| Live cluster | Execute in the sandbox | The owner can run a command in `openclaw` and confirm `/sandbox` exists. |
 | Live cluster | Deny cross-user access | The second user receives gRPC `PERMISSION_DENIED` when accessing the owner's sandbox. |
 | Live cluster | Call NVIDIA inference | A real request with the configured model and NVIDIA key returns a completion. |
 | Live cluster | Block undeclared egress | A request from the sandbox to `example.org` fails. |

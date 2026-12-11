@@ -269,7 +269,7 @@ without a pinned profile image override. This check uses the known image digest;
 it is not a general image filesystem inspection. Prepare the notebook image
 with `make container-notebook-image BUILD_NS=<build-namespace> BUILD_ARCH=amd64`
 as described in [Container images](container-images.md#prepare-the-data-science-notebook-for-container-workspaces).
-Use the resulting digest in `profileImageOverrides.data-science.notebook` and
+Use the resulting digest in `profileImageOverrides.data-science.openclaw` and
 grant the scoped `imagePull` access. Review the changed compiled profile and
 approve its new digest before a new registration. The validation admission
 policy also pins each workload image. Render that policy and approve its new

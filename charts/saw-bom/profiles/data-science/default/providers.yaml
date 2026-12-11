@@ -12,7 +12,7 @@ spec:
       type: brave
       credentialSecret: web-search
       credentialSecretKey: api_key
-    # Optional native APIs: enable a provider and uncomment it in notebook.providers.
+    # Optional native APIs: enable a provider and uncomment it in openclaw.providers.
     - name: openai
       type: openai
       enabled: false

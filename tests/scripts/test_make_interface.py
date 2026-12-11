@@ -1070,3 +1070,64 @@ def test_retired_target_was_removed(target):
     result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))
     assert result.returncode != 0
     assert "No rule to make target" in result.stderr
+
+
+@pytest.mark.parametrize("failure,falls_back", [
+    pytest.param("x509: certificate signed by unknown authority", True, id="tls"),
+    pytest.param("read: connection reset by peer", True, id="network"),
+    pytest.param("manifest unknown", False, id="missing-tag"),
+])
+def test_image_mirror_falls_back_to_in_cluster_jobs_on_tls_errors(tmp_path, failure, falls_back):
+    # A machine that can't verify ghcr.io (intercepting proxy, directory-only
+    # trust store) hands the copy to the cluster; a missing tag still fails.
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "oc.log"
+    executable(bindir / "uname", 'printf "Linux\\n"\n')
+    executable(bindir / "oc", r'''echo "$*" >> "$OC_LOG"
+case "$*" in
+  "get routes -n openshift-image-registry -o json")
+    echo '{"items":[{"metadata":{"name":"default-route"},"spec":{"host":"registry.example"}}]}' ;;
+  "image mirror "*) echo "error: $FAILURE" >&2; exit 1 ;;
+  "apply -n openshell-agents -f -") cat > "$JOB_SPEC" ;;
+  "get job mirror-openshell-gateway "*succeeded*) echo 1 ;;
+  *) : ;;
+esac
+''')
+    job = tmp_path / "job.yaml"
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OC_LOG=str(log), FAILURE=failure,
+               JOB_SPEC=str(job), OIDC_CA_BUNDLE="", REGISTRY_CA_BUNDLE="")
+    env.pop("XDG_RUNTIME_DIR", None)
+    result = subprocess.run(["bash", str(ROOT / "scripts/images-mirror.sh")], env=env,
+                            capture_output=True, text=True, timeout=30)
+    calls = log.read_text()
+    assert failure in result.stderr, "the local error is shown first"
+    if falls_back:
+        assert result.returncode == 0, result.stderr
+        assert "mirroring openshell-gateway with an in-cluster job instead" in result.stderr
+        assert "ghcr.io/validatedpatterns-sandbox" in job.read_text()
+        assert "Mirrored openshell-gateway:latest" in result.stdout
+    else:
+        assert result.returncode != 0
+        assert "image mirror failed for ghcr.io/validatedpatterns-sandbox/openshell-gateway:latest" in result.stderr
+        assert "mirror-images-rbac" not in calls and not job.exists()
+
+
+def test_image_mirror_can_be_forced_in_cluster(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "oc.log"
+    executable(bindir / "uname", 'printf "Linux\\n"\n')
+    executable(bindir / "oc", r'''echo "$*" >> "$OC_LOG"
+case "$*" in
+  "image mirror "*) exit 9 ;;
+  "get job mirror-openshell-gateway "*succeeded*) echo 1 ;;
+  *) cat >/dev/null 2>&1 || true ;;
+esac
+''')
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OC_LOG=str(log), SAW_MIRROR_IN_CLUSTER="1")
+    result = subprocess.run(["bash", str(ROOT / "scripts/images-mirror.sh")], env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert "Using in-cluster image mirror jobs." in result.stdout
+    assert "image mirror" not in log.read_text()

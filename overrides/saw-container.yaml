@@ -37,8 +37,9 @@ containerDefaults:
     # The saw-kubernetes-runtime image, pinned by digest and pullable
     # anonymously from inside the cluster (make saw-init checks this).
     # Multi-arch CI build with private OpenClaw temporary storage and gateway logs
-    # (tag sha-45387b7df2922afe78186705f7ff5f25edbf8343).
-    image: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:0738691e9789f7cecaf760b9f17e4efe79cc252a04b7c226dad78fc932d33a48
+    # (tag sha-db481d735f6c3cf31abb159b903c14a8271f18f8; includes the
+    # 600s session-CA trust wait, 0c5a6a30).
+    image: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:92d544376246a011b3bc71a13b9f317ccc984484dbfa2f43a59e617ee2276421
     buildNamespace: saw-component-builds
     relay:
       keycloakNamespace: saw-keycloak

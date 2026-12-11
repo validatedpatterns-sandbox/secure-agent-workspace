@@ -3,7 +3,11 @@
   "type": "object",
   "properties": {
     "enabled": {
-      "type": "boolean"
+      "description": "global.kata.enabled, forwarded by the pattern as a string",
+      "oneOf": [
+        {"type": "boolean"},
+        {"type": "string", "enum": ["true", "false"]}
+      ]
     },
     "global": {
       "type": "object",

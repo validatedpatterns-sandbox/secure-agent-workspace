@@ -19,6 +19,17 @@ def test_off_by_default():
     assert docs == []
 
 
+def test_string_values_from_the_global_switch():
+    # values-prod.yaml forwards global.kata.enabled as a string.
+    _, docs = render("--set-string", "enabled=false")
+    assert docs == []
+    _, docs = render("--set-string", "enabled=true")
+    assert {d["kind"] for d in docs} == {"KataConfig", "RuntimeClass"}
+    # Any other string is refused by the schema rather than read as "on".
+    result, _ = render("--set-string", "enabled=yes")
+    assert result.returncode != 0
+
+
 def test_enabled_selects_plain_workers_only():
     result, docs = render("--set", "enabled=true")
     assert result.returncode == 0, result.stderr
@@ -62,5 +73,9 @@ def test_the_pattern_installs_the_operator_and_leaves_the_pool_off():
     assert namespace["targetNamespaces"] == ["openshift-sandboxed-containers-operator"]
     app = values["applications"]["saw-kata"]
     assert app["path"] == "charts/saw-kata"
-    # Enabling reboots nodes: a per-cluster choice, never the shared default.
-    assert not [o for o in app.get("overrides", []) if o["name"] == "enabled"]
+    # Enabling reboots nodes: a per-cluster choice (make kata-enable), never
+    # the shared default. The only switch is global.kata.enabled, off.
+    enabled = [o for o in app.get("overrides", []) if o["name"] == "enabled"]
+    assert enabled == [{"name": "enabled", "value": "{{ .Values.global.kata.enabled }}", "forceString": True}]
+    global_values = yaml.safe_load((ROOT / "values-global.yaml").read_text())["global"]
+    assert global_values["kata"]["enabled"] is False

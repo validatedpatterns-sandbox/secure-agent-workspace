@@ -44,7 +44,10 @@ import json,sys
 items=json.load(sys.stdin).get("items",[])
 g=(items[0].get("spec",{}).get("gitSpec",{}) if items else {})
 print("PATTERN_TARGET_REVISION="+(g.get("targetRevision") or "unknown"))
-print("PATTERN_TARGET_REPO="+(g.get("targetRepo") or "unknown"))' || echo "PATTERN_TARGET_REVISION=unknown"
+print("PATTERN_TARGET_REPO="+(g.get("targetRepo") or "unknown"))
+p={x.get("name"):str(x.get("value")) for x in ((items[0].get("spec",{}).get("extraParameters") or []) if items else [])}
+# set by `make kata-enable` on the cluster, not in Git: a pattern install drops it
+print("PATTERN_KATA_PARAM="+p.get("global.kata.enabled","unset"))' || echo "PATTERN_TARGET_REVISION=unknown"
     echo "PATTERN_ENGINE_APF_APP=$(oc get applications.argoproj.io -n vp-gitops governance-apf >/dev/null 2>&1 && echo present || echo absent)"
   else
     echo "PATTERN_INSTALLED=no"

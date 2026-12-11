@@ -153,13 +153,13 @@ def main():
                                " saw-kata RuntimeClass\n    selects a worker label no node has. Point it"
                                " at the master node on the test branch? (no reboot)", [
                                    ("enable", "fix the selector and test Kata"), ("skip", "skip Kata")], "enable")
-        elif stage in ("no-operator", "no-runtime") and app_state.endswith("off") and single:
+        elif stage in ("no-operator", "no-runtime") and "KATA_APP=off" in app_state and single:
             a["kata"] = choose("3b", "The Kata runtime is off. This is a SINGLE-NODE cluster: enabling it"
                                " reboots the only node,\n    so the API, Argo CD and Vault go down for"
                                " ~20 minutes. Enable it on the test branch?", [
                                    ("enable", "enable Kata (the cluster goes down for a while)"),
                                    ("skip", "skip Kata")], "skip")
-        elif stage in ("no-operator", "no-runtime") and app_state.endswith("off"):
+        elif stage in ("no-operator", "no-runtime") and "KATA_APP=off" in app_state:
             a["kata"] = choose("3b", "The Kata runtime is off on this cluster (the pattern installs the"
                                " operator; the runtime is opt-in).\n    Enable the saw-kata app on the test"
                                " branch? It reboots the workers once, and again when the run\n"

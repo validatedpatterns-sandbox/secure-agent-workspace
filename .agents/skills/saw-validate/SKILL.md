@@ -185,8 +185,12 @@ which the pattern's `saw-kata` application creates only when it is enabled
 pool at a time.
 
 Before the install, `check-kata.sh` (also in preflight) gives `KATA_STAGE`,
-and `$S/kata-enable.py status` gives `KATA_APP` (is `saw-kata` already on in
-`values-prod.yaml`):
+and `$S/kata-enable.py status` gives `KATA_APP` (is Kata already on in Git)
+and `KATA_SWITCH`: `global` when the branch has the pattern's
+`global.kata.enabled` switch (`make kata-enable`, `make kata-status`), else
+`override` (older branches: an `enabled` override on the saw-kata application).
+Preflight's `PATTERN_KATA_PARAM=true` means someone turned Kata on with
+`make kata-enable`, which lives only in the Pattern's extraParameters:
 
 | `KATA_STAGE` | What to do |
 |---|---|
@@ -204,11 +208,30 @@ no node, so enable with `--single-node`. Installing the runtime there
 (seen: ~20 min, Vault sealed afterwards until its unseal job ran). Say so in
 question 3b, and expect API timeouts during the post-install wait.
 
+`PATTERN_KATA_PARAM=true` with `KATA_APP=off`: every `./pattern.sh make
+install` drops that parameter and turns Kata **off** (workers reboot). Treat
+the cluster as Kata-on: run `$S/kata-enable.py on` on `$B` (no question needed,
+nothing changes on the cluster), and at restore (section 9) run
+`YES=1 make kata-enable` right after the restore install, and warn in the
+report that the original branch should set `global.kata.enabled` in Git.
+
 `kata=enable` (method `pattern` only; the manual path's Kata users run on the
-pattern platform too): before the first install, run `$S/kata-enable.py on`
-(`on --single-node` when `KATA_SINGLE_NODE=yes`) and commit the
-`values-prod.yaml` change (and `overrides/saw-kata-single-node.yaml`) on `$B`
-with the test users.
+pattern platform too). Before changing anything:
+- the Machine Config Operator must not be degraded:
+  `oc get clusteroperator machine-config -o jsonpath='{.status.conditions[?(@.type=="Degraded")].status}'`
+  is `False`;
+- the nodes must have KVM:
+  `KATA_API_SERVER=<server> KATA_NODE_SELECTOR='node-role.kubernetes.io/worker,!node-role.kubernetes.io/control-plane,!node-role.kubernetes.io/master' make kata-worker-check`
+  (single node: `KATA_SINGLE_NODE=<node> KATA_NODE_SELECTOR=kubernetes.io/hostname=<node>`).
+Either fails: WARNING, skip Kata, nothing changed. Then `$S/kata-enable.py on`
+(`on --single-node` when `KATA_SINGLE_NODE=yes`) and commit the changed files
+(`values-global.yaml` and/or `values-prod.yaml`, and
+`overrides/saw-kata-single-node.yaml`) on `$B` with the **non-Kata** test
+users. Don't use `make kata-enable` for the run: the next install drops it.
+
+**Add the Kata user only after Kata is ready**: one added earlier fails
+enrollment with `KataConfigNotReady`. So the Kata user goes in a second
+commit, after the wait below.
 Optional first: `make kata-worker-check` (see docs/kata-workspaces.md) to
 confirm the workers have KVM.
 
@@ -217,10 +240,12 @@ confirm the workers have KVM.
 
 ```bash
 $S/run-check.sh "$RUN" pattern $E kata - - kata-ready --timeout 5400 -- \
-  bash -c 'until $S/check-kata.sh; do sleep 120; done'
+  bash -c 'until make -s kata-status && $S/check-kata.sh; do sleep 120; done'
 ```
 
-Then deploy the Kata user. If it times out, `--warn` with the last
+(`make kata-status` exists with `KATA_SWITCH=global`; on older branches the
+loop is just `until $S/check-kata.sh`.) Then add the Kata user (Keycloak
+account, subject, `test-users.py add` including it), commit and push. If it times out, `--warn` with the last
 `KATA_REASON` lines (`oc get kataconfig -o yaml`, `oc get mcp` help) and record
 the Kata cells SKIPPED "Kata runtime not ready".
 
@@ -514,8 +539,10 @@ Save every command's output under `validation-results/<UTC timestamp>/`
    keeps following `$B`: leave the branch in place and say so in the report.
    Finally `git switch "$ORIG_BRANCH"` locally.
    If this run enabled Kata (`kata=enable`) and the original branch has
-   `saw-kata` off, that restore install removes the KataConfig and the
-   workers reboot again. With `cleanup=keep`, skip the restore install
+   it off, that restore install removes the KataConfig and the workers
+   reboot again. If Kata was on only through `make kata-enable`
+   (`PATTERN_KATA_PARAM=true`), run `YES=1 make kata-enable` right after the
+   restore install, or Kata goes off. With `cleanup=keep`, skip the restore install
    and leave the cluster on `$B` instead, and say so in the report.
 2. With `cleanup=delete`:
    - pattern users: `python3 .agents/skills/saw-validate/scripts/test-users.py remove`,

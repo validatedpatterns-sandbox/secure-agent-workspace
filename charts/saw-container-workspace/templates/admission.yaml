@@ -1,0 +1,317 @@
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $gatewayUser := printf "system:serviceaccount:%s:%s" $ns $gateway -}}
+{{- range $suffix := list "sandbox-pods" "sandbox-templates" "driver-secrets" "bootstrap-writes" "driver-pod-deletes" "driver-services" "driver-network-policies" }}
+{{- $pods := eq $suffix "sandbox-pods" }}
+{{- $sandbox := eq $suffix "sandbox-templates" }}
+{{- $driver := eq $suffix "driver-secrets" }}
+{{- $deletes := eq $suffix "driver-pod-deletes" }}
+{{- $service := eq $suffix "driver-services" }}
+{{- $network := eq $suffix "driver-network-policies" }}
+{{- $name := printf "%s-%s" $gateway $suffix }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: "-15"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      {{- if $sandbox }}
+      - {apiGroups: [agents.x-k8s.io], apiVersions: [v1alpha1, v1beta1], resources: [sandboxes], operations: [CREATE, UPDATE]}
+      {{- else if $pods }}
+      - {apiGroups: [""], apiVersions: [v1], resources: [pods, pods/ephemeralcontainers], operations: [CREATE, UPDATE]}
+      {{- else if $deletes }}
+      - {apiGroups: [""], apiVersions: [v1], resources: [pods], operations: [DELETE]}
+      {{- else if $service }}
+      - {apiGroups: [""], apiVersions: [v1], resources: [services], operations: [CREATE, UPDATE]}
+      {{- else if $network }}
+      - {apiGroups: [networking.k8s.io], apiVersions: [v1], resources: [networkpolicies], operations: [CREATE, UPDATE]}
+      {{- else }}
+      - {apiGroups: [""], apiVersions: [v1], resources: [secrets], operations: [CREATE, UPDATE, DELETE]}
+      {{- end }}
+  {{- if or $pods $sandbox }}
+  variables:
+    - name: pod
+      expression: {{ ternary "object.spec" "object.spec.podTemplate.spec" $pods | quote }}
+    - name: metadata
+      expression: {{ ternary "object.metadata" "object.spec.podTemplate.metadata" $pods | quote }}
+    - name: labels
+      expression: "has(variables.metadata.labels) ? variables.metadata.labels : {}"
+    - name: role
+      expression: "'openshell.ai/boundary-role' in variables.labels ? variables.labels['openshell.ai/boundary-role'] : ''"
+    - name: pair
+      expression: "'openshell.ai/boundary-pair' in variables.labels ? variables.labels['openshell.ai/boundary-pair'] : ''"
+    - name: owners
+      expression: "has(variables.metadata.ownerReferences) ? variables.metadata.ownerReferences : []"
+    - name: gateway
+      expression: >-
+        {{- if $pods }}
+        variables.pod.serviceAccountName == '{{ $gateway }}' &&
+        'app.kubernetes.io/instance' in variables.labels && variables.labels['app.kubernetes.io/instance'] == '{{ $gateway }}' &&
+        variables.owners.size() == 1 && variables.owners[0].kind == 'StatefulSet' &&
+        variables.owners[0].apiVersion == 'apps/v1' && variables.owners[0].name == '{{ $gateway }}' &&
+        has(variables.owners[0].controller) && variables.owners[0].controller
+        {{- else }}
+        false
+        {{- end }}
+    - name: bootstrap
+      expression: >-
+        {{- if $pods }}
+        variables.pod.serviceAccountName == '{{ $gateway }}-bootstrap' &&
+        variables.owners.size() == 1 && variables.owners[0].kind == 'Job' &&
+        variables.owners[0].apiVersion == 'batch/v1' && variables.owners[0].name == '{{ $gateway }}-bootstrap' &&
+        has(variables.owners[0].controller) && variables.owners[0].controller
+        {{- else }}
+        false
+        {{- end }}
+    - name: preparation
+      expression: >-
+        {{- if and $pods $.Values.workspace.enabled }}
+        variables.pod.serviceAccountName == 'saw-gate-preparation' && variables.owners.size() == 1 &&
+        variables.owners[0].apiVersion == 'batch/v1' && variables.owners[0].kind == 'Job' &&
+        has(variables.owners[0].controller) && variables.owners[0].controller &&
+        variables.owners[0].name.matches('^(saw-gate-preparation|gate-[a-f0-9]{16})-')
+        {{- else }}
+        false
+        {{- end }}
+    - name: reconciler
+      expression: >-
+        {{- if $pods }}
+        variables.pod.serviceAccountName == '{{ $gateway }}-reconciler' && variables.owners.size() == 1 &&
+        variables.owners[0].apiVersion == 'apps/v1' && variables.owners[0].kind == 'ReplicaSet' &&
+        has(variables.owners[0].controller) && variables.owners[0].controller &&
+        'pod-template-hash' in variables.labels && variables.owners[0].name == '{{ $gateway }}-reconciler-' + variables.labels['pod-template-hash']
+        {{- else }}
+        false
+        {{- end }}
+    {{- if $pods }}
+    - name: reconcilerModelClaims
+      expression: {{ include "saw-container-workspace.reconcilerModelClaims" $ | quote }}
+    {{- end }}
+    - name: relay
+      expression: >-
+        false
+        {{- if and $pods $.Values.workspace.enabled }}
+        {{- range $slot, $info := $.Values.workspace.slots }}
+        {{- if $info.ui }}
+        {{- $id := printf "%s/%s" $ns $slot | sha256sum | trunc 16 }}
+        || (variables.pod.serviceAccountName == 'ui-{{ $id }}' && variables.owners.size() == 1 &&
+            variables.owners[0].apiVersion == 'apps/v1' && variables.owners[0].kind == 'ReplicaSet' &&
+            has(variables.owners[0].controller) && variables.owners[0].controller &&
+            'pod-template-hash' in variables.labels && variables.owners[0].name == 'ui-{{ $id }}-' + variables.labels['pod-template-hash'])
+        {{- end }}
+        {{- end }}
+        {{- end }}
+  validations:
+    - expression: >-
+        variables.gateway || variables.bootstrap || variables.preparation || variables.reconciler || variables.relay ||
+        (variables.pod.serviceAccountName == '{{ $gateway }}-sandbox' &&
+        variables.role in ['workload','supervisor'] && variables.pair.matches('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') &&
+        has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+        (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0) &&
+        variables.pod.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom)))) &&
+        (!has(variables.pod.initContainers) || variables.pod.initContainers.all(c,
+          !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))) &&
+        (!has(variables.pod.volumes) || variables.pod.volumes.all(v,
+          has(v.emptyDir) || has(v.downwardAPI) || has(v.configMap) || has(v.persistentVolumeClaim) ||
+          (has(v.secret) && (
+            (variables.role == 'supervisor' && v.name == 'client-tls' && v.secret.secretName == '{{ $gateway }}-peer-tls' &&
+              has(v.secret.items) && v.secret.items.size() == 1 &&
+              v.secret.items[0].key == 'ca.crt' && v.secret.items[0].path == 'ca.crt') ||
+            (variables.role == 'supervisor' && v.name == 'bootstrap' &&
+              v.secret.secretName.matches('^os-supervisor-' + variables.pair + '-[a-f0-9]{12}$')) ||
+            (variables.role == 'workload' && v.name == 'openshell-sandbox-bootstrap' &&
+              v.secret.secretName.matches('^os-sandbox-' + variables.pair + '-[a-f0-9]{12}$')))) ||
+          (variables.role == 'supervisor' && v.name == 'sa-token' && has(v.projected) &&
+            v.projected.sources.size() == 1 && v.projected.sources.all(source, !has(source.secret) &&
+              has(source.serviceAccountToken) && source.serviceAccountToken.audience == 'openshell-gateway' &&
+              source.serviceAccountToken.path == 'token' && source.serviceAccountToken.expirationSeconds <= 3600)))))
+      message: Workspace runtime Pods require the stock identity boundary and a CA-only projection.
+    {{- if $sandbox }}
+    - expression: >-
+        request.userInfo.username == '{{ $gatewayUser }}' && variables.role == 'workload'
+      message: Only the workspace gateway may author workload Sandbox templates.
+    {{- else }}
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (variables.gateway && request.userInfo.username in
+          ['system:serviceaccount:kube-system:statefulset-controller', 'system:kube-controller-manager']) ||
+        (variables.bootstrap && request.userInfo.username in
+          ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
+        (variables.preparation && request.userInfo.username in
+          ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
+        ((variables.reconciler || variables.relay) && request.userInfo.username in
+          ['system:serviceaccount:kube-system:replicaset-controller', 'system:kube-controller-manager']) ||
+        (variables.role == 'workload' && variables.owners.size() == 1 &&
+          variables.owners[0].kind == 'Sandbox' && variables.owners[0].apiVersion in ['agents.x-k8s.io/v1alpha1','agents.x-k8s.io/v1beta1'] &&
+          variables.owners[0].name == object.metadata.name && has(variables.owners[0].controller) && variables.owners[0].controller &&
+          request.userInfo.username == {{ $.Values.sandboxControllerUsername | quote }}) ||
+        (variables.role == 'supervisor' && variables.owners.size() == 1 &&
+          variables.owners[0].kind == 'Sandbox' && variables.owners[0].apiVersion in ['agents.x-k8s.io/v1alpha1','agents.x-k8s.io/v1beta1'] &&
+          object.metadata.name == 'os-supervisor-' + variables.pair && request.userInfo.username == '{{ $gatewayUser }}')
+      message: Workspace Pods must be created by the controller for their assigned identity.
+    - expression: >-
+        request.operation != 'UPDATE' ||
+        (oldObject.metadata.?ownerReferences == object.metadata.?ownerReferences &&
+         oldObject.metadata.?labels == object.metadata.?labels &&
+         oldObject.spec.serviceAccountName == object.spec.serviceAccountName &&
+         oldObject.spec.containers == object.spec.containers &&
+         oldObject.spec.?initContainers == object.spec.?initContainers &&
+         oldObject.spec.?volumes == object.spec.?volumes &&
+         oldObject.spec.?ephemeralContainers == object.spec.?ephemeralContainers)
+      message: Pod owners, labels, identities, containers and mounts are immutable in the pilot.
+    - expression: >-
+        (!('saw.redhat.com/kubernetes-api' in variables.labels) || variables.gateway || variables.bootstrap || variables.reconciler) &&
+        (!('app.kubernetes.io/instance' in variables.labels) || variables.labels['app.kubernetes.io/instance'] != '{{ $gateway }}' || variables.gateway) &&
+        (!('role' in variables.labels) || variables.labels['role'] != 'relay' || variables.relay) &&
+        (!('app.kubernetes.io/component' in variables.labels) || variables.labels['app.kubernetes.io/component'] != 'workspace-reconciler' || variables.reconciler)
+      message: Platform and private ingress identities are reserved for their owning controllers.
+    - expression: >-
+        !variables.preparation ||
+        (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+         variables.pod.containers.size() == 1 && variables.pod.containers[0].image == {{ $.Values.bootstrapImage | toJson }} &&
+         variables.pod.containers[0].command.size() >= 3 &&
+         variables.pod.containers[0].command[0] == 'python3' && variables.pod.containers[0].command[1] == '-m' &&
+         variables.pod.containers[0].command[2] == 'saw_kubernetes.prepare_gate' &&
+         !has(variables.pod.containers[0].envFrom) && variables.pod.containers[0].env.size() == 1 &&
+         variables.pod.containers[0].env.all(e, e.name == 'SAW_OWNER_SUBJECT' && has(e.valueFrom.configMapKeyRef) &&
+           e.valueFrom.configMapKeyRef.name == 'saw-owner-subject' && e.valueFrom.configMapKeyRef.key == 'subject') &&
+         (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+         variables.pod.volumes.all(v, (v.name == 'gate' && has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith('saw-gate-')) ||
+           (v.name == 'bom' && has(v.configMap) && v.configMap.name == 'saw-bom-profiles') ||
+           (v.name == 'proof' && has(v.secret) && v.secret.secretName.matches('^ui-[a-f0-9]{16}-browser-proof$') &&
+             has(v.secret.items) && v.secret.items.size() == 1 && v.secret.items[0].key == 'relay-proof' && v.secret.items[0].path == 'relay-proof')))
+      message: Gate preparation requires its stock script and approved inputs.
+    - expression: >-
+        !variables.reconciler ||
+        (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+         (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+         variables.pod.containers.size() == 1 &&
+         variables.pod.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))) &&
+           c.volumeMounts.all(m, !(m.name in variables.reconcilerModelClaims) ||
+             (m.mountPath == '/gates/' + m.name && !has(m.subPath) && !has(m.subPathExpr) && !m.?readOnly.orValue(false)))) &&
+         variables.pod.volumes.all(v, has(v.emptyDir) ||
+           (v.name in variables.reconcilerModelClaims && has(v.persistentVolumeClaim) &&
+            v.persistentVolumeClaim.claimName == v.name && !v.persistentVolumeClaim.?readOnly.orValue(false)) ||
+           (v.name == 'state' && has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == '{{ $gateway }}-reconciler-state') ||
+           (v.name == 'config' && has(v.configMap) && v.configMap.name == '{{ $gateway }}-reconciler-config') ||
+           (v.name == 'identity' && has(v.secret) && v.secret.secretName == '{{ $gateway }}-reconciler-tls') ||
+           (v.name == 'api' && has(v.projected) && v.projected.sources.all(source,
+             !has(source.secret) && (has(source.serviceAccountToken) || has(source.configMap) && source.configMap.name == 'kube-root-ca.crt')))))
+      message: The reconciler may mount only its own identity, state, configuration, API trust and approved model gates.
+    - expression: >-
+        !variables.relay ||
+        (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+         variables.pod.volumes.all(v, has(v.emptyDir) || has(v.configMap) ||
+           (has(v.secret) && (v.secret.secretName == variables.pod.serviceAccountName + '-credentials' ||
+            v.secret.secretName == '{{ $gateway }}-public-ca' && has(v.secret.items) && v.secret.items.size() == 1 &&
+            v.secret.items[0].key == 'ca.crt' && v.secret.items[0].path == 'ca.crt'))) &&
+         variables.pod.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom) ||
+           (c.name == 'browser-login' && e.name == 'OAUTH2_PROXY_COOKIE_SECRET' && has(e.valueFrom.secretKeyRef) &&
+            e.valueFrom.secretKeyRef.name == variables.pod.serviceAccountName + '-credentials' && e.valueFrom.secretKeyRef.key == 'cookie-secret') ||
+           (c.name == 'transport' && e.name == 'SAW_BROWSER_OWNER_SUBJECT' && has(e.valueFrom.configMapKeyRef) &&
+            e.valueFrom.configMapKeyRef.name == 'saw-owner-subject' && e.valueFrom.configMapKeyRef.key == 'subject')))) &&
+         (!has(variables.pod.initContainers) || variables.pod.initContainers.all(c,
+           !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))))
+      message: A relay may mount only its own credentials and the public gateway CA.
+    {{- end }}
+  {{- else }}
+  matchConditions:
+    - name: identity
+      expression: {{ printf "request.userInfo.username == %s" (ternary (printf "%s-bootstrap" $gatewayUser | toJson) ($gatewayUser | toJson) (eq $suffix "bootstrap-writes")) | quote }}
+  {{- if $driver }}
+  variables:
+    - {name: secretObject, expression: "request.operation == 'DELETE' ? oldObject : object"}
+    - name: sandboxID
+      expression: >-
+        has(variables.secretObject.metadata.labels) && 'openshell.ai/sandbox-id' in variables.secretObject.metadata.labels
+        ? variables.secretObject.metadata.labels['openshell.ai/sandbox-id'] : ''
+  validations:
+    - expression: >-
+        variables.sandboxID.matches('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') &&
+        variables.secretObject.metadata.name.matches('^os-(sandbox|supervisor)-' + variables.sandboxID + '-[a-f0-9]{12}$') &&
+        variables.secretObject.type == 'Opaque' && has(variables.secretObject.immutable) && variables.secretObject.immutable &&
+        has(variables.secretObject.metadata.ownerReferences) && variables.secretObject.metadata.ownerReferences.size() == 1 &&
+        variables.secretObject.metadata.ownerReferences[0].kind == 'Pod' && variables.secretObject.metadata.ownerReferences[0].apiVersion == 'v1'
+      message: The gateway may manage only Pod-owned immutable runtime bootstrap Secrets.
+  {{- else if $service }}
+  validations:
+    - expression: >-
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.size() == 1 &&
+        object.metadata.ownerReferences[0].kind == 'Sandbox' && object.metadata.ownerReferences[0].apiVersion in ['agents.x-k8s.io/v1alpha1','agents.x-k8s.io/v1beta1'] &&
+        object.spec.type == 'ClusterIP' && !has(object.spec.externalIPs) && !has(object.spec.externalName) &&
+        has(object.spec.selector) && 'openshell.ai/boundary-role' in object.spec.selector &&
+        ((object.metadata.name.matches('^os-boundary-[a-f0-9-]{36}$') && object.spec.selector['openshell.ai/boundary-role'] == 'workload') ||
+         (object.metadata.name.matches('^os-supervisor-[a-f0-9-]{36}$') && object.spec.selector['openshell.ai/boundary-role'] == 'supervisor')) &&
+        object.spec.ports.size() == 1 && object.spec.ports[0].protocol == 'TCP' && object.spec.ports[0].port == 5500 &&
+        object.spec.ports[0].targetPort == 5500
+      message: The gateway may only create internal stock per-sandbox boundary Services.
+  {{- else if $network }}
+  variables:
+    - name: pair
+      expression: >-
+        has(object.spec.podSelector.matchLabels) && 'openshell.ai/boundary-pair' in object.spec.podSelector.matchLabels
+        ? object.spec.podSelector.matchLabels['openshell.ai/boundary-pair'] : ''
+  validations:
+    - expression: >-
+        object.metadata.name.matches('^os-control-[a-z0-9-]+$') &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.size() == 1 &&
+        object.metadata.ownerReferences[0].kind == 'Sandbox' && object.metadata.ownerReferences[0].apiVersion in ['agents.x-k8s.io/v1alpha1','agents.x-k8s.io/v1beta1'] &&
+        variables.pair.matches('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') &&
+        object.spec.podSelector.matchLabels.size() == 1 && !has(object.spec.podSelector.matchExpressions) &&
+        object.spec.policyTypes.size() == 2 && 'Ingress' in object.spec.policyTypes && 'Egress' in object.spec.policyTypes &&
+        has(object.spec.ingress) && object.spec.ingress.size() == 1 &&
+        object.spec.ingress.all(rule, has(rule.from) && rule.from.size() == 1 && rule.from.all(peer,
+          !has(peer.namespaceSelector) && !has(peer.ipBlock) && has(peer.podSelector) && !has(peer.podSelector.matchExpressions) &&
+          has(peer.podSelector.matchLabels) && peer.podSelector.matchLabels.size() == 2 &&
+          peer.podSelector.matchLabels['openshell.ai/boundary-pair'] == variables.pair &&
+          peer.podSelector.matchLabels['openshell.ai/boundary-role'] == 'workload') &&
+          has(rule.ports) && rule.ports.size() == 1 && rule.ports.all(port, port.protocol == 'TCP' && port.port == 5500 && !has(port.endPort))) &&
+        has(object.spec.egress) && object.spec.egress.size() == 1 &&
+        object.spec.egress.all(rule, has(rule.to) && rule.to.size() == 1 && rule.to.all(peer,
+          !has(peer.namespaceSelector) && !has(peer.ipBlock) && has(peer.podSelector) && !has(peer.podSelector.matchExpressions) &&
+          has(peer.podSelector.matchLabels) && peer.podSelector.matchLabels.size() == 2 &&
+          peer.podSelector.matchLabels['openshell.ai/boundary-pair'] == variables.pair &&
+          peer.podSelector.matchLabels['openshell.ai/boundary-role'] == 'supervisor') &&
+          has(rule.ports) && rule.ports.size() == 1 && rule.ports.all(port, port.protocol == 'TCP' && port.port == 5500 && !has(port.endPort)))
+      message: The gateway may only create its stock per-sandbox network policies.
+  {{- else if $deletes }}
+  validations:
+    - expression: >-
+        oldObject.spec.serviceAccountName == '{{ $gateway }}-sandbox' &&
+        has(oldObject.metadata.labels) && 'openshell.ai/boundary-role' in oldObject.metadata.labels &&
+        oldObject.metadata.labels['openshell.ai/boundary-role'] in ['workload','supervisor'] &&
+        has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.size() == 1 &&
+        oldObject.metadata.ownerReferences[0].kind == 'Sandbox'
+      message: The gateway may delete only its Sandbox-owned runtime Pods.
+  {{- else }}
+  validations:
+    - expression: >-
+        request.operation == 'CREATE' && object.type == 'Opaque' && has(object.immutable) && object.immutable &&
+        has(object.metadata.labels) && object.metadata.labels['saw.redhat.com/gateway-bootstrap'] == '{{ $gateway }}' &&
+        (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences.size() == 0) &&
+        !has(object.stringData) && has(object.data) &&
+        ((object.metadata.name == '{{ $gateway }}-public-ca' && object.data.size() == 1 && 'ca.crt' in object.data) ||
+         (object.metadata.name == '{{ $gateway }}-jwt' && object.data.size() == 3 &&
+           'kid' in object.data && 'signing.pem' in object.data && 'public.pem' in object.data) ||
+         (object.metadata.name == '{{ $gateway }}-kek' && object.data.size() == 1 && 'key-encryption-key' in object.data))
+      message: Workspace bootstrap may only create its immutable public CA, sandbox JWT and credential KEK Secrets.
+  {{- end }}
+  {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: "-14"}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+{{- end }}

@@ -1,0 +1,27 @@
+# Public ordinary workspace fixture for the companion render.
+workspace:
+  enabled: true
+  slots:
+    default/openclaw:
+      base: openclaw
+      image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
+      ui: true
+  vaultPrefix: secret/data/hub/saw-pilot
+  credentialBindings:
+    - type: anthropic
+      secret: inference
+      key: api-key
+network:
+  api:
+    priority: 50
+    to:
+      - nodes:
+          matchExpressions:
+            - {key: node-role.kubernetes.io/master, operator: Exists}
+  governanceNamespace: openshell-agents
+  gateway:
+    egress:
+      - to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshell-agents}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: governance-interceptor}}
+        ports: [{protocol: TCP, port: 18081}]

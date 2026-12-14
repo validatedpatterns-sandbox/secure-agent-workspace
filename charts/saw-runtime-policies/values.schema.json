@@ -5,6 +5,9 @@
     "enabled": {
       "type": "boolean"
     },
+    "sharedNamespace": {
+      "type": "boolean"
+    },
     "targetNamespace": {
       "type": "string"
     },

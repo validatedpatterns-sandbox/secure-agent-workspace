@@ -1,0 +1,216 @@
+{{- $upstream := .Values.upstreamWorkspaces -}}
+{{- if and $upstream.enabled $upstream.owners -}}
+{{- $argo := include "saw-users.argoNamespace" . -}}
+{{- $name := "saw-upstream-retirement" -}}
+{{- $site := $upstream.site -}}
+{{- $image := required "retirement requires the site runtime image" $site.reconcilerImage -}}
+{{- if not (regexMatch "^.+@sha256:[a-f0-9]{64}$" $image) -}}{{ fail "retirement requires a digest-pinned image" }}{{- end -}}
+{{- $sites := dict -}}
+{{- $apps := list -}}
+{{- $namespaceNames := list -}}
+{{- $portalEntries := list -}}
+{{- $stateClaims := list -}}
+{{- $retirements := list -}}
+{{- $relayReceipts := list -}}
+{{- $deployments := list -}}
+{{- $gateways := list -}}
+{{- $desired := dict -}}
+{{- range $user := .Values.users -}}
+{{- with index $upstream.owners $user.name -}}
+{{- if eq .intake "git" -}}
+{{- $_ := set $desired $user.name (ternary $user.pruneOnRemove true (hasKey $user "pruneOnRemove")) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+{{- range $owner, $approval := $upstream.owners }}
+{{- $ns := printf "saw-%s" $owner -}}
+{{- $deployments = append $deployments (printf "%s-gateway-reconciler" $ns) -}}
+{{- $gateways = append $gateways (printf "%s-gateway" $ns) -}}
+{{- $namespaceNames = append $namespaceNames $ns -}}
+{{- $apps = concat $apps (list $ns (printf "%s-gateway" $ns) (printf "%s-bom" $ns)) -}}
+{{- $stateClaims = append $stateClaims (printf "saw-claim-%s" $owner) -}}
+{{- $retirements = append $retirements (printf "saw-retirement-%s" $owner) -}}
+{{- if eq $approval.intake "portal" -}}{{ $portalEntries = append $portalEntries (printf "saw-ws-%s" $owner) }}{{- end -}}
+{{- $relaySlots := list -}}
+{{- range $slot, $values := dig $approval.profile "slots" dict $site.profiles -}}
+{{- if $values.ui -}}
+{{- $relaySlots = append $relaySlots $slot -}}
+{{- $relayID := printf "ui-%s" (printf "%s/%s" $ns $slot | sha256sum | trunc 16) -}}
+{{- $deployments = append $deployments $relayID -}}
+{{- $relayReceipts = append $relayReceipts (printf "%s-registration-state" $relayID) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $sites $owner (dict "intake" $approval.intake "relaySlots" ($relaySlots | sortAlpha)) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: saw-retirement-{{ $owner }}
+  namespace: {{ $argo }}
+  labels:
+    openshell.pattern/owner: {{ $owner }}
+    saw.redhat.com/workspace-backend: upstream
+    saw.redhat.com/workspace-intake: {{ $approval.intake }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: saw-upstream-git-desired
+  namespace: {{ $argo }}
+  annotations: {argocd.argoproj.io/sync-wave: "-10"}
+data:
+  owners.json: {{ $desired | toJson | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ $name }}, namespace: {{ $argo }}}
+data:
+  settings.json: {{ dict "owners" $sites "argoNamespace" $argo "portalNamespace" $upstream.portalNamespace "issuer" $site.oidc.issuer
+      "keycloakNamespace" (dig "relay" "keycloakNamespace" "" $site)
+      "keycloakCA" (ternary "/config/keycloak-ca.crt" "" (not (empty (dig "relay" "caBundle" "" $site)))) | toJson | quote }}
+  {{- with dig "relay" "caBundle" "" $site }}
+  keycloak-ca.crt: |
+{{ . | indent 4 }}
+  {{- end }}
+  worker.py: |
+{{ .Files.Get "files/upstream-retirement.py" | indent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}, namespace: {{ $argo }}}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}, namespace: {{ $argo }}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: {{ concat (list "saw-upstream-git-desired") $stateClaims $retirements | toJson }}, verbs: [get]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: {{ $retirements | toJson }}, verbs: [patch]}
+  - {apiGroups: [argoproj.io], resources: [applications], resourceNames: {{ $apps | toJson }}, verbs: [get, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $name }}, namespace: {{ $argo }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $argo }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: {{ $name }}}
+rules:
+- {apiGroups: [""], resources: [namespaces], resourceNames: {{ $namespaceNames | toJson }}, verbs: [get, patch, delete]}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: saw-upstream-retirement-gate, annotations: {argocd.argoproj.io/sync-wave: "-12"}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Exact
+    namespaceSelector:
+      matchLabels:
+        saw.redhat.com/workspace-backend: upstream
+        saw.redhat.com/workspace-retiring: "true"
+    resourceRules:
+      - {apiGroups: [agents.x-k8s.io], apiVersions: [v1alpha1, v1beta1], resources: [sandboxes, sandboxes/scale], operations: [CREATE, UPDATE]}
+      - {apiGroups: [""], apiVersions: [v1], resources: [pods], operations: [CREATE]}
+  validations:
+    - expression: >-
+        request.resource.resource == 'pods' ?
+          ((!has(object.spec.serviceAccountName) || object.spec.serviceAccountName != request.namespace + '-gateway-sandbox') &&
+           (!has(object.metadata.labels) || !('openshell.ai/boundary-role' in object.metadata.labels) ||
+            !(object.metadata.labels['openshell.ai/boundary-role'] in ['workload', 'supervisor']))) :
+        request.operation == 'UPDATE' &&
+          (has(request.subResource) && request.subResource == 'scale' ?
+            (has(object.spec.replicas) ? object.spec.replicas : 0) <=
+            (has(oldObject.spec.replicas) ? oldObject.spec.replicas : 0) :
+            request.resource.version == 'v1alpha1' ?
+              (has(object.spec.replicas) ? object.spec.replicas : 1) <=
+              (has(oldObject.spec.replicas) ? oldObject.spec.replicas : 1) :
+              ((has(object.spec.operatingMode) && object.spec.operatingMode == 'Suspended') ||
+               (has(object.spec.operatingMode) ? object.spec.operatingMode : 'Running') ==
+               (has(oldObject.spec.operatingMode) ? oldObject.spec.operatingMode : 'Running')))
+      message: A retiring upstream workspace only permits existing sandbox compute to wind down.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: saw-upstream-retirement-gate, annotations: {argocd.argoproj.io/sync-wave: "-11"}}
+spec: {policyName: saw-upstream-retirement-gate, validationActions: [Deny]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: saw-upstream-workspace-retirement
+  annotations: {argocd.argoproj.io/sync-wave: "-12"}
+rules:
+  - {apiGroups: [apps], resources: [deployments], resourceNames: {{ $deployments | toJson }}, verbs: [get]}
+  - {apiGroups: [apps], resources: [deployments/scale], resourceNames: {{ $deployments | toJson }}, verbs: [get, patch]}
+  - {apiGroups: [apps], resources: [statefulsets], resourceNames: {{ $gateways | toJson }}, verbs: [get]}
+  - {apiGroups: [apps], resources: [statefulsets/scale], resourceNames: {{ $gateways | toJson }}, verbs: [get, patch]}
+  - {apiGroups: ["agents.x-k8s.io"], resources: [sandboxes], verbs: [list]}
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-workspace-desired, saw-owner-subject, saw-runtime-status], verbs: [get]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-workspace-desired], verbs: [patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: {{ $name }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $argo }}}]
+{{- range $scope := list
+      (dict "kind" "configmaps" "names" $portalEntries "namespace" $upstream.portalNamespace "suffix" "-portal")
+      (dict "kind" "secrets" "names" $relayReceipts "namespace" (dig "relay" "keycloakNamespace" "" $site) "suffix" "-keycloak") }}
+{{- if $scope.names }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}{{ $scope.suffix }}, namespace: {{ required "retirement read scope needs a namespace" $scope.namespace }}}
+rules: [{apiGroups: [""], resources: [{{ $scope.kind }}], resourceNames: {{ $scope.names | toJson }}, verbs: [get]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $name }}{{ $scope.suffix }}, namespace: {{ $scope.namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}{{ $scope.suffix }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $argo }}}]
+{{- end }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: {{ $name }}, namespace: {{ $argo }}}
+spec:
+  schedule: "*/1 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: retirement
+              image: {{ $image | quote }}
+              command: [python3, /config/worker.py]
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              volumeMounts:
+                - {name: spec, mountPath: /config, readOnly: true}
+                - {name: api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+          volumes:
+            - {name: spec, configMap: {name: {{ $name }}}}
+            - name: api
+              projected:
+                defaultMode: 0440
+                sources:
+                  - serviceAccountToken: {path: token, expirationSeconds: 600}
+                  - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+{{- end }}

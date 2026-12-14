@@ -20,6 +20,7 @@ IMAGE_TAG      ?= latest
 # SAW gateways; image-builder-charts/helm/governance-interceptor-image).
 OPENSHELL_INTERCEPTOR_REF ?= v0.1.10
 DEPLOYMENT_MODE ?= vm
+SAW_WORKSPACE_BACKEND ?= auto
 SAW_USERS_VALUES_FILE ?=
 SAW_INSTALL_NAMESPACE ?= saw-workspaces
 export DEPLOYMENT_MODE SAW_USERS_VALUES_FILE SAW_INSTALL_NAMESPACE
@@ -603,10 +604,11 @@ test-deployment: ## Run the live OpenShift deployment test (read docs first)
 	@$(SCRIPTS_DIR)/test-deployment.sh
 
 e2e-workspace: .check-saw-name .check-deployment-mode ## Check one workspace end to end: Argo, sandbox, OpenClaw inference, audit, OCSF (OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container|kata|vm)
-	@$(SCRIPTS_DIR)/e2e-workspace.sh --mode "$(DEPLOYMENT_MODE)" --user "$(OPENSHELL_SAW_NAME)"
+	@$(SCRIPTS_DIR)/e2e-workspace.sh --mode "$(DEPLOYMENT_MODE)" --user "$(OPENSHELL_SAW_NAME)" --backend "$(SAW_WORKSPACE_BACKEND)"
 
+DEPLOYMENT_VALIDATION_REPORT ?= deployment-validation.json
 test-dependencies: ## Validate rendered charts and deployment dependencies
-	@uv run --locked scripts/ci/deployment_validation.py --report deployment-validation.json
+	@uv run --locked scripts/ci/deployment_validation.py --report "$(DEPLOYMENT_VALIDATION_REPORT)"
 
 .PHONY: kata-enable kata-disable kata-status kata-operator-check kata-worker-check
 kata-enable: ## Turn on the Kata runtime for Kata workspaces (reboots the workers once)

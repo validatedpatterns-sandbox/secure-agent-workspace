@@ -45,9 +45,11 @@ fi
 # Users and the runtime image from the same files the pattern reads.
 # SAW_USERS_VALUES_FILE may name either file, so read users and defaults from
 # all of them.
-read -r container_users vm_needed image receipts < <(python3 - "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
+read -r container_users vm_needed image receipts upstream_image upstream_users legacy_container < <(python3 - "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
 import sys, yaml
 names, image, seen, users, vm, receipts = [], "", set(), 0, False, False
+upstream = {}
+upstream_image = ""
 for path in sys.argv[1:]:
     if path in seen:
         continue
@@ -67,7 +69,15 @@ for path in sys.argv[1:]:
     image = image or ((doc.get("containerDefaults") or {}).get("automaticEnrollment") or {}).get("image", "")
     sites = [doc.get("containerDefaults") or {}] + list((doc.get("containerSites") or {}).values())
     receipts = receipts or any(isinstance(s, dict) and s.get("auditReceipts") is True for s in sites)
-print(",".join(names) or "-", "yes" if vm or not users else "no", image or "-", "yes" if receipts else "no")
+    pilot = doc.get("upstreamWorkspaces") or {}
+    if pilot.get("enabled") is True:
+        upstream.update(pilot.get("owners") or {})
+        upstream_image = (pilot.get("site") or {}).get("reconcilerImage", "") or upstream_image
+legacy = [name for name in names if name not in upstream]
+selected = [name for name, v in upstream.items() if v.get("mode") in ("container", "kata")]
+print(",".join(dict.fromkeys(names + selected)) or "-", "yes" if vm or not users else "no",
+      image or "-", "yes" if receipts else "no", upstream_image or "-", ",".join(selected) or "-",
+      "yes" if legacy else "no")
 EOF
 )
 
@@ -76,6 +86,7 @@ case "${DEPLOYMENT_MODE:-}" in
   container|kata)
     if [ "$container_users" = "-" ]; then
       container_users="${OPENSHELL_SAW_NAME:-${DEPLOYMENT_MODE}}"
+      legacy_container=yes
       vm_needed=no
     fi ;;
 esac
@@ -146,11 +157,25 @@ else
   "${script_dir}/shared-storage.sh" --classes-only || true
 fi
 
-if [ "${SAW_INIT_SKIP_IMAGE_CHECK:-0}" = 1 ]; then
-  warn "runtime image check skipped"
-elif [ "$image" = "-" ] || [[ "$image" != *@sha256:* ]]; then
-  fail "containerDefaults.automaticEnrollment.image must be a pinned image (…@sha256:…) in ${defaults_file#${root}/}"
-else
+if [ "$upstream_users" != - ]; then
+  echo "SAW init: upstream gateway pilot for ${upstream_users//,/, }"
+  oc get crd certificates.cert-manager.io issuers.cert-manager.io >/dev/null 2>&1 \
+    && ok "cert-manager Certificate and Issuer APIs" \
+    || fail "upstream workspaces require the ready platform cert-manager installation"
+  oc api-resources --api-group=agents.x-k8s.io -o name 2>/dev/null | grep -q '^sandboxes' \
+    && ok "Agent Sandbox API" || fail "upstream workspaces require the ready Agent Sandbox controller and API"
+fi
+
+check_image() {
+  local role="$1" image="$2" value_path="$3" probe result
+  if [[ ! "$image" =~ ^[^[:space:]@]+@sha256:[a-f0-9]{64}$ ]]; then
+    fail "${value_path} must name an immutable ${role} image in ${defaults_file#${root}/}"
+    return
+  fi
+  if [ "${SAW_INIT_SKIP_IMAGE_CHECK:-0}" = 1 ]; then
+    warn "${role} registry check skipped"
+    return
+  fi
   # Anonymous registry v2 handshake from a short-lived Pod: what the nodes see
   # without a pull secret for that registry.
   probe='img=$1; host=${img%%/*}; rest=${img#*/}; repo=${rest%@*}; ref=${rest#*@}
@@ -170,11 +195,23 @@ echo "image-check:$code"'
       --image=registry.access.redhat.com/ubi9/ubi-minimal --command -- sh -c "$probe" sh "$image" 2>/dev/null \
     | sed -n 's/^image-check://p' | tail -n1)"
   case "$result" in
-    200) ok "runtime image pullable from the cluster" ;;
-    401|403) fail "runtime image is not anonymously pullable (HTTP ${result}): make the package public or add a pull secret: ${image}" ;;
-    404) fail "runtime image not found: ${image}" ;;
-    *) warn "could not check the runtime image from inside the cluster (${result:-no result}); set SAW_INIT_SKIP_IMAGE_CHECK=1 to skip" ;;
+    200) ok "${role} image pullable from the cluster" ;;
+    401|403) fail "${role} image is not anonymously pullable (HTTP ${result}): make the package public or add a pull secret: ${image}" ;;
+    404) fail "${role} image not found: ${image}" ;;
+    *) if [ "$role" = 'legacy runtime' ]; then
+         warn "could not check the runtime image from inside the cluster (${result:-no result}); set SAW_INIT_SKIP_IMAGE_CHECK=1 to skip"
+       else
+         fail "could not verify the ${role} image from inside the cluster (${result:-no result})"
+       fi ;;
   esac
+}
+if [ "$legacy_container" = yes ] && [ "${SAW_INIT_SKIP_IMAGE_CHECK:-0}" != 1 ]; then
+  check_image 'legacy runtime' "$image" containerDefaults.automaticEnrollment.image
+elif [ "$legacy_container" = yes ]; then
+  warn 'legacy runtime image check skipped'
+fi
+if [ "$upstream_users" != - ]; then
+  check_image 'mounted-certificate reconciler' "$upstream_image" upstreamWorkspaces.site.reconcilerImage
 fi
 
 echo

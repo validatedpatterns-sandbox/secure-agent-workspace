@@ -12,6 +12,7 @@ FAKE_OC = """#!/usr/bin/env bash
 case "$*" in
   *network.config*) echo OVNKubernetes ;;
   *clusterversion*) echo 4.22.0 ;;
+  *api-resources*agents.x-k8s.io*) echo sandboxes.agents.x-k8s.io ;;
   *api-resources*) echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
 esac
 exit 0
@@ -97,3 +98,16 @@ def test_receipts_require_a_shared_filesystem(tmp_path):
     result, calls = run(tmp_path, [("alice", "container")], defaults=receipts, storage_exit=1)
     assert result.returncode != 0
     assert "shared-storage.sh" in calls and "--classes-only" not in calls
+
+
+def test_upstream_reservation_requires_published_runtime_pin_even_when_network_probe_skipped(tmp_path):
+    defaults = """\
+upstreamWorkspaces:
+  enabled: true
+  owners:
+    pilot: {intake: git, mode: kata, profile: data-science}
+"""
+    result, _ = run(tmp_path, [("pilot", "kata")], defaults=defaults)
+    assert result.returncode == 1
+    assert "upstreamWorkspaces.site.reconcilerImage" in result.stderr
+    assert "Agent Sandbox API" in result.stdout

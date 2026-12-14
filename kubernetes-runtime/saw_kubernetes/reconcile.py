@@ -344,26 +344,53 @@ class Reconciler:
         if obj.get("status", {}).get("phase") != "WORKSPACE_PHASE_ACTIVE":
             pending.append(f"workspace/{ws['name']}")
             return False
-        members, token, tokens = [], "", set()
-        while True:
-            response = self.rpc.call("ListWorkspaceMembers", {**scope, "page_size": 100, "page_token": token})
-            members.extend(response.get("members", []))
-            token = response.get("next_page_token", "")
-            if not token:
-                break
-            if token in tokens or len(tokens) >= 100:
-                raise ContractError("invalid membership pagination", safe_reason="WorkspaceRejected")
-            tokens.add(token)
-        member = next((m for m in members if m.get("principal_subject") == plan["ownerSubject"]), None)
+        members = self.workspace_members(ws["name"])
+        member = members.get(plan["ownerSubject"])
         if member is None:
             self._mutate("AddWorkspaceMember", {**scope, "principal_subject": plan["ownerSubject"],
                 "role": "WORKSPACE_ROLE_ADMIN"}, plan, generation)
             pending.append(f"membership/{ws['name']}")
             return False
-        if member.get("role") != "WORKSPACE_ROLE_ADMIN":
+        if member != "WORKSPACE_ROLE_ADMIN":
             raise ContractError("existing owner membership has unexpected role",
                                 safe_reason="WorkspaceRejected")
         return True
+
+    def workspace_members(self, workspace):
+        scope = {"workspace_scope": {"workspace": workspace}}
+        members, token, tokens = {}, "", set()
+        while True:
+            response = self.rpc.call("ListWorkspaceMembers", {**scope, "page_size": 100, "page_token": token})
+            for member in response.get("members", []):
+                subject, role = member["principal_subject"], member["role"]
+                if members.setdefault(subject, role) != role:
+                    raise ContractError("conflicting workspace roles", safe_reason="WorkspaceRejected")
+            token = response.get("next_page_token", "")
+            if not token:
+                return members
+            if token in tokens or len(tokens) >= 100:
+                raise ContractError("invalid membership pagination", safe_reason="WorkspaceRejected")
+            tokens.add(token)
+
+    def grant_relay(self, plan, workspace, subject):
+        """Bind a verified relay only to a retained workspace with its verified owner."""
+        with self.store.locked():
+            state = self.store.load()
+            identifier = state.get("objectIDs", {}).get(f"workspace//{workspace}")
+            active = self._get("GetWorkspace", {"name": workspace}, "workspace")
+            if not identifier or not active or active.get("metadata", {}).get("id") != identifier:
+                raise ContractError("relay requires the retained workspace identity", safe_reason="IdentityConflict")
+            self._identity("workspace", "", workspace, active, plan, state, default=workspace == "default")
+            members = self.workspace_members(workspace)
+            if (subject == plan["ownerSubject"] or members.get(plan["ownerSubject"]) != "WORKSPACE_ROLE_ADMIN"
+                    or members.get(subject) not in (None, "WORKSPACE_ROLE_USER")):
+                raise ContractError("relay or owner membership conflicts", safe_reason="IdentityConflict")
+            if subject not in members:
+                self.rpc.call("AddWorkspaceMember", {"workspace_scope": {"workspace": workspace},
+                    "principal_subject": subject, "role": "WORKSPACE_ROLE_USER",
+                    "request_id": request_id(identifier, "relay-user", subject)})
+            if self.workspace_members(workspace).get(subject) != "WORKSPACE_ROLE_USER":
+                raise ContractError("relay membership is pending", safe_reason="RelayPending")
 
     def _apply_provider(self, ws, provider, plan, state, generation, pending):
         scope = {"workspace_scope": {"workspace": ws["name"]}}

@@ -83,10 +83,11 @@ class KubernetesResourceVerifier:
     The OpenShell driver still performs its own admission at create/restart.
     """
 
-    def __init__(self, read_json, verify_boundary):
+    def __init__(self, read_json, verify_boundary, *, owner_label=None):
         if not callable(read_json) or not callable(verify_boundary):
             raise ContractError("resource reader and boundary verifier are required")
         self.read, self.verify_boundary = read_json, verify_boundary
+        self.owner_label = owner_label
 
     @staticmethod
     def _identity(obj, uid):
@@ -103,7 +104,7 @@ class KubernetesResourceVerifier:
         """
         namespace = self.read("namespace", plan["namespace"])
         meta = self._identity(namespace, plan["namespaceUID"])
-        if meta.get("labels", {}).get(OWNER) != plan["ownerID"]:
+        if meta.get("labels", {}).get(OWNER) != (self.owner_label or plan["ownerID"]):
             raise ContractError("runtime namespace belongs to another installation")
 
     def __call__(self, plan):
@@ -119,7 +120,7 @@ class KubernetesResourceVerifier:
             labels = meta.get("labels", {})
             if (labels.get("openshell.ai/sandbox-attachable") != "true"
                     or labels.get("openshell.ai/sandbox-attachable-workspace") != reference["workspace"]
-                    or labels.get(OWNER) != plan["ownerID"]):
+                    or labels.get(OWNER) != (self.owner_label or plan["ownerID"])):
                 raise ContractError("PVC is not approved for this workspace and installation")
             if meta.get("ownerReferences"):
                 raise ContractError("retained PVC must not have garbage-collecting owner references")

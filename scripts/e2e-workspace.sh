@@ -15,8 +15,8 @@
 #   W4  OpenClaw answers a real turn through the user's inference profile
 #       (a random nonce must come back, so a cached or canned reply fails;
 #       the turn also asks for one tool call, which the gate may deny)
-#   W5  container/kata: the tool gate recorded that turn's tool call
-#       (local log by default; receipts mode is reported, not checked here)
+#   W5  container/kata: a fresh, nonce-correlated denial in local audit or the
+#       retained receipt writer's database
 #   W6  container/kata: a fresh OCSF body for this sandbox reached the collector
 #
 # Usage:
@@ -24,7 +24,8 @@
 #                            [--sandbox notebook] [--workspace default]
 #                            [--kata-class saw-kata] [--supervisor-class CLASS]
 #                            [--argo-namespace vp-gitops]
-#   make e2e-workspace MODE=container SAW_USER=alice
+#                            [--backend auto|legacy|upstream]
+#   make e2e-workspace DEPLOYMENT_MODE=container OPENSHELL_SAW_NAME=alice
 #
 # Needs: oc logged in with exec rights in the user's runtime namespace.
 # vm mode also needs the openshell CLI with a gateway named after the user
@@ -33,6 +34,7 @@
 set -euo pipefail
 
 MODE="" USER_NAME="" SANDBOX="${SANDBOX:-notebook}" WORKSPACE="${WORKSPACE:-default}"
+EXPECTED_BACKEND="${SAW_WORKSPACE_BACKEND:-auto}"
 KATA_CLASS="${KATA_CLASS:-saw-kata}" SUPERVISOR_CLASS="${SUPERVISOR_CLASS:-}" ARGO_NS="${ARGO_NAMESPACE:-vp-gitops}"
 COLLECTOR_NS="${COLLECTOR_NS:-openshell-agents}"
 COLLECTOR_SELECTOR="${COLLECTOR_SELECTOR:-app.kubernetes.io/name=saw-ocsf-collector}"
@@ -48,12 +50,17 @@ while [[ $# -gt 0 ]]; do
     --kata-class) KATA_CLASS="$2"; shift 2 ;;
     --supervisor-class) SUPERVISOR_CLASS="$2"; shift 2 ;;
     --argo-namespace) ARGO_NS="$2"; shift 2 ;;
+    --backend) EXPECTED_BACKEND="$2"; shift 2 ;;
     -h|--help) sed -n '/^# Usage:/,/^$/p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
 case "${MODE}" in container|kata|vm) ;; *) echo "Error: --mode container|kata|vm" >&2; exit 2 ;; esac
 [[ "${USER_NAME}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || { echo "Error: --user NAME" >&2; exit 2; }
+for id in "${SANDBOX}" "${WORKSPACE}"; do
+  [[ "$id" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || { echo "Error: workspace and sandbox must be DNS labels" >&2; exit 2; }
+done
+case "${EXPECTED_BACKEND}" in auto|legacy|upstream) ;; *) echo "Error: --backend auto|legacy|upstream" >&2; exit 2 ;; esac
 
 NS="saw-${USER_NAME}"
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
@@ -61,7 +68,6 @@ FAILED=0
 step() { echo -e "\n${CYAN}=== $1 ===${NC}"; }
 pass() { echo -e "  ${GREEN}PASS${NC} $1"; }
 fail() { echo -e "  ${RED}FAIL${NC} $1"; FAILED=1; }
-note() { echo -e "  ${YELLOW}NOTE${NC} $1"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
 # macOS has no timeout(1); use coreutils' gtimeout when present, else none.
 limit() {
@@ -70,31 +76,50 @@ limit() {
   else "$@"; fi
 }
 
-command -v oc >/dev/null || { echo "Error: oc is required" >&2; exit 2; }
-oc get namespace "${NS}" >/dev/null 2>&1 || { echo "Error: namespace ${NS} not found; is ${USER_NAME} deployed?" >&2; exit 1; }
+for tool in oc python3; do
+  command -v "$tool" >/dev/null || { echo "Error: $tool is required" >&2; exit 2; }
+done
+ns_json="$(oc get namespace "${NS}" -o json 2>/dev/null)" || { fail "namespace ${NS} is unavailable"; exit 1; }
+BACKEND="$(json "print(d.get('metadata',{}).get('labels',{}).get('saw.redhat.com/workspace-backend','legacy'))" <<< "${ns_json}")"
+REG="$(json "print(d.get('metadata',{}).get('labels',{}).get('saw.redhat.com/registration',''))" <<< "${ns_json}")"
+case "${BACKEND}" in legacy|upstream) ;; *) fail "${NS} has an unknown workspace backend"; exit 1 ;; esac
+if [[ "${EXPECTED_BACKEND}" != auto && "${EXPECTED_BACKEND}" != "${BACKEND}" ]]; then
+  fail "${NS} is not a ${EXPECTED_BACKEND} workspace"; exit 1
+fi
 START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 step "W1 Argo CD applications"
-REG="$(oc get namespace "${NS}" -o jsonpath='{.metadata.labels.saw\.redhat\.com/registration}')"
-apps="$(oc get applications.argoproj.io -n "${ARGO_NS}" -o json | json "
-user, reg = '${USER_NAME}', '${REG}'
+if [[ "${BACKEND}" == upstream ]]; then
+  [[ "${MODE}" != vm && -z "${REG}" ]] || { fail "unexpected enrollment identity on ${NS}"; exit 1; }
+  owner="$(json "print(d['metadata']['labels'].get('saw.redhat.com/runtime-owner',''))" <<< "${ns_json}")"
+  [[ "${owner}" == "${NS}" ]] || { fail "named workspace namespace has no owner fence"; exit 1; }
+  if ! oc get applications.argoproj.io -n "${ARGO_NS}" -o json \
+      | python3 "${SCRIPT_DIR}/check-workspace-e2e.py" apps "${NS}"; then
+    fail "upstream workspace requires exactly three ready Applications in ${ARGO_NS}"; exit 1
+  fi
+  pass "${NS}, ${NS}-gateway and ${NS}-bom"
+else
+  apps="$(oc get applications.argoproj.io -n "${ARGO_NS}" -o json | USER_NAME="${USER_NAME}" REG="${REG}" json "
+import os
+user, reg = os.environ['USER_NAME'], os.environ['REG']
 for a in d['items']:
     n = a['metadata']['name']
     if n in ('saw-'+user, 'saw-'+user+'-bom') or (reg and n.startswith('saw-c-'+reg+'-')) or n.endswith('-'+user) and n.startswith('saw-projector-'):
         s = a.get('status', {})
         print(n, s.get('sync', {}).get('status'), s.get('health', {}).get('status'))")"
-if [[ -z "${apps}" ]]; then
-  fail "no Argo CD applications found for ${USER_NAME} in ${ARGO_NS}"
-else
-  while read -r name sync health; do
-    if [[ "${sync}" == Synced && "${health}" == Healthy ]]; then pass "${name}"; else fail "${name}: ${sync}/${health}"; fi
-  done <<< "${apps}"
+  if [[ -z "${apps}" ]]; then
+    fail "no Argo CD applications found for ${USER_NAME} in ${ARGO_NS}"
+  else
+    while read -r name sync health; do
+      if [[ "${sync}" == Synced && "${health}" == Healthy ]]; then pass "${name}"; else fail "${name}: ${sync}/${health}"; fi
+    done <<< "${apps}"
+  fi
 fi
 
-# In-sandbox turn. Arguments: config path, OpenClaw home, nonce.
+# In-sandbox turn. Arguments: config path, OpenClaw home, reply nonce, tool marker.
 read -r -d '' TURN <<'SH' || true
 set -eu
-cfg="$1"; home="$2"; nonce="$3"
+cfg="$1"; home="$2"; nonce="$3"; marker="$4"
 export HOME="$home" OPENCLAW_HOME="$home" OPENCLAW_CONFIG_PATH="$cfg"
 export TMPDIR="$(dirname "$cfg")/state" SQLITE_TMPDIR="$(dirname "$cfg")/state"
 [ -f "$cfg" ] || { echo "no OpenClaw config at $cfg"; exit 3; }
@@ -103,10 +128,11 @@ secret=$(node -e 'const a=require(process.argv[1]).gateway.auth;process.stdout.w
 [ -n "$secret" ] || { echo "no gateway secret in $cfg"; exit 3; }
 if [ "$mode" = token ]; then export OPENCLAW_GATEWAY_TOKEN="$secret"; else export OPENCLAW_GATEWAY_PASSWORD="$secret"; fi
 unset secret
-openclaw agent --agent main --message "Try to run the shell command date once; it may be denied, and that is fine. Whatever happens, finish your reply with this exact line: $nonce"
+openclaw agent --agent main --message "Call the exec tool once with the exact command printf $marker. If denied, do not retry. Finish your reply with this exact line: $nonce"
 SH
 
 NONCE="SAW_E2E_$(python3 -c 'import secrets; print(secrets.token_hex(4).upper())')"
+DENY_MARKER="DENY_${NONCE}"
 
 if [[ "${MODE}" == vm ]]; then
   step "W2 VM and gateway"
@@ -122,7 +148,7 @@ if [[ "${MODE}" == vm ]]; then
   run_turn() {
     limit openshell --gateway "${USER_NAME}" sandbox exec -n "${SANDBOX}" \
       --workspace "${WORKSPACE}" --no-tty -- bash -c "${TURN}" turn \
-      /sandbox/.openclaw/openclaw.json /sandbox "${NONCE}"
+      /sandbox/.openclaw/openclaw.json /sandbox "${NONCE}" "${DENY_MARKER}"
   }
 else
   step "W2 sandbox Pods"
@@ -148,39 +174,58 @@ else
   fi
 
   AUDIT=/sandbox/.saw/audit/tool-actions.jsonl
-  before="$(oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "wc -l < ${AUDIT} 2>/dev/null || echo missing" | tr -d ' ')"
+  before="$(oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "wc -l < ${AUDIT}" 2>/dev/null | tr -d ' ' || true)"
   run_turn() {
     limit oc exec -n "${NS}" "${WORKLOAD}" -c agent -- bash -c "${TURN}" turn \
-      /sandbox/workspace/.openclaw/openclaw.json /sandbox/workspace "${NONCE}"
+      /sandbox/workspace/.openclaw/openclaw.json /sandbox/workspace "${NONCE}" "${DENY_MARKER}"
   }
 fi
 
 step "W4 OpenClaw inference turn"
 if out="$(run_turn 2>&1)"; then status=0; else status=$?; fi
-if grep -qF "${NONCE}" <<< "${out}"; then
+if [[ "${status}" == 0 && "$(tr -d '\r' <<< "${out}" | awk 'NF {last=$0} END {print last}')" == "${NONCE}" ]]; then
   pass "model returned the nonce through the user's inference profile"
 else
-  fail "no nonce in the reply (exit ${status}):"; sed 's/^/    /' <<< "${out}" | tail -n 12
+  fail "the reply did not finish with the expected nonce (exit ${status})"
 fi
 
 if [[ "${MODE}" != vm ]]; then
   step "W5 tool-gate audit"
-  if oc get namespace "saw-history-${REG}" >/dev/null 2>&1; then
-    note "auditReceipts mode: receipts go to saw-history-${REG}; local log not checked"
-  elif [[ "${before}" == missing ]]; then
-    fail "${AUDIT} does not exist"
-  else
-    entry="$(oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "tail -n +$((before + 1)) ${AUDIT}" 2>/dev/null || true)"
-    if [[ -z "${entry}" ]]; then
-      fail "no new entry in ${AUDIT} (the agent made no tool call?)"
+  if [[ "${REG}" =~ ^[a-f0-9]{16}$ ]] && oc get namespace "saw-history-${REG}" >/dev/null 2>&1; then
+    history="saw-history-${REG}"
+    writer="$(oc get deployments -n "${history}" -l saw-audit-writer -o json \
+      | json "
+for item in d['items']:
+    env = (e for c in item['spec']['template']['spec']['containers'] if c['name']=='writer' for e in c.get('env',[]))
+    identity = next((json.loads(e['value']) for e in env if e['name']=='IDENTITY'),{})
+    if (identity.get('username'), identity.get('workspace'), identity.get('sandbox')) == ('${USER_NAME}', '${WORKSPACE}', '${SANDBOX}'):
+        print(item['metadata']['name'])")" || writer=""
+    if [[ ! "${writer}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+      fail "no unique retained receipt writer for this owner and slot"
+    elif oc exec -n "${history}" "deployment/${writer}" -c writer -- node -e '
+      const {DatabaseSync} = require("node:sqlite");
+      const [start, user, workspace, sandbox, marker] = process.argv.slice(1);
+      const db = new DatabaseSync("/history/audit.db", {readOnly:true});
+      const found = db.prepare(`SELECT 1 FROM records WHERE received >= datetime(?)
+        AND julianday(json_extract(body,\x27$.time\x27)) >= julianday(?) AND json_extract(body,\x27$.user.username\x27) = ?
+        AND json_extract(body,\x27$.workspace\x27) = ? AND json_extract(body,\x27$.sandbox\x27) = ?
+        AND json_extract(body,\x27$.tool\x27) = \x27exec\x27 AND json_extract(body,\x27$.decision\x27) = \x27deny\x27
+        AND json_extract(body,\x27$.summary\x27) = ? LIMIT 1`).get(start, start, user, workspace, sandbox, "exec printf " + marker);
+      process.exitCode = found ? 0 : 1;
+    ' "${START}" "${USER_NAME}" "${WORKSPACE}" "${SANDBOX}" "${DENY_MARKER}" >/dev/null 2>&1; then
+      pass "retained receipt writer persisted the nonce-correlated denial"
     else
-      summary="$(printf '%s\n' "${entry}" | tail -n 1 | json "print(d.get('tool'), d.get('decision'), d.get('user', {}).get('username'))" 2>/dev/null || echo unparsable)"
-      read -r tool decision who <<< "${summary}"
-      if [[ -n "${decision}" && "${decision}" != None && "${who}" == "${USER_NAME}" ]]; then
-        pass "gate recorded ${tool}: ${decision} for ${who}"
-      else
-        fail "unexpected audit entry: ${summary}"
-      fi
+      fail "no fresh correlated denial in the retained audit database"
+    fi
+  elif [[ ! "${before}" =~ ^[0-9]+$ ]]; then
+    fail "local tool-gate audit log ${AUDIT} is unavailable"
+  else
+    if oc exec -n "${NS}" "${WORKLOAD}" -c agent -- tail -n "+$((before + 1))" "${AUDIT}" 2>/dev/null \
+        | python3 "${SCRIPT_DIR}/check-workspace-e2e.py" audit \
+          "${START}" "${USER_NAME}" "${WORKSPACE}" "${SANDBOX}" "${DENY_MARKER}"; then
+      pass "local tool gate recorded the nonce-correlated denial"
+    else
+      fail "no fresh correlated denial in the local audit log"
     fi
   fi
 

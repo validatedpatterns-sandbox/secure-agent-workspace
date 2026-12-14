@@ -1,0 +1,120 @@
+{{- $input := .Values.reconciler | default dict -}}
+{{- if $input.enabled -}}
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- if ne $gateway (printf "%s-gateway" $ns) -}}
+{{- fail "mounted reconciliation requires the workspace gateway Service name" -}}
+{{- end -}}
+{{- $name := printf "%s-reconciler" $gateway -}}
+{{- $image := required "reconciler.image requires a published mounted-certificate runtime image digest" $input.image -}}
+{{- if not (regexMatch "^[^[:space:]@]+@sha256:[a-f0-9]{64}$" $image) -}}
+{{- fail "reconciler.image must be an immutable digest" -}}
+{{- end -}}
+{{- $compiler := required "reconciler.compiler is required" $input.compiler -}}
+{{- $mode := required "reconciler.compiler.mode is required" $compiler.mode -}}
+{{- if or (not (has $mode (list "container" "kata"))) (hasKey $compiler "confidential") -}}
+{{- fail "the certified reconciler supports ordinary Container and Kata" -}}
+{{- end -}}
+{{- if and (eq $mode "kata") (not (regexMatch "^[a-f0-9]{64}$" (default "" $compiler.workloadRuntimeClassDigest))) -}}
+{{- fail "Kata requires the site-approved RuntimeClass descriptor digest" -}}
+{{- end -}}
+{{- $profiles := required "reconciler.approvedProfiles is required" $input.approvedProfiles -}}
+{{- $issuer := required "reconciler.ownerIssuer is required" $input.ownerIssuer -}}
+{{- if not (regexMatch "^https://[^[:space:]]+$" $issuer) -}}
+{{- fail "reconciler.ownerIssuer must be an HTTPS issuer" -}}
+{{- end -}}
+{{- $config := dict "namespace" $ns "gateway" $gateway "ownerIssuer" $issuer "approvedProfiles" $profiles "compiler" $compiler "allowedImages" ($input.allowedImages | default dict) "relaySlots" ($input.relaySlots | default list) "modelInputKeys" ($input.modelInputKeys | default list) -}}
+{{- $modelClaims := include "saw-container-workspace.reconcilerModelClaims" . | fromJsonArray -}}
+{{- $storageWave := ternary "2" "0" (not (empty $modelClaims)) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+data:
+  controller.json: {{ $config | toJson | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: saw-runtime-status
+  namespace: {{ $ns }}
+  labels: {saw.redhat.com/runtime-owner: {{ $ns }}}
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-state
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $storageWave | quote }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: "1Gi"}
+  {{- with $input.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: {{ $storageWave | quote }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/component: workspace-reconciler, saw.redhat.com/kubernetes-api: allow}
+      annotations:
+        checksum/config: {{ $config | toJson | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: reconciler
+          image: {{ $image | quote }}
+          command: [python3, -m, saw_kubernetes.mounted_reconciler]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 384Mi}
+          volumeMounts:
+            - {name: identity, mountPath: /identity, readOnly: true}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: state, mountPath: /state}
+            - {name: tmp, mountPath: /tmp}
+            {{- range $modelClaims }}
+            - {name: {{ . }}, mountPath: /gates/{{ . }}}
+            {{- end }}
+      volumes:
+        - name: identity
+          secret:
+            secretName: {{ $name }}-tls
+            defaultMode: 0440
+            items: [{key: ca.crt, path: ca.crt}, {key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
+        - {name: config, configMap: {name: {{ $name }}-config}}
+        - name: api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+        - {name: state, persistentVolumeClaim: {claimName: {{ $name }}-state}}
+        - {name: tmp, emptyDir: {}}
+        {{- range $modelClaims }}
+        - {name: {{ . }}, persistentVolumeClaim: {claimName: {{ . }}}}
+        {{- end }}
+{{- end }}

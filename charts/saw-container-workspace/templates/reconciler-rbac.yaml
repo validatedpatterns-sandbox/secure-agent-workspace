@@ -1,0 +1,84 @@
+{{- $input := .Values.reconciler | default dict -}}
+{{- if $input.enabled -}}
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $name := printf "%s-reconciler" $gateway -}}
+{{- $runtime := printf "saw-%s-runtime" $ns -}}
+{{- $configMaps := list "saw-workspace-desired" "saw-owner-subject" "saw-bom-profiles" "saw-runtime-status" -}}
+{{- range $slot := $input.relaySlots | default list -}}
+{{- if not (regexMatch "^[a-z0-9-]+/[a-z0-9-]+$" $slot) -}}
+{{- fail "reconciler relay slots use workspace/sandbox coordinates" -}}
+{{- end -}}
+{{- $configMaps = append $configMaps (printf "saw-relay-subject-%s" (printf "%s/%s" $ns $slot | sha256sum | trunc 16)) -}}
+{{- end -}}
+{{- $claims := list -}}
+{{- range $slot := $input.compiler.bindings -}}
+{{- $claims = append $claims (required "workspace binding requires claimName" $slot.workspace.claimName) -}}
+{{- range $mount := $slot.mounts | default list -}}
+{{- $claims = append $claims (required "workspace mount requires claimName" $mount.claimName) -}}
+{{- end -}}
+{{- with $slot.toolGate -}}
+{{- $claims = append (append $claims .trusted.claimName) .audit.claimName -}}
+{{- end -}}
+{{- end -}}
+{{- $secrets := list -}}
+{{- range $binding := $input.compiler.credentialBindings | default list -}}
+{{- $secret := required "credential binding requires a Secret name" $binding.secret -}}
+{{- if or (not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" $secret)) (hasPrefix (printf "%s-" $gateway) $secret) (hasPrefix "ui-" $secret) (hasPrefix "os-" $secret) (hasPrefix "openshell-" $secret) -}}
+{{- fail "credential binding cannot access protected infrastructure Secrets" -}}
+{{- end -}}
+{{- $secrets = append $secrets $secret -}}
+{{- end -}}
+{{- $policies := list $runtime -}}
+{{- if eq $input.compiler.mode "kata" -}}
+{{- $policies = append $policies (printf "%s-kata" $runtime) -}}
+{{- end -}}
+{{- range $suffix := list "sandbox-pods" "sandbox-templates" "driver-secrets" "bootstrap-writes" "driver-pod-deletes" "driver-services" "driver-network-policies" -}}
+{{- $policies = append $policies (printf "%s-%s" $gateway $suffix) -}}
+{{- end -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: {{ $configMaps | uniq | toJson }}, verbs: [get]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-runtime-status], verbs: [update]}
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [default-deny, openshell-sandbox-workloads, openshell-sandbox-supervisors, {{ $gateway }}-gateway-connectivity, {{ $gateway }}-reconciler-gateway]
+    verbs: [get]
+  {{- if $claims }}
+  - {apiGroups: [""], resources: [persistentvolumeclaims], resourceNames: {{ $claims | uniq | toJson }}, verbs: [get]}
+  {{- end }}
+  {{- if $secrets }}
+  - {apiGroups: [""], resources: [secrets], resourceNames: {{ $secrets | uniq | toJson }}, verbs: [get]}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $ns }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+rules:
+  - {apiGroups: [""], resources: [namespaces], resourceNames: [{{ $ns }}], verbs: [get]}
+  - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: {{ $policies | toJson }}, verbs: [get]}
+  - {apiGroups: [policy.networking.k8s.io], resources: [adminnetworkpolicies], resourceNames: [{{ $gateway }}-api, {{ $runtime }}-egress], verbs: [get]}
+  {{- if eq $input.compiler.mode "kata" }}
+  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [saw-kata], verbs: [get]}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $ns }}}]
+{{- end }}

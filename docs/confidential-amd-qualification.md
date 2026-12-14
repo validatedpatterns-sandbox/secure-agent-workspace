@@ -9,6 +9,9 @@ installation contract, measured policy and approval formats. Keep private
 cluster configuration and raw evidence outside Git. Publish sanitized results
 only after the corresponding check succeeds.
 
+The [14 December qualification record](confidential-amd-qualification-results.md)
+separates the observed production result from the outstanding hardware checks.
+
 ## Preserve the installed baseline
 
 Before changing anything, record the API server, OpenShift release image,

@@ -1,0 +1,143 @@
+# Public offline render fixture for the OpenShell 0.1.12 compatibility gate.
+fullnameOverride: saw-pilot-gateway
+replicaCount: 1
+workload:
+  kind: statefulset
+
+gateway:
+  image:
+    registry: quay.io
+    repository: opendatahub/odh-openshell-gateway
+    digest: sha256:e4b89770ef55238cc45d9880614eda64b8ab9a76be5e6c81c63a350889eb0717
+supervisor:
+  image:
+    registry: quay.io
+    repository: opendatahub/odh-openshell-supervisor
+    digest: sha256:c2c8e9d3d19a1612074df0f637078064cff45b92d35c74b116a72fb503b3c1bc
+sandboxRuntime:
+  image:
+    registry: ghcr.io
+    repository: validatedpatterns-sandbox/saw-openshell-sandbox
+    digest: sha256:f99ab2e47d67782f35890851ee66748855d7db3dc4e2f5874ace3054f8ef3305
+sandbox:
+  image:
+    repository: ghcr.io/validatedpatterns-sandbox/saw-openclaw
+    digest: sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
+    pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: false
+  name: saw-pilot-gateway
+sandboxServiceAccount:
+  create: false
+  name: saw-pilot-gateway-sandbox
+rbac:
+  create: false
+  clusterScoped:
+    create: false
+podLabels:
+  saw.redhat.com/kubernetes-api: allow
+podSecurityContext:
+  fsGroup: null
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  runAsUser: null
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {memory: 1Gi}
+
+certManager:
+  enabled: false
+pkiInitJob:
+  enabled: false
+openshiftRoute:
+  enabled: true
+  host: saw-pilot-gateway.apps.example.test
+networkPolicy:
+  enabled: true
+upstreamProxy:
+  url: http://proxy.example.test:3128
+  connectByHostname: true
+  caBundle:
+    configMapName: saw-pilot-proxy-ca
+
+server:
+  dataStorageSize: 1Gi
+  # SAW's separately compiled RWX exchange PVC still uses saw-shared.
+  workspaceDefaultStorageSize: 10Gi
+  enableLoopbackServiceHttp: false
+  enableWebsocketTunnel: true
+  telemetryEnabled: false
+  policyValidationFailureMode: fail_closed
+  auth:
+    allowUnauthenticatedUsers: false
+  tls:
+    enableMtls: true
+    certSecretName: saw-pilot-gateway-server-tls
+    clientCaSecretName: saw-pilot-gateway-public-ca
+    clientTlsSecretName: saw-pilot-gateway-peer-tls
+  extraEnv:
+    - name: OPENSHELL_PEER_TLS_CA_FILE
+      value: /etc/openshell-tls/client-ca/ca.crt
+  sandboxJwt:
+    secretDefaultMode: "0440"
+    signingSecretName: saw-pilot-gateway-jwt
+  credentialStorage:
+    existingSecret: saw-pilot-gateway-kek
+  oidc:
+    issuer: https://issuer.example.test/realms/openshell
+    audience: openshell-cli
+    rolesClaim: realm_access.roles
+    adminRole: openshell-admin
+    userRole: openshell-user
+    caConfigMapName: saw-pilot-oidc-ca
+  drivers:
+    kubernetes:
+      allowDriverConfig: true
+      resourceAdmission:
+        enabled: true
+        requiredLabels:
+          openshell.ai/sandbox-attachable: "true"
+          openshell.ai/sandbox-attachable-workspace: "${workspace}"
+
+gatewayConfig:
+  openshell.drivers.kubernetes:
+    workspace_mode: shared
+  openshell.drivers.kubernetes.sandbox_runtime:
+    boundary_port: 5500
+  openshell.gateway:
+    provider_profile_sources:
+      - {type: interceptor, name: governance}
+  openshell.gateway.mtls_auth:
+    enabled: false
+    operator_enabled: true
+  openshell.gateway.otlp.ocsf:
+    enabled: true
+    endpoint: http://saw-ocsf-collector.openshell-agents.svc:4317
+  openshell.gateway.otlp.agent:
+    enabled: true
+    endpoint: http://saw-ocsf-collector.openshell-agents.svc:4317
+  openshell.gateway.interceptors:
+    - name: governance
+      grpc_endpoint: http://governance-interceptor.openshell-agents.svc:18081
+      failure_policy: fail_closed
+      binding_policy: allowlist
+      timeout: 500ms
+      allow_insecure_transport: true
+      bindings:
+        - rpc: openshell.v1.OpenShell/CreateSandbox
+          phases: [modify_operation, validate]
+        - rpc: openshell.v1.OpenShell/CreateProvider
+          phases: [validate]
+        - rpc: openshell.v1.OpenShell/UpdateConfig
+          phases: [validate]
+        - rpc: openshell.v1.OpenShell/SubmitPolicyAnalysis
+          phases: [validate]
+        - rpc: openshell.v1.OpenShell/ImportProviderProfiles
+          phases: [validate]
+        - rpc: openshell.v1.OpenShell/UpdateProviderProfiles
+          phases: [validate]
+        - rpc: openshell.v1.OpenShell/DeleteProviderProfile
+          phases: [validate]

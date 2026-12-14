@@ -1,0 +1,22 @@
+# Synthetic Argo source for manifest-generation qualification. Manual sync only.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: saw-pilot-gateway
+  namespace: vp-gitops
+spec:
+  project: saw-oci-preflight
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: saw-pilot
+  source:
+    repoURL: oci://quay.io/ai-openshell/charts/openshell
+    targetRevision: sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94
+    path: .
+    helm:
+      releaseName: saw-pilot-gateway
+      valuesObject:
+        fullnameOverride: saw-pilot-gateway
+        server:
+          credentialStorage:
+            existingSecret: saw-pilot-kek

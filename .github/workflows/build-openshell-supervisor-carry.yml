@@ -1,6 +1,7 @@
-name: Build and push openshell-supervisor carry image
+name: Build confidential supervisor and gateway images
 
-# Build the supervisor-only CDH resolver against the pinned downstream source.
+# Build the CDH supervisor and its Kubernetes gateway from the same revision.
+# The gateway package is separate from the stock VM gateway appliance.
 # Defaults remain on the qualified stock image until hardware validation passes.
 
 on:
@@ -9,16 +10,24 @@ on:
     paths:
       - .github/workflows/build-openshell-supervisor-carry.yml
       - openshell-supervisor-carry/**
+      - openshell-gateway-carry/**
       - openshell-confidential-carry/**
+      - .github/actions/build-push-image/**
+      - .github/actions/merge-image/**
+      - .github/actions/verify-public-image/**
   pull_request:
     paths:
       - .github/workflows/build-openshell-supervisor-carry.yml
       - openshell-supervisor-carry/**
+      - openshell-gateway-carry/**
       - openshell-confidential-carry/**
+      - .github/actions/build-push-image/**
+      - .github/actions/merge-image/**
+      - .github/actions/verify-public-image/**
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish this branch's build as ghcr.io/<owner>/saw-openshell-supervisor:sha-<commit>
+        description: Publish both confidential images with immutable sha-<commit> tags
         type: boolean
         default: false
 
@@ -35,29 +44,40 @@ jobs:
     strategy: &platforms
       fail-fast: false
       matrix:
+        platform: [linux/amd64, linux/arm64]
+        component: [supervisor, gateway]
         include:
           - platform: linux/amd64
             runner: ubuntu-latest
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
+          - component: supervisor
+            image_name: saw-openshell-supervisor
+            dockerfile: openshell-supervisor-carry/Dockerfile
+          - component: gateway
+            image_name: saw-openshell-gateway-confidential
+            dockerfile: openshell-gateway-carry/Dockerfile
     runs-on: ${{ matrix.runner }}
     steps: &build_steps
       - uses: actions/checkout@v6
       - name: Install the pinned Rust toolchain
+        if: matrix.component == 'supervisor'
         run: rustup toolchain install 1.95.0 --profile minimal
       - name: Test the canonical resolver
+        if: matrix.component == 'supervisor'
         run: cargo +1.95.0 test --locked --manifest-path openshell-confidential-carry/native-credentials-test/Cargo.toml
 
       - uses: ./.github/actions/build-push-image
         with:
-          image_name: saw-openshell-supervisor
+          image_name: ${{ matrix.image_name }}
           context: .
-          dockerfile: openshell-supervisor-carry/Dockerfile
-          cache_scope: saw-openshell-supervisor
+          dockerfile: ${{ matrix.dockerfile }}
+          cache_scope: ${{ matrix.image_name }}
+          build_args: SAW_SOURCE_REVISION=${{ github.sha }}
           extra_tag: v0.1.10-rhaiv.0-kbs
           platform: ${{ matrix.platform }}
-          publish: ${{ (github.event_name == 'push' || inputs.publish) && 'true' || '' }}
-          registry_token: ${{ (github.event_name == 'push' || inputs.publish) && secrets.GITHUB_TOKEN || '' }}
+          publish: ${{ github.job == 'publish' && 'true' || 'false' }}
+          registry_token: ${{ github.job == 'publish' && secrets.GITHUB_TOKEN || '' }}
 
   publish:
     if: github.event_name == 'push' || inputs.publish
@@ -71,10 +91,14 @@ jobs:
     permissions: {contents: read, packages: write}
     if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image_name: [saw-openshell-supervisor, saw-openshell-gateway-confidential]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/merge-image
         with:
-          image_name: saw-openshell-supervisor
+          image_name: ${{ matrix.image_name }}
           extra_tag: v0.1.10-rhaiv.0-kbs
           registry_token: ${{ secrets.GITHUB_TOKEN }}

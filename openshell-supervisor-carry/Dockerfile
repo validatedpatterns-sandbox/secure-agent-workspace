@@ -38,7 +38,9 @@ RUN set -eu; \
         || { echo "openshell-supervisor is missing the confidential supervisor module" >&2; exit 1; }
 
 FROM ${BASE_IMAGE}
+ARG SAW_SOURCE_REVISION=unknown
 COPY --from=builder --chmod=0555 /out/openshell-supervisor /openshell-supervisor
-LABEL io.openshell.saw.carry="supervisor-cdh" \
+LABEL org.opencontainers.image.revision="${SAW_SOURCE_REVISION}" \
+      io.openshell.saw.carry="supervisor-cdh" \
       io.openshell.saw.carry.base="odh-openshell-supervisor v0.1.10-rhaiv.0" \
       io.openshell.saw.carry.source="opendatahub-io/openshell c2775b8df05619cdd57cb354ea8cd829ec79ee40"

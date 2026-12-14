@@ -22,6 +22,64 @@ Kata workspaces run the same container workspace in a Kata VM, with the same
 Kubernetes lifecycle and workspace BOM; for their extra placement steps, follow
 the [Kata installation and Developer Hub guide](kata-workspaces.md).
 
+## Opt in to the upstream gateway pilot
+
+The existing deployment remains the default for Container and Kata. The upstream pilot is for newly reserved names and uses one namespace, `saw-<name>`, with the `saw-<name>`, `saw-<name>-gateway` and `saw-<name>-bom` Applications. Choose one intake for each owner. The Git intake uses `overrides/saw-users.yaml`. The Developer Hub intake uses the authenticated portal. [Compatibility and qualification](upstream-openshell-compatibility.md)
+
+1. Qualify the platform cert-manager, Agent Sandbox, GitOps OCI manifest generation, OVN-Kubernetes policies and governance before admitting a workspace. Build and publish the current `saw-kubernetes-runtime` image with the mounted-certificate entry point. Record its digest in `upstreamWorkspaces.site.reconcilerImage`.
+2. Set `upstreamWorkspaces.enabled: true` in `overrides/saw-container.yaml`. Supply the reviewed `site` settings for Keycloak, network peers and policy priorities, provider Secret references, and the exact workload slots and images per profile. Kata also requires `site.kataRuntimeClassDigest`. Reserve a new name under `owners.<name>` using `intake: git` or `portal`, `mode: container` or `kata`, and the approved `profile`. Keep the reservation until the workspace has been removed through its owning intake.
+3. Set up the owner's Keycloak account and the normal per-owner Vault values. For Git, add the matching name, profile and `values.deployment.mode` to `overrides/saw-users.yaml` and sync the pattern. For portal intake, use the corresponding Developer Hub action with that reserved name. An external issuer requires the verified subject from the platform operator for Git intake.
+4. Start on a disposable user with synthetic credentials. Check the three exact Applications and `saw-runtime-status` in `saw-<name>`. Then run the live E2E command with the appropriate mode and sandbox. Keep receipt-enabled and confidential Kata users on their qualified legacy path during the pilot.
+
+Set `site.companionNetwork.api.priority` for the API policy family and
+`site.network.priority` for the supervisor policy family. Each priority is
+site-wide. The per-workspace policies match exact, disjoint namespace names.
+Within each namespace, API access selects labelled platform Pods without a
+boundary role, and the supervisor policy selects only the current gateway's
+supervisors. Review the installed cluster policies for overlapping selectors
+and set deliberate precedence for any policy that can affect the same traffic.
+[OpenShift AdminNetworkPolicy guidance](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/pdf/network_security/OpenShift_Container_Platform-4.20-Network_security-en-US.pdf#page=37)
+
+The pilot reads `upstreamWorkspaces.site.storage` for explicit classes. Use
+`gatewayClass` for the gateway's SQLite volume, `reconcilerClass` for the
+controller ledger, `workspaceClass` for sandbox data and local audit, and
+`sharedClass` for the read-only sandbox gate backed by a shared volume. Empty
+RWO class settings use the cluster default. The relay identity runs before
+slot PVCs, and the PVCs and first consumers share an Argo sync wave so that
+`WaitForFirstConsumer` can bind them.
+
+Set `site.oidc.caBundle` for a private issuer CA. The gateway mounts a workspace
+ConfigMap and the relay uses the same verified PEM trust unless its own
+`site.relay.caBundle` is set. A site can instead reference an existing workspace
+`site.oidc.caConfigMapName` with a `ca.crt` key. For a private upstream proxy,
+set `site.proxy.caBundle`, or `site.proxy.caConfigMapName` for a pre-provisioned
+bundle and `site.proxy.caKey` if its key differs from `ca.crt`. Also configure
+Keycloak trust for the platform owner resolver and Developer Hub when required.
+
+The site approves the profile, slot images and inline harness digest. The
+owner can select a model for the approved provider, stop, start or restart the
+workspace in Developer Hub. For Git, commit public `modelInputs` and increase
+`restartGeneration` to apply a new selection to an existing workspace. The
+reconciler publishes model changes through the trusted gate and restarts the
+existing sandbox IDs. For custom inference, set the site's `customInferenceURL`
+to the governance-approved endpoint and supply the model name on intake.
+Changing an existing workspace's profile or slot image requires a separately
+qualified sandbox replacement path.
+
+```sh
+make e2e-workspace OPENSHELL_SAW_NAME=pilot DEPLOYMENT_MODE=container SAW_WORKSPACE_BACKEND=upstream
+```
+
+### Retire an upstream workspace
+
+For Git intake, remove the user from `overrides/saw-users.yaml` and sync while keeping its upstream owner reservation. Git entries with `pruneOnRemove: false` keep the workspace running and record `Retained`. For portal intake, use Developer Hub's delete action. Keep the reservation through `Complete` or `Retained` in the Argo namespace's `saw-retirement-<name>` ConfigMap.
+
+Retirement waits for an owner-bound stop and the absence of runtime Pods before removing the Applications and namespace. The worker uses the relay's retained per-client receipt to remove a verified Keycloak client. A foreign or incomplete receipt or an expired registration token leaves the relay cleanup pending. A Keycloak operator can compare the client ID and `saw.scope` against the namespace UID and slot, then restore the scoped registration token in its retained receipt. Treat `NoReceipt` as an operator disposition and verify the client in Keycloak if the identity Job might have run.
+
+With `portal.deleteVaultSecrets: true` in the Developer Hub chart, finalization destroys only readable Vault KV v2 versions on approved paths that carry the immutable workspace claim UID. The portal Vault policy needs version reads and permission to update the `destroy` endpoint. Setting `portal.deleteVaultSecrets: false` retains all Vault data. Git values, preseeded or foreign versions, soft-deleted or otherwise unverifiable versions, and per-key Vault metadata are retained for the operator. Keep per-key metadata in place so version numbers cannot be reset during cleanup.
+
+The delete run logs the version disposition for each evaluated path without credential contents. A failed Vault operation keeps the workspace marked deleting. Repeat the delete action to resume. If the credential writer's PipelineRun record is missing, finalization retains Vault entries for the operator. The pilot uses local audit, so export any required audit evidence before requesting deletion.
+
 ## Shared platform prerequisites
 
 Start with the SAW platform services: Keycloak/owner accounts, governance,

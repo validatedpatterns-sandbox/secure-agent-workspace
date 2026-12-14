@@ -522,6 +522,8 @@ For container or Kata workspaces, add `DEPLOYMENT_MODE=container` or
 `DEPLOYMENT_MODE=kata` to `saw-init` and `saw-create`. See
 [Standalone installation](docs/container-installation.md#standalone-installation-and-first-site-approval).
 
+Platform operators can opt individual new Container or ordinary Kata workspaces into the upstream OpenShell pilot after qualifying the target cluster and publishing its reconciler image. The existing deployment remains the default. [Upstream pilot setup](docs/container-installation.md#opt-in-to-the-upstream-gateway-pilot)
+
 ## Uninstall
 
 Remove workspaces first, while Keycloak, the portal and Argo CD are still
@@ -558,6 +560,8 @@ make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container   # or kat
 
 `vm` also needs the OpenShell CLI connected to the user's gateway (see
 [Use your workspace](#use-your-workspace)).
+
+Pass `SAW_WORKSPACE_BACKEND=upstream` for a named pilot to require its three ready Applications and owner namespace fence before running inference. Container and Kata checks require a fresh denied tool action correlated to the model turn and a fresh OCSF event for the sandbox.
 
 See [Testing](docs/testing.md), and the
 [live deployment test](docs/deployment-guide.md#live-deployment-test) for a

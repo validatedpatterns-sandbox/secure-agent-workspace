@@ -7,6 +7,8 @@ OpenShell Kubernetes driver; it does not add a workspace CRD or modify that driv
 See [installation and enablement](container-installation.md) for the pattern,
 standalone Make and RHDH entry points, inputs and operational boundaries.
 
+The optional upstream gateway path gives each new named workspace one namespace and exactly three Argo CD Applications. The platform parent owns the namespace and desired state. The workspace Application owns PKI, network and admission controls, ESO, relay and the mounted-certificate reconciler. The gateway Application uses a pinned OCI chart, and the BOM Application supplies the approved profile. The reconciler fences mutations using the verified issuer, subject, namespace UID and live object identities. The sections below describe the default legacy deployment. [Upstream pilot setup](container-installation.md#opt-in-to-the-upstream-gateway-pilot)
+
 ## Architecture and ownership
 
 ```mermaid

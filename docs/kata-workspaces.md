@@ -11,6 +11,8 @@ relay and audit flows are shared with container workspaces.
 
 ## Qualification status
 
+The upstream pilot qualifies only ordinary Kata with a site-approved `saw-kata` placement descriptor and the pinned gateway tuple. Its offline Container and Kata checks exercised the AMD64 ODH gateway binary, but live worker, admission, credential isolation and separate guest placement remain to be verified. Existing confidential Kata stays on its own qualified path. [Pilot setup](container-installation.md#opt-in-to-the-upstream-gateway-pilot) · [Binary evidence](upstream-openshell-compatibility.md#qualify-the-odh-gateway-binary)
+
 On 2026-11-17, one RHDH data-science Kata canary completed. Both workload
 Pods were Ready with the Kata RuntimeClass. Each Pod mapped to a different
 host QEMU process. The gateway and both supervisors used the default runtime.

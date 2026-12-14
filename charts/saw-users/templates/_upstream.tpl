@@ -1,0 +1,300 @@
+{{- define "saw-users.upstreamSource" -}}
+{{- dict "repoURL" .root.Values.global.repoURL "targetRevision"
+      (index .root.Values.workspaceRevisions .owner | default .root.Values.global.targetRevision)
+      "path" .path "helm" (dict "releaseName" .release "valuesObject" .values) | toJson -}}
+{{- end -}}
+
+{{- define "saw-users.upstreamResources" -}}
+{{- $root := .root -}}
+{{- $user := .user -}}
+{{- $owner := $user.name -}}
+{{- $approval := .approval -}}
+{{- $site := required "upstream workspaces require a shared site approval" $root.Values.upstreamWorkspaces.site -}}
+{{- $mode := $approval.mode -}}
+{{- $profile := required "upstream workspace requires an approved profile" $approval.profile -}}
+{{- if or (not (has $mode (list "container" "kata"))) (not (has $approval.intake (list "git" "portal"))) -}}
+{{- fail (printf "workspace %q requires an approved Container or Kata intake" $owner) -}}
+{{- end -}}
+{{- if or $site.confidential $site.auditReceipts (dig "confidential" "enabled" false $root.Values.global) -}}
+{{- fail "upstream workspaces currently qualify ordinary runtimes and local audit only" -}}
+{{- end -}}
+{{- if or (ne (len ($user.profiles | default list)) 1) (ne (first $user.profiles) $profile) $user.imageOverrides -}}
+{{- fail (printf "workspace %q requires its approved profile and site-owned images" $owner) -}}
+{{- end -}}
+{{- $slots := required "approved profile requires its workspace slots" (dig $profile "slots" dict $site.profiles) | deepCopy -}}
+{{- $storage := $site.storage | default dict -}}
+{{- $trust := dict -}}
+{{- $issuer := required "site OIDC issuer required" $site.oidc.issuer -}}
+{{- if not (hasPrefix "https://" $issuer) -}}{{ fail "the OIDC issuer must use HTTPS" }}{{- end -}}
+{{- $ownerResolver := dict "issuer" $issuer "namespace" $root.Values.ownerResolution.resolverNamespace
+      "serviceAccount" $root.Values.ownerResolution.resolverServiceAccount -}}
+{{- if $site.oidc.external -}}
+{{- if or (eq $approval.intake "portal") (not (regexMatch "^[A-Za-z0-9._:@/-]{1,255}$" ($user.ownerSubject | default ""))) -}}
+{{- fail "an external issuer requires the platform-verified subject for a Git owner" -}}
+{{- end -}}
+{{- $_ := set $ownerResolver "externalSubject" $user.ownerSubject -}}
+{{- else if $user.ownerSubject -}}
+{{- fail "pattern Keycloak resolves the owner from the workspace name" -}}
+{{- end -}}
+{{- $governance := required "site governance namespace required" $site.governanceNamespace -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $governance) -}}{{ fail "invalid governance namespace" }}{{- end -}}
+{{- $ns := printf "saw-%s" $owner -}}
+{{- $gateway := printf "%s-gateway" $ns -}}
+{{- $bom := printf "%s-bom" $ns -}}
+{{- $argo := include "saw-users.argoNamespace" $root -}}
+{{- $scope := dict "root" $root "user" $user -}}
+{{- $labels := dict "openshell.pattern/owner" $owner "saw.redhat.com/workspace-backend" "upstream"
+      "saw.redhat.com/workspace-intake" $approval.intake -}}
+{{- $prune := ternary $user.pruneOnRemove true (hasKey $user "pruneOnRemove") -}}
+{{- $claimName := printf "saw-claim-%s" $owner -}}
+{{- $claim := dict "apiVersion" "v1" "kind" "ConfigMap" "immutable" true "metadata" (dict
+      "namespace" $argo "name" $claimName "labels" $labels "annotations" (dict
+      "argocd.argoproj.io/sync-wave" "-10" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"
+      "saw.redhat.com/prune-on-remove" (toString $prune)))
+      "data" (dict "owner" $owner "mode" $mode "backend" "upstream" "intake" $approval.intake) -}}
+{{- $namespaceLabels := merge (dict "pod-security.kubernetes.io/enforce" "restricted"
+      "saw.redhat.com/runtime-owner" $ns "argocd.argoproj.io/managed-by" $argo) $labels -}}
+{{- $nsAnnotations := dict "argocd.argoproj.io/sync-wave" "-8" "saw.redhat.com/workspace-claim" $claimName
+      "argocd.argoproj.io/sync-options" "Prune=false,Delete=false" -}}
+{{- $namespace := dict "apiVersion" "v1" "kind" "Namespace" "metadata" (dict
+      "name" $ns "labels" $namespaceLabels "annotations" $nsAnnotations) -}}
+{{- $deny := dict "apiVersion" "networking.k8s.io/v1" "kind" "NetworkPolicy" "metadata" (dict
+      "name" "saw-intake-deny" "namespace" $ns "annotations" (dict "argocd.argoproj.io/sync-wave" "-7"
+      "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"))
+      "spec" (dict "podSelector" dict "policyTypes" (list "Ingress" "Egress") "ingress" list "egress" list) -}}
+{{- $state := $user.desiredState | default "Running" -}}
+{{- if not (has $state (list "Running" "Stopped")) -}}{{ fail "desiredState must be Running or Stopped" }}{{- end -}}
+{{- $desiredRequest := dict "schemaVersion" 1 "desiredState" $state "profile" $profile -}}
+{{- with $user.modelInputs -}}{{ $_ := set $desiredRequest "modelInputs" . -}}{{- end -}}
+{{- with $user.restartGeneration -}}{{ $_ := set $desiredRequest "restartGeneration" . -}}{{- end -}}
+{{- $desired := dict "apiVersion" "v1" "kind" "ConfigMap" "metadata" (dict "name" "saw-workspace-desired"
+      "namespace" $ns "labels" (merge (dict "saw.redhat.com/runtime-owner" $ns) $labels)
+      "annotations" (dict "argocd.argoproj.io/sync-wave" "-7" "saw.redhat.com/workspace-claim" $claimName
+      "argocd.argoproj.io/sync-options" "Prune=false,Delete=false")) "data" (dict "workspace.json"
+      ($desiredRequest | toJson)) -}}
+{{- $retirementBinding := dict "apiVersion" "rbac.authorization.k8s.io/v1" "kind" "RoleBinding" "metadata" (dict
+      "name" "workspace-retirement" "namespace" $ns "annotations" (dict
+      "argocd.argoproj.io/sync-wave" "-7" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"))
+      "roleRef" (dict "apiGroup" "rbac.authorization.k8s.io" "kind" "ClusterRole" "name" "saw-upstream-workspace-retirement")
+      "subjects" (list (dict "kind" "ServiceAccount" "name" "saw-upstream-retirement" "namespace" $argo)) -}}
+{{- $gatewayValues := $root.Files.Get "files/upstream-openshell-values.yaml" | fromYaml -}}
+{{- $_ := set $gatewayValues "fullnameOverride" $gateway -}}
+{{- $_ := set $gatewayValues.serviceAccount "name" $gateway -}}
+{{- $_ := set $gatewayValues.sandboxServiceAccount "name" (printf "%s-sandbox" $gateway) -}}
+{{- $_ := set $gatewayValues.server.tls "certSecretName" (printf "%s-server-tls" $gateway) -}}
+{{- $_ := set $gatewayValues.server.tls "clientCaSecretName" (printf "%s-public-ca" $gateway) -}}
+{{- $_ := set $gatewayValues.server.tls "clientTlsSecretName" (printf "%s-peer-tls" $gateway) -}}
+{{- $_ := set $gatewayValues.server.sandboxJwt "signingSecretName" (printf "%s-jwt" $gateway) -}}
+{{- $_ := set $gatewayValues.server.credentialStorage "existingSecret" (printf "%s-kek" $gateway) -}}
+{{- $_ := set $gatewayValues.server.oidc "issuer" $issuer -}}
+{{- $oidcMap := $site.oidc.caConfigMapName | default "" -}}
+{{- with $site.oidc.caBundle -}}
+{{- $oidcMap = $oidcMap | default (printf "%s-oidc-ca" $gateway) -}}
+{{- $_ := set $trust $oidcMap (dict "ca.crt" .) -}}
+{{- end -}}
+{{- $_ := set $gatewayValues.server.oidc "caConfigMapName" $oidcMap -}}
+{{- with $storage.gatewayClass -}}{{ $_ := set $gatewayValues.server "dataStorageClass" . -}}{{- end -}}
+{{- with $site.oidc.audience -}}{{ $_ := set $gatewayValues.server.oidc "audience" . -}}{{- end -}}
+{{- $_ := set (first (get $gatewayValues.gatewayConfig "openshell.gateway.interceptors")) "grpc_endpoint"
+      (printf "http://governance-interceptor.%s.svc:18081" $governance) -}}
+{{- $routeHost := "" -}}
+{{- if $site.gatewayRoute -}}
+{{- $routeHost = printf "%s.apps.%s" $gateway $root.Values.global.clusterDomain -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)+$" $routeHost) -}}
+{{- fail "gateway route requires a canonical cluster DNS name" -}}
+{{- end -}}
+{{- $_ := set $gatewayValues "openshiftRoute" (dict "enabled" true "host" $routeHost) -}}
+{{- end -}}
+{{- with $site.proxy -}}
+{{- $proxyCA := .caConfigMapName | default "" -}}
+{{- $proxyKey := .caKey | default "ca.crt" -}}
+{{- with .caBundle -}}
+{{- $proxyCA = $proxyCA | default (printf "%s-proxy-ca" $gateway) -}}
+{{- if hasKey $trust $proxyCA -}}{{ fail "OIDC and proxy CA bundles require distinct ConfigMaps" }}{{- end -}}
+{{- $_ := set $trust $proxyCA (dict $proxyKey .) -}}
+{{- end -}}
+{{- $_ := set $gatewayValues "upstreamProxy" (dict "url" .url "connectByHostname" true "caBundle" (dict "configMapName" $proxyCA "key" $proxyKey)) -}}
+{{- end -}}
+{{- $telemetry := $site.telemetry | default dict -}}
+{{- with $telemetry.ocsfEndpoint -}}
+{{- $_ := set $gatewayValues.gatewayConfig "openshell.gateway.otlp.ocsf" (dict "enabled" true "endpoint" .) -}}
+{{- if $telemetry.agentTraces -}}
+{{- $_ := set $gatewayValues.gatewayConfig "openshell.gateway.otlp.agent" (dict "enabled" true "endpoint" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $mode "kata" -}}
+{{- $_ := set $gatewayValues.server "defaultRuntimeClassName" "saw-kata" -}}
+{{- $_ := set (get $gatewayValues.gatewayConfig "openshell.drivers.kubernetes") "supervisor_runtime_class_name" "saw-kata" -}}
+{{- range $name := list "OPENSHELL_PROVISIONING_REPAIR_WINDOW_SECONDS" "OPENSHELL_RUNTIME_BOOTSTRAP_GRACE_SECONDS" "OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS" -}}
+{{- $_ := set $gatewayValues.server "extraEnv" (append $gatewayValues.server.extraEnv (dict "name" $name "value" "900")) -}}
+{{- end -}}
+{{- end -}}
+{{- $credentialBindings := list -}}
+{{- range $binding := include "saw-users.credentialBindings" $scope | fromJsonArray -}}
+{{- range $type := $binding.providers -}}
+{{- $provider := dict "secret" $binding.name "key" $binding.key "type" $type -}}
+{{- if $binding.refresh -}}{{ $_ := set $provider "refresh" "oauth2_refresh_token" }}{{- end -}}
+{{- $credentialBindings = append $credentialBindings $provider -}}
+{{- end -}}
+{{- end -}}
+{{- $prefix := $user.vaultPrefix | default $root.Values.defaults.vaultPrefix | trimSuffix "/" -}}
+{{- if not (hasSuffix (printf "/%s" $ns) $prefix) -}}{{ $prefix = printf "%s/%s" $prefix $ns }}{{- end -}}
+{{- $bindings := dict -}}
+{{- $images := dict -}}
+{{- $policySlots := dict -}}
+{{- $imageOverrides := dict -}}
+{{- $relaySlots := list -}}
+{{- $harnessEnabled := false -}}
+{{- $modelInputs := dict -}}
+{{- $modelSlots := dict -}}
+{{- range (include "saw-users.userCatalog" $scope | fromJsonArray) -}}
+{{- range .workspaces -}}
+{{- $workspaceName := .name -}}
+{{- if .enabled -}}
+{{- range .sandboxes -}}
+{{- if and .enabled .modelInput -}}
+{{- $_ := set $modelInputs .modelInput true -}}
+{{- range .modelSettingInputs -}}{{ $_ := set $modelInputs . true -}}{{- end -}}
+{{- if has .type (list "openclaw" "nemoclaw") -}}
+{{- $_ := set $modelSlots (printf "%s/%s" $workspaceName .name) true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $name, $slot := $slots -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$" $name) -}}
+{{- fail "approved slot keys must be workspace/sandbox" -}}
+{{- end -}}
+{{- if not (regexMatch "^.+@sha256:[a-f0-9]{64}$" $slot.image) -}}{{ fail "slot images must be digest pinned" }}{{- end -}}
+{{- $base := required "slot PVC base required" $slot.base -}}
+{{- $binding := dict "workspace" (dict "claimName" (printf "workspace-%s" $base) "readOnly" false) -}}
+{{- if ne (toString $slot.toolGate) "false" -}}
+{{- $gate := dict "trusted" (dict "claimName" (printf "saw-gate-%s" $base) "readOnly" true)
+      "audit" (dict "claimName" (printf "saw-audit-%s" $base) "readOnly" false) "ownerLogin" $owner "localAudit" true -}}
+{{- if hasKey $modelSlots $name -}}
+{{- $_ := set $gate "modelSelector" true -}}
+{{- $_ := set $slot "modelSelector" true -}}
+{{- end -}}
+{{- with $slot.harness -}}
+{{- $_ := set $gate "harness" . -}}
+{{- $harnessEnabled = true -}}
+{{- end -}}
+{{- $_ := set $binding "toolGate" $gate -}}
+{{- end -}}
+{{- with $slot.dataMounts -}}{{ $_ := set $binding "mounts" . -}}{{- end -}}
+{{- $hash := printf "%s/%s" $ns $name | sha256sum | trunc 16 -}}
+{{- if $slot.ui -}}
+{{- $_ := set $binding "browser" (dict "ownerLogin" $owner "origin" (printf "https://ui-%s.apps.%s" $hash $root.Values.global.clusterDomain)) -}}
+{{- end -}}
+{{- $_ := set $bindings $name $binding -}}
+{{- $_ := set $images $name (list $slot.image) -}}
+{{- $sandboxName := last (splitList "/" $name) -}}
+{{- if and (hasKey $imageOverrides $sandboxName) (ne (index $imageOverrides $sandboxName) $slot.image) -}}
+{{- fail "the BOM cannot assign different images to slots that share a sandbox name" -}}
+{{- end -}}
+{{- $_ := set $imageOverrides $sandboxName $slot.image -}}
+{{- $slotName := replace "/" "--" $name -}}
+{{- $_ := set $policySlots $slotName (dict "base" $base "image" $slot.image
+      "relayID" $hash "dataMounts" ($slot.dataMounts | default list)) -}}
+{{- if $slot.ui -}}{{ $relaySlots = append $relaySlots $name }}{{- end -}}
+{{- end -}}
+{{- $defaultImage := index $slots (keys $slots | sortAlpha | first) -}}
+{{- $imageParts := splitList "@" $defaultImage.image -}}
+{{- $_ := set $gatewayValues.sandbox.image "repository" (first $imageParts) -}}
+{{- $_ := set $gatewayValues.sandbox.image "digest" (last $imageParts) -}}
+{{- $compiler := dict "mode" $mode "gatewayVersion" "0.1.10-rhaiv.0" "bindings" $bindings
+      "credentialBindings" $credentialBindings -}}
+{{- if eq $mode "kata" -}}
+{{- if not (regexMatch "^[0-9a-f]{64}$" (default "" $site.kataRuntimeClassDigest)) -}}
+{{- fail "upstream Kata requires an approved RuntimeClass digest" -}}
+{{- end -}}
+{{- $_ := set $compiler "workloadRuntimeClassDigest" $site.kataRuntimeClassDigest -}}
+{{- end -}}
+{{- $workspace := dict "enabled" true "mode" $mode "slots" $slots "credentialBindings" $credentialBindings
+      "vaultPrefix" $prefix "secretStore" ($site.secretStore | default "vault-backend") -}}
+{{- with $storage.workspaceClass -}}{{ $_ := set $workspace "storageClass" . -}}{{- end -}}
+{{- with $storage.sharedClass -}}{{ $_ := set $workspace "sharedStorageClass" . -}}{{- end -}}
+{{- with (index $site.profiles $profile).customInferenceURL -}}
+{{- $_ := set $workspace "customInferenceURL" . -}}
+{{- $_ := set $compiler "customInferenceURL" . -}}
+{{- end -}}
+{{- $reconciler := dict "enabled" true "image" (required "qualified reconciler image required" $site.reconcilerImage)
+      "ownerIssuer" $issuer "approvedProfiles" (list $profile) "compiler" $compiler "allowedImages" $images "relaySlots" $relaySlots
+      "modelInputKeys" (keys $modelInputs | sortAlpha) -}}
+{{- with $storage.reconcilerClass -}}{{ $_ := set $reconciler "storageClass" . -}}{{- end -}}
+{{- $companionNetwork := required "shared companion network contract required" $site.companionNetwork | deepCopy -}}
+{{- $_ := set $companionNetwork "governanceNamespace" $governance -}}
+{{- $govPeer := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $governance))
+      "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "governance-interceptor")) -}}
+{{- $_ := set $companionNetwork.gateway "egress" (prepend ($companionNetwork.gateway.egress | default list)
+      (dict "to" (list $govPeer) "ports" (list (dict "protocol" "TCP" "port" 18081)))) -}}
+{{- $companion := dict "gatewayRelease" $gateway "routeHost" $routeHost "workspace" $workspace
+      "network" $companionNetwork "reconciler" $reconciler "ownerResolver" $ownerResolver "trustConfigMaps" $trust
+      "bootstrapImage" $site.reconcilerImage -}}
+{{- $policyNetwork := required "shared supervisor network contract required" $site.network | deepCopy -}}
+{{- $localPeer := dict "matchLabels" (dict "kubernetes.io/metadata.name" $ns) -}}
+{{- $local := list (dict "name" "gateway" "to" (list (dict "pods" (dict "namespaceSelector" $localPeer
+       "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "openshell" "app.kubernetes.io/instance" $gateway)))))
+       "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 8080))))
+       (dict "name" "workload-boundary" "to" (list (dict "pods" (dict "namespaceSelector" $localPeer
+       "podSelector" (dict "matchLabels" (dict "openshell.ai/boundary-role" "workload" "openshell.ai/gateway-id" $gateway)))))
+       "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 5500)))) -}}
+{{- $_ := set $policyNetwork "egress" (concat ($policyNetwork.egress | default list) $local) -}}
+{{- $runtimeClass := ternary "saw-kata" "" (eq $mode "kata") -}}
+{{- $supervisor := $gatewayValues.supervisor.image -}}
+{{- $runtimeImage := $gatewayValues.sandboxRuntime.image -}}
+{{- $policy := dict "enabled" true "sharedNamespace" true "targetNamespace" $ns "gatewayId" $gateway
+      "gatewayServiceAccount" $gateway "sandboxServiceAccount" (printf "%s-sandbox" $gateway)
+      "mode" $mode "workloadRuntimeClassName" $runtimeClass "supervisorRuntimeClassName" $runtimeClass
+      "serverTLSSecret" (printf "%s-peer-tls" $gateway) "network" $policyNetwork "slots" $policySlots
+      "supervisorImage" (printf "%s/%s@%s" $supervisor.registry $supervisor.repository $supervisor.digest)
+      "runtimeImage" (printf "%s/%s@%s" $runtimeImage.registry $runtimeImage.repository $runtimeImage.digest)
+      "preparationImage" $site.reconcilerImage "ocsfEndpoint" ($telemetry.ocsfEndpoint | default "")
+      "agentTraceEndpoint" (ternary ($telemetry.ocsfEndpoint | default "") "" ($telemetry.agentTraces | default false))
+      "supervisorCommand" (list "/openshell-supervisor" "--backend-descriptor-file" "/.openshell/supervisor/runtime-descriptor.json"
+      "--auth-bundle-file" "/.openshell/supervisor/auth.json" "--workdir" "/sandbox" "--health-socket-path" "/run/openshell/health.sock"
+      "--health-port" "5501") -}}
+{{- $companionSources := list
+      (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-container-workspace" "release" $ns "values" $companion) | fromJson)
+      (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-runtime-policies" "release" $gateway "values" $policy) | fromJson) -}}
+{{- range $slot := $relaySlots -}}
+{{- $siteRelay := required "browser slots require a shared relay configuration" $site.relay | deepCopy -}}
+{{- if and $site.oidc.caBundle (not $siteRelay.caBundle) -}}{{ $_ := set $siteRelay "caBundle" $site.oidc.caBundle -}}{{- end -}}
+{{- $hash := printf "%s/%s" $ns $slot | sha256sum | trunc 16 -}}
+{{- $release := printf "ui-%s" $hash -}}
+{{- $parts := splitList "/" $slot -}}
+{{- $relay := mergeOverwrite $siteRelay (dict "enabled" true "namedWorkspace" true "clientID" (printf "saw-relay-%s" $hash)
+      "trustedNamespace" $ns "gatewayNamespace" $ns "gateway" $gateway "workspace" (first $parts) "sandbox" (last $parts)
+      "installationID" $ns "gatewayEndpoint" (printf "https://%s.%s.svc.cluster.local:8080" $gateway $ns)
+      "ownerLogin" $owner "issuer" $issuer "sdkImage" $site.reconcilerImage "host" (printf "%s.apps.%s" $release $root.Values.global.clusterDomain)) -}}
+{{- $companionSources = append $companionSources (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner
+      "path" "charts/saw-workspace-relay" "release" $release "values" $relay) | fromJson) -}}
+{{- end -}}
+{{- $bomValues := include "saw-users.profiles" $scope | fromYaml -}}
+{{- $_ := set $bomValues "imageOverrides" $imageOverrides -}}
+{{- $_ := set $bomValues "harnessEnabled" $harnessEnabled -}}
+{{- $appSources := dict
+      $gateway (dict "repoURL" "oci://quay.io/ai-openshell/charts/openshell"
+      "targetRevision" "sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94"
+      "path" "." "helm" (dict "releaseName" $gateway "valuesObject" $gatewayValues))
+      $bom (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-bom"
+      "release" $bom "values" $bomValues) | fromJson) -}}
+{{- $result := list $claim $namespace $deny $desired $retirementBinding -}}
+{{- range $name := list $ns $gateway $bom -}}
+{{- $meta := dict "name" $name "namespace" $argo "labels" $labels "annotations" (dict
+      "argocd.argoproj.io/sync-wave" "0" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false" "saw.redhat.com/workspace-claim" $claimName) -}}
+{{- $_ := set $meta "finalizers" (list "resources-finalizer.argocd.argoproj.io") -}}
+{{- $spec := dict "project" $root.Values.upstreamWorkspaces.project "destination" (dict "name" $root.Values.argo.destinationName "namespace" $ns)
+      "syncPolicy" (dict "automated" (dict "selfHeal" true "prune" true)
+      "syncOptions" (list "ServerSideApply=true") "retry" (dict "limit" $root.Values.argo.retryLimit)) -}}
+{{- if eq $name $ns -}}
+{{- $_ := set $spec "sources" $companionSources -}}
+{{- else -}}
+{{- $_ := set $spec "source" (index $appSources $name) -}}
+{{- end -}}
+{{- $result = append $result (dict "apiVersion" "argoproj.io/v1alpha1" "kind" "Application" "metadata" $meta "spec" $spec) -}}
+{{- end -}}
+{{- $result | toJson -}}
+{{- end -}}

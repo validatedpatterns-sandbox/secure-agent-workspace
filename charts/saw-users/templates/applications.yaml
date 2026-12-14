@@ -4,7 +4,7 @@
 {{- $apf := $user.apf | default dict }}
 {{- if and $container (or $apf.enabled $apf.enforce) }}{{ fail "APF is supported only for VM workspaces" }}{{ end }}
 {{- if and $apf.enforce (not $apf.enabled) }}{{ fail "APF enforcement needs apf.enabled first" }}{{ end }}
-{{- if and (not (include "saw-users.awaitingOwner" (dict "root" $ "user" $user))) (not (and $.Values.projection.enabled $container)) }}
+{{- if and (not (hasKey $.Values.upstreamWorkspaces.owners $user.name)) (not (include "saw-users.awaitingOwner" (dict "root" $ "user" $user))) (not (and $.Values.projection.enabled $container)) }}
 {{- if $container }}{{- $user = include "saw-users.containerUser" (dict "root" $ "user" $user) | fromJson }}{{- end }}
 {{- if and (not $container) $apf.enabled }}
 {{- $apfValues := dict "workspace" $user.name "runtimeRevision" ($apf.runtimeRevision | default "1") }}

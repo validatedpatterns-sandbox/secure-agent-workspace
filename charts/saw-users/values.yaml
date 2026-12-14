@@ -7,6 +7,15 @@
 # Set it to false when that user's Vault prefix has no web-search key.
 users: []
 
+# Operator inventory for new, explicitly approved upstream workspaces. An
+# admitted owner's intake and mode stay fixed for the lifetime of its claim.
+upstreamWorkspaces:
+  enabled: false
+  owners: {}
+  project: saw-upstream
+  portalNamespace: saw-portal
+  site: {}
+
 # Operator-owned revision pins for individual owners, in global.repoURL.
 # Each value is a full Git commit SHA; unlisted owners use global.targetRevision.
 # RHDH passes the same map through sawUsers.workspaceRevisions.

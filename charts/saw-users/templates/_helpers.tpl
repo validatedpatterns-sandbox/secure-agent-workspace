@@ -23,8 +23,15 @@ watches, not in whatever namespace this chart happens to be released into.
 {{- $seen := dict -}}
 {{- range .Values.users | default list -}}
 {{- $name := .name | default "" | toString -}}
+{{- $upstream := index $.Values.upstreamWorkspaces.owners $name -}}
+{{- if $upstream -}}
+{{- if or (ne $upstream.intake "git") (ne $upstream.mode (dig "deployment" "mode" "vm" (.values | default dict))) -}}
+{{- fail (printf "workspace %q conflicts with its approved upstream intake or mode" $name) -}}
+{{- end -}}
+{{- else -}}
 {{- if not (include "saw-users.awaitingOwner" (dict "root" $ "user" .)) -}}
 {{- include "saw-users.validateDeploymentMode" (dict "root" $ "user" .) -}}
+{{- end -}}
 {{- end -}}
 {{- if and $.Values.ownerResolution.enabled (not (has (dig "deployment" "mode" "vm" (.values | default dict)) (list "container" "kata"))) -}}
 {{- $entryValues := .values | default dict -}}
@@ -597,5 +604,5 @@ still sync. Without any container configuration the entry still fails. */}}
 {{- define "saw-users.awaitingOwner" -}}
 {{- $u := .user -}}
 {{- $configured := or .root.Values.containerDefaults (hasKey (.root.Values.containerSites | default dict) ($u.name | default "")) -}}
-{{- if and $configured (has (dig "deployment" "mode" "vm" ($u.values | default dict)) (list "container" "kata")) (not $u.ownerSubject) -}}true{{- end -}}
+{{- if and (not (hasKey .root.Values.upstreamWorkspaces.owners ($u.name | default ""))) $configured (has (dig "deployment" "mode" "vm" ($u.values | default dict)) (list "container" "kata")) (not $u.ownerSubject) -}}true{{- end -}}
 {{- end -}}

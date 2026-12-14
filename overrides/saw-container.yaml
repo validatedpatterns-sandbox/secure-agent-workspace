@@ -19,6 +19,75 @@
 projection:
   enabled: true
 
+# New-backend admission is per owner. Keep the inventory empty until the
+# target repo-server, cert-manager, runtime and network gates are qualified.
+upstreamWorkspaces:
+  enabled: false
+  owners: {}
+  # Example explicit canary entry:
+  #   pilot: {intake: git, mode: container, profile: data-science}
+  site:
+    # Set the qualified runtime image and the real site issuer and egress
+    # before admitting names. For Kata also set kataRuntimeClassDigest.
+    reconcilerImage: ""
+    oidc:
+      issuer: ""
+      # Optional private issuer trust (PEM). RHDH and the owner resolver share
+      # their own platform Keycloak trust settings.
+      caBundle: ""
+    storage:
+      gatewayClass: ""
+      reconcilerClass: ""
+      workspaceClass: ""
+      sharedClass: saw-shared
+    governanceNamespace: openshell-agents
+    gatewayRoute: false
+    companionNetwork:
+      # Shared by API policies for disjoint named workspace namespaces.
+      api: {priority: 50, to: [], port: 6443}
+      gateway: {egress: []}
+    network:
+      # Shared by supervisor policies for disjoint named workspace namespaces.
+      priority: 51
+      egress:
+        - name: dns
+          to:
+            - pods:
+                namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+                podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+          ports:
+            - portNumber: {protocol: UDP, port: 53}
+            - portNumber: {protocol: TCP, port: 53}
+            - portNumber: {protocol: UDP, port: 5353}
+            - portNumber: {protocol: TCP, port: 5353}
+      publicHTTPS: true
+    relay:
+      keycloakNamespace: saw-keycloak
+      keycloakProvisionerSecret: saw-relay-provisioner
+      # Set DNS, gateway, API and OIDC egress appropriate to the site.
+      egress: []
+    profiles:
+      data-science:
+        slots:
+          default/notebook:
+            base: notebook
+            ui: true
+            harness:
+              name: ds-default
+              digest: sha256:d4ec9daaf232b0ac5256f6f3e196f908eda2a47b5cc5914ec9d2174f0e084f01
+            image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
+          cuda-dev/cuda-sandbox:
+            base: cuda
+            ui: true
+            image: ghcr.io/validatedpatterns-sandbox/nemoclaw-sandbox@sha256:28457eec59e71eca310cd72fc4b57c71506c3fce4c30f2636a237dca85725dbd
+      custom-inference:
+        customInferenceURL: ""
+        slots:
+          default/notebook:
+            base: notebook
+            ui: true
+            image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
+
 containerDefaults:
   # OpenClaw with /sandbox searchable by OpenShift namespace UIDs, published by
   # .github/workflows/build-openclaw-image.yml. OpenClaw 2026.11.8 on the AIPCC

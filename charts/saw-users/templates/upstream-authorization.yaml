@@ -1,0 +1,67 @@
+{{- $upstream := .Values.upstreamWorkspaces -}}
+{{- if $upstream.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $upstream.project }}
+  namespace: {{ include "saw-users.argoNamespace" . }}
+  annotations: {argocd.argoproj.io/sync-wave: "-12"}
+spec:
+  sourceRepos:
+    - {{ .Values.global.repoURL | quote }}
+    - oci://quay.io/ai-openshell/charts/openshell
+  destinations:
+    {{- range $owner := keys $upstream.owners | sortAlpha }}
+    - name: {{ $.Values.argo.destinationName }}
+      namespace: saw-{{ $owner }}
+    {{- end }}
+    {{- with $upstream.site.governanceNamespace }}
+    - name: {{ $.Values.argo.destinationName }}
+      namespace: {{ . }}
+    {{- end }}
+    {{- with (dig "relay" "keycloakNamespace" "" ($upstream.site | default dict)) }}
+    - name: {{ $.Values.argo.destinationName }}
+      namespace: {{ . }}
+    {{- end }}
+  clusterResourceWhitelist:
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRoleBinding}
+    - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy}
+    - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicyBinding}
+    - {group: policy.networking.k8s.io, kind: AdminNetworkPolicy}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: saw-workspace-intake-identity
+  annotations: {argocd.argoproj.io/sync-wave: "-12"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], resources: [namespaces], operations: [UPDATE]}
+      - {apiGroups: [argoproj.io], apiVersions: [v1alpha1], resources: [applications], operations: [UPDATE]}
+  variables:
+    - name: newLabels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: named
+      expression: >-
+        ('saw.redhat.com/workspace-backend' in variables.newLabels && variables.newLabels['saw.redhat.com/workspace-backend'] == 'upstream') ||
+        ('saw.redhat.com/workspace-backend' in variables.oldLabels && variables.oldLabels['saw.redhat.com/workspace-backend'] == 'upstream')
+  validations:
+    - expression: >-
+        !variables.named || ['saw.redhat.com/workspace-backend','saw.redhat.com/workspace-intake','openshell.pattern/owner'].all(
+          field, field in variables.oldLabels && field in variables.newLabels && variables.oldLabels[field] == variables.newLabels[field])
+      message: A workspace namespace or Application cannot be adopted by a different backend, intake, or owner.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: saw-workspace-intake-identity
+  annotations: {argocd.argoproj.io/sync-wave: "-11"}
+spec:
+  policyName: saw-workspace-intake-identity
+  validationActions: [Deny]
+{{- end }}

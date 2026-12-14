@@ -1,0 +1,112 @@
+{{- $inventory := .Values.upstreamWorkspaces -}}
+{{- if $inventory.enabled -}}
+{{- $owners := dict -}}
+{{- range .Values.users -}}
+{{- $approved := index $inventory.owners .name -}}
+{{- if and $approved (eq $approved.intake "git") -}}
+{{- $_ := set $owners .name $approved.mode -}}
+{{- end -}}
+{{- end -}}
+{{- if $owners -}}
+{{- $argo := include "saw-users.argoNamespace" . -}}
+{{- $portal := $inventory.portalNamespace -}}
+{{- $ns := .Release.Namespace -}}
+{{- $name := "saw-upstream-intake-preflight" -}}
+{{- $hook := dict "argocd.argoproj.io/hook" "PreSync" "argocd.argoproj.io/hook-delete-policy" "BeforeHookCreation" "argocd.argoproj.io/sync-wave" "-10" -}}
+{{- $identity := dict "kind" "ServiceAccount" "name" $name "namespace" $ns -}}
+{{- $resources := keys $owners | sortAlpha -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}, annotations: {{ $hook | toJson }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ $name }}, annotations: {{ $hook | toJson }}}
+data:
+  preflight.py: |
+{{ .Files.Get "files/upstream-preflight.py" | indent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: {{ $ns }}-{{ $name }}, annotations: {{ $hook | toJson }}}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames:
+      {{- range $resources }}
+      - saw-{{ . }}
+      {{- end }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: {{ $ns }}-{{ $name }}, annotations: {{ $hook | toJson }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $ns }}-{{ $name }}}
+subjects: [{{ $identity | toJson }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}, namespace: {{ $argo }}, annotations: {{ $hook | toJson }}}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames:
+      {{- range $resources }}
+      - saw-claim-{{ . }}
+      - saw-retirement-{{ . }}
+      {{- end }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}, namespace: {{ $portal }}, annotations: {{ $hook | toJson }}}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames:
+      {{- range $resources }}
+      - saw-ws-{{ . }}
+      {{- end }}
+    verbs: [get]
+{{- range list $argo $portal }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $name }}, namespace: {{ . }}, annotations: {{ $hook | toJson }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{{ $identity | toJson }}]
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 120
+  template:
+    metadata: {labels: {saw.redhat.com/kubernetes-api: allow}}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: preflight
+          image: {{ .Values.projection.image | quote }}
+          command: [python3, /source/preflight.py]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          env:
+            - {name: OWNERS, value: {{ $owners | toJson | quote }}}
+            - {name: ARGO_NAMESPACE, value: {{ $argo | quote }}}
+            - {name: PORTAL_NAMESPACE, value: {{ $portal | quote }}}
+          volumeMounts: [{name: source, mountPath: /source, readOnly: true}]
+      volumes: [{name: source, configMap: {name: {{ $name }}}}]
+{{- end }}
+{{- end }}

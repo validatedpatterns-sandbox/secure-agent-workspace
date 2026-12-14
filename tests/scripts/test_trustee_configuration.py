@@ -375,14 +375,19 @@ def native_access_fixture(monkeypatch):
                                 "owner": registration["owner"], "initdataSHA256": "e" * 64}]}
     objects = {"/api/v1/namespaces/saw-alice": namespace,
                "/apis/node.k8s.io/v1/runtimeclasses/kata-cc": runtime,
+               "/api/v1/namespaces/saw-ctl-" + "1" * 16: {"metadata": {"labels": {
+                   "kubernetes.io/metadata.name": "saw-ctl-" + "1" * 16,
+                   "saw.redhat.com/runtime-owner": owner_id, "saw.redhat.com/registration": "1" * 16}}},
                "/api/v1/namespaces/saw-ctl-" + "1" * 16 + "/configmaps/saw-portal-enrollment": enrollment}
 
     class ReadOnlyAPI:
         def __init__(self):
             self.objects = objects
+            self.requests = []
 
         def request(self, method, path, body=None):
             assert method == "GET" and body is None
+            self.requests.append(path)
             return self.objects[path]
 
     objects["/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/saw-saw-alice-runtime-egress"] = {
@@ -417,6 +422,47 @@ def test_native_allowance_survives_pod_replacement_without_allowing_the_agent(mo
     assert "ipBlock" not in peer
     assert policy["spec"]["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 8080}]
     assert policy["metadata"]["annotations"]["saw.redhat.com/reviewed-source-namespace-uid"] == registration["namespaceUID"]
+
+
+def test_native_allowance_follows_the_verified_owner_control_namespace(monkeypatch):
+    import hashlib
+    access, config, api, registration, namespace, *_ = native_access_fixture(monkeypatch)
+    legacy = "saw-ctl-" + registration["registrationID"]
+    control = "saw-ctl-" + hashlib.sha256(registration["gatewayID"].encode()).hexdigest()[:20]
+    namespace["metadata"]["labels"]["saw.redhat.com/control-namespace"] = control
+    old_path, new_path = "/api/v1/namespaces/" + legacy, "/api/v1/namespaces/" + control
+    api.objects[new_path] = api.objects.pop(old_path)
+    api.objects[new_path]["metadata"]["labels"]["kubernetes.io/metadata.name"] = control
+    api.objects[new_path + "/configmaps/saw-portal-enrollment"] = api.objects.pop(
+        old_path + "/configmaps/saw-portal-enrollment")
+    policy = access.native_allowance(config, api, registration)
+    assert policy["metadata"]["name"].endswith(registration["registrationID"])
+    assert new_path + "/configmaps/saw-portal-enrollment" in api.requests
+    assert not any(path.startswith(old_path) for path in api.requests)
+
+
+@pytest.mark.parametrize("control", ["trustee-system", "saw-ctl-" + "a" * 20, "", "../../secrets"])
+def test_native_allowance_cannot_redirect_enrollment_reads_with_a_namespace_label(monkeypatch, control):
+    access, config, api, registration, namespace, *_ = native_access_fixture(monkeypatch)
+    namespace["metadata"]["labels"]["saw.redhat.com/control-namespace"] = control
+    with pytest.raises(bridge.BridgeError, match="control namespace"):
+        access.native_allowance(config, api, registration)
+    assert not any("saw-portal-enrollment" in path for path in api.requests)
+
+
+@pytest.mark.parametrize("failure", ["foreign-owner", "foreign-registration", "wrong-name", "retiring"])
+def test_native_allowance_requires_owned_control_namespace_before_reading_enrollment(monkeypatch, failure):
+    access, config, api, registration, *_ = native_access_fixture(monkeypatch)
+    control = api.objects["/api/v1/namespaces/saw-ctl-" + registration["registrationID"]]["metadata"]
+    if failure == "retiring":
+        control["deletionTimestamp"] = "now"
+    else:
+        label = {"foreign-owner": "saw.redhat.com/runtime-owner", "foreign-registration": "saw.redhat.com/registration",
+                 "wrong-name": "kubernetes.io/metadata.name"}[failure]
+        control["labels"][label] = "foreign"
+    with pytest.raises(bridge.BridgeError, match="control namespace ownership"):
+        access.native_allowance(config, api, registration)
+    assert not any("saw-portal-enrollment" in path for path in api.requests)
 
 
 @pytest.mark.parametrize("failure", ["missing-rule", "wrong-namespace", "wrong-port", "wrong-pods", "after-deny", "agent-source"])

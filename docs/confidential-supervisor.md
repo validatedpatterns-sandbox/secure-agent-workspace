@@ -298,6 +298,12 @@ The helper checks the canonical registration resource, measured approval,
 namespace UID/ownership, RuntimeClass UID/placement, immutable enrollment and
 completed KBS rollout. It renders a separate policy allowing only that
 namespace's managed supervisor Pods for the selected gateway on TCP 8080.
+Enrollment discovery follows the runtime namespace's
+`saw.redhat.com/control-namespace` label, restricted to the gateway's owner-based
+control namespace or its legacy `saw-ctl-<registrationID>` namespace. Missing
+labels retain the legacy path. The helper verifies the selected control
+namespace's installation/registration ownership and refuses a retiring or
+unrelated namespace; it never searches other namespaces for an enrollment.
 Ordinary agent Pods do not match. Verify that OVN identifies native traffic as
 the originating Pod before selecting this mode. Review the result and recheck
 the namespace UID immediately before applying it. Remove the policy before

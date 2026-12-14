@@ -1,0 +1,24 @@
+# Kata on a single-node cluster (one schedulable control-plane node, no
+# confidential hardware). The sandboxed containers operator installs the Kata
+# runtime on the master pool there, and its own `kata` RuntimeClass selects
+# the master node; saw-kata's RuntimeClass selects the kata-oc worker pool,
+# which such a cluster doesn't have. This points saw-kata at the master node
+# (null removes the chart's kata-oc selector). Nothing else changes, so the
+# node does not reboot when Kata is already installed.
+#
+# For confidential containers on a single node use
+# confidential-single-node.example.yaml instead (it also needs Node Feature
+# Discovery's runtime.kata label).
+#
+# Load it for the saw-kata application, for example in values-prod.yaml:
+#   saw-kata:
+#     extraValueFiles:
+#       - /overrides/kata-single-node.example.yaml
+# and name the node in each Kata user's site (overrides/saw-users.yaml):
+#   containerSites:
+#     <user>:
+#       singleNodeKata: {nodeName: <node>}
+runtimeClass:
+  nodeSelector:
+    node-role.kubernetes.io/kata-oc: null
+    node-role.kubernetes.io/master: ""

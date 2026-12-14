@@ -295,15 +295,23 @@ history kept outside the workspace, see
 
 ### Kata workspace
 
-Kata workspaces are container workspaces that run in OpenShift sandboxed
-containers: the agent and its supervisor each get their own Kata VM.
+Kata workspaces are container workspaces where the agent and its supervisor
+each run in their own Kata VM. They need workers with KVM (bare metal or nested
+virtualization).
 
-1. Turn on the Kata runtime for the cluster's workers. The pattern already
-   installs the OpenShift sandboxed containers operator; enabling the
-   `saw-kata` application reboots the workers once. See
-   [Prepare OpenShift sandboxed containers](docs/kata-workspaces.md#prepare-openshift-sandboxed-containers).
-   It also creates the `saw-kata` RuntimeClass the workspaces run in; on
-   demo clusters (`autoApprove`) users are bound to it automatically.
+1. Turn on Kata once per cluster. Each worker reboots once:
+
+   ```bash
+   make kata-enable
+   ```
+
+   Wait until it reports ready before adding Kata users. The workers reboot
+   one at a time, which takes about 20 to 40 minutes:
+
+   ```bash
+   make kata-status
+   ```
+
 2. Follow the [container workspace](#container-workspace) steps, with
    `mode: kata`:
 
@@ -311,6 +319,8 @@ containers: the agent and its supervisor each get their own Kata VM.
        values:
          deployment: {mode: kata}
    ```
+
+Details: [Kata workspaces](docs/kata-workspaces.md).
 
 ### Remove a user or start over
 

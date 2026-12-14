@@ -10,11 +10,11 @@ include Makefile-quickstart
 # reuse an existing class or enable HPP. See scripts/storage-class-check.sh.
 # saw-init adds the container-mode checks when overrides/saw-users.yaml has
 # container or kata users (scripts/saw-init.sh).
-pattern-install: saw-init
+install: saw-init
 
 # Bootstrap stock GitOps before the framework selects its Argo CD namespace.
 .PHONY: prepare-gitops
 prepare-gitops:
 	@$(ANSIBLE_RUN) ansible/playbooks/saw-gitops-bootstrap.yaml
 
-pattern-install operator-deploy: prepare-gitops
+install operator-deploy: prepare-gitops

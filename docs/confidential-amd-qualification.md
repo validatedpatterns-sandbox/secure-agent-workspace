@@ -82,6 +82,14 @@ supervisor blueprint and guest policy. Measure the exact bootstrap, runtime
 profile, TLS CA and KBS origin. Review the artifact-derived firmware references
 and `initData`, then publish its registration-scoped approval through Vault/ESO.
 
+Provision any explicitly configured public OIDC trust bundle first. When
+`stack.gateway.values.oidc.caConfigMap` names a ConfigMap, that ConfigMap must
+exist in the fresh runtime namespace with key `ca.crt`. Verify the CA fingerprint,
+issuer hostname and discovery document before using it. The gateway chart
+mounts this administrator-provided bundle; it does not create it. A missing
+bundle leaves the gateway waiting for its volume and correctly blocks boundary
+approval. The relay's separate `caBundle` setting does not create this ConfigMap.
+
 Keep the existing bridge checks, API-only egress, Restricted TLS, resource limit
 and deny-by-default policy. If the three-resource limit is already occupied,
 review retirement of an obsolete test mapping; do not raise the limit or discard
@@ -166,7 +174,12 @@ python3 tools/confidential/snp-vcek.py package --directory new-cache \
 Use independently verified AMD trust anchors; record their source revision and
 fingerprints. Import the public certificate JSON through the authenticated
 Vault writer without putting its token on argv. Apply the reviewed generated
-`snpVcekSecrets` values so ESO supplies the per-identity caches. Observe both
+`snpVcekSecrets` values so ESO supplies the per-identity caches. Check the
+configuration SecretStore's public Vault auth role and grant it read access to
+each exact public cache path. Preserve its existing reference paths, and add
+no provider access or wildcard. A reference-only role otherwise returns 403
+for the new collateral even when Vault contains the correct certificate.
+Observe both
 the Secret contents' public certificate hashes and the mounted paths in the
 completed KBS rollout. Merely creating Vault data is insufficient.
 

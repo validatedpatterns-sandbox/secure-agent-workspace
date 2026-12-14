@@ -159,14 +159,25 @@ Do not invent PCR claims for an evidence format that does not contain them, or
 automatically approve values observed in an untrusted guest.
 
 For offline SNP, `tools/confidential/snp-vcek.py` provides `collect`, `download`
-and `package` commands. Select nodes explicitly and supply the approved chip
-count, including all relevant sockets. Collection fails if the host tool cannot
-return every required chip; there is no all-node fallback. Download requires
+and `package` commands. Select nodes explicitly and supply the approved
+endorsement identity count, accounting for every eligible host and socket.
+The physical socket count and firmware identity count can differ; establish
+the platform's endorsement model before choosing `--expected-chips`.
+Collection fails if it cannot return every required identity; there is no
+all-node fallback. Download requires
 independently verified AMD ARK/ASK files. Packaging checks chain signatures,
 chip IDs, TCB extensions and certificate hashes. Import its public certificate
 JSON into Vault. The generated `snpVcekSecrets` values use Base64 decoding in
 ESO and mount a separate cache per hardware ID. Trustee independently verifies
 the report, certificate chain, chip ID and TCB at release time.
+
+The configuration SecretStore's Vault identity needs `read` on each exact
+`<KV mount>/data/<snpVcekSecrets[].vaultPath>` for KV v2. An identity restricted
+to the reference bundle cannot also fetch a newly added collateral path.
+Review and grant only the named public-certificate paths; provider paths and
+wildcard access are unnecessary. Confirm ESO is Ready and the decoded
+`vcek.der` hash matches the verified package before enabling offline mode.
+A Vault 403 is a missing prerequisite, not evidence of attestation denial.
 
 Connected TDX uses Intel PCS. Offline TDX also needs the quote-generation
 platform's PCK provisioning; use `tools/confidential/dcap-pck.py --help` for its

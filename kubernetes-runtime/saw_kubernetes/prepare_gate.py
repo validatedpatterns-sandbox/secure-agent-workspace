@@ -33,11 +33,12 @@ def verify(directory, files, model_selector=False, browser=False):
 
 
 def publish(root, identity, receipt_key=None, *, model=None, generation=None, browser=False, harness_rules=(),
-            model_settings=None):
+            model_settings=None, allow_model_selector=False):
     assets = Path(shared.__file__).parent
     files, _, digest, _ = shared.tool_gate_bundle(assets, identity, receipt_key, harness_rules)
     target = root / "bundle"
-    publish_tree(root, target, files, model_selector=model is not None, browser=browser, replace=True)
+    publish_tree(root, target, files, model_selector=model is not None or allow_model_selector,
+                 browser=browser, replace=True)
     if model is not None:
         publish_model(root, target, model, generation, model_settings)
     return digest
@@ -127,7 +128,7 @@ def model_settings(raw):
     return settings
 
 
-def publish_model(root, target, model, generation, settings=None):
+def publish_model(root, target, model, generation, settings=None, *, before_write=None):
     """Fence concurrent or replayed GitOps Jobs on the per-sandbox gate volume.
 
     `settings` (a profile that reads model settings) is published with the
@@ -152,6 +153,8 @@ def publish_model(root, target, model, generation, settings=None):
                     raise ValueError("conflicting model at the same generation")
                 if not upgrade:
                     return
+        if before_write is not None:
+            before_write()
         with tempfile.NamedTemporaryFile(dir=root, mode="w", delete=False) as tmp:
             try:
                 json.dump(selected, tmp)
@@ -191,6 +194,7 @@ if __name__ == "__main__":
     parser.add_argument("--model")
     parser.add_argument("--model-generation",type=int)
     parser.add_argument("--model-settings", type=json.loads)
+    parser.add_argument("--allow-model-selector", action="store_true")
     receipt = parser.add_mutually_exclusive_group()
     receipt.add_argument("--receipt-key")
     receipt.add_argument("--writer-service")
@@ -205,8 +209,9 @@ if __name__ == "__main__":
     if args.harness:
         from .harness import tool_rules
         rules = tool_rules(publish_harness(Path("/volume"), Path("/bom"), *args.harness))
-    result = publish(Path("/volume"), shared.tool_gate_identity(args.owner, args.subject, args.workspace, args.sandbox), args.receipt_key, model=args.model, generation=args.model_generation, browser=bool(args.browser_proof), harness_rules=rules,
-                     model_settings=args.model_settings)
+    result = publish(Path("/volume"), shared.tool_gate_identity(args.owner, args.subject, args.workspace, args.sandbox),
+                     args.receipt_key, model=args.model, generation=args.model_generation, browser=bool(args.browser_proof),
+                     harness_rules=rules, model_settings=args.model_settings, allow_model_selector=args.allow_model_selector)
     if args.browser_proof:
         publish_browser_proof(Path("/volume/bundle"), Path(args.browser_proof).read_bytes())
     print(result)

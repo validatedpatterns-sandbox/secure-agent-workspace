@@ -6,9 +6,9 @@ import subprocess
 
 import pytest
 
-from saw_kubernetes.compiler import ContractError, compile_profile
+from saw_kubernetes.compiler import ContractError, compile_profile, compile_profile_files
 from saw_kubernetes.reconcile import Reconciler
-from .test_runtime import FakeGateway, mutate, sandbox, source
+from .test_runtime import FakeGateway, flat_profile, mutate, sandbox, source
 
 
 def agent(source, kind="openai", model="gpt-4.1-mini-2025-04-14"):
@@ -62,6 +62,21 @@ def test_openclaw_reads_its_key_from_the_openshell_placeholder(source):
     assert command[-1] == "gpt-4.1-mini-2025-04-14"
     assert "OPENAI_API_KEY" in command[2]
     assert "loopback" in command[2]
+
+
+def test_local_audit_model_selector_requires_mounted_opt_in(source):
+    agent(source)
+    gate = {"ownerLogin": "alice", "localAudit": True, "modelSelector": True,
+            "trusted": {"claimName": "saw-gate-test", "uid": "gate-uid", "readOnly": True},
+            "audit": {"claimName": "saw-audit-test", "uid": "audit-uid", "readOnly": False}}
+    source[1]["bindings"]["default/toolbox"]["toolGate"] = gate
+    with pytest.raises(ContractError, match="mutable model requires a trusted gate"):
+        compile_profile(*source)
+    plan = compile_profile_files(flat_profile(source), source[1], allow_local_audit_model_selector=True)
+    assert plan["workspaces"][0]["sandboxes"][0]["spec"]["command"][-1] == "model-from-gate"
+    del gate["localAudit"]
+    with pytest.raises(ContractError, match="mutable model requires a trusted gate"):
+        compile_profile_files(flat_profile(source), source[1], allow_local_audit_model_selector=True)
 
 
 def test_openclaw_launcher_keeps_temp_files_outside_the_workspace(source, tmp_path):

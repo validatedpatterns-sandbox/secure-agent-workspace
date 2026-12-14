@@ -35,6 +35,20 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/kubeconform" /usr/local/bin/kubeconform
       - name: Validate deployment and dependencies
         run: make test-dependencies
+      - name: Verify the pinned upstream OpenShell chart and SAW companions
+        run: |
+          set -euo pipefail
+          read -r repository version expected_digest < <(uv run --locked python -c \
+            'from scripts.ci.check_upstream_openshell import CHART_OCI, CHART_VERSION, MANIFEST_DIGEST; print(CHART_OCI, CHART_VERSION, MANIFEST_DIGEST)')
+          pull_output=$(helm pull "$repository" --version "$version" --destination "$RUNNER_TEMP" 2>&1)
+          printf '%s\n' "$pull_output"
+          test "$(awk '/^Digest: / {print $2}' <<< "$pull_output")" = "$expected_digest"
+          archive="$RUNNER_TEMP/openshell-$version.tgz"
+          for mode in container kata; do
+            uv run --locked python scripts/ci/check_upstream_openshell.py --chart "$archive" --mode "$mode"
+          done
+          SAW_UPSTREAM_OPENSHELL_CHART="$archive" uv run --locked python -m pytest -q \
+            tests/charts/test_upstream_openshell_helm.py tests/charts/test_upstream_mounted_contract.py
       - name: Validate optional Trustee pattern selection and propagation
         run: |
           helm pull clustergroup --repo https://charts.validatedpatterns.io \

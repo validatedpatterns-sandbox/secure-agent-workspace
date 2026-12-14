@@ -127,6 +127,8 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
     if name == "saw-kubernetes-controller":
         return ["--namespace", "saw-ci-trusted", "-f",
                 str(ROOT / "tests/fixtures/saw-kubernetes-controller-values.yaml")]
+    if name == "saw-container-workspace":
+        return ["--namespace", "saw-pilot"]
     if name == "saw-workspace-relay":
         return ["--namespace", "saw-ci-ui", "-f",
                 str(ROOT / "tests/fixtures/saw-workspace-relay-values.yaml")]

@@ -1,4 +1,21 @@
-{{- if and .Values.enabled .Values.subject }}
+{{- if and .Values.enabled .Values.namedWorkspace }}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ .Release.Name }}, namespace: {{ .Release.Namespace }}}
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ .Release.Name }}-relay-egress, namespace: {{ .Release.Namespace }}}
+spec:
+  podSelector: {matchLabels: {app: {{ .Release.Name }}, role: relay}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: {{ .Values.gateway }}}}
+      ports: [{protocol: TCP, port: 8080}]
+{{ toYaml (required "reviewed relay issuer and DNS egress required" .Values.egress) | indent 4 }}
+{{- else if and .Values.enabled .Values.subject }}
 {{- $v := .Values }}{{- $n := .Release.Name }}{{- $ui := .Release.Namespace }}
 {{- $shared := eq $ui $v.trustedNamespace }}
 {{- $binder := ternary (printf "%s-bind" $n) $n $shared }}

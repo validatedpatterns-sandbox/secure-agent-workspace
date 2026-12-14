@@ -22,6 +22,7 @@ def write(path, data):
 
 def refresh():
     cfg = json.loads(Path("/config/relay.json").read_text())
+    expected_subject = Path("/relay-subject/subject").read_text().strip() if cfg.get("namedWorkspace") else cfg["subject"]
     issuer = cfg["issuer"]
     secret = Path("/credential/client-secret").read_text()
     request = Request(issuer + "/protocol/openid-connect/token", data=urlencode({
@@ -32,14 +33,15 @@ def refresh():
     part = token.split(".")[1]
     c = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
     audiences = c["aud"] if isinstance(c["aud"],list) else [c["aud"]]
-    if (c["sub"] != cfg["subject"] or c["iss"] != issuer or c["azp"] != cfg["clientID"]
+    if (not expected_subject or c["sub"] != expected_subject or c["iss"] != issuer or c["azp"] != cfg["clientID"]
             or set(audiences) != {cfg["audience"]}
             or set(c.get("realm_access",{}).get("roles",[])) != {"openshell-user"}
             or c.get("resource_access") or int(c["exp"]) - time.time() < 30):
         raise ValueError("unexpected relay claims")
     directory = Path("/session/openshell/gateways/relay")
     (directory/"mtls").mkdir(parents=True,exist_ok=True)
-    (directory/"mtls/ca.crt").write_bytes(Path("/config/ca.crt").read_bytes())
+    trust = Path("/gateway-ca/ca.crt") if cfg.get("namedWorkspace") else Path("/config/ca.crt")
+    (directory/"mtls/ca.crt").write_bytes(trust.read_bytes())
     write(directory/"metadata.json", {"name":"relay","gateway_endpoint":cfg["gatewayEndpoint"],"is_remote":False,
           "gateway_port":0,"auth_mode":"oidc","oidc_issuer":issuer,"oidc_client_id":cfg["clientID"],
           "oidc_audience":cfg["audience"],"oidc_scopes":"openid"})

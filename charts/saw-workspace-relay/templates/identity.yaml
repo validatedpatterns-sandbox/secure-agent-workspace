@@ -6,7 +6,10 @@
 {{- $credentials := include "relay.credentialsSecret" . }}
 {{- $revision := dict "values" $v "namespace" $ui "credentials" $credentials "script" (.Files.Get "files/identity.py") | toJson | sha256sum | trunc 10 }}
 {{- $script := printf "%s-identity-%s" $n $revision }}
-{{- if or (eq $ui $v.keycloakNamespace) (eq $ui $v.gatewayNamespace) (not (hasPrefix "https://" $v.issuer)) (not $v.clientID) (not $v.workspace) (not $v.installationID) }}{{ fail "UI namespace outside the runtime and Keycloak, HTTPS issuer and explicit client/workspace scope required" }}{{ end }}
+{{- $namedID := include "relay.namedID" . }}
+{{- $publicMap := ternary (printf "saw-relay-subject-%s" $namedID) ($v.publicSubjectMap | default "saw-portal-relay-subject") $v.namedWorkspace }}
+{{- if or (eq $ui $v.keycloakNamespace) (and (not $v.namedWorkspace) (eq $ui $v.gatewayNamespace)) (not (hasPrefix "https://" $v.issuer)) (not $v.clientID) (not $v.workspace) (not $v.installationID) }}{{ fail "relay needs a separate Keycloak namespace, HTTPS issuer and explicit client/workspace scope" }}{{ end }}
+{{- if and $v.namedWorkspace (or (ne $ui $v.gatewayNamespace) (ne $ui $v.trustedNamespace) (ne $v.installationID $ui) (ne $n (printf "ui-%s" $namedID)) (ne $v.clientID (printf "saw-relay-%s" $namedID)) (not (regexMatch "^saw-[a-z0-9][-a-z0-9]*$" $ui)) (not $v.sandbox)) }}{{ fail "named relay requires deterministic namespace and slot identity" }}{{ end }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -40,6 +43,9 @@ metadata:
   name: {{ $n }}-registration-state
   namespace: {{ $v.keycloakNamespace }}
   labels: {saw.redhat.com/runtime-owner: {{ $v.installationID | quote }}}
+  {{- if $v.namedWorkspace }}
+  annotations: {argocd.argoproj.io/sync-options: 'Prune=false,Delete=false'}
+  {{- end }}
 type: Opaque
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -80,12 +86,36 @@ data:
   {{- end }}
   identity.py: |
 {{ .Files.Get "files/identity.py" | indent 4 }}
-{{- if $v.publishSubject }}
+{{- if or $v.publishSubject $v.namedWorkspace }}
+{{- if $v.namedWorkspace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $publicMap }}
+  namespace: {{ $ui }}
+  labels: {saw.redhat.com/runtime-owner: {{ $ui }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: {{ $n }}-workspace-identity}
+rules: [{apiGroups: [""], resources: [namespaces], resourceNames: [{{ $ui }}], verbs: [get]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: {{ $n }}-workspace-identity}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $n }}-workspace-identity}
+subjects: [{kind: ServiceAccount, name: {{ $n }}-identity, namespace: {{ $v.keycloakNamespace }}}]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: {{ $n }}-public-subject, namespace: {{ $v.trustedNamespace }}}
-rules: [{apiGroups: [""], resources: [configmaps], resourceNames: [{{ $v.publicSubjectMap | default "saw-portal-relay-subject" }}], verbs: [get, patch]}]
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [{{ $publicMap }}], verbs: [get, patch]}
+  {{- if $v.namedWorkspace }}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-owner-subject], verbs: [get]}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -134,12 +164,16 @@ spec:
         - {name: DELETE_BOUND_CLIENT, value: "true"}
         - {name: REGISTRATION, value: {{ $v.cleanupRegistration | quote }}}
         {{- end }}
-        {{- if and $v.publishSubject (eq $action "create") }}
-        - {name: PUBLIC_SUBJECT_MAP, value: {{ $v.publicSubjectMap | default "saw-portal-relay-subject" }}}
+        {{- if and (or $v.publishSubject $v.namedWorkspace) (eq $action "create") }}
+        - {name: PUBLIC_SUBJECT_MAP, value: {{ $publicMap }}}
         - {name: PUBLIC_SUBJECT_NAMESPACE, value: {{ $v.trustedNamespace }}}
         {{- with $v.workspaceRegistration }}
         - {name: PUBLIC_REGISTRATION, value: {{ . | quote }}}
         {{- end }}
+        {{- end }}
+        {{- if $v.namedWorkspace }}
+        - {name: NAMED_WORKSPACE, value: "true"}
+        - {name: SANDBOX, value: {{ $v.sandbox | quote }}}
         {{- end }}
         - {name: RUNTIME_NAMESPACE, value: {{ $v.gatewayNamespace | quote }}}
         - {name: PROOF_NAME, value: {{ $n }}-browser-proof}

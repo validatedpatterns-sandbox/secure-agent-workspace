@@ -55,6 +55,34 @@ def valid_publication(namespace, name, client_id, runtime, registration=None):
     return (name == "saw-portal-relay-subject" and suffix == registration) or name == "saw-portal-relay-" + suffix
 
 
+def named_relay_slot(namespace, workspace, sandbox, client_id):
+    dns = r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?"
+    if not re.fullmatch(r"saw-" + dns, namespace) or any(not re.fullmatch(dns, value) for value in (workspace, sandbox)):
+        raise RuntimeError("invalid named relay placement")
+    slot_hash = sha256(f"{namespace}/{workspace}/{sandbox}".encode()).hexdigest()[:16]
+    if client_id != f"saw-relay-{slot_hash}":
+        raise RuntimeError("invalid named relay client")
+    return slot_hash
+
+
+def validate_named_owner(api_options, issuer, namespace, workspace, sandbox, name, client_id):
+    slot_hash = named_relay_slot(namespace, workspace, sandbox, client_id)
+    if name != f"saw-relay-subject-{slot_hash}":
+        raise RuntimeError("invalid named relay publication")
+    address = f"https://kubernetes.default.svc/api/v1/namespaces/{namespace}"
+    current = api(address, **api_options)
+    binding = api(address + "/configmaps/saw-owner-subject", **api_options)
+    uid = current["metadata"]["uid"]
+    owner = binding.get("data", {})
+    if (current.get("metadata", {}).get("deletionTimestamp") or binding.get("metadata", {}).get("deletionTimestamp")
+            or binding.get("metadata", {}).get("annotations", {}).get("saw.redhat.com/owner-resolution") != "resolved"
+            or not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", uid)
+            or owner.get("namespaceUID") != uid or owner.get("issuer") != issuer
+            or not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", owner.get("subject", ""))):
+        raise RuntimeError("named relay owner binding is unresolved or foreign")
+    return uid, owner["subject"]
+
+
 def main():
     issuer = os.environ["ISSUER"].rstrip("/")
     base, realm = issuer.rsplit("/realms/", 1)
@@ -63,6 +91,9 @@ def main():
     if not realm or realm == "master":
         raise RuntimeError("a dedicated workspace realm is required")
     deleting = os.environ.get("DELETE_BOUND_CLIENT") == "true"
+    named = os.environ.get("NAMED_WORKSPACE") == "true"
+    if deleting and (named or cid != "saw-portal-" + os.environ["REGISTRATION"]):
+        raise RuntimeError("refusing foreign client deletion")
     if not deleting and (credential/"issuer").read_text().strip().rstrip("/") != issuer:
         raise RuntimeError("provisioning credential belongs to a different issuer")
     marker = os.environ["INSTALLATION"] + "/" + os.environ["WORKSPACE"]
@@ -75,6 +106,15 @@ def main():
     def secret(method="GET", body=None):
         return api(address, method=method, token=(sa/"token").read_text(), ca=str(sa/"ca.crt"), body=body, patch=bool(body))
     opts = dict(token=(sa/"token").read_text(), ca=str(sa/"ca.crt"))
+    namespace_uid = None
+    owner_subject = None
+    if named:
+        namespace = os.environ["RUNTIME_NAMESPACE"]
+        if namespace != os.environ["UI_NAMESPACE"] or namespace != os.environ["INSTALLATION"]:
+            raise RuntimeError("invalid named relay identity")
+        namespace_uid, owner_subject = validate_named_owner(opts, issuer, namespace, os.environ["WORKSPACE"],
+                                                           os.environ["SANDBOX"], os.environ["PUBLIC_SUBJECT_MAP"], cid)
+        marker = f"{namespace_uid}/{os.environ['WORKSPACE']}/{os.environ['SANDBOX']}"
     state_url = ("https://kubernetes.default.svc/api/v1/namespaces/" + os.environ["PROVISIONER_NAMESPACE"]
                  + "/secrets/" + os.environ["REGISTRATION_STATE"])
     state = api(state_url, **opts)
@@ -85,9 +125,9 @@ def main():
     if registration_token and (state["data"].get("issuer") != base64.b64encode(issuer.encode()).decode()
                                or state["data"].get("attempt") != base64.b64encode(cid.encode()).decode()):
         raise RuntimeError("client registration receipt belongs to a different issuer or client")
+    if named and state.get("data", {}).get("attempt") and state["data"].get("namespace-uid") != base64.b64encode(namespace_uid.encode()).decode():
+        raise RuntimeError("named relay client receipt belongs to a different namespace instance")
     if deleting:
-        if cid != "saw-portal-" + os.environ["REGISTRATION"]:
-            raise RuntimeError("refusing foreign client deletion")
         if not registration_token:
             if state.get("data", {}).get("attempt"):
                 raise RuntimeError("ambiguous client create: restore its registration receipt")
@@ -97,7 +137,7 @@ def main():
         except HTTPError as exc:
             if exc.code != 404:
                 raise
-        print("registration-scoped relay client removed")
+        print("Bound relay client removed.")
         return
     obj = secret()
     if obj["metadata"]["labels"].get("saw.redhat.com/runtime-owner") != os.environ["INSTALLATION"]:
@@ -138,9 +178,11 @@ def main():
                         defaultClientScopes=["basic", "saw-workspace-relay"], attributes={"saw.scope":marker})
         if state.get("data", {}).get("attempt"):
             raise RuntimeError("previous client creation may have committed; operator recovery required")
+        attempt = {"attempt": cid, "issuer": issuer}
+        if named:
+            attempt["namespace-uid"] = namespace_uid
         state = api(state_url, method="PATCH", patch=True, **opts, body={
-            "metadata":{"resourceVersion":state["metadata"]["resourceVersion"]},
-            "stringData":{"attempt":cid, "issuer":issuer}})
+            "metadata":{"resourceVersion":state["metadata"]["resourceVersion"]}, "stringData": attempt})
         try:
             created = api(registration_url, method="POST", token=token, body=settings)
         except HTTPError as exc:
@@ -170,10 +212,16 @@ def main():
     if (c["azp"] != cid or c["iss"] != issuer or set(aud) != {os.environ["AUDIENCE"]}
             or set(c.get("realm_access",{}).get("roles",[])) != {"openshell-user"} or c.get("resource_access")):
         raise RuntimeError("unexpected relay token scope")
+    if named and sub == owner_subject:
+        raise RuntimeError("relay and workspace owner require distinct identities")
     if public_ns := os.environ.get("PUBLIC_SUBJECT_NAMESPACE"):
         name=os.environ.get("PUBLIC_SUBJECT_MAP","saw-portal-relay-subject")
-        if not valid_publication(public_ns, name, cid, os.environ["RUNTIME_NAMESPACE"],
-                                  os.environ.get("PUBLIC_REGISTRATION")):
+        if named:
+            if public_ns != namespace or validate_named_owner(opts, issuer, namespace, os.environ["WORKSPACE"],
+                                                             os.environ["SANDBOX"], name, cid) != (namespace_uid, owner_subject):
+                raise RuntimeError("named relay owner changed during provisioning")
+        elif not valid_publication(public_ns, name, cid, os.environ["RUNTIME_NAMESPACE"],
+                                   os.environ.get("PUBLIC_REGISTRATION")):
             raise RuntimeError("invalid registration identity")
         path="https://kubernetes.default.svc/api/v1/namespaces/"+public_ns+"/configmaps/"+name
         opts=dict(token=(sa/"token").read_text(),ca=str(sa/"ca.crt"))

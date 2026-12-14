@@ -1,4 +1,5 @@
 import shutil
+from base64 import b64encode
 from hashlib import sha256
 from runpy import run_path
 import socket
@@ -27,6 +28,45 @@ def test_public_identity_binding_is_scoped_to_the_registration_and_owner():
     assert not check(stable, name, client, "saw-alice")
     assert not check(stable, name, client, "saw-bob", registration)
     assert not check(stable, name, client, "saw-alice", "fedcba9876543210")
+
+
+def test_legacy_registration_cleanup_uses_its_own_keycloak_token(monkeypatch, tmp_path):
+    main = run_path(str(CHART / "files/identity.py"))["main"]
+    registration = "0123456789abcdef"
+    client = f"saw-portal-{registration}"
+    issuer = "https://kc.example.test/realms/openshell"
+    for key, value in {
+        "ISSUER": issuer, "CLIENT_ID": client, "REGISTRATION": registration,
+        "INSTALLATION": "saw-ctl-legacy", "WORKSPACE": "default",
+        "UI_NAMESPACE": "saw-ui", "RELAY_CREDENTIALS_SECRET": "relay-secret",
+        "PROVISIONER_NAMESPACE": "keycloak", "REGISTRATION_STATE": "relay-registration-state",
+        "DELETE_BOUND_CLIENT": "true", "NAMED_WORKSPACE": "false",
+    }.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "token").write_text("synthetic-kubernetes-token")
+    calls = []
+
+    def api(url, *, method="GET", token, **_):
+        calls.append((method, url, token))
+        if method == "GET":
+            return {"metadata": {"labels": {"saw.redhat.com/runtime-owner": "saw-ctl-legacy"}},
+                    "data": {key: b64encode(value.encode()).decode() for key, value in {
+                        "registration-token": "synthetic-client-token", "issuer": issuer, "attempt": client,
+                    }.items()}}
+
+    monkeypatch.setitem(main.__globals__, "Path", lambda _: tmp_path)
+    monkeypatch.setitem(main.__globals__, "api", api)
+    main()
+    assert calls == [
+        ("GET", "https://kubernetes.default.svc/api/v1/namespaces/keycloak/secrets/relay-registration-state",
+         "synthetic-kubernetes-token"),
+        ("DELETE", f"{issuer}/clients-registrations/default/{client}", "synthetic-client-token"),
+    ]
+    calls.clear()
+    monkeypatch.setenv("NAMED_WORKSPACE", "true")
+    with pytest.raises(RuntimeError, match="refusing foreign client deletion"):
+        main()
+    assert calls == []
 
 
 @pytest.mark.parametrize("ca_bundle", ["", "public-issuer-ca-pem"])
@@ -217,3 +257,40 @@ def test_identity_creation_waits_for_its_registrar_secret():
     from pathlib import Path
     source = (Path(__file__).resolve().parents[2] / "charts/saw-workspace-relay/templates/identity.yaml").read_text()
     assert re.search(r'activeDeadlineSeconds: \{\{ if eq \$action "delete" \}\}300\{\{ else \}\}1800\{\{ end \}\}', source)
+
+
+def test_named_relay_uses_owner_uid_fenced_subject_and_no_admin_binding():
+    namespace = "saw-alice"
+    suffix = sha256(b"saw-alice/default/openclaw").hexdigest()[:16]
+    values = {
+        "enabled": True, "namedWorkspace": True, "clientID": f"saw-relay-{suffix}",
+        "keycloakNamespace": "kc", "keycloakProvisionerSecret": "kc-admin",
+        "issuer": "https://kc.example.test/realms/openshell", "trustedNamespace": namespace,
+        "gatewayNamespace": namespace, "installationID": namespace, "gateway": f"{namespace}-gateway",
+        "gatewayEndpoint": f"https://{namespace}-gateway.{namespace}.svc.cluster.local:8080",
+        "workspace": "default", "sandbox": "openclaw", "host": "alice.apps.example.test",
+        "egress": [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kc"}}}],
+                    "ports": [{"port": 443}]}],
+    }
+
+    def render():
+        result = subprocess.run(["helm", "template", f"ui-{suffix}", str(CHART), "-n", namespace, "-f", "-"],
+                                input=yaml.safe_dump(values), capture_output=True, text=True, check=True)
+        return {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(result.stdout) if doc}
+
+    docs = render()
+    slot_map = f"saw-relay-subject-{suffix}"
+    assert ("ConfigMap", slot_map) in docs
+    role = docs["Role", f"ui-{suffix}-public-subject"]
+    assert role["rules"] == [
+        {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": [slot_map], "verbs": ["get", "patch"]},
+        {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["saw-owner-subject"], "verbs": ["get"]},
+    ]
+    assert all("-admin-session" not in name and "-bind" not in name for _, name in docs)
+    receipt = docs["Secret", f"ui-{suffix}-registration-state"]
+    assert receipt["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false"
+    pod = docs["Deployment", f"ui-{suffix}"]["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert {"name": "gateway-ca", "secret": {
+        "secretName": f"{namespace}-gateway-public-ca", "items": [{"key": "ca.crt", "path": "ca.crt"}],
+    }} in pod["volumes"]

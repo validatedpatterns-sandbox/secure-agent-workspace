@@ -1,6 +1,8 @@
 import hashlib
 import json
+import re
 import runpy
+from ast import literal_eval
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -58,6 +60,12 @@ def test_named_forms_work_without_a_legacy_site(tmp_path, mode):
 def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutations(tmp_path, monkeypatch, mode):
     config = upstream_config(intake="portal", mode=mode)
     docs = docs_from(render_file(tmp_path, [], config))
+    config["keycloak"] = {"host": "sso.apps.pilot.test"}
+    values = tmp_path / "portal-values.yaml"
+    values.write_text(yaml.safe_dump(config))
+    policy = one(render("-f", str(values)), "ValidatingAdmissionPolicy", "saw-named-workspace-provisioner")
+    desired_rule = next(rule["expression"] for rule in policy["spec"]["validations"]
+                        if "workspace.json" in rule["expression"])
     contract = next(doc for doc in by_kind(docs, "ConfigMap") if doc["metadata"]["name"] == "saw-contract-pilot")
     argo = contract["metadata"]["namespace"]
     portal_ns = "saw-portal"
@@ -113,7 +121,8 @@ def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutatio
         return objects[marker_path]["metadata"]["resourceVersion"]
 
     payload = {"profile": "data-science", "deploymentMode": mode, "inference.api_key": "key",
-               "web-search.api_key": "search", "inference.model": "nvidia/reviewed"}
+               "web-search.api_key": "search", "inference.model": "nvidia/reviewed",
+               "inference.cuda_model": "nvidia/reviewed-cuda"}
     with pytest.raises(portal["PortalError"], match="paused intake"):
         submit(site={**approval, "acceptNew": False}, **payload)
     assert not writes and not vault
@@ -123,6 +132,22 @@ def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutatio
     assert claim["metadata"]["labels"] == portal["named_labels"]("pilot")
     assert {uid for _, _, uid in vault} == {claim["metadata"]["uid"]}
     reconcile(k8s, portal_ns, "pilot", approval)
+    desired = objects[desired_path]["data"]["workspace.json"]
+    with_later_cuda = json.loads(desired)
+    models = with_later_cuda["modelInputs"]
+    assert models == {
+        "inference.cuda_model": "nvidia/reviewed-cuda", "inference.model": "nvidia/reviewed",
+    }
+    # Use the rendered CEL matches() pattern, including the chart's owner/profile binding.
+    arguments = desired_rule.split("object.data['workspace.json'].matches(", 1)[1].removesuffix(")))")
+    prefix, profiles, suffix = re.split(r"\s+\+\s+", arguments)
+    profile = json.loads(profiles.removesuffix("[variables.owner]"))["pilot"]
+    pattern = literal_eval(prefix) + profile + literal_eval(suffix)
+    # A synthetic key that sorts first exercises the repeated CEL regex group.
+    models["a.model"] = models.pop("inference.model")
+    for payload_json in (desired, json.dumps(with_later_cuda, sort_keys=True, separators=(",", ":"))):
+        assert re.fullmatch(pattern, payload_json)
+        assert not re.fullmatch(pattern, payload_json.replace("inference.cuda_model", "inference.cuda/model"))
     namespace = objects["/api/v1/namespaces/saw-pilot"]
     assert namespace["metadata"]["annotations"]["saw.redhat.com/workspace-claim"] == "saw-claim-pilot"
     app_paths = [path for path in objects if "/applications/" in path]

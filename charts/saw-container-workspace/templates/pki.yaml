@@ -1,0 +1,58 @@
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $dns := printf "%s.%s.svc" $gateway .Release.Namespace -}}
+{{- $sans := list $gateway (printf "%s.%s" $gateway .Release.Namespace) $dns (printf "%s.cluster.local" $dns) -}}
+{{- if .Values.routeHost }}{{ $sans = append $sans .Values.routeHost }}{{ end -}}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $gateway }}-self-signed
+  namespace: {{ .Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-12"}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $gateway }}-ca
+  namespace: {{ .Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-11"}
+spec:
+  isCA: true
+  commonName: {{ $gateway }}-ca
+  secretName: {{ $gateway }}-ca-signing
+  duration: 43800h
+  renewBefore: 2160h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Never}
+  issuerRef: {group: cert-manager.io, kind: Issuer, name: {{ $gateway }}-self-signed}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $gateway }}-ca-issuer
+  namespace: {{ .Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-10"}
+spec:
+  ca: {secretName: {{ $gateway }}-ca-signing}
+{{- range $role := list "server" "peer" "reconciler" }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $gateway }}-{{ $role }}
+  namespace: {{ $.Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-9"}
+spec:
+  secretName: {{ $gateway }}-{{ $role }}-tls
+  issuerRef: {group: cert-manager.io, kind: Issuer, name: {{ $gateway }}-ca-issuer}
+  duration: {{ ternary "24h" "2160h" (eq $role "reconciler") }}
+  renewBefore: {{ ternary "8h" "360h" (eq $role "reconciler") }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  commonName: {{ $gateway }}-{{ $role }}
+  usages: [{{ ternary "server auth" "client auth" (eq $role "server") }}, digital signature]
+  {{- if eq $role "server" }}
+  dnsNames: {{ $sans | toJson }}
+  {{- else if eq $role "reconciler" }}
+  subject: {organizationalUnits: [operator]}
+  {{- end }}
+{{- end }}

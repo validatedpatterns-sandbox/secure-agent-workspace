@@ -1,0 +1,148 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-13"}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+{{- if .Values.workspace.enabled }}
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $network := .Values.network -}}
+{{- if or (eq $network.api.priority nil) (not $network.api.to) (not $network.gateway.egress) -}}
+{{- fail "workspace network requires the site API priority, explicit API peers and gateway egress" -}}
+{{- end }}
+{{- $priority := toString $network.api.priority -}}
+{{- if or (not (regexMatch "^[0-9]+$" $priority)) (gt (int $priority) 99) -}}{{ fail "API network priority must be an integer from 0 to 99" }}{{- end -}}
+{{- if not (.Capabilities.APIVersions.Has "policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy") -}}{{ fail "AdminNetworkPolicy capability required" }}{{- end -}}
+{{- range $peer := $network.api.to -}}
+{{- if or (not $peer) (has "0.0.0.0/0" (default list $peer.networks)) (has "::/0" (default list $peer.networks)) -}}{{ fail "API egress peers must be explicit" }}{{- end -}}
+{{- end }}
+---
+# These exact shared-mode fences are checked by the pinned driver. Install them
+# after the runtime ANP so only that platform policy can pass supervisor egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openshell-sandbox-workloads
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-8"}
+  labels: {openshell.ai/component: sandbox-workload-fence, openshell.ai/managed-by: openshell}
+spec:
+  podSelector: {matchLabels: {openshell.ai/boundary-role: workload}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {openshell.ai/boundary-role: supervisor}}}]
+      ports: [{port: 5500, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openshell-sandbox-supervisors
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-8"}
+  labels: {openshell.ai/component: sandbox-supervisor-egress, openshell.ai/managed-by: openshell}
+spec:
+  podSelector: {matchLabels: {openshell.ai/boundary-role: supervisor}}
+  policyTypes: [Egress]
+  egress: [{}]
+---
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: {{ $gateway }}-api
+  annotations: {argocd.argoproj.io/sync-wave: "-13"}
+spec:
+  priority: {{ $priority }}
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}
+      podSelector:
+        matchLabels: {saw.redhat.com/kubernetes-api: allow}
+        matchExpressions: [{key: openshell.ai/boundary-role, operator: DoesNotExist}]
+  egress:
+    - name: kubernetes-api
+      action: Allow
+      to: {{ $network.api.to | toJson }}
+      ports: [{portNumber: {protocol: TCP, port: {{ $network.api.port }}}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $gateway }}-trusted-dns
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-13"}
+spec:
+  podSelector:
+    matchExpressions: [{key: openshell.ai/boundary-role, operator: DoesNotExist}]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+          podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}, {protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $gateway }}-gateway-connectivity
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-13"}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: {{ $gateway }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {openshell.ai/boundary-role: supervisor, openshell.ai/gateway-id: {{ $gateway }}}}
+        - podSelector: {matchLabels: {app.kubernetes.io/component: workspace-reconciler}}
+        - podSelector: {matchLabels: {role: relay}}
+      ports: [{protocol: TCP, port: 8080}]
+    {{- if .Values.routeHost }}
+    - from:
+        - namespaceSelector: {matchLabels: {policy-group.network.openshift.io/ingress: ""}}
+      ports: [{protocol: TCP, port: 8080}]
+    {{- end }}
+  egress:
+    - to:
+        - podSelector: {matchLabels: {openshell.ai/boundary-role: workload, openshell.ai/gateway-id: {{ $gateway }}}}
+      ports: [{protocol: TCP, port: 2222}]
+    {{- range $rule := $network.gateway.egress }}
+    {{- if or (not $rule.to) (not $rule.ports) }}{{ fail "gateway egress requires explicit peers and ports" }}{{ end }}
+    {{- range $peer := $rule.to }}
+    {{- if or (not $peer) (and (not $peer.namespaceSelector) (not $peer.podSelector) (not $peer.ipBlock)) (has (dig "ipBlock" "cidr" "" $peer) (list "0.0.0.0/0" "::/0")) -}}{{ fail "gateway egress peers must be explicit" }}{{- end }}
+    {{- end }}
+    - {{ $rule | toJson }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $gateway }}-reconciler-gateway
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-13"}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: workspace-reconciler}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: {{ $gateway }}}}
+      ports: [{protocol: TCP, port: 8080}]
+{{- with $network.governanceNamespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ $gateway }}-from-workspace, namespace: {{ . }}}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: governance-interceptor}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: {{ $gateway }}}}
+      ports: [{protocol: TCP, port: 18081}]
+{{- end }}
+{{- end }}

@@ -1,0 +1,11 @@
+{{- range $name, $data := .Values.trustConfigMaps }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-8"}
+data:
+{{ toYaml $data | indent 2 }}
+{{- end }}

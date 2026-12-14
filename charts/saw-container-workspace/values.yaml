@@ -1,0 +1,46 @@
+# By default the Gateway Application release is <namespace>-gateway.
+gatewayRelease: ""
+routeHost: ""
+bootstrapImage: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:92d544376246a011b3bc71a13b9f317ccc984484dbfa2f43a59e617ee2276421
+sandboxControllerUsername: system:serviceaccount:agent-sandbox-system:agent-sandbox-controller
+
+# The Phase 1 checker renders only security/PKI. A workspace rollout supplies these.
+workspace:
+  enabled: false
+  mode: container
+  ownerSubject: ""
+  confidential: false
+  auditReceipts: false
+  slots: {}
+  credentialBindings: []
+  vaultPrefix: ""
+  secretStore: vault-backend
+  storageClass: ""
+  sharedStorageClass: saw-shared
+network:
+  api:
+    # Site-wide for API policies with disjoint workspace subjects (0–99).
+    priority: null
+    to: []
+    port: 6443
+  gateway:
+    egress: []
+  governanceNamespace: ""
+
+# The parent supplies a published runtime digest, HTTPS issuer, approved
+# profiles and a site-owned compiler contract when enabling the reconciler.
+reconciler:
+  enabled: false
+  image: ""
+  ownerIssuer: ""
+  approvedProfiles: []
+  compiler: {}
+
+# With an issuer, namespace and serviceAccount, let the platform resolver
+# publish the verified owner. Only a platform-managed external issuer should
+# also provide externalSubject. An empty map renders no owner-binding grants.
+ownerResolver: {}
+
+# Namespace-local public trust only, keyed by ConfigMap name, then data key.
+# Example: saw-issuer-ca: {"ca.crt": "-----BEGIN CERTIFICATE-----\n..."}
+trustConfigMaps: {}

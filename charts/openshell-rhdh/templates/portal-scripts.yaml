@@ -11,6 +11,8 @@ data:
   profile-catalog.json: |
 {{ .Files.Get "files/profile-catalog.json" | indent 4 }}
 
+  named_workspace.py: |
+{{ .Files.Get "files/named_workspace.py" | indent 4 }}
   workspace.py: |
 {{ .Files.Get "files/workspace.py" | indent 4 }}
   preflight.py: |

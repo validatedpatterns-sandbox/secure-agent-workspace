@@ -166,6 +166,52 @@ def test_lookup_outage_grants_no_new_subject():
     assert kube.patches[0][1]["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] == "lookup-error"
 
 
+def test_named_owner_binding_never_replaces_existing_subject():
+    meta = {"uid": "namespace-uid", "name": "saw-alice"}
+    current = {"metadata": {"resourceVersion": "12", "annotations": {
+        "saw.redhat.com/owner-issuer": "https://sso.test/realms/openshell",
+        "saw.redhat.com/owner-resolution": "resolved",
+    }}, "data": {"issuer": "https://sso.test/realms/openshell",
+                 "subject": "a" * 36, "namespaceUID": "namespace-uid"}}
+    patch = resolver.named_binding(current, meta, lambda _: ("b" * 36, "resolved"),
+                                   "https://sso.test/realms/openshell")
+    assert patch == {"metadata": {"resourceVersion": "12", "annotations": {
+        "saw.redhat.com/owner-resolution": "subject-mismatch",
+    }}}
+
+
+@pytest.mark.parametrize("wrong_issuer", [None, "https://different.example/realms/test"])
+def test_invalid_named_owner_issuer_marks_mismatch_and_continues(wrong_issuer):
+    issuer = "https://sso.test/realms/openshell"
+    named = "saw.redhat.com/workspace-backend"
+    issuer_key = "saw.redhat.com/owner-issuer"
+    status_key = "saw.redhat.com/owner-resolution"
+    lookups, patches = [], {}
+
+    class Kube:
+        def call(self, path, method="GET", body=None):
+            if path.startswith("/api/v1/namespaces?"):
+                return {"items": [{"metadata": {"name": f"saw-{name}", "uid": f"{name}-ns",
+                    "labels": {"openshell.pattern/owner": name, named: "upstream"}}} for name in ("alice", "bob")]}
+            user = path.split("/")[4]
+            if method == "PATCH":
+                patches[user] = body
+                return {}
+            expected = wrong_issuer if user == "saw-alice" else issuer
+            return {"metadata": {"resourceVersion": "1", "annotations": {issuer_key: expected} if expected else {}}}
+
+    def lookup(path):
+        lookups.append(path)
+        return [{"username": "bob", "enabled": True, "id": "subject-b"}]
+
+    resolver.reconcile(Kube(), lookup, issuer)
+    assert lookups == ["/users?exact=true&username=bob"]
+    assert patches["saw-alice"] == {"metadata": {"resourceVersion": "1", "annotations": {
+        status_key: "binding-mismatch",
+    }}}
+    assert patches["saw-bob"]["data"]["subject"] == "subject-b"
+
+
 def test_token_outage_sets_lookup_error(monkeypatch, tmp_path):
     secret = tmp_path / "client-secret"
     secret.write_text("test-value")

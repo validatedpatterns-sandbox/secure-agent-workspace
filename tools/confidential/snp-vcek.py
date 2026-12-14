@@ -56,12 +56,18 @@ def collect(args):
         labels = observed["metadata"]["labels"]
         if labels.get("amd.feature.node.kubernetes.io/snp") != "true":
             raise ValueError("selected node is not labeled SNP-capable")
+        probe = Path(__file__).with_name("snp-host-inventory.py").read_text()
         output = subprocess.check_output(["oc", "debug", "node/" + node, "--", "chroot", "/host",
-                                          "snphost", "show", "vcek-url"], text=True, timeout=120)
-        for line in output.splitlines():
-            if line.startswith("https://kdsintf.amd.com/"):
-                parse_url(line)
-                urls.add(line)
+                                          "python3", "-c", probe], text=True, timeout=120)
+        inventory = json.loads(output)
+        if inventory.get("schemaVersion") != 1 or not isinstance(inventory.get("urls"), list):
+            raise ValueError("invalid public host inventory")
+        entries = inventory["urls"]
+        if not entries or inventory.get("firmwareIdentityCount") != len(entries) or len(set(entries)) != len(entries):
+            raise ValueError("invalid host endorsement identity inventory")
+        for url in entries:
+            parse_url(url)
+            urls.add(url)
     if len(urls) != args.expected_chips:
         raise ValueError("collected chip count differs from the approved inventory; collect missing chips explicitly")
     args.output.write_text("\n".join(sorted(urls)) + "\n")

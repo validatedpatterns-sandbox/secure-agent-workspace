@@ -1,14 +1,19 @@
 # Reviewed confidential-supervisor placement for the Kubernetes gateway.
-# Uses the upstream RHEL builder to retain runtime glibc compatibility.
-# Build from the repository root with registry.redhat.io pull authentication.
+# Build on UBI 9 to retain runtime glibc compatibility without a private builder.
+# Build from the repository root; no registry credentials are needed for the builder.
 ARG BASE_IMAGE=quay.io/opendatahub/odh-openshell-gateway@sha256:e4b89770ef55238cc45d9880614eda64b8ab9a76be5e6c81c63a350889eb0717
 
-FROM registry.redhat.io/rust-builder-image/rust-rhel9:1.99.0@sha256:b00aaa63f7d6f5b857c170e4aed9d77f013f507ba97e72ebfcac48a7d3760310 AS builder
-USER 0
+FROM registry.access.redhat.com/ubi9/ubi:9.8@sha256:25a147defd01e19674714f55d17538c8dbe55d8c305fa157ecc3f9c8977b05b6 AS builder
 ARG OPENSHELL_URI=https://github.com/opendatahub-io/openshell.git
 ARG OPENSHELL_COMMIT=c2775b8df05619cdd57cb354ea8cd829ec79ee40
 ARG OPENSHELL_VERSION=0.1.10-rhaiv.0
-ENV PATH=/opt/rh/gcc-toolset-15/root/usr/bin:${PATH} \
+ARG RUST_VERSION=1.95.0
+RUN dnf install -y --nodocs --setopt=install_weak_deps=0 \
+        gcc-toolset-15-gcc-c++ make cmake openssl-devel git-core xz binutils clang-devel \
+    && dnf clean all
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}"
+ENV PATH=/root/.cargo/bin:/opt/rh/gcc-toolset-15/root/usr/bin:${PATH} \
     LD_LIBRARY_PATH=/opt/rh/gcc-toolset-15/root/usr/lib64:/opt/rh/gcc-toolset-15/root/usr/lib \
     CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
 WORKDIR /build
@@ -29,8 +34,10 @@ RUN set -eu; \
         || { echo "gateway is missing confidential supervisor placement" >&2; exit 1; }
 
 FROM ${BASE_IMAGE}
+ARG SAW_SOURCE_REVISION=unknown
 COPY --from=builder --chmod=0555 /out/openshell-gateway /usr/local/bin/openshell-gateway
 RUN /usr/local/bin/openshell-gateway --version
-LABEL io.openshell.saw.carry="confidential-driver" \
+LABEL org.opencontainers.image.revision="${SAW_SOURCE_REVISION}" \
+      io.openshell.saw.carry="confidential-driver" \
       io.openshell.saw.carry.base="odh-openshell-gateway v0.1.10-rhaiv.0" \
       io.openshell.saw.carry.source="opendatahub-io/openshell c2775b8df05619cdd57cb354ea8cd829ec79ee40"

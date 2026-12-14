@@ -388,12 +388,18 @@ workload keeps its ordinary class and placeholder-based configuration, including
 OpenCode's retained HOME and fixed-model/no-tool-gate behavior.
 
 Build the gateway and supervisor carries from the pinned downstream source.
-`openshell-gateway-carry/Dockerfile` requires authenticated access to the upstream
-Red Hat Rust builder; use a scoped registry login, never a token in build args.
+Both use public UBI 9 builders; the gateway uses GCC Toolset 15 for vendored Z3.
+The existing confidential image workflow builds and publishes both images from
+the same SAW source revision. Its Kubernetes gateway package is
+`saw-openshell-gateway-confidential`, separate from the VM gateway appliance.
 `openshell-supervisor-carry/Dockerfile` consumes the same canonical resolver
 tested by the isolated and full-source suites. Publish and select immutable
 digests only after image and hardware qualification. The default image values
 are not changed to an unqualified build.
+
+Use the [AMD follow-up procedure](confidential-amd-qualification.md) for a
+bounded final-artifact run on an already enabled SNP cluster. It distinguishes
+new hardware evidence from earlier integration-image results.
 
 The supervisor fetches only from guest-loopback CDH, disables proxies/redirects,
 bounds time and response sizes, checks URI/endpoint/header placement, commits

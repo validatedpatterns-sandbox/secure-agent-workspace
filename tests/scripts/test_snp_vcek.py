@@ -71,13 +71,27 @@ def test_collection_fails_when_a_second_socket_is_missing(tmp_path, monkeypatch)
     calls = []
     def output(command, **kwargs):
         calls.append(command)
-        return json.dumps({"metadata": {"labels": {"amd.feature.node.kubernetes.io/snp": "true"}}}) if "get" in command else URL + "\n"
+        return json.dumps({"metadata": {"labels": {"amd.feature.node.kubernetes.io/snp": "true"}}}) if "get" in command else json.dumps({
+            "schemaVersion": 1, "firmwareIdentityCount": 1, "urls": [URL]})
     monkeypatch.setattr(vcek.subprocess, "check_output", output)
     path = tmp_path / "urls"
     with pytest.raises(ValueError, match="chip count"):
         vcek.collect(SimpleNamespace(node=["selected-node"], expected_chips=2, output=path))
     assert not path.exists()
     assert calls[0] == ["oc", "get", "node", "selected-node", "-o", "json"]
+
+
+def test_collection_reads_all_explicit_host_identities_without_host_install(tmp_path, monkeypatch):
+    other = URL.replace(HWID, "cd" * 64)
+    def output(command, **kwargs):
+        if "get" in command:
+            return json.dumps({"metadata": {"labels": {"amd.feature.node.kubernetes.io/snp": "true"}}})
+        assert command[:8] == ["oc", "debug", "node/selected-node", "--", "chroot", "/host", "python3", "-c"]
+        return json.dumps({"schemaVersion": 1, "firmwareIdentityCount": 2, "urls": [URL, other]})
+    monkeypatch.setattr(vcek.subprocess, "check_output", output)
+    path = tmp_path / "urls"
+    vcek.collect(SimpleNamespace(node=["selected-node"], expected_chips=2, output=path))
+    assert path.read_text().splitlines() == sorted([URL, other])
 
 
 def test_packaging_rejects_modified_cache(tmp_path):

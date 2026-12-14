@@ -82,6 +82,26 @@ supervisor blueprint and guest policy. Measure the exact bootstrap, runtime
 profile, TLS CA and KBS origin. Review the artifact-derived firmware references
 and `initData`, then publish its registration-scoped approval through Vault/ESO.
 
+Build the blueprint from the gateway's **effective** driver configuration.
+The gateway chart supplies startup timeouts through environment overrides for
+compatibility with older pinned builds. The TOML alone omits them. In particular,
+`OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS=900` adds that exact environment entry
+to the supervisor; omitting it from the blueprint causes guest-policy rejection
+before attestation. Resolve the reviewed public inputs first:
+
+```sh
+python3 tools/confidential/gateway-driver-input.py \
+  --configmap gateway-config.json --statefulset gateway-statefulset.json \
+  --output effective-driver.json
+```
+
+Supply the output's `driver` object to the pinned driver's Pod constructor.
+Keep the input hashes alongside the generated policy. Compare the declared
+supervisor environment with the constructor output before publishing an
+immutable enrollment. Never add a broad environment allowance to compensate
+for an incomplete blueprint. An enrollment made with incorrect measured inputs
+requires a fresh registration; preserve the failed record and its data.
+
 Provision any explicitly configured public OIDC trust bundle first. When
 `stack.gateway.values.oidc.caConfigMap` names a ConfigMap, that ConfigMap must
 exist in the fresh runtime namespace with key `ca.crt`. Verify the CA fingerprint,

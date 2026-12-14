@@ -163,6 +163,12 @@ from the release is enough and keeps renders stable.
 {{- $_ := set $seen $mode true -}}
 {{- end -}}
 {{- if not (hasKey $seen "vm") -}}{{- fail "portal.deploymentModes must include default vm" -}}{{- end -}}
+{{- range $owner, $intake := include "openshell-rhdh.namedIntakes" . | fromJson -}}
+{{- if and (eq $intake.intake "portal") (not (hasKey $seen $intake.mode)) -}}
+{{- $modes = append $modes $intake.mode -}}
+{{- $_ := set $seen $intake.mode true -}}
+{{- end -}}
+{{- end -}}
 {{- toJson $modes -}}
 {{- end -}}
 
@@ -250,6 +256,11 @@ profile, otherwise its approvedProfiles. */ -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- range $owner, $intake := include "openshell-rhdh.namedIntakes" $root | fromJson -}}
+{{- if eq $intake.intake "portal" -}}
+{{- $_ := set (index $approved $intake.mode) $intake.profile true -}}
+{{- end -}}
+{{- end -}}
 {{- $profilesByMode := dict -}}
 {{- range $mode := list "container" "kata" -}}
 {{- $ids := list -}}{{- $names := list -}}
@@ -289,5 +300,68 @@ dependency and its credential fields shared by all deployment branches. */ -}}
 {{- end -}}
 {{- $_ := unset $step.properties "profile" -}}
 {{- $_ := set $step.dependencies "deploymentMode" (dict "oneOf" $branches) -}}
+{{- include "openshell-rhdh.namedVersionStep" (dict "root" $root "template" $template) -}}
 {{- include "openshell-rhdh.readinessTemplate" (dict "root" $root "template" $template) -}}
+{{- end -}}
+{{- define "openshell-rhdh.namedIntakes" -}}
+{{- $intakes := dict -}}
+{{- if .Values.upstreamWorkspaces.enabled -}}
+{{- $site := .Values.upstreamWorkspaces.site -}}
+{{- range $name, $owner := .Values.upstreamWorkspaces.owners -}}
+{{- $profile := (index ($site.profiles | default dict) $owner.profile) | default dict -}}
+{{- $_ := set $intakes $name (dict "intake" $owner.intake "mode" $owner.mode "profile" $owner.profile
+      "issuer" (dig "oidc" "issuer" "" $site) "customInferenceURL" ($profile.customInferenceURL | default "")
+      "acceptNew" $.Values.upstreamWorkspaces.portalAcceptNew) -}}
+{{- end -}}
+{{- end -}}
+{{- $intakes | toJson -}}
+{{- end -}}
+
+{{- define "openshell-rhdh.namedPortalConfigured" -}}
+{{- $configured := false -}}
+{{- range $owner, $intake := include "openshell-rhdh.namedIntakes" . | fromJson -}}
+{{- if eq $intake.intake "portal" -}}{{- $configured = true -}}{{- end -}}
+{{- end -}}
+{{- $configured -}}
+{{- end -}}
+
+{{- define "openshell-rhdh.namedVersionStep" -}}
+{{- if eq (include "openshell-rhdh.namedPortalConfigured" .root) "true" -}}
+{{- $template := .template -}}
+{{- $name := $template.metadata.name -}}
+{{- $query := "workspace?reference=1" -}}
+{{- if eq $name "create-saw-workspace-for-user" -}}
+{{- $query = printf "%s&user=${{ parameters.forUser }}" $query -}}
+{{- else if hasPrefix "delete-saw-workspace" $name -}}
+{{- $query = printf "%s&workspace=${{ parameters.workspace }}" $query -}}
+{{- end -}}
+{{- $step := dict "id" "workspace-version" "name" "Verify the current workspace"
+    "action" "http:backstage:request" "input" (dict "method" "GET"
+    "path" (printf "/proxy/saw-status/%s" $query) "timeout" 90000
+    "headers" (dict "X-Saw-Token" "${{ secrets.backstageToken }}")) -}}
+{{- $_ := set $template.spec "steps" (prepend $template.spec.steps $step) -}}
+{{- range $step := $template.spec.steps -}}
+{{- if and (eq $name "set-saw-workspace-state") (eq $step.id "current") -}}
+{{- $_ := set $step "name" "Read current workspace state" -}}
+{{- end -}}
+{{- if eq $step.id "request" -}}
+{{- $_ := set $step.input.body.stringData "workspaceVersion" "${{ steps['workspace-version'].output.body.workspaceVersion }}" -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $name "set-saw-workspace-state" -}}
+{{- $_ := set $template.metadata "title" "Stop, start or restart my workspace" -}}
+{{- $operation := (first $template.spec.parameters).properties.operation -}}
+{{- $_ := set $operation "enum" (list "stop" "start" "restart") -}}
+{{- $_ := set $operation "description" "Restart is available for workspaces using upstream OpenShell." -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "openshell-rhdh.portalScriptsChecksum" -}}
+{{- $files := list "portal.py" "named_workspace.py" "workspace.py" "preflight.py" "profile-catalog.json" -}}
+{{- $hashes := list -}}
+{{- range $name := $files -}}
+{{- $hashes = append $hashes ($.Files.Get (printf "files/%s" $name) | sha256sum) -}}
+{{- end -}}
+{{- join "" $hashes | sha256sum | trunc 16 -}}
 {{- end -}}

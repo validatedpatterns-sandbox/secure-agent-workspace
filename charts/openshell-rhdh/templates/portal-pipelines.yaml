@@ -3,13 +3,15 @@ first task of each verifies the request and hands the user to the others as
 the result `user`; each later task is one stage the workspace goes through,
 so RHDH's Tekton tab draws a workspace's create and delete as a pipeline. */ -}}
 {{- $readyMinutes := .Values.portal.sandboxReadyTimeoutMinutes -}}
-{{- $sitesConfigured := eq (include "openshell-rhdh.containerSitesConfigured" .) "true" -}}
+{{- $sitesConfigured := or (eq (include "openshell-rhdh.containerSitesConfigured" .) "true")
+    (eq (include "openshell-rhdh.namedPortalConfigured" .) "true") -}}
 {{- if or (not (regexMatch "^[0-9]+$" (toString $readyMinutes))) (lt (int $readyMinutes) 1) (gt (int $readyMinutes) 60) -}}
 {{- fail "portal.sandboxReadyTimeoutMinutes must be an integer from 1 to 60" -}}
 {{- end -}}
 {{- $taskTimeout := include "openshell-rhdh.minutesDuration" (add (int $readyMinutes) 2) -}}
 {{- $intentMinutes := 10 -}}
-{{- if or (has "container" .Values.portal.deploymentModes) (has "kata" .Values.portal.deploymentModes) -}}
+{{- $modes := include "openshell-rhdh.deploymentModes" . | fromJsonArray -}}
+{{- if or (has "container" $modes) (has "kata" $modes) -}}
 {{- $intentMinutes = max 10 (int $readyMinutes) -}}
 {{- end -}}
 apiVersion: tekton.dev/v1
@@ -109,6 +111,8 @@ spec:
           value: https://{{ include "openshell-rhdh.keycloakHost" . }}
         - name: ARGO_NAMESPACE
           value: {{ include "openshell-rhdh.argoNamespace" . }}
+        - name: SAW_UPSTREAM_INTAKES
+          value: {{ include "openshell-rhdh.namedIntakes" . | quote }}
         - name: PORTAL_ADMINS
           {{- with (.Values.portal.admins | default list | join ",") }}
           value: {{ . | quote }}

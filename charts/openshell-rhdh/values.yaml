@@ -118,7 +118,7 @@ portal:
   sandboxReadyTimeoutMinutes: 30
   # A portal workspace is deleted with its VM when it is removed.
   pruneOnRemove: true
-  # delete also removes the user's keys from Vault.
+  # Delete removes legacy registrations' keys and claim-owned named workspace versions.
   deleteVaultSecrets: true
   # Administrators: they may create or delete a workspace for another user
   # (the "... for a user" templates). Keycloak user names. Everyone else acts
@@ -199,3 +199,10 @@ global:
   clusterDomain: example.com
   pattern: secure-agent-workspace
   vpArgoNamespace: vp-gitops
+upstreamWorkspaces:
+  enabled: false
+  owners: {}
+  project: saw-upstream
+  portalNamespace: saw-portal
+  portalAcceptNew: true
+  site: {}

@@ -42,6 +42,138 @@ def portal():
     return module
 
 
+def test_named_vault_cleanup_destroys_only_explicit_owned_versions(portal):
+    class KV:
+        def __init__(self):
+            self.versions = {
+                1: ("preseeded", False), 2: ("claim", False), 3: ("foreign", False),
+                4: ("claim", True), 5: ("claim", False),
+            }
+            self.writes = []
+
+        def call(self, method, path, body=None, **kwargs):
+            assert kwargs["headers"] == {"X-Vault-Token": "vault-token"}
+            key = "hub/saw-alice/inference"
+            if path == f"/v1/secret/metadata/{key}":
+                assert method == "GET"
+                return {"data": {"versions": {str(n): {"created_time": str(n), "destroyed": False}
+                                              for n in self.versions}}}
+            if path.startswith(f"/v1/secret/data/{key}?version="):
+                assert method == "GET"
+                n = int(path.rsplit("=", 1)[1])
+                owner, hidden = self.versions[n]
+                if hidden:
+                    return None
+                return {"data": {"metadata": {"version": n, "created_time": str(n)},
+                                 "data": {} if owner == "preseeded" else {"saw_workspace_claim_uid": owner}}}
+            assert (method, path) == ("PUT", f"/v1/secret/destroy/{key}")
+            self.writes.append(body)
+
+    vault = portal.Vault.__new__(portal.Vault)
+    vault.http, vault.kv, vault.token = KV(), "secret", "vault-token"
+    receipt = vault.destroy_named("hub/saw-alice/inference", "claim", lambda: True)
+    assert vault.http.writes == [{"versions": [2, 5]}]
+    assert receipt == {"destroyed": [2, 5], "retained": [1, 3, 4]}
+
+
+def test_named_vault_cleanup_refuses_replaced_metadata_or_registry(portal):
+    class KV:
+        def __init__(self):
+            self.metadata_reads = 0
+
+        def call(self, method, path, body=None, **kwargs):
+            assert method == "GET"
+            if "/metadata/" in path:
+                self.metadata_reads += 1
+                return {"data": {"versions": {"1": {"created_time": str(self.metadata_reads), "destroyed": False}}}}
+            assert path.endswith("?version=1")
+            return {"data": {"metadata": {"version": 1, "created_time": "1"},
+                             "data": {"saw_workspace_claim_uid": "claim"}}}
+
+    vault = portal.Vault.__new__(portal.Vault)
+    vault.kv, vault.token = "secret", "vault-token"
+    vault.http = KV()
+    with pytest.raises(portal.PortalError, match="Vault history changed"):
+        vault.destroy_named("hub/saw-alice/inference", "claim", lambda: True)
+    vault.http = KV()
+    with pytest.raises(portal.PortalError, match="registry changed"):
+        vault.destroy_named("hub/saw-alice/inference", "claim", lambda: False)
+
+
+@pytest.mark.parametrize("case", ["enabled", "disabled", "running-writer", "invalid-path"])
+def test_named_finish_delete_honors_policy_and_retries_vault(portal, monkeypatch, case):
+    monkeypatch.setenv("NAMESPACE", "portal")
+    monkeypatch.setenv("ARGO_NAMESPACE", "argocd")
+    monkeypatch.setenv("CATALOG_PATH", "catalog")
+    monkeypatch.setenv("DELETE_VAULT_SECRETS", str(case != "disabled").lower())
+    issuer = "https://issuer.example/realms/test"
+    entry = portal.registry_entry("alice", "demo", mode="container")
+    entry.update(backend="upstream", ownerIssuer=issuer, ownerSubject="subject", vaultNames=["inference"])
+    if case == "invalid-path":
+        entry["vaultPrefix"] = "secret/data/hub/saw-another-owner"
+    annotations = {portal.DELETION_ANNOTATION: "old-delete"}
+    if case == "running-writer":
+        annotations[portal.CREDENTIAL_WRITER] = "publishing"
+    path = "/api/v1/namespaces/portal/configmaps/saw-ws-alice"
+    objects = {
+        path: {"metadata": {"uid": "registry", "resourceVersion": "1",
+                            "labels": {portal.DELETING_LABEL: "true"}, "annotations": annotations},
+               "data": {"user.json": json.dumps(entry)}},
+        portal.named_object("claim", "alice"): {
+            "metadata": {"uid": "claim", "labels": portal.named_labels("alice")}, "immutable": True,
+            "data": {"owner": "alice", "mode": "container", "backend": "upstream", "intake": "portal",
+                     "registryUID": "registry", "ownerIssuer": issuer, "ownerSubject": "subject"},
+        },
+        portal.named_object("retirement", "alice"): {
+            "data": {"claimUID": "claim", "registryUID": "registry", "deletionRun": "old-delete", "phase": "Complete"},
+        },
+    }
+
+    class K8s:
+        def call(self, method, key, body=None, **kwargs):
+            if method == "GET":
+                if key.endswith("/pipelineruns/publishing"):
+                    return {"status": {"conditions": []}}
+                return objects.get(key)
+            assert (method, key) == ("DELETE", path)
+            assert body["preconditions"] == {"uid": "registry", "resourceVersion": "1"}
+            del objects[key]
+
+    attempts = []
+
+    class Vault:
+        def destroy_named(self, key, claim_uid, current):
+            assert case == "enabled"
+            assert (key, claim_uid) == ("hub/saw-alice/inference", "claim")
+            assert current()
+            attempts.append(key)
+            if len(attempts) == 1:
+                raise portal.HttpError(503, "unavailable")
+            return {"destroyed": [1], "retained": []}
+
+    monkeypatch.setattr(portal, "kube", K8s)
+    monkeypatch.setattr(portal, "vault_client", Vault)
+    monkeypatch.setattr(portal, "load_catalog", lambda _: {"demo": {"secrets": {"inference": {}}}})
+    monkeypatch.setattr(portal, "write_result", lambda _: None)
+    if case == "invalid-path":
+        with pytest.raises(portal.PortalError, match="cleanup paths"):
+            portal.finish_delete("alice")
+        assert path in objects and not attempts
+        return
+    if case == "running-writer":
+        with pytest.raises(portal.PortalError, match="writer is still active"):
+            portal.finish_delete("alice")
+        assert path in objects and not attempts
+        return
+    if case == "enabled":
+        with pytest.raises(portal.PortalError, match="returned HTTP 503"):
+            portal.finish_delete("alice")
+        assert path in objects
+    portal.finish_delete("alice")
+    assert len(attempts) == (2 if case == "enabled" else 0)
+    assert path not in objects
+
+
 @pytest.mark.parametrize("trust,host,status,ready", [
     (True, "127.0.0.1", 200, True),
     (False, "127.0.0.1", 200, False),

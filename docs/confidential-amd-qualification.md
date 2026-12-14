@@ -102,6 +102,30 @@ immutable enrollment. Never add a broad environment allowance to compensate
 for an incomplete blueprint. An enrollment made with incorrect measured inputs
 requires a fresh registration; preserve the failed record and its data.
 
+For a reproducible constructor invocation, use the test-only
+[`blueprint-emitter.rs`](../tools/confidential/blueprint-emitter.rs) module in a
+disposable checkout of the pinned OpenShell source after applying the canonical
+SAW `kubernetes-driver.patch`. Copy it beside `sandbox_runtime.rs` and append
+`#[cfg(test)] #[path = "blueprint-emitter.rs"] mod saw_blueprint;` to that file.
+The input JSON contains `driver` from the resolver, `namespace`, reviewed
+nonroot `uid` and `gid`, `sandboxName`, `crName` (`default--notebook`), and the
+approved profile's `command` array and `tty` boolean. Those commands come from
+the public profile compiler, not a hand-written imitation of its launch.
+
+```sh
+SAW_BLUEPRINT_INPUT=/reviewed/blueprint-input.json \
+SAW_BLUEPRINT_OUTPUT=/reviewed/new-driver-pod.json \
+OPENSHELL_TELEMETRY_ENABLED=false \
+cargo test --locked -p openshell-driver-kubernetes \
+  sandbox_runtime::saw_blueprint::emit -- --ignored --exact
+```
+
+This executes no cluster operation. Run the resulting Pod through server-side
+admission dry-run as the actual gateway ServiceAccount, then generate/review
+its guest policy. The recipe covers the public-image installation; proxy and
+SPIFFE constructor inputs require separate review. Build published images from
+the clean canonical source, never this instrumented checkout.
+
 Provision any explicitly configured public OIDC trust bundle first. When
 `stack.gateway.values.oidc.caConfigMap` names a ConfigMap, that ConfigMap must
 exist in the fresh runtime namespace with key `ca.crt`. Verify the CA fingerprint,

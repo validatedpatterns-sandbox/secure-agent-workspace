@@ -52,7 +52,7 @@ def restore(ab, tmp_path):
         return ab.Result(result.returncode, result.stdout, result.stderr)
 
     applier.cli = cli
-    ws, sb = ab.Workspace(name="default"), ab.Sandbox(name="notebook")
+    ws, sb = ab.Workspace(name="default"), ab.Sandbox(name="openclaw")
     record = {"archive": str(archive), "sha256": digest}
     return applier, ws, sb, record, fresh, archive, calls, tamper
 

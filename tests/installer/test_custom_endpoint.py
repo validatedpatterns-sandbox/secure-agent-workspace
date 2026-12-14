@@ -55,7 +55,7 @@ def profiles(ab):
 
 
 def notebook(profiles):
-    return next(s for s in profiles[0].workspaces[0].sandboxes if s.name == "notebook")
+    return next(s for s in profiles[0].workspaces[0].sandboxes if s.name == "openclaw")
 
 
 def test_profile_is_valid_and_reads_url_and_model_from_the_secret(ab, profiles, custom_secrets):
@@ -85,9 +85,9 @@ def test_apply_creates_the_provider_from_the_governed_profile_and_onboards_on_it
     # no provider --config (not part of OpenShell 0.1.2's provider CLI).
     assert state["providers"]["default/custom-inference"] == {
         "type": "custom-inference", "credential": "CUSTOM_INFERENCE_API_KEY=" + marker("inference")}
-    assert "env" not in state["sandboxes"]["default/notebook"]     # inference is not env
+    assert "env" not in state["sandboxes"]["default/openclaw"]     # inference is not env
     # The shipped profile's timeoutSeconds: 300 reaches OpenClaw's provider config.
-    assert state["sandboxes"]["default/notebook"]["openclawConfig"][
+    assert state["sandboxes"]["default/openclaw"]["openclawConfig"][
         "models.providers.custom-inference.timeoutSeconds"] == 300
     assert not [c for c in fake_env.openshell_calls() if c[:1] == ["inference"]]
     credential_args = [c[i + 1] for c in fake_env.openshell_calls()
@@ -165,7 +165,7 @@ def test_data_science_profile_is_unchanged(ab, shipped_profile_files, secrets_di
     ws = next(w for w in profiles[0].workspaces if w.name == "default")
     nvidia = next(p for p in ws.providers if p.name == "nvidia")
     assert (nvidia.base_url, nvidia.model) == ("", "")
-    notebook = next(s for s in ws.sandboxes if s.name == "notebook")
+    notebook = next(s for s in ws.sandboxes if s.name == "openclaw")
     assert ab.sandbox_model(notebook, nvidia) == "nvidia/nemotron-3.5-lightning-30b-a3b"
 
 
@@ -206,7 +206,7 @@ def test_the_profile_arriving_later_makes_the_next_apply_succeed(
                           "custom-inference": custom_inference_profile()})
     applier = ab.ProfileApplier(ab.Shell(), config, creds)
     applier.apply(profiles)
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["providers"] == ["custom-inference"]
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["providers"] == ["custom-inference"]
     assert applier.verify(profiles) == []
 
 
@@ -279,7 +279,7 @@ def test_reapply_replaces_saved_runtime_placeholder_with_provider_env_reference(
     applier = ab.ProfileApplier(ab.Shell(), config, creds)
     applier.apply(profiles)
     state = fake_env.openshell_state()
-    sb = state["sandboxes"]["default/notebook"]
+    sb = state["sandboxes"]["default/openclaw"]
     key = "models.providers.custom-inference.apiKey"
     sb["openclawConfig"][key] = "openshell:resolve:env:v111_CUSTOM_INFERENCE_API_KEY"
     sb["openclawConfig"]["models.providers.user-choice.apiKey"] = "keep-user-choice"
@@ -287,7 +287,7 @@ def test_reapply_replaces_saved_runtime_placeholder_with_provider_env_reference(
     fake_env.set_openshell_state(state)
     before = len(fake_env.openshell_calls())
     applier.apply(profiles)
-    actual = fake_env.openshell_state()["sandboxes"]["default/notebook"]
+    actual = fake_env.openshell_state()["sandboxes"]["default/openclaw"]
     assert actual["openclawConfig"][key] == {
         "source": "env", "provider": "default", "id": "CUSTOM_INFERENCE_API_KEY"}
     assert actual["openclawConfig"]["models.providers.user-choice.apiKey"] == "keep-user-choice"
@@ -321,7 +321,7 @@ def test_custom_route_uses_provider_ref_instead_of_stale_auth_profile(
     applier = ab.ProfileApplier(ab.Shell(), config, creds)
     applier.apply(profiles)
     state = fake_env.openshell_state()
-    saved = state["sandboxes"]["default/notebook"]
+    saved = state["sandboxes"]["default/openclaw"]
     saved["openclawConfig"]["agents.entries.main.model"] = {
         "primary": "custom-inference/old@custom-inference:missing-after-reboot",
         "fallbacks": ["user-provider/model@user-provider:keep"]}
@@ -332,7 +332,7 @@ def test_custom_route_uses_provider_ref_instead_of_stale_auth_profile(
               f"openclaw models auth activate {profile_id} --agent main")
     (fake_env.state / "exec-output.json").write_text(json.dumps({"openclaw onboard": output}))
     applier.apply(profiles)
-    actual = fake_env.openshell_state()["sandboxes"]["default/notebook"]
+    actual = fake_env.openshell_state()["sandboxes"]["default/openclaw"]
     assert actual["openclawConfig"]["agents.entries.main.model"] == {
         "primary": f"custom-inference/{MODEL}",
         "fallbacks": ["user-provider/model@user-provider:keep"]}
@@ -403,7 +403,7 @@ def test_a_thinking_level_marks_the_model_as_reasoning_and_sets_its_default(
     creds = resolve(ab, profiles, custom_secrets)
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    sb = state["sandboxes"]["default/notebook"]
+    sb = state["sandboxes"]["default/openclaw"]
     model_id = f"custom-inference/{MODEL}"
     assert sb["openclawConfig"]["agents.defaults.models"][model_id] == {"params": {"thinking": "medium"}}
     # Onboarding wrote the model entry; a rerun marks it as a reasoning model.
@@ -411,7 +411,7 @@ def test_a_thinking_level_marks_the_model_as_reasoning_and_sets_its_default(
         {"id": MODEL, "name": MODEL, "contextWindow": 128000}, {"id": "other"}]
     fake_env.set_openshell_state(state)
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
-    models = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"][
+    models = fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"][
         "models.providers.custom-inference.models"]
     assert models == [{"id": MODEL, "name": MODEL, "contextWindow": 128000, "reasoning": True,
                        "compat": {"supportedReasoningEfforts": ["low", "medium", "high"]}},
@@ -419,14 +419,14 @@ def test_a_thinking_level_marks_the_model_as_reasoning_and_sets_its_default(
     # off marks the model as not reasoning, so no reasoning_effort is sent.
     notebook(profiles).inference["thinking"] = "off"
     ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
-    cfg = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    cfg = fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"]
     assert cfg["models.providers.custom-inference.models"][0] == {
         "id": MODEL, "name": MODEL, "contextWindow": 128000, "reasoning": False}
     assert cfg["agents.defaults.models"][model_id] == {"params": {"thinking": "off"}}
     # Removing the level stops it applying.
     del notebook(profiles).inference["thinking"]
     ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"][
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"][
         "agents.defaults.models"][model_id] == {}
 
 
@@ -438,13 +438,13 @@ def test_reasoning_false_keeps_the_thinking_default_and_sets_the_token_limits(
     creds = resolve(ab, profiles, custom_secrets)
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    sb = state["sandboxes"]["default/notebook"]
+    sb = state["sandboxes"]["default/openclaw"]
     sb["openclawConfig"]["models.providers.custom-inference.models"] = [
         {"id": MODEL, "name": MODEL, "contextWindow": 200000, "reasoning": True,
          "compat": {"supportedReasoningEfforts": ["low", "medium", "high"]}}]
     fake_env.set_openshell_state(state)
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
-    cfg = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    cfg = fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"]
     assert cfg["models.providers.custom-inference.models"] == [
         {"id": MODEL, "name": MODEL, "contextWindow": 128000, "maxTokens": 32768, "reasoning": False}]
     assert cfg["agents.defaults.models"][f"custom-inference/{MODEL}"] == {"params": {"thinking": "high"}}
@@ -462,11 +462,11 @@ def test_cleared_settings_restore_the_model_entry(
     def apply():
         profiles = ab.parse_profiles(profile_files("custom-inference"))
         ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
-        return fake_env.openshell_state()["sandboxes"]["default/notebook"]
+        return fake_env.openshell_state()["sandboxes"]["default/openclaw"]
 
     apply()
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["openclawConfig"][
+    state["sandboxes"]["default/openclaw"]["openclawConfig"][
         "models.providers.custom-inference.models"] = [dict(original), {"id": "other"}]
     fake_env.set_openshell_state(state)
     sb = apply()
@@ -489,11 +489,11 @@ def test_clearing_one_setting_keeps_the_others(ab, fake_env, config, custom_secr
     def apply():
         profiles = ab.parse_profiles(profile_files("custom-inference"))
         ab.ProfileApplier(ab.Shell(), config, resolve(ab, profiles, custom_secrets)).apply(profiles)
-        return fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+        return fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"]
 
     apply()
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["openclawConfig"][
+    state["sandboxes"]["default/openclaw"]["openclawConfig"][
         "models.providers.custom-inference.models"] = [{"id": MODEL, "name": MODEL}]
     fake_env.set_openshell_state(state)
     assert apply()["models.providers.custom-inference.models"] == [

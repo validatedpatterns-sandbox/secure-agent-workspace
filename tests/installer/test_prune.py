@@ -23,7 +23,7 @@ def profiles(ab):
         return ab.Workspace(name=name, providers=providers, sandboxes=[
             ab.Sandbox(name=sandbox, image="test-image", providers=["nvidia"])])
     return [ab.Profile(name="data-science", workspaces=[
-        workspace("default", "notebook", brave=True), workspace("cuda-dev", "cuda-sandbox")])]
+        workspace("default", "openclaw", brave=True), workspace("cuda-dev", "nemoclaw")])]
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def test_first_apply_adopts_and_deletes_nothing(ab, fake_env, config, profiles, 
     saved = json.loads(ledger.read_text())
     assert saved["adopted"] is True
     assert saved["lastPrune"] == {"pruned": [], "wouldPrune": []}
-    assert "cuda-dev/cuda-sandbox" in fake_env.openshell_state()["sandboxes"]
+    assert "cuda-dev/nemoclaw" in fake_env.openshell_state()["sandboxes"]
     assert "pruning nothing" in capsys.readouterr().out
 
 
@@ -48,10 +48,10 @@ def test_report_mode_keeps_a_removed_sandbox(ab, fake_env, config, profiles, cre
     ab.ProfileApplier(ab.Shell(), cfg, creds, harness=_harness(ab)).apply(profiles)
     for profile in profiles:
         for ws in profile.workspaces:
-            ws.sandboxes = [sb for sb in ws.sandboxes if sb.name != "cuda-sandbox"]
+            ws.sandboxes = [sb for sb in ws.sandboxes if sb.name != "nemoclaw"]
     ab.ProfileApplier(ab.Shell(), cfg, creds, harness=_harness(ab)).apply(profiles)
-    assert "cuda-dev/cuda-sandbox" in fake_env.openshell_state()["sandboxes"]
-    assert "would delete sandbox cuda-dev/cuda-sandbox" in capsys.readouterr().out
+    assert "cuda-dev/nemoclaw" in fake_env.openshell_state()["sandboxes"]
+    assert "would delete sandbox cuda-dev/nemoclaw" in capsys.readouterr().out
 
 
 def test_on_mode_deletes_a_removed_sandbox_and_empty_workspace(ab, fake_env, config, profiles, creds, tmp_path):
@@ -62,7 +62,7 @@ def test_on_mode_deletes_a_removed_sandbox_and_empty_workspace(ab, fake_env, con
         profile.workspaces = [ws for ws in profile.workspaces if ws.name != "cuda-dev"]
     ab.ProfileApplier(ab.Shell(), cfg, creds, harness=_harness(ab)).apply(profiles)
     state = fake_env.openshell_state()
-    assert "cuda-dev/cuda-sandbox" not in state["sandboxes"]
+    assert "cuda-dev/nemoclaw" not in state["sandboxes"]
     assert "cuda-dev" not in state["workspaces"]
     assert "default" in state["workspaces"]
 
@@ -75,7 +75,7 @@ def test_sandboxes_stay_when_prune_sandboxes_is_false(ab, fake_env, config, prof
         profile.workspaces = [ws for ws in profile.workspaces if ws.name != "cuda-dev"]
     ab.ProfileApplier(ab.Shell(), cfg, creds, harness=_harness(ab)).apply(profiles)
     state = fake_env.openshell_state()
-    assert "cuda-dev/cuda-sandbox" in state["sandboxes"]
+    assert "cuda-dev/nemoclaw" in state["sandboxes"]
     assert "cuda-dev" in state["workspaces"]
 
 
@@ -88,7 +88,7 @@ def test_a_hand_created_sandbox_is_never_deleted(ab, fake_env, config, profiles,
     fake_env.set_openshell_state(state)
     for profile in profiles:
         for ws in profile.workspaces:
-            ws.sandboxes = [sb for sb in ws.sandboxes if sb.name != "notebook"]
+            ws.sandboxes = [sb for sb in ws.sandboxes if sb.name != "openclaw"]
     ab.ProfileApplier(ab.Shell(), cfg, creds, harness=_harness(ab)).apply(profiles)
     assert "default/mine" in fake_env.openshell_state()["sandboxes"]
 
@@ -219,8 +219,8 @@ def test_kept_sandbox_does_not_lose_its_providers(ab, fake_env, config, profiles
         profile.workspaces = [ws for ws in profile.workspaces if ws.name != "cuda-dev"]
     _apply_on(ab, config, creds, profiles, ledger)
     state = fake_env.openshell_state()
-    assert "cuda-dev/cuda-sandbox" in state["sandboxes"]
-    kept = state["sandboxes"]["cuda-dev/cuda-sandbox"]["providers"]
+    assert "cuda-dev/nemoclaw" in state["sandboxes"]
+    kept = state["sandboxes"]["cuda-dev/nemoclaw"]["providers"]
     missing = [p for p in kept if f"cuda-dev/{p}" not in state["providers"]]
     assert not missing, f"sandbox lost providers: {missing}"
 
@@ -453,19 +453,19 @@ def test_sandbox_is_deleted_before_its_provider(
         for ws in profile.workspaces:
             if ws.name != "cuda-dev":
                 continue
-            ws.sandboxes = [sb for sb in ws.sandboxes if sb.name != "cuda-sandbox"]
+            ws.sandboxes = [sb for sb in ws.sandboxes if sb.name != "nemoclaw"]
             ws.providers = [p for p in ws.providers if p.name != "nvidia"]
     ab.ProfileApplier(ab.Shell(), cfg, creds, harness=_harness(ab)).apply(profiles)
     state = fake_env.openshell_state()
-    assert "cuda-dev/cuda-sandbox" not in state["sandboxes"]
+    assert "cuda-dev/nemoclaw" not in state["sandboxes"]
     assert "cuda-dev/nvidia" not in state["providers"]
     calls = fake_env.openshell_calls()
-    sandbox_at = _delete_call(calls, "sandbox", "cuda-sandbox", "cuda-dev")
+    sandbox_at = _delete_call(calls, "sandbox", "nemoclaw", "cuda-dev")
     provider_at = _delete_call(calls, "provider", "nvidia", "cuda-dev")
     assert sandbox_at is not None and provider_at is not None
     assert sandbox_at < provider_at
     saved = json.loads(ledger.read_text())
-    assert "sandbox cuda-dev/cuda-sandbox" in saved["lastPrune"]["pruned"]
+    assert "sandbox cuda-dev/nemoclaw" in saved["lastPrune"]["pruned"]
     assert "provider cuda-dev/nvidia" in saved["lastPrune"]["pruned"]
     assert not any(
         obj["kind"] == "provider" and obj["name"] == "nvidia" and obj.get("workspace") == "cuda-dev"
@@ -516,7 +516,7 @@ def test_kept_sandbox_providers_are_protected_when_listing_fails(
     fake_env.deny("sandbox provider")
     _apply_on(ab, config, creds, profiles, ledger)
     state = fake_env.openshell_state()
-    assert "cuda-dev/cuda-sandbox" in state["sandboxes"]
+    assert "cuda-dev/nemoclaw" in state["sandboxes"]
     assert "cuda-dev/nvidia" in state["providers"], "provider pruned despite a kept sandbox using it"
 
 

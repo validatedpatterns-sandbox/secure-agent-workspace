@@ -16,7 +16,7 @@ from conftest import TEST_PROXY, stand_in_supervisor
 from test_apply_profiles import creds, make_applier, profiles  # noqa: F401 (fixtures)
 
 ISSUER = "https://keycloak.example.com/realms/openshell"
-ENTRY = {"workspace": "default", "sandbox": "notebook", "host": "alice-default-notebook-ui.apps.example.com",
+ENTRY = {"workspace": "default", "sandbox": "openclaw", "host": "alice-default-openclaw-ui.apps.example.com",
          "proxyPort": 4201, "forwardPort": 14201}
 TRUSTED = {"enabled": True, "cidrs": ["127.0.0.1/32", "::1/128"], "deviceAutoApprove": True}
 PROXY = {"allowedUsers": ["alice"], "image": "quay.io/oauth2-proxy/oauth2-proxy:v7.9.0",
@@ -79,8 +79,8 @@ def test_bad_trusted_proxy_settings_are_refused(ab, tmp_path, trusted, message):
 
 def test_the_forward_reaches_the_sandbox_port(ab, tmp_path):
     units, _ = ab.sandbox_ui_units(ui_config(), tmp_path, "c" * 32, "saw-installer")
-    forward = units["saw-ui-forward-default-notebook.service"]
-    assert ("ExecStart=/usr/local/bin/openshell --gateway saw-installer forward service notebook "
+    forward = units["saw-ui-forward-default-openclaw.service"]
+    assert ("ExecStart=/usr/local/bin/openshell --gateway saw-installer forward service openclaw "
             "--workspace default --target-port 18789 --local 127.0.0.1:24201") in forward
     assert "Restart=always" in forward
 
@@ -89,13 +89,13 @@ def test_a_relay_caps_the_connections_to_the_forward(ab, tmp_path):
     """Found live: OpenShell refuses more than 20 forward connections per
     sandbox, and the control UI's burst of requests went past that."""
     units, files = ab.sandbox_ui_units(ui_config(), tmp_path, "c" * 32, "saw-installer")
-    relay = units["saw-ui-limit-default-notebook.service"]
+    relay = units["saw-ui-limit-default-openclaw.service"]
     script = tmp_path / ".config" / "openshell" / "saw-ui-limit.py"
     assert f"ExecStart=/usr/bin/python3 {script} 14201 24201 16" in relay
     assert files[script] == ab.SANDBOX_UI_LIMIT_PY
-    proxy = units["saw-ui-proxy-default-notebook.service"]
-    assert "After=saw-ui-limit-default-notebook.service" in proxy
-    env = files[tmp_path / ".config" / "openshell" / "saw-ui-default-notebook.env"]
+    proxy = units["saw-ui-proxy-default-openclaw.service"]
+    assert "After=saw-ui-limit-default-openclaw.service" in proxy
+    env = files[tmp_path / ".config" / "openshell" / "saw-ui-default-openclaw.env"]
     assert "OAUTH2_PROXY_UPSTREAMS=http://127.0.0.1:14201" in env
 
 
@@ -407,22 +407,22 @@ def test_the_proxy_admits_only_listed_users(ab, tmp_path):
     """Keycloak's preferred_username is matched against the users file; no
     email domain is allowed wholesale."""
     units, files = ab.sandbox_ui_units(ui_config(), tmp_path, "c" * 32, "saw-installer")
-    env = files[tmp_path / ".config" / "openshell" / "saw-ui-default-notebook.env"]
+    env = files[tmp_path / ".config" / "openshell" / "saw-ui-default-openclaw.env"]
     settings = dict(line.split("=", 1) for line in env.splitlines())
     assert settings["OAUTH2_PROXY_HTTP_ADDRESS"] == "0.0.0.0:4201"
     assert settings["OAUTH2_PROXY_UPSTREAMS"] == "http://127.0.0.1:14201"
     assert settings["OAUTH2_PROXY_OIDC_ISSUER_URL"] == ISSUER
     assert settings["OAUTH2_PROXY_REDIRECT_URL"] == \
-        "https://alice-default-notebook-ui.apps.example.com/oauth2/callback"
+        "https://alice-default-openclaw-ui.apps.example.com/oauth2/callback"
     assert settings["OAUTH2_PROXY_OIDC_EMAIL_CLAIM"] == "preferred_username"
     # X-Forwarded-Email (= preferred_username), which OpenClaw reads.
     assert settings["OAUTH2_PROXY_PASS_USER_HEADERS"] == "true"
     assert settings["OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE"] == "/etc/saw/sandbox-ui-users"
     assert settings["OAUTH2_PROXY_CODE_CHALLENGE_METHOD"] == "S256"
     assert "OAUTH2_PROXY_EMAIL_DOMAINS" not in settings
-    users = tmp_path / ".config" / "openshell" / "saw-ui-default-notebook.users"
+    users = tmp_path / ".config" / "openshell" / "saw-ui-default-openclaw.users"
     assert files[users] == "alice\n"
-    proxy = units["saw-ui-proxy-default-notebook.service"]
+    proxy = units["saw-ui-proxy-default-openclaw.service"]
     assert "--network host" in proxy and f"{users}:/etc/saw/sandbox-ui-users:ro,Z" in proxy
 
 
@@ -430,13 +430,13 @@ def test_setup_writes_and_restarts_the_units(ab, fake_env, tmp_path):
     ab.setup_sandbox_ui(ab.Shell(), ui_config(), tmp_path)
     unit_dir = tmp_path / ".config" / "systemd" / "user"
     assert sorted(p.name for p in unit_dir.iterdir()) == [
-        "saw-ui-forward-default-notebook.service", "saw-ui-limit-default-notebook.service",
-        "saw-ui-proxy-default-notebook.service"]
-    env = tmp_path / ".config" / "openshell" / "saw-ui-default-notebook.env"
+        "saw-ui-forward-default-openclaw.service", "saw-ui-limit-default-openclaw.service",
+        "saw-ui-proxy-default-openclaw.service"]
+    env = tmp_path / ".config" / "openshell" / "saw-ui-default-openclaw.env"
     assert oct(env.stat().st_mode & 0o777) == "0o600"
     calls = [json.loads(line) for line in (fake_env.state / "systemctl.log").read_text().splitlines()]
-    assert ["--user", "restart", "saw-ui-forward-default-notebook.service",
-            "saw-ui-limit-default-notebook.service", "saw-ui-proxy-default-notebook.service"] in calls
+    assert ["--user", "restart", "saw-ui-forward-default-openclaw.service",
+            "saw-ui-limit-default-openclaw.service", "saw-ui-proxy-default-openclaw.service"] in calls
 
 
 def test_the_cookie_secret_is_shared_with_the_dashboard(ab, fake_env, tmp_path):
@@ -444,7 +444,7 @@ def test_the_cookie_secret_is_shared_with_the_dashboard(ab, fake_env, tmp_path):
     secret.parent.mkdir(parents=True)
     secret.write_text("d" * 32)
     ab.setup_sandbox_ui(ab.Shell(), ui_config(), tmp_path)
-    env = (tmp_path / ".config" / "openshell" / "saw-ui-default-notebook.env").read_text()
+    env = (tmp_path / ".config" / "openshell" / "saw-ui-default-openclaw.env").read_text()
     assert f"OAUTH2_PROXY_COOKIE_SECRET={'d' * 32}" in env
 
 
@@ -454,7 +454,7 @@ def test_a_removed_route_removes_its_units(ab, fake_env, tmp_path):
     unit_dir = tmp_path / ".config" / "systemd" / "user"
     assert list(unit_dir.iterdir()) == []
     calls = [json.loads(line) for line in (fake_env.state / "systemctl.log").read_text().splitlines()]
-    assert ["--user", "disable", "--now", "saw-ui-proxy-default-notebook.service"] in calls
+    assert ["--user", "disable", "--now", "saw-ui-proxy-default-openclaw.service"] in calls
 
 
 def test_without_keycloak_nothing_is_started(ab, fake_env, tmp_path, capsys):
@@ -467,9 +467,9 @@ def test_without_keycloak_nothing_is_started(ab, fake_env, tmp_path, capsys):
 
 def test_the_sandbox_allows_its_route_origin(ab):
     cfg = ui_config(sandboxDashboardRoute="alice-dashboard.apps.example.com")
-    assert ab.sandbox_ui_origins(cfg, "default", "notebook") == [
-        "https://alice-dashboard.apps.example.com", "https://alice-default-notebook-ui.apps.example.com"]
-    assert ab.sandbox_ui_origins(cfg, "cuda-dev", "cuda-sandbox") == [
+    assert ab.sandbox_ui_origins(cfg, "default", "openclaw") == [
+        "https://alice-dashboard.apps.example.com", "https://alice-default-openclaw-ui.apps.example.com"]
+    assert ab.sandbox_ui_origins(cfg, "cuda-dev", "nemoclaw") == [
         "https://alice-dashboard.apps.example.com"]
 
 
@@ -477,9 +477,9 @@ def test_start_openclaw_sets_the_origins(ab, fake_env, config, profiles, creds):
     config = {**config, "sandboxUi": [ENTRY], "sandboxUiProxy": PROXY}
     make_applier(ab, config, creds).apply(profiles)
     scripts = [c[-1] for c in fake_env.openshell_calls()
-               if c[:2] == ["sandbox", "exec"] and c[3] == "notebook"]
+               if c[:2] == ["sandbox", "exec"] and c[3] == "openclaw"]
     assert any("gateway.controlUi.allowedOrigins" in s and
-               "https://alice-default-notebook-ui.apps.example.com" in s for s in scripts)
+               "https://alice-default-openclaw-ui.apps.example.com" in s for s in scripts)
     assert any('SUP=/sandbox/.saw/trusted/' in s for s in scripts)
     # The read-only supervisor starts it.
     assert "--bind lan" in ab.gateway_supervisor_script(), "the gateway listens on 0.0.0.0 in the sandbox"
@@ -501,7 +501,7 @@ def test_a_ui_sandbox_trusts_the_proxy(ab):
     """Behind the owner-only oauth2-proxy the Control UI needs no token: the
     gateway trusts the proxy's user header from loopback (where the forward
     arrives), for the users the proxy admits."""
-    script = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
+    script = ab.openclaw_gateway_script(ui_config(), "default", "openclaw", "OPENCLAW_HOME=/sandbox")
     sets = config_sets(script)
     assert json.loads(sets["gateway.auth.mode"]) == "trusted-proxy"
     assert json.loads(sets["gateway.trustedProxies"]) == ["127.0.0.1/32", "::1/128"]
@@ -564,7 +564,7 @@ def test_an_older_openclaw_gets_the_trusted_proxy_form_it_accepts(ab, tmp_path):
     """Found live: the NemoClaw image's OpenClaw 2026.7.1 refused the full
     trustedProxy value, the mode was set anyway and the gateway did not
     start (502). Smaller forms are tried; the mode follows a saved one."""
-    script = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
+    script = ab.openclaw_gateway_script(ui_config(), "default", "openclaw", "OPENCLAW_HOME=/sandbox")
     calls = run_gateway_script(tmp_path, script, refuse="deviceAutoApprove")
     sets = [c for c in calls if c.startswith("config set gateway.auth.trustedProxy")]
     assert len(sets) == 2 and "allowLoopback" in sets[1] and "deviceAutoApprove" not in sets[1]
@@ -573,7 +573,7 @@ def test_an_older_openclaw_gets_the_trusted_proxy_form_it_accepts(ab, tmp_path):
 
 
 def test_an_openclaw_without_trusted_proxy_keeps_token_auth(ab, tmp_path):
-    script = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
+    script = ab.openclaw_gateway_script(ui_config(), "default", "openclaw", "OPENCLAW_HOME=/sandbox")
     calls = run_gateway_script(tmp_path, script, refuse="userHeader")
     assert len([c for c in calls if c.startswith("config set gateway.auth.trustedProxy")]) == 3
     assert "config set gateway.auth.mode \"trusted-proxy\"" not in calls
@@ -586,7 +586,7 @@ def test_the_cli_password_survives_config_set(ab):
     mode (openclaw/openclaw#162216) and the CLI got "device-required". The
     password is written into the file after the last `config set`, and the
     gateway also gets it from its environment."""
-    script = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
+    script = ab.openclaw_gateway_script(ui_config(), "default", "openclaw", "OPENCLAW_HOME=/sandbox")
     lines = script.splitlines()
     write = next(i for i, l in enumerate(lines) if "c.gateway.auth.password" in l)
     last_set = max(i for i, l in enumerate(lines) if l.startswith("openclaw config set"))
@@ -612,9 +612,9 @@ def test_the_password_writer_keeps_the_rest_of_the_config(ab, tmp_path):
 
 
 def test_other_sandboxes_keep_token_auth(ab):
-    for cfg, ws, sb in [(ui_config(), "cuda-dev", "cuda-sandbox"),
+    for cfg, ws, sb in [(ui_config(), "cuda-dev", "nemoclaw"),
                         (ui_config(sandboxUiProxy={**PROXY, "trustedProxy": {"enabled": False}}),
-                         "default", "notebook")]:
+                         "default", "openclaw")]:
         script = ab.openclaw_gateway_script(cfg, ws, sb, "OPENCLAW_HOME=/sandbox")
         sets = config_sets(script)
         assert json.loads(sets["gateway.auth.mode"]) == "token"
@@ -626,7 +626,7 @@ def test_other_sandboxes_keep_token_auth(ab):
 def test_the_gateway_secret_is_kept_and_stays_in_the_sandbox(ab):
     """Read from the config file, made only when there is none: a re-run does
     not log out the CLI or the UI, and the installer never sees the secret."""
-    script = ab.openclaw_gateway_script(ui_config(), "default", "notebook", "OPENCLAW_HOME=/sandbox")
+    script = ab.openclaw_gateway_script(ui_config(), "default", "openclaw", "OPENCLAW_HOME=/sandbox")
     assert "/sandbox/.openclaw/openclaw.json" in script
     assert '[ -n "$secret" ] || secret=$(node -e' in script
     assert "randomBytes" in script
@@ -636,7 +636,7 @@ def test_start_openclaw_runs_the_gateway_script(ab, fake_env, config, profiles, 
     config = {**config, "sandboxUi": [ENTRY], "sandboxUiProxy": PROXY}
     make_applier(ab, config, creds).apply(profiles)
     scripts = [c[-1] for c in fake_env.openshell_calls()
-               if c[:2] == ["sandbox", "exec"] and c[3] == "notebook"]
+               if c[:2] == ["sandbox", "exec"] and c[3] == "openclaw"]
     run = next(s for s in scripts if 'SUP=/sandbox/.saw/trusted/' in s)
     assert "gateway.auth.mode '\"trusted-proxy\"'" in run
 
@@ -646,7 +646,7 @@ def test_the_gateway_does_not_use_nemoclaws_explicit_proxy(ab):
     (OpenShell 0.0.x's explicit proxy); OpenShell 0.1.x refuses it, so every
     LLM call failed. The script removes that setting before the gateway
     starts, in every mode."""
-    for cfg, ws, sb in [(ui_config(), "default", "notebook"), (ui_config(), "cuda-dev", "cuda-sandbox")]:
+    for cfg, ws, sb in [(ui_config(), "default", "openclaw"), (ui_config(), "cuda-dev", "nemoclaw")]:
         script = ab.openclaw_gateway_script(cfg, ws, sb, "OPENCLAW_HOME=/sandbox")
         assert "openclaw config unset proxy >/dev/null 2>&1 || true" in script
         assert script.index("openclaw config unset proxy") < script.index("openclaw gateway run")

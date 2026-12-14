@@ -48,17 +48,17 @@ def test_projected_image_override_matches_bom_and_admission_slot():
     site.pop("profileImageOverrides", None)
     site["automaticEnrollment"]["enabled"] = False
     image = "example/namespace-agent@sha256:" + "e" * 64
-    entry = {**user(), "imageOverrides": {"notebook": image}}
+    entry = {**user(), "imageOverrides": {"openclaw": image}}
     values = workspace.project_workspace(entry, {"global": GLOBAL}, site, catalog)
 
     top = render("saw-users", "workspaces", "saw-installation", values)
     resources = [r for a in top if a["kind"] == "Application" for r in child(a)]
     bom, = [r for r in resources if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "saw-bom-profiles"]
     sandboxes = yaml.safe_load(bom["data"]["profiles__data-science__default__sandbox.yaml"])["spec"]["sandboxes"]
-    assert next(sb for sb in sandboxes if sb["name"] == "notebook")["image"] == image
+    assert next(sb for sb in sandboxes if sb["name"] == "openclaw")["image"] == image
     policy, = [r for r in resources if r["kind"] == "Application" and r["spec"]["source"]["path"] == "charts/saw-runtime-policies"]
     slots = policy["spec"]["source"]["helm"]["valuesObject"]["slots"]
-    assert slots["default--notebook"]["image"] == image
+    assert slots["default--openclaw"]["image"] == image
 
 
 def test_container_has_own_gateway_credential_audit_and_policy():
@@ -189,7 +189,7 @@ def test_catalog_sandboxes_share_control_namespace(ui_count, receipts):
     spec.loader.exec_module(portal)
     catalog=json.loads((ROOT/"charts/saw-users/files/profile-catalog.json").read_text())["profiles"]
     targets=portal.sandbox_targets(U,REG,catalog["data-science"])
-    assert set(targets)=={"default/notebook","cuda-dev/cuda-sandbox"}
+    assert set(targets)=={"default/openclaw","cuda-dev/nemoclaw"}
     for i, target in enumerate(targets.values()):
         target["ui"] = i < ui_count
     site={**SITE,"targets":targets,"selectedDigest":"a"*64,"auditReceipts":receipts}
@@ -255,9 +255,9 @@ def test_only_auto_approve_sites_may_follow_a_branch(auto_approve, revision, ren
 def test_model_gate_claim_is_shared_only_for_the_publisher_and_agent():
     audit = SITE["stack"]["audit"]["values"]
     # Use the same per-registration Helm values projection as the nested Applications.
-    target = dict(workspace="default", sandbox="notebook", ui=True, base=U,
+    target = dict(workspace="default", sandbox="openclaw", ui=True, base=U,
                   relayID=REG, subjectMap="saw-portal-relay-subject", modelInput="inference.model")
-    site = {**SITE, "lifecycleVersion": 1, "targets": {"default/notebook": target}}
+    site = {**SITE, "lifecycleVersion": 1, "targets": {"default/openclaw": target}}
     manifests = render("saw-portal-container", U, "saw-"+U, {
         "site": site, "owner": U, "registration": REG, "installationID": user()["installationID"],
         "ownerSubject": SITE["subject"], "vaultPrefix": user()["vaultPrefix"], "global": GLOBAL})
@@ -290,7 +290,7 @@ def test_a_generic_target_gets_only_its_workspace_volume():
 @pytest.mark.parametrize("receipts", [False, None])
 def test_model_selection_without_receipts_is_rejected_before_enrollment(receipts):
     site = {**SITE, "lifecycleVersion": 1, "targets": {
-        "default/notebook": {"modelInput": "inference.model"}}}
+        "default/openclaw": {"modelInput": "inference.model"}}}
     site.pop("auditReceipts")
     if receipts is not None:
         site["auditReceipts"] = receipts
@@ -557,12 +557,12 @@ def pull_grant_render(image, mode="container", control_namespace=None):
         approved={}, intent={"profileRef": {"name": "saw-bom-profiles"}, "bindings": {
             "ownerID": user()["installationID"], "ownerSubject": SITE["subject"],
             "namespace": "saw-" + U, "namespaceUID": "fixture-uid", "mode": mode,
-            "bindings": {"default/notebook": {
+            "bindings": {"default/openclaw": {
                 "workspace": {"claimName": "workspace-" + U},
                 "toolGate": {"trusted": {"claimName": "saw-gate-" + U},
                              "audit": {"claimName": "saw-audit-" + U},
                              "ownerLogin": U, "receiptKey": "fixture-public-key"},
-                "browser": {"ownerLogin": U, "origin": "https://alice-default-notebook-ui.apps.cluster.example.com"}}}}})
+                "browser": {"ownerLogin": U, "origin": "https://alice-default-openclaw-ui.apps.cluster.example.com"}}}}})
     return render("saw-portal-container", U, "saw-" + U, dict(
         site=site, owner=U, ownerSubject=SITE["subject"], registration=REG,
         installationID=user()["installationID"], intentGeneration=1,
@@ -653,12 +653,12 @@ def test_runtime_pull_grants_follow_the_configured_image(stream):
         approved={}, intent={"profileRef": {"name": "saw-bom-profiles"}, "bindings": {
             "ownerID": user()["installationID"], "ownerSubject": SITE["subject"],
             "namespace": "saw-" + U, "namespaceUID": "fixture-uid", "mode": "container",
-            "bindings": {"default/notebook": {
+            "bindings": {"default/openclaw": {
                 "workspace": {"claimName": "workspace-" + U},
                 "toolGate": {"trusted": {"claimName": "saw-gate-" + U},
                              "audit": {"claimName": "saw-audit-" + U},
                              "ownerLogin": U, "receiptKey": "fixture-public-key"},
-                "browser": {"ownerLogin": U, "origin": "https://alice-default-notebook-ui.apps.cluster.example.com"}}}}})
+                "browser": {"ownerLogin": U, "origin": "https://alice-default-openclaw-ui.apps.cluster.example.com"}}}}})
     resources = render("saw-portal-container", U, "saw-" + U, dict(
         site=site, owner=U, ownerSubject=SITE["subject"], registration=REG,
         installationID=user()["installationID"], intentGeneration=1,
@@ -685,7 +685,7 @@ def test_a_site_without_workload_settings_uses_the_driver_defaults():
     site = copy.deepcopy(SITE)
     del site["stack"]["gateway"]["values"]["kubernetes"]["workload"]
     image = "registry.example.test/agent@sha256:" + "c"*64
-    site["targets"]["default/notebook"]["image"] = image   # the projector sets it from the BOM
+    site["targets"]["default/openclaw"]["image"] = image   # the projector sets it from the BOM
     top = render("saw-users","portal-ws-"+U,"saw-portal",{"global":GLOBAL,"users":[user()],"containerSites":{U:site}})
     portal, = [a for a in top if a["kind"]=="Application" and a["spec"]["source"]["path"]=="charts/saw-portal-container"]
     apps = [r for r in child(portal) if r["kind"]=="Application"]
@@ -866,19 +866,19 @@ SETTING_INPUTS = {"thinking": "inference.thinking", "maxTokens": "inference.max_
 def gate_publication(requested, restart):
     """The gate Job for a lifecycle workspace whose profile reads model settings."""
     site = copy.deepcopy(SITE)
-    site["targets"]["default/notebook"].update(modelInput="inference.model", modelSettingInputs=SETTING_INPUTS)
+    site["targets"]["default/openclaw"].update(modelInput="inference.model", modelSettingInputs=SETTING_INPUTS)
     site.update(lifecycleVersion=1, restartGeneration=restart, requestedModels=requested)
     site["enrollment"] = dict(
         registration=REG, image="ghcr.io/example/saw-kubernetes-runtime@sha256:" + "b" * 64, revision="1" * 40,
         approved={}, intent={"profileRef": {"name": "saw-bom-profiles"}, "bindings": {
             "ownerID": user()["installationID"], "ownerSubject": SITE["subject"],
             "namespace": "saw-" + U, "namespaceUID": "fixture-uid", "mode": "container",
-            "bindings": {"default/notebook": {
+            "bindings": {"default/openclaw": {
                 "workspace": {"claimName": "workspace-" + U},
                 "toolGate": {"trusted": {"claimName": "saw-gate-" + U},
                              "audit": {"claimName": "saw-audit-" + U},
                              "ownerLogin": U, "receiptKey": "fixture-public-key", "modelSelector": True},
-                "browser": {"ownerLogin": U, "origin": "https://alice-default-notebook-ui.apps.cluster.example.com"}}}}})
+                "browser": {"ownerLogin": U, "origin": "https://alice-default-openclaw-ui.apps.cluster.example.com"}}}}})
     resources = render("saw-portal-container", U, "saw-" + U, dict(
         site=site, owner=U, ownerSubject=SITE["subject"], registration=REG,
         installationID=user()["installationID"], intentGeneration=1,

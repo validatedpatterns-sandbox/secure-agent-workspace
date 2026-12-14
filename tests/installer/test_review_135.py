@@ -257,7 +257,7 @@ def test_the_backup_excludes_only_the_installers_mounts(ab, tmp_path):
     if "GNU tar" not in tar.stdout:
         pytest.skip("needs GNU tar; the sandbox images have it")
     nvidia = ab.Provider(name="nvidia", type="nvidia", credential_secret="inference")
-    sb = ab.Sandbox(name="notebook", type="openclaw", providers=["nvidia"],
+    sb = ab.Sandbox(name="openclaw", type="openclaw", providers=["nvidia"],
                     harness_ref={"name": "ds-default"})
     ws = ab.Workspace(name="default", providers=[nvidia], sandboxes=[sb])
     applier = ab.ProfileApplier(ab.Shell(), {"mtlsGateway": "g"}, {})

@@ -100,15 +100,16 @@ fn valid_kubernetes_driver(config: &Value) -> bool {
     let gate = mounts.get(1).and_then(|m| m.get("name")).and_then(Value::as_str) == Some("saw-gate");
     let reserved = if gate { 3 } else { 1 };
     if volumes.len() < reserved || volumes.len() > reserved + 16 || mounts.len() < volumes.len() { return false; }
-    // The briefing harness reuses two approved PVCs. These are the only aliases
-    // allowed; base mounts still have a one-to-one ordered volume mapping.
+    // The harness reuses the approved gate PVC. Briefing additionally reuses
+    // the workspace PVC; base mounts still have a one-to-one ordered mapping.
     let aliases = &mounts[volumes.len()..];
     if !aliases.is_empty() {
-        if !gate || aliases.len() != 2 { return false; }
-        for (mount, name, path, ro) in [
-            (&aliases[0], "saw-gate", "/sandbox/harness", true),
-            (&aliases[1], "saw-workspace", "/sandbox/briefing", false),
-        ] {
+        let approved_aliases = [
+            ("saw-gate", "/sandbox/harness", true),
+            ("saw-workspace", "/sandbox/briefing", false),
+        ];
+        if !gate || aliases.len() > approved_aliases.len() { return false; }
+        for (mount, (name, path, ro)) in aliases.iter().zip(approved_aliases) {
             let Some(fields) = mount.as_object() else { return false; };
             if fields.len() != 4 || fields.get("name").and_then(Value::as_str) != Some(name)
                 || fields.get("mount_path").and_then(Value::as_str) != Some(path)
@@ -278,8 +279,7 @@ mod agent_driver_tests {
             "containers":{"agent":{"volume_mounts":[{"name":"saw-workspace","mount_path":"/sandbox/workspace","read_only":false}],"resources":{"requests":{"cpu":"250m","memory":"512Mi"}}}}
         }})
     }
-    #[test]
-    fn kubernetes_tool_gate_requires_fixed_pair_and_admin() {
+    fn k8s_with_gate() -> Value {
         let mut config = k8s();
         let driver = &mut config["kubernetes"];
         for (name, sub, path, ro) in [("saw-gate","bundle","/sandbox/.saw/trusted",true),
@@ -287,6 +287,21 @@ mod agent_driver_tests {
             driver["volumes"].as_array_mut().unwrap().push(json!({"name":name,"persistent_volume_claim":{"claim_name":format!("{name}-test"),"read_only":ro}}));
             driver["containers"]["agent"]["volume_mounts"].as_array_mut().unwrap().push(json!({"name":name,"mount_path":path,"sub_path":sub,"read_only":ro}));
         }
+        config
+    }
+    #[test]
+    fn kubernetes_accepts_read_only_harness_without_workspace_alias() {
+        let mut config = k8s_with_gate();
+        let mounts = config["kubernetes"]["containers"]["agent"]["volume_mounts"].as_array_mut().unwrap();
+        mounts.push(json!({"name":"saw-gate", "mount_path":"/sandbox/harness", "read_only":true,
+                           "sub_path":format!("harness-{}", "a".repeat(64))}));
+        let operation = json!({"spec":{"template":{"driverConfig":config}}});
+        assert!(validate_sandbox_driver_config(&operation, &operator()).allowed);
+        assert!(!validate_sandbox_driver_config(&operation, &HashMap::new()).allowed);
+    }
+    #[test]
+    fn kubernetes_tool_gate_requires_fixed_pair_and_admin() {
+        let mut config = k8s_with_gate();
         assert!(validate_driver_config(Some(&config), &admin()).allowed);
         for (pointer, value) in [
             ("/kubernetes/containers/agent/volume_mounts/1/sub_path",json!("..")),

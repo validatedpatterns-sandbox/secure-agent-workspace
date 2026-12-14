@@ -6,15 +6,17 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 from saw_kubernetes import compile_profile_files
-from .profile_fixtures import ROOT, briefing_inputs
+from saw_kubernetes.core import shared
+from saw_kubernetes.harness import read_bundles
+from .profile_fixtures import ROOT, briefing_inputs, browser_slot
 
 
 def _opencode_driver():
     """The shipped opencode profile (a generic sandbox), compiled as the
     runtime compiles it: only the workspace volume."""
-    import yaml
     root = ROOT / "charts/saw-bom/profiles/opencode/default"
     files = {f"profiles__opencode__default__{name}": (root / name).read_text()
              for name in ("workspace.yaml", "providers.yaml", "sandbox.yaml")}
@@ -30,6 +32,23 @@ def _opencode_driver():
                   credentialBindings=[{"type": "custom-inference", "secret": "inference", "key": "api_key"}],
                   bindings={"default/coder": {"workspace": {
                       "claimName": "workspace-coder", "uid": "pvc-uid", "readOnly": False}}})
+    return compile_profile_files(files, config)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"]
+
+
+def _notebook_driver(config):
+    rendered = subprocess.check_output(["helm", "template", "fixture", str(ROOT / "charts/saw-bom"),
+        "--set", "profiles[0]=data-science", "--set", "harnessEnabled=true",
+        "--set", "webSearch.enabled=false"], text=True)
+    files = yaml.safe_load(rendered)["data"]
+    # The enrollment selects only the default workspace within data-science.
+    files = {key: value for key, value in files.items()
+             if not key.startswith("profiles__") or key.startswith("profiles__data-science__default__")}
+    _, raw, index = shared.split_bom_files(files)
+    bundle = read_bundles(raw, index)["ds-default"]
+    slot = browser_slot()
+    slot["toolGate"]["harness"] = {"name": bundle.name, "digest": bundle.digest}
+    config = dict(config, bindings={"default/notebook": slot},
+                  credentialBindings=[{"type": "nvidia", "secret": "inference", "key": "api_key"}])
     return compile_profile_files(files, config)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"]
 
 
@@ -56,6 +75,10 @@ def test_compiler_harness_output_and_tampering_against_rust_guard(tmp_path):
     valid.append(compile_profile_files(files, local)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"])
     # A generic sandbox (the opencode profile): only the workspace volume.
     valid.append(_opencode_driver())
+    notebook = _notebook_driver(config)
+    assert len(notebook["kubernetes"]["volumes"]) == 3
+    assert len(notebook["kubernetes"]["containers"]["agent"]["volume_mounts"]) == 4
+    valid.append(notebook)
     invalid = []
     for index, field, value in [
         (3,"name","saw-workspace"), (3,"read_only",False), (3,"mount_path","/etc"),
@@ -67,14 +90,33 @@ def test_compiler_harness_output_and_tampering_against_rust_guard(tmp_path):
         driver = copy.deepcopy(valid[0])
         driver["kubernetes"]["containers"]["agent"]["volume_mounts"][index][field] = value
         invalid.append(driver)
-    for count in (1, 3):
+    for index in (3, 4):
         driver = copy.deepcopy(valid[0])
         mounts = driver["kubernetes"]["containers"]["agent"]["volume_mounts"]
-        if count == 1:
-            mounts.pop()
+        if index == 3:
+            mounts.pop(index)  # Writable briefing alias alone.
         else:
-            mounts.append(copy.deepcopy(mounts[-1]))
+            mounts.append(copy.deepcopy(mounts[index]))  # A third alias.
         invalid.append(driver)
+    for field, value in [
+        ("name", "saw-audit"), ("mount_path", "/sandbox/workspace/harness"), ("read_only", False),
+        ("sub_path", "harness-" + "A" * 64), ("sub_path", "harness-" + "a" * 65), ("sub_path", "bundle"),
+    ]:
+        driver = copy.deepcopy(notebook)
+        driver["kubernetes"]["containers"]["agent"]["volume_mounts"][3][field] = value
+        invalid.append(driver)
+    for claim in ["workspace-fixture", "saw-audit-fixture"]:
+        driver = copy.deepcopy(notebook)
+        driver["kubernetes"]["volumes"][1]["persistent_volume_claim"]["claim_name"] = claim
+        invalid.append(driver)
+    driver = copy.deepcopy(notebook)
+    driver["kubernetes"]["volumes"][1]["persistent_volume_claim"]["read_only"] = False
+    driver["kubernetes"]["containers"]["agent"]["volume_mounts"][1]["read_only"] = False
+    invalid.append(driver)
+    driver = copy.deepcopy(notebook)
+    del driver["kubernetes"]["volumes"][1:3]
+    del driver["kubernetes"]["containers"]["agent"]["volume_mounts"][1:3]
+    invalid.append(driver)
     extension = ROOT/"image-builder-charts/helm/governance-interceptor-image/files/saw-extension/driver_config.rs"
     (tmp_path/"src").mkdir()
     (tmp_path/"Cargo.toml").write_text('[package]\nname="compiler-guard-contract"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nserde_json="1"\n')

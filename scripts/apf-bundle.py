@@ -158,6 +158,8 @@ def credential_source(profile_id, cred):
         source = {"kind": "oauth2", "grant": "refresh-token", "tokenUrl": refresh["token_url"]}
         if "refresh_before_seconds" in refresh:
             source["refreshBeforeSeconds"] = refresh["refresh_before_seconds"]
+        if "max_lifetime_seconds" in refresh:
+            source["maxLifetimeSeconds"] = refresh["max_lifetime_seconds"]
         source["parameters"] = {m["name"]: f"{profile_id}_{m['name']}".upper().replace("-", "_")
                                 for m in refresh.get("material") or []}
         return source

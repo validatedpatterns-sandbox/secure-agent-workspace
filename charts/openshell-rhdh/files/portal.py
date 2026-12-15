@@ -1441,6 +1441,7 @@ RUN_USER_RE = re.compile(
 STATUS_TOKEN_LEEWAY = 2 * 3600
 WAIT_LIMIT = 25            # seconds one status call may wait (the router cuts at 30)
 POLL_SECONDS = 5
+UNREAD_REGISTRY = object()
 
 
 def ping_url(url, timeout=3):
@@ -1473,7 +1474,7 @@ def app_summary(app):
     return f"{app['metadata']['name']} {sync}/{health}"
 
 
-def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None):
+def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None, *, registry=UNREAD_REGISTRY):
     """Where a workspace is: each stage done, active, waiting or failed.
 
     `phase` is the last stage reached in order ("none" before the registry
@@ -1481,7 +1482,9 @@ def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None):
     for the template's log and output."""
     vm_ping = ping or ping_url
     reached, details, failure = {}, {}, ""
-    cm = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}", ok404=True)
+    cm = registry
+    if cm is UNREAD_REGISTRY:
+        cm = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}", ok404=True)
     entry = read_entry(cm)
     profiles = entry.get("profiles", [])
     version = {"workspaceVersion": cm["metadata"]["resourceVersion"]} if entry.get("backend") == "upstream" else {}
@@ -1827,7 +1830,7 @@ def named_contract(k8s, user):
         raise PortalError("The approved named workspace contract is invalid.") from None
 
 
-def named_claim(k8s, user, registry, *, create=False):
+def named_claim(k8s, user, registry, *, create=False, allow_missing=False):
     entry = read_entry(registry)
     expected = {"owner": user, "mode": entry_deployment_mode(entry), "backend": "upstream",
                 "intake": "portal", "registryUID": registry["metadata"]["uid"],
@@ -1845,6 +1848,8 @@ def named_claim(k8s, user, registry, *, create=False):
             if exc.code != 409:
                 raise
             existing = k8s.call("GET", path, ok404=True)
+    elif existing is None and allow_missing:
+        return None
     if (not existing or not same_named_owner(existing, user)
             or existing.get("data") != expected or existing.get("immutable") is not True):
         raise PortalError("The workspace name is already reserved or its owner changed.")
@@ -1959,7 +1964,7 @@ def handle_named(k8s, ns, user, action, data, cm, approval, catalog, *, retiring
                        for app in [*named_apps(user), f"portal-ws-{user}", f"saw-{user}-secrets"])):
             raise PortalError("The workspace name already belongs to another workspace.")
         entry = {**registry_entry(user, profile, mode=mode), "backend": "upstream", "ownerIssuer": issuer,
-                 "ownerSubject": subject, "desiredState": "Running", "appNames": named_apps(user)}
+                 "ownerSubject": subject, "desiredState": "Running"}
     allowed_inputs = set(companion["reconciler"].get("modelInputKeys", ()))
     if models.keys() - allowed_inputs:
         raise PortalError("The model inputs do not match the approved workspace profile.")
@@ -1980,12 +1985,8 @@ def handle_named(k8s, ns, user, action, data, cm, approval, catalog, *, retiring
     entry["vaultNames"] = sorted(set(entry.get("vaultNames", [])) | set(secrets))
     cm = reserve_credentials(k8s, ns, name, cm, entry, user)
 
-    def fetch_claim():
-        if k8s.call("GET", named_object("claim", user), ok404=True) is None:
-            return None
-        return named_claim(k8s, user, cm)
-
-    claim = wait_for(fetch_claim, lambda current: current is not None, 60)
+    claim = wait_for(lambda: named_claim(k8s, user, cm, allow_missing=True),
+                     lambda current: current is not None, 60)
     if not claim:
         raise PortalError("Waiting for the trusted named workspace claim.")
     vault = vault_client()
@@ -2714,8 +2715,12 @@ def serve():
                     if reference:
                         version = marker["metadata"]["resourceVersion"] if named else ""
                         return self._send(200, {"workspaceVersion": version})
-                    body = wait_for(lambda: workspace_status(k8s, who, catalog, ns, argo_ns, domain),
-                                    lambda st: st["failed"] or reached(st), wait)
+                    if wait > 0:
+                        body = wait_for(lambda: workspace_status(k8s, who, catalog, ns, argo_ns, domain),
+                                        lambda st: st["failed"] or reached(st), wait)
+                    else:
+                        # Return the version and registration from the marker whose owner was just checked.
+                        body = workspace_status(k8s, who, catalog, ns, argo_ns, domain, registry=marker)
                     bad = bool(arg("assert")) and (body["failed"] or not reached(body))
                     if bad:
                         body["error"] = (body["message"] if body["failed"] else

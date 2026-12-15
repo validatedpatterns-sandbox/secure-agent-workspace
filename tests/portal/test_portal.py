@@ -1587,6 +1587,38 @@ def test_status_reports_the_callers_workspace(status_call):
     assert get("/status/workspace?for=nonsense")[0] == 400
 
 
+def test_named_lifecycle_status_uses_the_authorized_marker(portal, world, status_call, monkeypatch):
+    fake, get = status_call
+    entry = portal.registry_entry("alice", "data-science", mode="container")
+    entry.update(backend="upstream", ownerIssuer="https://directory.test/realms/test",
+                 ownerSubject="478fdd1f-8db9-41e8-97ad-b563215c89e9", desiredState="Running")
+    marker = fake.objects[REGISTRY]
+    marker["data"]["user.json"] = json.dumps(entry)
+    marker["metadata"].update(uid="registry", resourceVersion="17")
+    portal.named_claim(portal.kube(), "alice", marker, create=True)
+
+    def current_subject(user, issuer):
+        assert (user, issuer) == ("alice", entry["ownerIssuer"])
+        marker["metadata"]["resourceVersion"] = "18"
+        return entry["ownerSubject"]
+
+    monkeypatch.setattr(portal, "current_named_subject", current_subject)
+    code, body = get("/status/workspace")
+    assert code == 200 and body["workspaceVersion"] == "17"
+
+    def stop(version):
+        fake.request("saw-req-2", {"action": "create", "token": world[1].token(),
+                                   "runtimeAction": "stop", "workspaceVersion": version})
+        return portal.main(["create", "saw-req-2"])
+
+    assert stop(body["workspaceVersion"]) == 1
+    assert portal.read_entry(fake.objects[REGISTRY])["desiredState"] == "Running"
+    code, body = get("/status/workspace")
+    assert code == 200 and body["workspaceVersion"] == "18"
+    assert stop(body["workspaceVersion"]) == 0
+    assert portal.read_entry(fake.objects[REGISTRY])["desiredState"] == "Stopped"
+
+
 def test_a_failed_workspace_ends_the_wait_at_once(status_call):
     fake, get = status_call
     add_apps(fake)

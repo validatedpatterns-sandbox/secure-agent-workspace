@@ -329,6 +329,10 @@ dependency and its credential fields shared by all deployment branches. */ -}}
 {{- if eq (include "openshell-rhdh.namedPortalConfigured" .root) "true" -}}
 {{- $template := .template -}}
 {{- $name := $template.metadata.name -}}
+{{- $versionStep := "workspace-version" -}}
+{{- if eq $name "set-saw-workspace-state" -}}
+{{- $versionStep = "current" -}}
+{{- else -}}
 {{- $query := "workspace?reference=1" -}}
 {{- if eq $name "create-saw-workspace-for-user" -}}
 {{- $query = printf "%s&user=${{ parameters.forUser }}" $query -}}
@@ -338,17 +342,18 @@ dependency and its credential fields shared by all deployment branches. */ -}}
 {{- $query = printf "%s&retirement=1" $query -}}
 {{- end -}}
 {{- end -}}
-{{- $step := dict "id" "workspace-version" "name" "Verify the current workspace"
+{{- $step := dict "id" $versionStep "name" "Verify the current workspace"
     "action" "http:backstage:request" "input" (dict "method" "GET"
     "path" (printf "/proxy/saw-status/%s" $query) "timeout" 90000
     "headers" (dict "X-Saw-Token" "${{ secrets.backstageToken }}")) -}}
 {{- $_ := set $template.spec "steps" (prepend $template.spec.steps $step) -}}
+{{- end -}}
 {{- range $step := $template.spec.steps -}}
 {{- if and (eq $name "set-saw-workspace-state") (eq $step.id "current") -}}
 {{- $_ := set $step "name" "Read current workspace state" -}}
 {{- end -}}
 {{- if eq $step.id "request" -}}
-{{- $_ := set $step.input.body.stringData "workspaceVersion" "${{ steps['workspace-version'].output.body.workspaceVersion }}" -}}
+{{- $_ := set $step.input.body.stringData "workspaceVersion" (printf "${{ steps['%s'].output.body.workspaceVersion }}" $versionStep) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

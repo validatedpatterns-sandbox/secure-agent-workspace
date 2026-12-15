@@ -60,11 +60,15 @@
       "saw.redhat.com/workspace-intake" $approval.intake -}}
 {{- $prune := ternary $user.pruneOnRemove true (hasKey $user "pruneOnRemove") -}}
 {{- $claimName := printf "saw-claim-%s" $owner -}}
+{{- $result := list -}}
+{{- if eq $approval.intake "git" -}}
 {{- $claim := dict "apiVersion" "v1" "kind" "ConfigMap" "immutable" true "metadata" (dict
       "namespace" $argo "name" $claimName "labels" $labels "annotations" (dict
       "argocd.argoproj.io/sync-wave" "-10" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"
       "saw.redhat.com/prune-on-remove" (toString $prune)))
       "data" (dict "owner" $owner "mode" $mode "backend" "upstream" "intake" $approval.intake) -}}
+{{- $result = append $result $claim -}}
+{{- end -}}
 {{- $namespaceLabels := merge (dict "pod-security.kubernetes.io/enforce" "restricted"
       "saw.redhat.com/runtime-owner" $ns "argocd.argoproj.io/managed-by" $argo) $labels -}}
 {{- $nsAnnotations := dict "argocd.argoproj.io/sync-wave" "-8" "saw.redhat.com/workspace-claim" $claimName
@@ -325,7 +329,7 @@
       "path" "." "helm" (dict "releaseName" $gateway "valuesObject" $gatewayValues))
       $bom (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-bom"
       "release" $bom "values" $bomValues) | fromJson) -}}
-{{- $result := list $claim $namespace $deny $desired $retirementBinding -}}
+{{- $result = concat $result (list $namespace $deny $desired $retirementBinding) -}}
 {{- range $name := list $ns $gateway $bom -}}
 {{- $meta := dict "name" $name "namespace" $argo "labels" $labels "annotations" (dict
       "argocd.argoproj.io/sync-wave" "0" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false" "saw.redhat.com/workspace-claim" $claimName) -}}

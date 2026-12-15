@@ -49,14 +49,21 @@ def test_named_forms_work_without_a_legacy_site(tmp_path, mode):
                  "delete-workspace-for-user", "set-workspace-state"):
         form = yaml.safe_load(rendered[f"{name}.yaml"])["spec"]
         current, *later = form["steps"]
-        assert current["id"] == "workspace-version"
-        selector = "&workspace=" if name.startswith("delete") else "&user=" if name.endswith("for-user") else ""
-        assert current["input"]["path"].startswith("/proxy/saw-status/workspace?reference=1" + selector)
-        assert ("&retirement=1" in current["input"]["path"]) is (name == "delete-workspace-for-user")
         request = next(step for step in later if step["id"] == "request")
-        assert "workspaceVersion" in request["input"]["body"]["stringData"]
+        data = request["input"]["body"]["stringData"]
         if name == "set-workspace-state":
+            assert current["id"] == "current" and current["input"]["path"] == "/proxy/saw-status/workspace"
+            assert all(step["id"] != "workspace-version" for step in later)
+            assert data["workspaceVersion"] == "${{ steps['current'].output.body.workspaceVersion }}"
+            assert data["registration"] == "${{ steps.current.output.body.registration }}"
+            assert data["expectedGeneration"] == "g-${{ steps.current.output.body.generation }}"
             assert form["parameters"][0]["properties"]["operation"]["enum"] == ["stop", "start"]
+        else:
+            assert current["id"] == "workspace-version"
+            selector = "&workspace=" if name.startswith("delete") else "&user=" if name.endswith("for-user") else ""
+            assert current["input"]["path"].startswith("/proxy/saw-status/workspace?reference=1" + selector)
+            assert ("&retirement=1" in current["input"]["path"]) is (name == "delete-workspace-for-user")
+            assert data["workspaceVersion"] == "${{ steps['workspace-version'].output.body.workspaceVersion }}"
         if name.startswith("create"):
             assert mode in form["parameters"][-1]["properties"]["deploymentMode"]["enum"]
         if name.startswith("delete"):
@@ -90,11 +97,20 @@ def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutatio
     marker_path = f"/api/v1/namespaces/{portal_ns}/configmaps/saw-ws-pilot"
     desired_path = "/api/v1/namespaces/saw-pilot/configmaps/saw-workspace-desired"
     runtime_path = "/api/v1/namespaces/saw-pilot/configmaps/saw-runtime-status"
+    claim_path = f"/api/v1/namespaces/{argo}/configmaps/saw-claim-pilot"
+    resources = json.loads(contract["data"]["resources.json"])
+    assert all(resource["metadata"]["name"] != "saw-claim-pilot" for resource in resources)
+    if mode == "kata":
+        # An existing contract can still carry the static claim during an upgrade.
+        resources.insert(0, {"kind": "ConfigMap", "metadata": {"name": "saw-claim-pilot", "namespace": argo}})
+        contract["data"]["resources.json"] = json.dumps(resources)
     objects = {f"/api/v1/namespaces/{argo}/configmaps/saw-contract-pilot": contract}
-    writes, vault = [], []
+    writes, vault, claim_reads = [], [], []
 
     def call(method, path, body=None, **_):
         if method == "GET":
+            if path == claim_path:
+                claim_reads.append(path)
             return deepcopy(objects.get(path))
         meta = body["metadata"]
         version = str(len(writes) + 1)
@@ -118,9 +134,16 @@ def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutatio
     monkeypatch.setitem(globals_, "vault_client", lambda: SimpleNamespace(write_named=lambda *args: vault.append(args)))
     def wait(check, *_):
         observed = deepcopy(objects.get(desired_path))
+        if claim_path not in objects:
+            before = len(claim_reads)
+            assert check() is None
+            assert len(claim_reads) == before + 1
         reconcile(k8s, portal_ns, "pilot", approval)
         assert objects.get(desired_path) == observed
-        return check()
+        before = len(claim_reads)
+        claim = check()
+        assert len(claim_reads) == before + 1
+        return claim
     monkeypatch.setitem(globals_, "wait_for", wait)
 
     def submit(action="create", current=marker_path, site=approval, **data):
@@ -138,7 +161,8 @@ def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutatio
         submit(site={**approval, "acceptNew": False}, **payload)
     assert not writes and not vault
     submit(**payload)
-    claim = objects[f"/api/v1/namespaces/{argo}/configmaps/saw-claim-pilot"]
+    claim = objects[claim_path]
+    assert "appNames" not in portal["read_entry"](objects[marker_path])
     assert claim["data"]["registryUID"] == objects[marker_path]["metadata"]["uid"]
     assert claim["metadata"]["labels"] == portal["named_labels"]("pilot")
     assert {uid for _, _, uid in vault} == {claim["metadata"]["uid"]}
@@ -194,13 +218,19 @@ def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutatio
     initial = version()
     submit(workspaceVersion=initial, runtimeAction="stop")
     with pytest.raises(portal["PortalError"], match="current workspace version"):
+        submit(workspaceVersion=initial, runtimeAction="start")
+    with pytest.raises(portal["PortalError"], match="current workspace version"):
         submit("delete", workspaceVersion=initial)
     assert status()["phase"] != "ready"
     reconcile(k8s, portal_ns, "pilot", approval)
     acknowledge("Stopped")
     assert status()["message"] == "Stopped"
 
+    marker_entry = portal["read_entry"](objects[marker_path])
+    marker_entry["appNames"] = portal["named_apps"]("pilot")
+    objects[marker_path]["data"]["user.json"] = json.dumps(marker_entry)
     submit(workspaceVersion=version(), **{**payload, "inference.model": "nvidia/reviewed-next"})
+    assert portal["read_entry"](objects[marker_path])["appNames"] == marker_entry["appNames"]
     reconcile(k8s, portal_ns, "pilot", approval)
     new_state = json.loads(objects[desired_path]["data"]["workspace.json"])
     assert new_state["restartGeneration"] == 1

@@ -79,6 +79,7 @@ def provision(k8s, argo_ns, user, claim_uid, entry, resources, check_current):
     for resource in resources:
         kind, meta = resource["kind"], resource["metadata"]
         if kind == "ConfigMap" and meta["name"] == f"saw-claim-{user}":
+            # Older portal contracts included a static claim. The live claim is bound to the registry.
             continue
         if kind == "Namespace" and meta["name"] != workspace:
             raise NamedWorkspaceError("The named workspace namespace differs from the approval.")

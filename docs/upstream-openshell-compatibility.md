@@ -79,6 +79,34 @@ The portal's Application writer can use only the three complete specs generated 
 
 Reopen the create or update form to publish credential or approved model changes for the workspace's original profile. The runtime applies mutable model fields through the trusted tool gate on the retained sandbox. A different profile, runtime or fixed model setting requires a separately qualified migration for existing workspace attachments. The portal rejects those requests before changing Vault or the current desired state.
 
+## Cutover and rollback
+
+Inventory the existing Applications, portal registry entries, owner pins and
+retirement records before changing defaults. Keep each existing user on its
+original intake and revision. A new user can exercise the upstream path without
+migrating a running workspace. Keep the projector and its ApplicationSet while
+any existing workspace still depends on them.
+
+To pause rollout, stop adding Git users and set
+`upstreamWorkspaces.portalAcceptNew: false` in Developer Hub. Keep owner
+reservations, the retirement worker and its permissions in place. To undo a
+site configuration change, restore the last working site values and revision
+for that backend. Check the namespace UID, PVCs, workspace identity and
+runtime status before resuming. Retire disposable users through their original
+intake. Removing a Git user with pruning enabled requests deletion and cannot
+serve as a rollback.
+
+Before deleting the legacy charts, check these consumers together.
+
+- `saw-users` and Developer Hub still route existing registrations to the
+  projector and enrollment charts. The standalone installer and portal
+  catalog generator share `saw-portal-container/files/preflight.py`.
+- Check the receipt and confidential Kata paths for active owners and retained
+  audits. Preserve the VM installer’s admin session code.
+- Remove obsolete chart cases from `Makefile-quickstart`, deployment validation
+  and their fixtures in the same change as the retired charts. Re-run the
+  profile catalog check and both workspace suites after the change.
+
 ## Live promotion gates
 
 - **Verify the mounted-certificate runtime image.** The `saw-users` chart pins a published runtime image that includes `saw_kubernetes.mounted_reconciler`. Sites can set `upstreamWorkspaces.site.reconcilerImage` to a qualified digest for a mirror or candidate build. Run `make saw-init` with the target site values after enabling platform prerequisites. [Pilot setup](container-installation.md#opt-in-to-the-upstream-gateway-pilot)

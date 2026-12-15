@@ -1,7 +1,19 @@
 # Add real account names here after creating them with keycloak-add-users.
 # Each entry creates saw-<name>. Demo entries are in saw-users-demo.yaml.
 #
-# Container workspaces: set the mode, the Keycloak subject
+# Upstream Container or Kata with pattern Keycloak: after the site reserves
+# the name, mode and profile for Git intake in overrides/saw-container.yaml,
+# create the Keycloak user, write secret/data/hub/saw-alice/inference in
+# Vault, add this entry under users and push. Keep the reservation during
+# removal so the retirement worker can finish deleting the workspace.
+#   - name: alice
+#     profiles: [data-science]
+#     webSearch: {enabled: false}
+#     values:
+#       deployment: {mode: container}
+#     pruneOnRemove: true
+#
+# Legacy Container workspaces: set the mode, the Keycloak subject
 # (make keycloak-user-info KC_USER=<name>) and the credential base path.
 # Credentials are read from <vaultPrefix>/saw-<name>/inference (every generation).
 # To start over with a fresh workspace, remove the entry, let Argo delete it,

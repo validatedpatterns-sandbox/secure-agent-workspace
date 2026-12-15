@@ -31,6 +31,39 @@ The existing deployment remains the default for Container and Kata. The upstream
 3. Set up the owner's Keycloak account and the normal per-owner Vault values. For Git, add the matching name, profile and `values.deployment.mode` to `overrides/saw-users.yaml` and sync the pattern. For portal intake, use the corresponding Developer Hub action with that reserved name. An external issuer requires the verified subject from the platform operator for Git intake.
 4. Start on a disposable user with synthetic credentials. Check the three exact Applications and `saw-runtime-status` in `saw-<name>`. Then run the live E2E command with the appropriate mode and sandbox. Keep receipt-enabled and confidential Kata users on their qualified legacy path during the pilot.
 
+### Check Argo access before creating a workspace
+
+Check the effective permissions of the **Application controller** in addition
+to the `saw-upstream` AppProject. The project lists allowed destinations and
+kinds. Kubernetes RBAC determines whether sync and automatic deletion work.
+Verify create, patch, update and delete for the resources rendered at the
+pinned revision, including the following shared resources.
+
+| Scope | Resources managed by the workspace Applications |
+| --- | --- |
+| Cluster | ValidatingAdmissionPolicies and bindings, AdminNetworkPolicies, ClusterRoles and bindings |
+| Governance namespace | The gateway's `-from-workspace` NetworkPolicy |
+| Keycloak namespace | Relay identity Jobs, ServiceAccounts, ConfigMaps, registration Secrets, Roles and RoleBindings |
+
+Check the actual controller service account with `oc auth can-i`. For example,
+on a site using the default `vp-gitops` instance, check both initial creation
+and retirement before provisioning a disposable owner.
+
+```sh
+controller=system:serviceaccount:vp-gitops:vp-gitops-argocd-application-controller
+oc auth can-i create validatingadmissionpolicies.admissionregistration.k8s.io --as="$controller"
+oc auth can-i delete validatingadmissionpolicybindings.admissionregistration.k8s.io/saw-alice-gateway-sandbox-pods --as="$controller"
+oc auth can-i patch networkpolicies.networking.k8s.io/saw-alice-gateway-from-workspace -n openshell-agents --as="$controller"
+```
+
+Use the real owner and namespaces for named checks. A controller with only
+workspace access can sync the BOM while the gateway waits for governance and
+the relay identity Jobs never start. Keep the required permissions through
+retirement. Verify the three Applications and namespace disappear without
+clearing finalizers by hand.
+
+### Configure workspace networking and storage
+
 Set `site.companionNetwork.api.priority` for the API policy family and
 `site.network.priority` for the supervisor policy family. Each priority is
 site-wide. The per-workspace policies match exact, disjoint namespace names.

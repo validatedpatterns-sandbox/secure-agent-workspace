@@ -10,10 +10,10 @@ pytest -lv test\_\<TARGET_CLUSTERGROUP>.py --junit-xml .results/test\_\<TARGET_C
 ## To run upstream tests locally
 
 Set the env variables pointing to the clusters needed to run the tests on:\
-`VP_HUBCONFIG` (`VP_SPOKECONFIG` if applicable) pointing to the kubconfig of hub (and spoke) clusters\
+`VP_HUBCONFIG` (`VP_SPOKECONFIG` if applicable) pointing to the kubeconfig of hub (and spoke) clusters\
 (all VP\_\* env var will be available inside the container)\
-`TARGET_CLUSTERGROUP` if its different from the default (values-global.yaml main.clusterGroupName)\
-Test logs and junit-xml will be saved in ci/.results/\
+`TARGET_CLUSTERGROUP` if its different from the default (values-global.yaml main.variant)\
+Test logs and junit-xml will be saved in tests/ci/.results/\
 Run from root repository:
 
 ```bash
@@ -24,7 +24,10 @@ export VP_HUBCONFIG="$(echo $KUBECONFIG)"
 
 ## Live CI workspace checks
 
-Install with `values-ci.yaml` selected so that `ciowner` and `cisecond` exist,
+Install with `values-ci.yaml` selected so that `ciowner` and `cisecond` exist
+(`EXTRA_HELM_OPTS='--set global.extraValueFiles[0]=/values-ci.yaml'`, as
+`scripts/ci/pattern_e2e.py` does). The fixture fails at once, naming the file,
+when the `saw-users` Application was installed without it.
 and supply their generated passwords through the `keycloak-users` secret input.
 `test_ci_workspace_works` runs the existing `scripts/e2e-workspace.sh` for both
 users. It authenticates through Keycloak, lists the user's notebook, executes

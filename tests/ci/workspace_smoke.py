@@ -21,8 +21,12 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
-# VP invokes pytest with --showlocals. Keep credentials out of failure reports.
-__tracebackhide__ = True
+ARGO_NS = os.environ.get("ARGOCD_NS", "vp-gitops")
+CI_USERS = ("ciowner", "cisecond")
+
+
+class SetupFailed(RuntimeError):
+    """A state that waiting longer will not fix."""
 
 
 def archive_binary(payload, name):
@@ -84,18 +88,33 @@ class WorkspaceSmoke:
         return json.loads(self.run(args + ["-o", "json", "--request-timeout=15s"]).stdout)
 
     def wait(self, label, probe):
+        # Objects may not exist yet while Argo syncs, and the API or guest SSH
+        # can fail briefly; keep probing until the deadline.
         deadline = time.monotonic() + self.timeout
         while True:
-            if probe():
-                return
+            try:
+                if probe():
+                    return
+            except SetupFailed:
+                raise
+            except (RuntimeError, ValueError, KeyError):
+                pass
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"timed out waiting for {label}")
             time.sleep(10)
 
+    def ci_users_configured(self):
+        app = self.get("applications.argoproj.io", "saw-users", ARGO_NS)
+        if "saw-users-ci.yaml" not in json.dumps(app.get("spec", {})):
+            raise SetupFailed("saw-users was not installed with values-ci.yaml, so the CI users "
+                              "ciowner and cisecond do not exist")
+        return True
+
     def setup(self):
+        self.wait("the saw-users Application", self.ci_users_configured)
         self.wait("CI VMs", lambda: all(
             self.get("vmi", user, f"saw-{user}").get("status", {}).get("phase") == "Running"
-            for user in ("ciowner", "cisecond")))
+            for user in CI_USERS))
         installer = self.get("configmap", "ciowner-installer", "saw-ciowner")
         self.cli = yaml.safe_load(installer["data"]["installer-bom.yaml"])["spec"]["openshell"]["cli"]
         image = self.cli["image"]
@@ -170,11 +189,14 @@ class WorkspaceSmoke:
             properties = dict(line.split("=", 1) for line in service.stdout.splitlines() if "=" in line)
             if properties.get("ActiveState") == "failed":
                 result = properties.get("Result", "unknown")
-                raise RuntimeError(f"{user} {step} failed and its service stopped retrying "
-                                   f"(Result={result}); inspect saw-logs")
+                raise SetupFailed(f"{user} {step} failed and its service stopped retrying "
+                                  f"(Result={result}); inspect saw-logs")
         return phases == ["Done", "Done"]
 
     def login(self, user):
+        # VP invokes pytest with --showlocals; keep this frame's password and
+        # tokens out of failure reports.
+        __tracebackhide__ = True
         namespace = f"saw-{user}"
         installer = self.get("configmap", f"{user}-installer", namespace)
         cli = yaml.safe_load(installer["data"]["installer-bom.yaml"])["spec"]["openshell"]["cli"]

@@ -45,8 +45,8 @@ For task-oriented instructions, see the pages linked from each section.
 | Enable web search for all users. When `false`, the Brave API key is not required. Per-user `webSearch.enabled` in `overrides/saw-users.yaml` overrides this value. You can also set it at install time with `WEB_SEARCH_ENABLED=false`.
 | `true`
 
-| `main.clusterGroupName`
-| Name of the cluster group that `values-prod.yaml` defines.
+| `main.variant`
+| Name of the cluster group (variant) that `values-prod.yaml` defines. Replaces the deprecated `main.clusterGroupName`; set only one of them.
 | `prod`
 |===
 

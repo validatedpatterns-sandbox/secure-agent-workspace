@@ -129,7 +129,7 @@ Each runtime follows the same contract but uses the tools it already has to plac
 The governance service approves gateway operations and fails closed.
 The shared OpenShell governance interceptor governs all workspaces by default.
 Container and Kata workspaces always use it.
-NVIDIA Agent Policy Fabric (APF), which serves a signed sandbox policy and provider catalog, is available for VM workspaces only.
+NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only.
 For setup, see xref:admin/governance.adoc[Governance].
 
 == Namespace layout

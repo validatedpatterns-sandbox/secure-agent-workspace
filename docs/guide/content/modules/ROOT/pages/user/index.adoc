@@ -13,6 +13,8 @@
 // saw:docs/custom-inference.md:213-214
 // openshell:README.md:24
 // openshell:docs/about/architecture.mdx:15-19
+// openshell:docs/kubernetes/openshift.mdx:1-6
+// saw:README.md:97-99
 // openshift-docs:welcome/ocp-overview.adoc:12,26
 
 As a User, you use this section to sign in to your own Secure Agent Workspace (SAW) and work with an AI agent from a browser, a terminal, or a GUI.
@@ -20,6 +22,7 @@ Agents are most useful when they can read files, install packages, call APIs, an
 Giving an agent that capability must not give it unrestricted access to your data, secrets, or network.
 In your workspace the agent has that capability, while only you can reach the workspace and the provider keys stay outside the agent.
 Argo CD deploys the platform from the Administrator's Git repository, including the list of users, and you can also create your own workspaces in Red Hat Developer Hub.
+OpenShell can also be installed on OpenShift on its own; SAW adds per-user sign-in, provider keys kept outside the agent, and governance around it, so you only need your Keycloak account and the `openshell` CLI.
 
 == What the parts are
 

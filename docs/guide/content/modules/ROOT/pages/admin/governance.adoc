@@ -21,15 +21,18 @@
 // saw:overrides/governance-profiles.yaml:4-27
 // saw:scripts/governance-profile.sh:2-4,24
 // openshell:docs/how-it-works/policies/overview.mdx:53-67
+// saw:charts/openshell-saw/templates/_helpers.tpl:353-356
+// saw:docs/apf.md:5
 
 The governance interceptor enforces administrator-controlled policies on selected OpenShell control-plane operations.
 It runs as a Kubernetes Pod and evaluates explicitly bound gRPC calls from the gateway, including sandbox creation and provider creation.
 The gateway operates in fail-closed mode: if the interceptor is unreachable, all intercepted operations are denied.
 
 The shared governance interceptor is the default governance engine (`engine: interceptor` in the `governance-interceptor` chart), and it governs all workspaces by default.
-Governance is always on: the gateway always takes its provider profiles from the interceptor, and no deployment runs without it.
+Governance is always on.
 Container and Kata workspaces always use the shared interceptor.
 NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only.
+A gateway that uses the shared interceptor takes every provider profile from it.
 
 The architecture separates policy data from the interceptor application.
 Administrators add or remove provider profiles by changing YAML files in Git.

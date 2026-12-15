@@ -20,6 +20,8 @@
 // openshift-docs:welcome/ocp-overview.adoc:12-13,26
 // saw:docs/container-workspaces.md:168-169
 // saw:charts/saw-users/templates/applications.yaml:3-5
+// saw:charts/openshell-saw/templates/adminnetworkpolicy.yaml:54-58
+// saw:docs/apf.md:5
 
 As an Administrator, you use this guide to run Secure Agent Workspace (SAW) on an OpenShift cluster and give each user an isolated AI agent workspace.
 Agents are most useful when they can read files, install packages, call APIs, and use credentials.
@@ -39,7 +41,7 @@ SAW implements NVIDIA's Secure Agent Workspace reference design as a Red Hat Val
 It adds the services around OpenShell: Keycloak for OIDC sign-in, Vault and External Secrets for provider keys, and a fail-closed governance service that approves gateway operations.
 SAW runs each workspace on one of three backends: an OpenShift Virtualization VM (the default), pods in per-user namespaces, or pods in OpenShift sandboxed containers (Kata).
 The shared OpenShell governance interceptor governs all workspaces by default, and container and Kata workspaces always use it.
-NVIDIA Agent Policy Fabric (APF), which serves a signed sandbox policy and provider catalog, is available for VM workspaces only.
+NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only.
 
 == Why SAW instead of OpenShell alone
 
@@ -73,7 +75,7 @@ xref:admin/credentials.adoc[Credential management]::
 Manage how inference provider keys reach workspaces from Vault, and choose between proxy mode, which keeps the keys outside the VM, and direct mode.
 
 xref:admin/network-security.adoc[Network security]::
-Manage the egress firewall that allows only listed hosts and the default-deny NetworkPolicy that isolates workspaces.
+Manage the egress firewall that allows only listed hosts and the default-deny NetworkPolicy, backed by an AdminNetworkPolicy, that isolates workspaces.
 
 xref:admin/day2.adoc[Day-2 operations]::
 Monitor workspaces, apply upgrades, run tests, and uninstall the platform.

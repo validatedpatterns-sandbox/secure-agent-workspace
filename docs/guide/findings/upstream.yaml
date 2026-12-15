@@ -1,0 +1,238 @@
+# Upstream findings collected by cc-guide runs; file them with /guide:upstream.
+findings:
+- id: UF-1
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/deployment-guide.md:215-216
+    quote: '| `openshell-ssh-pubkey` | `<prefix>/ssh` | SSH public key (for cloud-init)
+      |'
+  summary: The deployment guide gives the SSH Secret path as the per-user vaultPrefix,
+    but the SSH key is always read from the shared hub prefix.
+  evidence: charts/pattern-secrets/templates/ssh-secret.yaml:20,24 and charts/saw-users/values.yaml:43-45
+    read sshVaultPrefix, fixed to secret/data/hub.
+  status: collected
+- id: UF-2
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: README.md:598
+    quote: 'make keycloak-password KC_USER=carol         # copy a password (never
+      printed)'
+  summary: README says the Keycloak password is never printed, but SHOW=1 prints it.
+  evidence: Makefile-quickstart:382-384 and scripts/keycloak-users.sh:9-10 print the
+    password with SHOW=1.
+  status: collected
+- id: UF-3
+  source: saw
+  kind: bug
+  locations:
+  - ref: scripts/governance-deploy.sh:6-7
+    quote: helm upgrade --install governance-policy charts/governance-policy \
+  summary: The quickstart governance deploy does not pass overrides/governance-profiles.yaml,
+    so deploymentProfiles are not applied on the quickstart path.
+  evidence: values-prod.yaml:214-217 adds that file as an extraValueFile only on the
+    Argo CD path; docs/deployment-guide.md:534 tells quickstart users to rerun make
+    governance-deploy.
+  status: collected
+- id: UF-4
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/deployment-guide.md:410
+    quote: Node addresses are allowed on TCP 443 and 80 for the ingress router. When
+      uninstall cleanup is enabled, exact API endpoint IP and port rules let the short-lived
+      cleanup Pod reach the Kubernetes API. T
+  summary: Says exact API endpoint IP and port rules let the cleanup Pod reach the
+    Kubernetes API.
+  evidence: charts/openshell-saw/values.yaml:454-468 selects control-plane nodes by
+    label and says no cluster address is needed.
+  status: collected
+- id: UF-5
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/deployment-guide.md:444
+    quote: The outside rule excludes only `169.254.0.0/16` and needs no cluster addresses.
+      Other tenants' pods (and Services, whose traffic reaches pods) are closed by
+      the AdminNetworkPolicy; the VM cannot reach
+  summary: Says the outside rule excludes only 169.254.0.0/16.
+  evidence: charts/openshell-saw/templates/_helpers.tpl:521-529 also excludes extraBlockedCIDRs
+    and kubernetesApi.to cidrSelectors.
+  status: collected
+- id: UF-6
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/deployment-guide.md:442
+    quote: The VM can use DNS in `openshift-dns` on TCP/UDP 5353, the governance Service's
+      pods on TCP 18081 (interceptor or APF engine), the internal registry on TCP
+      5000, the configured Keycloak issuer Route v
+  summary: Gives the credential proxy port as TCP 3128 only.
+  evidence: charts/openshell-saw/templates/networkpolicy.yaml:88-94 allows 3128 and
+    8081.
+  status: collected
+- id: UF-7
+  source: saw
+  kind: dead-config
+  locations:
+  - ref: Makefile-quickstart:498
+    quote: '@$(SCRIPTS_DIR)/saw-tui.sh nemoclaw'
+  summary: saw-tui always passes mode nemoclaw, and the script treats both modes the
+    same, so the mode argument does nothing.
+  evidence: scripts/saw-tui.sh:17-21.
+  status: collected
+- id: UF-8
+  source: saw
+  kind: stale-reference
+  locations:
+  - ref: README.md:656
+    quote: '│   └── governance-profiles/    # extra governance profiles'
+  summary: Repository structure still lists overrides/governance-profiles/ as a directory.
+  evidence: At this commit the tree has overrides/governance-profiles.yaml and no
+    such directory.
+  status: collected
+- id: UF-9
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: charts/openshell-saw/values.yaml:341-342
+    quote: '# The governance interceptor is always on: it vends every provider profile'
+  summary: Says the governance interceptor vends every provider profile, without the
+    APF exception.
+  evidence: charts/openshell-saw/templates/_helpers.tpl:353-356 switches the profile
+    source to apf-policy-adapter when governance.engine is apf; docs/governance-interceptor.md:89-90
+    has the same omission.
+  status: collected
+- id: UF-10
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/README.md:28-33
+    quote: '## Governance (choose one engine)'
+  summary: The docs index presents APF as one of two engines to choose, while README.md:467-468
+    and docs/apf.md:5 make it an option for an individual VM workspace.
+  evidence: 'Inconsistent APF scope across docs after PR #228; the intended scope
+    is under discussion.'
+  status: collected
+- id: UF-11
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/custom-inference.md:104-105
+    quote: or create a Tekton run. The shipped custom-inference notebook also has
+      no
+  summary: Says the shipped custom-inference notebook has no UI Route enabled.
+  evidence: 'charts/saw-bom/profiles/custom-inference/default/sandbox.yaml:58-59 sets
+    ui.route: true.'
+  status: collected
+- id: UF-12
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/custom-inference.md:70
+    quote: 4. **The Secret** (`~/values-secret-secure-agent-workspace.yaml`, then
+  summary: Names the secrets file ~/values-secret-secure-agent-workspace.yaml.
+  evidence: scripts/saw-init.sh:4 creates ~/values-secret.yaml.
+  status: collected
+- id: UF-13
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/deployment-guide.md:424
+    quote: To let one deployment reach another host (an enterprise system, or a custom
+      inference endpoint outside the cluster), add it in Git under `egress.extraAllow`.
+      On the pattern path, set that under `defau
+  summary: Puts extraAllow in charts/saw-users/values.yaml.
+  evidence: README.md:424 and docs/custom-inference.md:61-62 use overrides/saw-users.yaml.
+  status: collected
+- id: UF-14
+  source: saw
+  kind: naming-ux
+  locations:
+  - ref: charts/saw-bom/profiles/demo-developer/default/sandbox.yaml:7
+    quote: '# owner runs `openshell sandbox exec --tty -n coder -- bash`, then'
+  summary: The opencode and demo-developer profiles write the openshell sandbox exec
+    command in two different forms.
+  evidence: charts/saw-bom/profiles/opencode/default/sandbox.yaml:7 uses `exec coder
+    --tty -- bash`, demo-developer uses `exec --tty -n coder -- bash`.
+  status: collected
+- id: UF-15
+  source: saw
+  kind: naming-ux
+  locations:
+  - ref: Makefile-quickstart:12
+    quote: IMAGE_REPO     ?= ghcr.io/validatedpatterns-sandbox
+  summary: The default IMAGE_REPO is the GHCR namespace that check-build-repo.sh rejects
+    when set explicitly.
+  evidence: scripts/check-build-repo.sh:11-13 reserves it for CI.
+  status: collected
+- id: UF-16
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/harness-bundles.md:419-421
+    quote: to the image registry and its blob/redirect hosts (for GHCR, `ghcr.io`
+      and
+  summary: Says to declare Sigstore hosts in egress.extraAllow before enabling image
+    harnesses.
+  evidence: charts/openshell-saw/values.yaml:438-446 and templates/_helpers.tpl:281-286
+    add them through egress.harnessAllow when allowDriverConfig is on; docs/deployment-guide.md:420
+    agrees with the chart.
+  status: collected
+- id: UF-17
+  source: saw
+  kind: bug
+  locations:
+  - ref: scripts/harness-bundle.sh:15-16
+    quote: ENGINE="${CONTAINER_ENGINE:-$(command -v podman || command -v docker ||
+      true)}"
+  summary: The harness bundle script falls back to docker and installs pyyaml with
+    pip.
+  evidence: Lines 45-47 also fall back to docker; line 26 and .github/workflows/harness-bundles.yml:74
+    use pip install pyyaml.
+  status: collected
+- id: UF-18
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/gpu-passthrough.md:98-99
+    quote: Do not use `make images-mirror` on a cluster whose normal golden image
+      is
+  summary: Forbids make images-mirror on a native arm64 cluster without a reason,
+    while arm64.md and container-images.md recommend it.
+  evidence: docs/arm64.md:8, docs/container-images.md:28; scripts/images-mirror.sh:7,57-59
+    only replaces the openshell-gateway tag.
+  status: collected
+- id: UF-19
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/governance-interceptor.md:40-46
+    quote: '|  OpenShell Gateway (VM)    |'
+  summary: The architecture sketch shows three intercepted RPCs; the same file lists
+    four.
+  evidence: docs/governance-interceptor.md:146-150,230 and charts/openshell-saw/values.yaml
+    bindings include SubmitPolicyAnalysis.
+  status: collected
+- id: UF-20
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: charts/saw-bom/profiles/demo-developer/default/sandbox.yaml:15
+    quote: 'image: ghcr.io/validatedpatterns-sandbox/saw-opencode:latest'
+  summary: demo-developer ships its image as :latest instead of a digest.
+  evidence: The comment there says container workspaces need a digest override; other
+    profiles pin by digest.
+  status: collected
+- id: UF-21
+  source: saw
+  kind: doc-drift
+  locations:
+  - ref: docs/container-workspaces.md:168-169
+    quote: supervisor enforces it. One governance interceptor serves every gateway,
+  summary: Says one governance interceptor serves every gateway, VM and container
+    alike, without the APF exception for VM workspaces.
+  evidence: docs/apf.md:5 and charts/openshell-saw/templates/_helpers.tpl:353-356
+    route an APF VM gateway to apf-policy-adapter.
+  status: collected

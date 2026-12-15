@@ -23,7 +23,11 @@
 // openshell:docs/kubernetes/openshift.mdx:30-39
 // openshell:docs/how-it-works/policies/overview.mdx:11-14
 // openshell:docs/how-it-works/gateways/authentication.mdx:283-298
-// openshift-docs:welcome/ocp-overview.adoc:12-24
+// openshift-docs:welcome/ocp-overview.adoc:12-26
+// openshift-docs:sandboxed_containers/about-openshift-sandboxed-containers.adoc:10
+// saw:docs/kata-workspaces.md:3
+// saw:docs/confidential-supervisor.md:1-7
+// saw:docs/apf.md:5
 // saw:docs/bom-architecture.md:134-137
 // saw:docs/credential-isolation.md:1-15
 // saw:docs/governance-interceptor.md:195-230
@@ -41,7 +45,7 @@ Users sign in with their Keycloak account and reach their own workspace with the
 SAW::
 SAW is a Red Hat Validated Pattern that deploys isolated AI agent workspaces on OpenShift.
 Each workspace runs an agent runtime with sandbox isolation, Keycloak-based sign-in, and Vault-managed secrets.
-Every workspace gateway calls a shared, fail-closed governance service.
+Every workspace gateway calls a fail-closed governance service.
 Argo CD keeps the entire platform, including user definitions, in Git.
 
 OpenShell::
@@ -52,9 +56,16 @@ A gateway manages sandbox lifecycles.
 A supervisor sits on the trusted side of the sandbox boundary, enforcing policy, supplying credentials, and connecting the sandbox back to the gateway.
 
 OpenShift::
-OpenShift is Red Hat's Kubernetes container platform.
+OpenShift is a Kubernetes container platform for developing and running containerized applications.
 SAW uses OpenShift Virtualization for VM workspaces and OVN-Kubernetes for the egress firewall in each workspace namespace.
 SAW uses these capabilities to run one isolated workspace per user.
+
+OpenShift sandboxed containers (Kata)::
+OpenShift sandboxed containers run containerized applications in lightweight virtual machines, which isolates them from other workloads on the cluster.
+
+OpenClaw and NemoClaw::
+OpenClaw is the AI agent a workspace runs.
+In a NemoClaw sandbox, NemoClaw starts and manages the agent.
 
 == How they fit together
 
@@ -92,8 +103,7 @@ The Validated Pattern deploys operators, Vault, External Secrets, Keycloak, a go
 | Everything, including users, comes from Git
 |===
 
-The shared governance interceptor governs all workspaces by default, and container and Kata workspaces always use it.
-APF serves a signed sandbox policy and provider catalog.
+The shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only.
 
 OpenShell can run as a standalone runtime or in a Kubernetes deployment, with gateway authentication and policy controls.
 SAW packages OpenShell into an OpenShift Validated Pattern with per-user workspaces, Keycloak sign-in, Vault-backed secrets, governance, and GitOps.
@@ -140,6 +150,9 @@ End users only need their Keycloak account and the `openshell` CLI.
 
 Each VM workspace needs 4 CPU cores, 8 GiB of memory, and 40 GiB of storage.
 The platform itself needs 8 CPU cores, 16 GiB of memory, and 50 GiB of storage.
+
+Kata workspaces are under private qualification.
+The hardware implementation of the optional confidential supervisor credentials path is under qualification.
 
 == Where to go next
 

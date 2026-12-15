@@ -23,8 +23,8 @@
 // saw:docs/container-workspaces.md:168-169
 // saw:charts/saw-users/templates/applications.yaml:3-5
 
-SAW restricts network access at two layers: an OVN-Kubernetes EgressFirewall controls which external hostnames the sandbox namespace can reach, and Kubernetes NetworkPolicy objects control which Pods can communicate and over which ports.
-An AdminNetworkPolicy backs the NetworkPolicy layer and keeps the workspace's Pods away from every other Pod in the cluster.
+SAW restricts network access at two layers, backed by an AdminNetworkPolicy: an OVN-Kubernetes EgressFirewall controls which external hostnames the sandbox namespace can reach, and Kubernetes NetworkPolicy objects control which Pods can communicate and over which ports.
+The AdminNetworkPolicy backs the NetworkPolicy layer: the workspace's Pods reach only the Pods that the NetworkPolicy names, never any other Pod in the cluster.
 Both layers default to deny.
 
 OpenShell has its own deny-by-default egress: its supervisor proxy denies a sandbox connection unless a `network_policies` entry matches the destination host, port, and calling binary.

@@ -23,6 +23,7 @@
 // saw:charts/saw-bom/profiles/data-science/default/providers.yaml:15-25
 // saw:charts/saw-bom/profiles/data-science/default/sandbox.yaml:12-16
 // saw:docs/container-installation.md:113
+// saw:docs/apf.md:5
 // saw:scripts/saw-profile-catalog.py:9-27,31-33,51-56
 // saw:overrides/saw-users.yaml:1-26
 // saw:scripts/generate-keys.sh:24-25
@@ -63,7 +64,7 @@ The API key never enters the VM or the sandbox.
 The namespace credential proxy replaces a marker with the key, and only for the host of `url` in the Secret.
 The gateway's governance profile separately permits the sandbox binary to reach that host.
 
-The installer reads every profile from the gateway's live catalog, which the governance interceptor serves.
+The installer reads every profile from the gateway's live catalog, which the shared governance interceptor serves by default.
 If the `custom-inference` profile is not there yet (the `governance-policy` application has not synced, or the entry is missing), the apply fails before it creates anything, with a message naming `deploymentProfiles`.
 
 For the other settings of the profile, see xref:reference/bom-profiles.adoc[SAW-BOM profiles].

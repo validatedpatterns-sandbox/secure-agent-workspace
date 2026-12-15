@@ -22,7 +22,6 @@
 // saw:docs/harness-bundles.md:501-502
 // saw:docs/signing.md:3-11
 // saw:docs/signing.md:13-35
-// saw:docs/signing.md:40-46
 // saw:docs/signing.md:59-82
 // saw:docs/apf.md:5
 // saw:README.md:467-468
@@ -450,7 +449,7 @@ Inline bundles skip the signature check.
 
 == Signing and verification
 
-SAW has three independent signing layers, each protecting a different artifact.
+The signing layers on this page are independent, and each protects a different artifact.
 
 [cols="1,2,2"]
 |===
@@ -459,10 +458,6 @@ SAW has three independent signing layers, each protecting a different artifact.
 |Installer bundle and BOM components
 |What the gateway VM installs and runs
 |A cosign signature over the installer bundle, and a per-pull Podman policy for each signed component
-
-|APF policy bundle
-|The governance policy served to gateways
-|Ed25519 over a per-file manifest, with a `policy_revision` that only rises
 
 |Container images
 |Harness-bundle images only

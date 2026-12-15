@@ -169,7 +169,7 @@ Check the policy objects and compare with a positive control before concluding w
 See xref:admin/network-security.adoc[Network security].
 
 A Pod outside the workspace is unreachable::
-The AdminNetworkPolicy `saw-vm-<namespace>` denies every Pod outside the workspace's namespace that its NetworkPolicy does not name, and it comes before any NetworkPolicy.
+The AdminNetworkPolicy `saw-vm-<namespace>` denies egress to every Pod that its NetworkPolicy does not name, in any namespace including the workspace's own, and it comes before any NetworkPolicy.
 Add the Service's namespace, Pod selector, and port to `networkPolicy.extraEgress`.
 The chart passes those peers through the AdminNetworkPolicy and allows them in `saw-vm`.
 An `extraEgress` `ipBlock` peer is not passed, so name in-cluster endpoints by selector.

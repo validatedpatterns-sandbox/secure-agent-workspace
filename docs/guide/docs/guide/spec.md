@@ -135,7 +135,9 @@ None.
 
 2. **OpenShift version discrepancy.** SAW requires OpenShift 4.22+ (`saw:README.md:89-100`), while OpenShell documents 4.19+ (`openshell:docs/kubernetes/openshift.mdx:24-26`). SAW's higher requirement likely comes from other dependencies (Virtualization operator version, RHBK version). The guide should state SAW's requirement (4.22+) and note it subsumes OpenShell's requirement.
 
-3. **Governance interceptor vs. APF.** Resolved in the 2026-12-15 evolve run: the shared OpenShell interceptor serves workspaces by default; APF is optional, per Podman VM workspace (`saw:docs/apf.md:5`). The Governance page names the default; the APF governance page covers APF.
+3. **Governance interceptor vs. APF.** Author decision 2026-12-15 (ruling R14): until the APF scope in SAW PR #228 is settled, pages say only that the shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only. The APF governance page is deferred.
+
+4. **OpenClaw and NemoClaw sources.** Neither has a pinned source of its own in the baseline, so pages define them only by their role in SAW (`saw:README.md:4,69`, `saw:docs/bom-architecture.md:136`). Pin their repositories or documentation to define them fully.
 
 ## Approaches
 

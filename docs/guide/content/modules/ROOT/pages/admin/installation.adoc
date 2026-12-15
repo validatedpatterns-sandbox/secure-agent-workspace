@@ -21,7 +21,7 @@ Use a host with Podman that can run that utility image natively.
 Argo CD deploys from your fork, because users and settings are files in it.
 https://github.com/validatedpatterns-sandbox/secure-agent-workspace/fork[Fork the repository], then clone it.
 +
-[source,bash,subs="attributes+"]
+[source,bash]
 ----
 git clone https://github.com/<your-github-user>/secure-agent-workspace.git
 cd secure-agent-workspace

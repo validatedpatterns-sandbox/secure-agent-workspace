@@ -18,6 +18,8 @@
 // saw:docs/kata-workspaces.md:221-222
 // saw:docs/kata-workspaces.md:224-232
 // openshell:docs/about/architecture.mdx:111-116
+// saw:docs/apf.md:5
+// saw:README.md:465-470
 
 Every SAW workspace runs on one of three isolation backends.
 The backend determines how the workspace is isolated, how quickly it starts, and which platform components it requires.
@@ -106,7 +108,7 @@ When your administrator turns automatic approval off, a new workspace waits in `
 | Container workspaces with VM-backed pod isolation
 |===
 
-One governance interceptor serves every gateway.
+The shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only.
 
 For self-service workspace creation through Red Hat Developer Hub, see xref:user/self-service.adoc[Self-service portal].
 The portal offers Kata only when the platform administrator enables the mode.

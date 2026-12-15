@@ -4,3 +4,4 @@
 !openshell-confidential-carry/native-credentials.rs
 !openshell-supervisor-carry
 !openshell-supervisor-carry/Dockerfile
+!openshell-confidential-carry/install-rust.sh

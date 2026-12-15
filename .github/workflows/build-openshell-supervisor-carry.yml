@@ -74,7 +74,7 @@ jobs:
           dockerfile: ${{ matrix.dockerfile }}
           cache_scope: ${{ matrix.image_name }}
           build_args: SAW_SOURCE_REVISION=${{ github.sha }}
-          extra_tag: v0.1.10-rhaiv.0-kbs
+          extra_tag: ${{ matrix.component == 'supervisor' && 'v0.1.10-rhaiv.0-kbs' || '' }}
           platform: ${{ matrix.platform }}
           publish: ${{ github.job == 'publish' && 'true' || 'false' }}
           registry_token: ${{ github.job == 'publish' && secrets.GITHUB_TOKEN || '' }}
@@ -100,5 +100,5 @@ jobs:
       - uses: ./.github/actions/merge-image
         with:
           image_name: ${{ matrix.image_name }}
-          extra_tag: v0.1.10-rhaiv.0-kbs
+          extra_tag: ${{ matrix.image_name == 'saw-openshell-supervisor' && 'v0.1.10-rhaiv.0-kbs' || '' }}
           registry_token: ${{ secrets.GITHUB_TOKEN }}

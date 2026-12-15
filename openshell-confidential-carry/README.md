@@ -32,10 +32,31 @@ podman build -f openshell-supervisor-carry/Dockerfile -t saw-confidential-superv
 podman build -f openshell-gateway-carry/Dockerfile -t saw-confidential-gateway:dev .
 ```
 
-The gateway uses the downstream Red Hat builder and needs its normal registry
-authentication. Each Dockerfile has a limited build-context allowlist. Neither
-build changes the installation's default images. Qualify and select immutable
-digests together with their generated guest policy before enabling a site.
+Both carries use the public digest-pinned UBI 9 builder. Rust **1.95.0** is
+intentional: it matches `rust-toolchain.toml` at the pinned OpenShell commit
+(the workspace minimum is 1.94). The former gateway builder happened to ship
+1.99; that version was not a source requirement. Keeping 1.95 also aligns the
+supervisor, gateway and source tests.
+
+`install-rust.sh` downloads archived **rustup-init 1.29.3**, checks a reviewed
+architecture-specific SHA-256 before execution, and disables self-updates.
+Both amd64 and arm64 pins were checked against the official release binaries
+and their published `.sha256` files. When updating rustup, review both hashes
+from the [official archive](https://rust-lang.github.io/rustup/installation/other.html);
+never fetch the expected hash dynamically during an image build.
+
+Each Dockerfile has a limited build-context allowlist. Neither build changes the
+installation's default images. The gateway publication no longer updates the
+legacy `v0.1.10-rhaiv.0-kbs` alias. Use the source-specific `sha-<commit>` tag to
+resolve an immutable digest, then qualify that digest and its generated guest
+policy before enabling a site. Existing measured approvals do not authorize a
+rebuilt supervisor image automatically.
+
+The driver-input resolver and test-only blueprint emitter each record their
+reviewed OpenShell commit. A regression test compares them with both carry
+Dockerfiles and the source-test checkout so a source bump requires review of
+the override list and constructor invocation. The emitter also checks the
+actual checkout HEAD before constructing a Pod.
 
 The executable bootstrap examples are `configuration()` and
 `bridge_configuration()` in the canonical module's tests. SAW uses schema v2,

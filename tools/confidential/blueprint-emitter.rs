@@ -3,9 +3,16 @@
 // Never include this instrumentation in a published gateway image.
 use super::*;
 
+const REVIEWED_OPENSHELL_COMMIT: &str = "c2775b8df05619cdd57cb354ea8cd829ec79ee40";
+
 #[test]
 #[ignore]
 fn emit() {
+    let revision = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"]).output().expect("pinned source checkout");
+    assert!(revision.status.success());
+    assert_eq!(String::from_utf8(revision.stdout).unwrap().trim(), REVIEWED_OPENSHELL_COMMIT,
+        "review the driver overrides and Pod constructor before changing the OpenShell source");
     let input = std::env::var("SAW_BLUEPRINT_INPUT").expect("public input path");
     let output = std::env::var("SAW_BLUEPRINT_OUTPUT").expect("new output path");
     let x: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();

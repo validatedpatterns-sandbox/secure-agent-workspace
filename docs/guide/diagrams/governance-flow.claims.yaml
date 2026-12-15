@@ -9,8 +9,8 @@ claims:
   - id: workspace-namespace
     kind: contains
     elements: [f_ws, f_ws__title]
-    text: The gateway and the sandbox live in the user's saw-<name> namespace, separate from the interceptor.
-    sources: ["saw:README.md:74-81"]
+    text: The gateway and the sandbox live in the user's saw-<name> namespace, separate from the interceptor. For a container or Kata workspace the gateway StatefulSet is one of the Pod classes admitted in that runtime namespace.
+    sources: ["saw:README.md:74-81", "saw:docs/container-workspaces.md:73-75", "saw:docs/container-installation.md:221"]
   - id: sandbox
     kind: contains
     elements: [f_sbx, f_sbx__title]
@@ -58,8 +58,8 @@ claims:
   - id: gateway
     kind: label
     elements: [b_gw]
-    text: The gateway intercepts the RPCs bound in its configuration, CreateSandbox, CreateProvider, UpdateConfig and SubmitPolicyAnalysis, and it runs in the user's VM.
-    sources: ["saw:docs/governance-interceptor.md:197-226", "saw:docs/governance-interceptor.md:228-230"]
+    text: "The gateway intercepts the RPCs bound in its configuration, CreateSandbox, CreateProvider, UpdateConfig and SubmitPolicyAnalysis. Each workspace has its own gateway: a VM workspace configures it in the user's gateway VM, while a container or Kata workspace runs it as an ordinary Pod (the gateway StatefulSet). One governance interceptor serves every gateway, VM and container alike."
+    sources: ["saw:docs/governance-interceptor.md:197-226", "saw:docs/governance-interceptor.md:228-230", "saw:docs/container-workspaces.md:75", "saw:docs/container-workspaces.md:168-169", "saw:docs/kata-workspaces.md:8", "saw:docs/container-installation.md:221"]
   - id: gateway-calls
     kind: connects
     elements: [a_gw_int, l_gw_int]

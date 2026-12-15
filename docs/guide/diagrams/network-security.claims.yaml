@@ -1,6 +1,11 @@
 diagram: network-security
 claims:
   # --- frames ---------------------------------------------------------------
+  - id: cluster
+    kind: contains
+    elements: [f_cluster, f_cluster__title]
+    text: "The cluster must support AdminNetworkPolicy, which means OVN-Kubernetes; make saw-init checks it. The AdminNetworkPolicy is drawn here rather than in the namespace frame because it is not one of the namespace's own objects: each one selects a namespace and denies every other Pod in the cluster."
+    sources: ["saw:docs/deployment-guide.md:335-337", "saw:docs/deployment-guide.md:440", "saw:docs/container-installation.md:51-53"]
   - id: namespace
     kind: contains
     elements: [f_ns, f_ns__title]
@@ -43,6 +48,18 @@ claims:
     elements: [a_prx_np]
     text: The credential proxy Pod's flows are controlled by the same NetworkPolicy layer.
     sources: ["saw:docs/deployment-guide.md:440-442"]
+  # --- the AdminNetworkPolicy behind both layers ----------------------------
+  - id: adminnetworkpolicy
+    kind: label
+    elements: [b_anp]
+    text: "An AdminNetworkPolicy (saw-vm-<namespace>) covers every Pod in the namespace: it passes the Pods these policies name (the credential proxy, DNS, the registry, the ingress controller, governance, and extraEgress selector peers), on the ports they name, on to the NetworkPolicy, and denies every other Pod in the cluster. Workspaces share one priority because each policy selects only its own namespace."
+    sources: ["saw:docs/deployment-guide.md:440", "saw:docs/container-installation.md:51-53"]
+  - id: anp-to-policy
+    kind: connects
+    elements: [a_anp_np, l_anp_np]
+    text: The AdminNetworkPolicy backs the NetworkPolicy layer; what it passes is what the NetworkPolicies then control, and other tenants' Pods and the Services whose traffic reaches them are closed by it.
+    sources: ["saw:docs/deployment-guide.md:440", "saw:docs/deployment-guide.md:444"]
+
   - id: policy-to-firewall
     kind: connects
     elements: [a_np_ef, l_np_ef]

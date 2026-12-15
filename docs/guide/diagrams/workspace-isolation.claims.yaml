@@ -53,8 +53,8 @@ claims:
   - id: kata-supervisor
     kind: label
     elements: [b_kt_sup]
-    text: Kata workspaces use the same OpenShell Kubernetes driver, so the supervisor runs in its own Pod there too.
-    sources: ["saw:README.md:10-14", "saw:README.md:298-300", "openshell:docs/about/architecture.mdx:111-116"]
+    text: In a Kata workspace the agent and its supervisor each run in their own Kata VM. The separate supervisor Pod runs in the same Kata RuntimeClass as the workload, so it never shares the workload's guest kernel (OpenShell 0.1.10 and later, supervisor_runtime_class_name).
+    sources: ["saw:README.md:298-300", "saw:docs/kata-workspaces.md:3-8"]
 
   # --- where the sandbox runs ----------------------------------------------
   - id: vm-sandbox

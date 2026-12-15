@@ -1,27 +1,44 @@
 = Governance
 
 // Sources:
-// saw:docs/governance-interceptor.md:1-8
-// saw:docs/governance-interceptor.md:49-66
-// saw:docs/governance-interceptor.md:69-96
-// saw:docs/governance-interceptor.md:98-131
-// saw:docs/governance-interceptor.md:139-154
-// saw:docs/governance-interceptor.md:162-191
-// saw:docs/governance-interceptor.md:235-248
-// saw:docs/governance-interceptor.md:252-300
-// saw:docs/deployment-guide.md:539-547
-// openshell:docs/how-it-works/policies/overview.mdx:14-33
-// openshell:docs/how-it-works/policies/overview.mdx:58-63
+// saw:docs/governance-interceptor.md:1-7
+// saw:docs/governance-interceptor.md:48-91
+// saw:docs/governance-interceptor.md:93-117
+// saw:docs/governance-interceptor.md:119-131
+// saw:docs/governance-interceptor.md:133-170
+// saw:docs/governance-interceptor.md:174-193
+// saw:docs/governance-interceptor.md:197-226
+// saw:docs/governance-interceptor.md:270-284
+// saw:docs/governance-interceptor.md:286-336
+// saw:docs/deployment-guide.md:224-231
+// saw:docs/deployment-guide.md:523-534
+// saw:README.md:465-470
+// saw:docs/container-workspaces.md:168-169
+// saw:charts/saw-users/templates/applications.yaml:3-5
+// saw:charts/governance-interceptor/values.yaml:5-11
+// saw:charts/governance-policy/values.yaml:1-14
+// saw:values-prod.yaml:210-219
+// saw:overrides/governance-profiles.yaml:4-27
+// saw:scripts/governance-profile.sh:2-4,24
+// openshell:docs/how-it-works/policies/overview.mdx:53-67
+// saw:charts/openshell-saw/templates/_helpers.tpl:353-356
+// saw:docs/apf.md:5
 
 The governance interceptor enforces administrator-controlled policies on selected OpenShell control-plane operations.
-It runs as a Kubernetes Pod and evaluates explicitly bound gRPC calls from the gateway, including sandbox creation and provider attachment.
+It runs as a Kubernetes Pod and evaluates explicitly bound gRPC calls from the gateway, including sandbox creation and provider creation.
 The gateway operates in fail-closed mode: if the interceptor is unreachable, all intercepted operations are denied.
 
+The shared governance interceptor is the default governance engine (`engine: interceptor` in the `governance-interceptor` chart), and it governs all workspaces by default.
+Governance is always on.
+Container and Kata workspaces always use the shared interceptor.
+NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only.
+A gateway that uses the shared interceptor takes every provider profile from it.
+
 The architecture separates policy data from the interceptor application.
-Administrators add or remove provider profiles by dropping YAML files into the `charts/governance-policy/profiles/` directory and pushing to Git.
+Administrators add or remove provider profiles by changing YAML files in Git.
 Argo CD syncs the change, the interceptor reloads in place, and the gateway enforces the new rules without a restart.
 
-image::governance-flow.svg["Governance flow showing the interceptor between sandbox and gateway",role=expand]
+image::governance-flow.svg["Governance flow from Git through Argo CD and the policy ConfigMaps to the interceptor, which the gateway calls before it creates a sandbox",role=expand]
 
 == How the interceptor works
 
@@ -74,14 +91,15 @@ The governance layer uses two Helm charts.
 
 governance-policy chart::
 Contains only policy data, with no application code.
-It holds `policy.yaml` (sandbox filesystem and process policy) and the `profiles/` directory.
+It holds `policy.yaml` (sandbox filesystem and process policy) and every provider profile.
+It is the only place a provider profile is defined.
 A Helm glob template (`+{{ .Files.Glob "profiles/*.yaml" }}+`) auto-discovers every profile file, so adding a provider requires no `values.yaml` edit.
 
 governance-interceptor chart::
 Contains the interceptor application Deployment.
 It mounts both ConfigMaps as directory volumes (not subPath, which allows kubelet auto-sync) and exposes a gRPC service on port 18081.
 
-The chart creates two ConfigMaps:
+The `governance-policy` chart creates two ConfigMaps:
 
 [cols="1,1,1",options="header"]
 |===
@@ -92,13 +110,22 @@ The chart creates two ConfigMaps:
 | `/config/policy/`
 
 | `governance-interceptor-profiles`
-| All `profiles/*.yaml` files
+| All `profiles/*.yaml` files and the `deploymentProfiles` value
 | `/config/profiles/`
 |===
 
+The `governance-policy` chart takes profiles from two places:
+
+`profiles/*.yaml`::
+The pattern's shipped catalog, one file per provider.
+
+`deploymentProfiles`::
+A deployment's own profiles, such as its custom inference host.
+A deployment sets them in `overrides/governance-profiles.yaml`, the values file that the `governance-policy` application adds through `extraValueFiles` in `values-prod.yaml`.
+
 === Profile format
 
-Each provider profile is a YAML file in `charts/governance-policy/profiles/`.
+Each shipped profile is a YAML file in `charts/governance-policy/profiles/`.
 The filename is the profile ID on the gateway.
 Profiles use the OpenShell provider profile schema.
 
@@ -118,24 +145,66 @@ binaries: [/usr/bin/gh, /usr/local/bin/gh]
 ----
 
 Set `id` to match the filename.
-The interceptor overwrites it from the filename, but the OpenShell parser requires the field, so the same file also works with `openshell provider profile import -f <file>`.
+The interceptor overwrites it from the filename, but the OpenShell parser requires the field.
+
+=== Deployment profiles
+
+In `overrides/governance-profiles.yaml`, the key of each `deploymentProfiles` entry is the profile id, and `id` repeats it.
+The chart refuses to render unless every deployment profile meets these rules:
+
+* The id does not reuse a shipped id.
+* The id is at most 19 characters, because it is the OpenShell provider type and name.
+* Every endpoint states `host`, `port`, `protocol`, and `enforcement`.
+
+Helm merges maps, so a profile that the chart already defines (`custom-inference`) needs only the fields you change.
+A list such as `endpoints` replaces the chart's list.
+For your own inference server, see xref:platform/custom-inference.adoc[Custom inference].
+
+[IMPORTANT]
+====
+The reviewed boundary of a container workspace includes the `governance-interceptor-profiles` ConfigMap.
+Each change to `overrides/governance-profiles.yaml` therefore needs the platform owner to approve the container workspace boundary again.
+====
+
+=== Upgrade from `overrides/governance-profiles/`
+
+Earlier releases published a deployment's own profiles from the kustomize directory `overrides/governance-profiles/`, through a second application (`governance-extra-profiles`) and a second ConfigMap.
+Both are gone, and nothing reads the old directory.
+
+[WARNING]
+====
+A `custom-inference` host left in the old directory comes back as the chart's placeholder, `api.inference.example.com`, and its providers are refused until you set the host again.
+====
+
+Before you sync this release:
+
+. Copy each profile from your fork's `overrides/governance-profiles/` into `deploymentProfiles` in `overrides/governance-profiles.yaml`, keyed by its id.
+For `custom-inference`, `endpoints` alone is enough.
+. Plan the boundary review for container workspaces.
+The release changes the interceptor Deployment and the `governance-interceptor-profiles` ConfigMap, so every enrolled container workspace reports `ChangedBoundary` until the platform owner approves the new fingerprints.
+This applies whether or not the workspace uses a deployment profile.
+
+VM installers need no image change.
 
 == Where the active policy comes from
 
 Every sandbox runs under a policy, even when the administrator does not supply one.
-When more than one policy is available, the gateway uses the first applicable source in this order:
+When more than one policy is available, OpenShell uses the first applicable source in this order:
 
 . A global policy, applied by a gateway administrator to every sandbox.
 . The sandbox's saved policy (at creation, `--policy` takes precedence over `OPENSHELL_SANDBOX_POLICY`; later changes update the saved policy).
 . A policy included in the sandbox image.
 . The restrictive default policy.
 
-An invalid image policy blocks the sandbox from starting.
-The gateway does not skip it and fall back to the default.
+An invalid image policy keeps the workload from starting until you repair it.
+OpenShell does not skip it and use the default.
 
 == Manage profiles
 
-Profile management uses `make` targets that edit `charts/governance-policy/profiles/`, commit, push, and wait for Argo CD to sync.
+The `add`, `remove`, and `create` profile targets edit `charts/governance-policy/profiles/`, commit, push, and wait for Argo CD to sync.
+These targets manage the shipped catalog; change deployment profiles in `overrides/governance-profiles.yaml`.
+The helpers push directly with `git push origin HEAD`.
+For a reviewed policy change, edit the files on a branch and open a pull request instead.
 
 === List profiles
 
@@ -181,7 +250,7 @@ make governance-profile-create OPENSHELL_SAW_NAME=<name> \
   PROFILE_NAME=jira PROFILE_FILE=/path/to/jira.yaml
 ----
 
-Each profile must list every external endpoint host in `charts/openshell-saw/values.yaml` under `egress.allow` (or `egress.extraAllow` for site-specific hosts).
+Add every external endpoint host of the profile to `egress.allow` in `charts/openshell-saw/values.yaml` (or to `egress.extraAllow` for a site-specific host).
 An in-cluster endpoint also needs `networkPolicy.extraEgress` for its namespace, Pods, and port.
 
 === Run the demo

@@ -2,12 +2,21 @@
 
 // Sources:
 // saw:Makefile:1-20
-// saw:Makefile-common:7-59
-// saw:Makefile-quickstart:133-822
-// saw:README.md:135-163,306-334,507-539,573-616,626-647
+// saw:Makefile-common:6-59
+// saw:Makefile-quickstart:1-76,151-750
+// saw:scripts/check-build-repo.sh:1-16
+// saw:scripts/saw-tui.sh:1-11
+// saw:scripts/saw-gui.sh:1-22,52
+// saw:scripts/openshell-saw-create.sh:79,414
+// saw:scripts/keycloak-users.sh:6-8
+// saw:docs/apf.md:5
+// saw:docs/container-workspaces.md:168-169
+// saw:charts/saw-users/templates/applications.yaml:3-5
+// saw:scripts/kata_enable.py:200-203
+// saw:README.md:142-150,173-176,296-318,339-364,465-470,525-539,595-604
 
 The SAW repository provides Make targets for common lifecycle operations.
-Run `make help` to list all targets with their descriptions.
+Run `make help` to list the documented targets with their descriptions.
 Targets are defined across three files: `Makefile`, `Makefile-quickstart`, and `Makefile-common`.
 
 This page groups the documented targets by function.
@@ -22,7 +31,7 @@ Targets that prepare the cluster and install the pattern.
 | Target | Description
 
 | `make help`
-| Print all available targets with descriptions.
+| Print the targets that have help text, with their descriptions.
 
 | `make prereqs-check`
 | Check required tools and cluster capacity before installing the pattern.
@@ -49,7 +58,10 @@ Targets that prepare the cluster and install the pattern.
 | Install the pattern onto the cluster (loads secrets if configured). Calls `make pattern-install`.
 
 | `make pattern-install`
-| Install the Validated Pattern through the framework.
+| Install the Validated Pattern through the framework. Runs `make saw-init` and `make prepare-gitops` first.
+
+| `make prepare-gitops`
+| Bootstrap stock GitOps before the framework selects its Argo CD namespace. `make pattern-install` and `make operator-deploy` run it first.
 
 | `make operator-deploy`
 | Install the pattern operator without loading secrets.
@@ -58,7 +70,25 @@ Targets that prepare the cluster and install the pattern.
 | Upgrade the pattern operator without loading secrets.
 
 | `make load-secrets`
-| Load secrets from `~/values-secret.yaml` into Vault (unless disabled in `values-global.yaml`).
+| Load secrets onto the cluster (unless disabled in `values-global.yaml`).
+
+| `make kata-enable`
+| Turn on the Kata runtime for Kata workspaces. The workers reboot once. Pass `YES=1` to skip the confirmation.
+
+| `make kata-disable`
+| Turn off the Kata runtime. The workers reboot once. Pass `YES=1` to skip the confirmation.
+
+| `make kata-status`
+| Report whether the Kata runtime is installed and ready for Kata users.
+
+| `make virtiofs-check`
+| Check the virtiofs volumes of VM workspaces. Before OpenShift 4.22 it offers the KubeVirt gate; `ENABLE=1` enables it.
+
+| `make peerpods-initdata`
+| Generate measured Azure initdata. Pass explicit inputs with `INITDATA_ARGS`.
+
+| `make peerpods-azure-network`
+| Inspect Azure peer-pod network settings without changing them.
 |===
 
 See xref:admin/installation.adoc[Installation] and xref:admin/quickstart.adoc[Quickstart].
@@ -66,7 +96,8 @@ See xref:admin/installation.adoc[Installation] and xref:admin/quickstart.adoc[Qu
 == Image builds
 
 Targets that build container and VM images in the cluster or locally.
-Set `IMAGE_REPO` to push images to a registry; without it, images stay in the build namespace.
+`make sandbox-build`, `make cli-build`, `make gateway-build-podman`, and `make governance-interceptor-build` push only when you set `IMAGE_REPO` explicitly; without it, the image stays in `BUILD_NS`.
+An explicit `IMAGE_REPO` in the upstream `ghcr.io/validatedpatterns-sandbox` namespace is rejected, because CI owns it.
 
 [cols="1,2",options="header"]
 |===
@@ -76,16 +107,13 @@ Set `IMAGE_REPO` to push images to a registry; without it, images stay in the bu
 | Build the notebook image for OpenShift namespace UIDs and print the public site values.
 
 | `make sandbox-build`
-| Build the NemoClaw sandbox image in-cluster. `IMAGE_REPO` opts into pushing.
+| Build the audited discovery artifacts, then the NemoClaw sandbox image in-cluster. `IMAGE_REPO` opts into pushing.
 
 | `make cli-build`
 | Build the NemoClaw CLI image in-cluster. `IMAGE_REPO` opts into pushing.
 
-| `make gateway-build`
-| Build the gateway VM image with the configured container runtime.
-
 | `make gateway-build-podman`
-| Build the Podman gateway image. Set `GATEWAY_GPU=true` for a GPU-enabled variant.
+| Build the Podman gateway VM image in-cluster. `GATEWAY_GPU=true` builds a separate GPU image. `IMAGE_REPO` opts into pushing.
 
 | `make governance-interceptor-build`
 | Build the governance interceptor in-cluster. `IMAGE_REPO` opts into pushing.
@@ -96,14 +124,11 @@ Set `IMAGE_REPO` to push images to a registry; without it, images stay in the bu
 | `make credential-proxy-build`
 | Build the credential proxy image in-cluster in `BUILD_NS`.
 
-| `make credential-proxy-image`
-| Build the credential proxy image locally with podman.
-
 | `make credential-proxy-pin`
 | Pin `charts/openshell-saw` to the published credential proxy image. Pass `COMMIT=<sha>` to pin a specific commit.
 
 | `make credential-proxy-pin-check`
-| Verify the pinned credential proxy image against GHCR and `credential-proxy/`.
+| Check the pinned credential proxy image against GHCR and `credential-proxy/`.
 
 | `make images-mirror`
 | Mirror prebuilt images from GHCR to the internal registry.
@@ -118,17 +143,17 @@ Set `IMAGE_REPO` to push images to a registry; without it, images stay in the bu
 == User management
 
 Targets that manage Keycloak user accounts and credentials.
-Every user listed in `overrides/saw-users.yaml` gets a Keycloak account with a random password stored in a Secret.
+Every user listed in `overrides/saw-users.yaml` gets a Keycloak account with a random password, stored in a Secret in the Keycloak namespace.
 
 [cols="1,2",options="header"]
 |===
 | Target | Description
 
 | `make keycloak-add-users`
-| Create missing Keycloak users and store their passwords in Secrets. Pass `USERS_FILE=` to override the default `overrides/saw-users.yaml`.
+| Create missing Keycloak users and store their passwords in a Secret. Pass `USERS_FILE=` to override the default `overrides/saw-users.yaml`.
 
 | `make keycloak-add-user`
-| Create one Keycloak user with a generated password, kept in a Secret. Set `KC_USER=<name>`.
+| Create one Keycloak user with a generated password, kept in a Secret. Set `KC_USER=<name>`. Use it for a user who creates their workspace in the portal.
 
 | `make keycloak-password`
 | Copy a user's password to the clipboard or name its Secret. Set `KC_USER=<name>`. Pass `SHOW=1` to print it.
@@ -184,34 +209,28 @@ Targets for authentication, provisioning, connecting to, and accessing workspace
 | Open a shell in a sandbox.
 
 | `make saw-restart`
-| Restart a VM workspace through guest poweroff to apply changed inputs.
+| Restart a VM workspace through guest poweroff to apply changed inputs. Set `OPENSHELL_SAW_NAME=<name>`.
 
 | `make saw-restart-pending`
 | Restart every SAW VM waiting for a restart. Set `CONFIRM=yes` to proceed; without it, the target lists the VMs.
 
 | `make saw-delete`
-| Uninstall one workspace and its owned namespace.
+| Uninstall one workspace and its owned namespace. Runs `make sandbox-pre-delete` first.
 
 | `make sandbox-ui`
 | List the sandbox web UI routes without credentials.
 
-| `make openclaw-tui`
-| Launch the OpenClaw terminal UI. Set `SANDBOX_NAME=<sandbox>`.
+| `make saw-tui`
+| Launch the terminal UI for the selected sandbox and workspace. Requires `OPENSHELL_SAW_NAME` and a configured gateway; `SANDBOX_NAME` and `WORKSPACE` are optional.
 
-| `make nemoclaw-tui`
-| Launch the NemoClaw terminal UI. Set `SANDBOX_NAME=<sandbox>` and `WORKSPACE=<workspace>`.
-
-| `make openclaw-gui`
-| Open the OpenClaw web UI. Set `SANDBOX_NAME=<sandbox>` and `GUI_PORT=<port>` (default: `18789`).
-
-| `make nemoclaw-gui`
-| Open the NemoClaw web UI. Set `SANDBOX_NAME=<sandbox>` and `WORKSPACE=<workspace>`.
+| `make saw-gui`
+| Open the web UI for the selected sandbox and workspace through a local tunnel on `GUI_PORT`. Requires `OPENSHELL_SAW_NAME` and a configured gateway; `SANDBOX_NAME` and `WORKSPACE` are optional.
 
 | `make portal-vault-setup`
 | Let the self-service portal write users' keys to Vault (policy and role).
 |===
 
-`make saw-tui` and `make saw-gui` are aliases for `make nemoclaw-tui` and `make nemoclaw-gui`.
+Without `SANDBOX_NAME`, `make saw-tui` and `make saw-gui` use the first sandbox that `openshell sandbox list` returns for the workspace.
 
 See xref:user/getting-started.adoc[Getting started] and xref:user/using-agents.adoc[Using agents].
 
@@ -229,11 +248,8 @@ Targets that deploy, verify, and remove the Keycloak instance and its OIDC confi
 | `make keycloak-check`
 | Verify that the Keycloak in `KEYCLOAK_NS` is configured for OpenShell (realm, CLI client, roles).
 
-| `make keycloak-issuer`
-| Print the Keycloak OIDC issuer URL.
-
 | `make keycloak-register`
-| Register a user's Keycloak account and web UI redirect URIs. Set `KC_USER=<name>`.
+| Register a user's Keycloak account and web UI redirect URIs. Set `KC_USER=<name>`. Runs `make keycloak-add-user` first.
 
 | `make keycloak-redirects`
 | List the dashboard client's redirect URIs and the web UI routes that have none yet.
@@ -280,14 +296,19 @@ Targets for deploying the governance layer and managing provider profiles.
 | Create the APF signing key (seed in `APF_SEED`, public key in the chart).
 
 | `make apf-bundle`
-| Sign `charts/governance-policy` into the APF bundle. Commit the result to your deployment branch.
+| Sign `charts/governance-policy` into the APF bundle.
 
 | `make apf-bundle-check`
 | Check the committed APF bundle: hashes, signature, and freshness.
 
+| `make apf-workspace-inputs`
+| Prepare APF runtime inputs for the workspace named by `OPENSHELL_SAW_NAME`, using its public gateway identity.
+
 | `make governance-apf`
-| Stage APF for one quickstart VM. Requires `OPENSHELL_SAW_NAME`.
+| Stage APF for the quickstart workspace named by `OPENSHELL_SAW_NAME`.
 |===
+
+The shared governance interceptor governs all workspaces by default; container and Kata workspaces always use it, and APF is available for VM workspaces only.
 
 See xref:admin/governance.adoc[Governance].
 
@@ -332,9 +353,6 @@ Targets for linting, local tests, end-to-end checks, and framework validation.
 | Test the public Make interface.
 
 | `make test`
-| Run local installer, chart, script, portal, and CLI tests.
-
-| `make test-installer`
 | Run the complete local Python test suite with uv.
 
 | `make test-deployment`
@@ -347,7 +365,7 @@ Targets for linting, local tests, end-to-end checks, and framework validation.
 | Check one workspace end to end: Argo CD, sandbox, OpenClaw inference, audit, and OCSF. Set `OPENSHELL_SAW_NAME=<name>` and `DEPLOYMENT_MODE`.
 
 | `make test-pattern-e2e`
-| Run end-to-end checks on a fresh cluster.
+| Run end-to-end checks on a fresh cluster. Cleanup is a separate target.
 
 | `make test-pattern-e2e-install`
 | Build and install the end-to-end deployment, keeping it ready for live checks.
@@ -362,13 +380,10 @@ Targets for linting, local tests, end-to-end checks, and framework validation.
 | Verify one SAW's harness bundle on the cluster.
 
 | `make test-credential-proxy`
-| Run credential proxy tests with race detection.
+| Run `go vet` and the credential proxy tests with race detection.
 
 | `make test-credential-isolation`
 | Verify credential isolation on a live SAW.
-
-| `make test-tool-gate`
-| Run tool-action gate tests (requires `node` on `PATH`).
 
 | `make catalog`
 | Regenerate the RHDH form and profile catalogs from `charts/saw-bom/profiles`.
@@ -409,23 +424,21 @@ Targets that remove workspaces, the quickstart stack, or the entire pattern.
 |===
 | Target | Description
 
+| `make sandbox-pre-delete`
+| Schedule deletion of a VM workspace's VM and disk. `make saw-delete` runs it first.
+
 | `make quickstart-delete`
-| Remove quickstart Keycloak and image releases.
+| Remove quickstart Keycloak and image releases. SAW releases remain; delete each workspace with `make saw-delete`.
 
 | `make uninstall`
 | Uninstall the pattern, then clean operator state. Runs `make pre-uninstall` first.
 
-| `make pattern-uninstall`
-| Alias for `make uninstall`.
-
 | `make pre-uninstall`
 | Drain GitOps writers, then delete owned VMs before framework uninstall.
-
-| `make clean-stale-operators`
-| Inspect and remove stale CNV CRDs left by a previous install. Safe on a clean cluster.
 |===
 
-For the full uninstall sequence, run `./pattern.sh make pattern-uninstall` for a Validated Pattern deployment, or `make quickstart-delete` for a quickstart deployment.
+Remove workspaces first, while Keycloak, the portal, and Argo CD still run.
+Then run `./pattern.sh make uninstall` for a Validated Pattern deployment, or `make quickstart-delete` for a quickstart deployment.
 See xref:admin/installation.adoc[Installation].
 
 == Common variables
@@ -445,7 +458,7 @@ Many targets accept variables on the command line or through the environment.
 | `vm`
 
 | `KC_USER`
-| Keycloak username for password and user-info targets.
+| Keycloak username for the single-user Keycloak targets.
 | (required)
 
 | `NS`
@@ -457,7 +470,7 @@ Many targets accept variables on the command line or through the environment.
 | `openshell-agents`
 
 | `IMAGE_REPO`
-| Container image registry for built images. When set, build targets push images.
+| Container image registry for built images. Only an explicitly set value makes build targets push.
 | `ghcr.io/validatedpatterns-sandbox`
 
 | `IMAGE_TAG`
@@ -473,19 +486,19 @@ Many targets accept variables on the command line or through the environment.
 | `openshell`
 
 | `CONTAINER_RUNTIME`
-| Container runtime used by gateway builds.
+| Container runtime for the VM gateway (`saw-create`) and for `gateway-build-podman`, which supports `podman` only.
 | `podman`
 
 | `SANDBOX_NAME`
-| Name of the sandbox for TUI and GUI targets.
-| (required)
+| Sandbox for `saw-tui` and `saw-gui`.
+| (first sandbox in the workspace)
 
 | `WORKSPACE`
-| Workspace name for NemoClaw targets.
+| OpenShell sandbox workspace for `saw-tui` and `saw-gui`.
 | `default`
 
 | `GUI_PORT`
-| Local port for the GUI tunnel.
+| Local port for the `saw-gui` tunnel.
 | `18789`
 
 | `PROVIDER`
@@ -505,7 +518,7 @@ Many targets accept variables on the command line or through the environment.
 | `overrides/saw-users.yaml`
 
 | `GOVERNANCE_ENGINE`
-| Governance service: `interceptor` or `apf`.
+| Governance engine: `interceptor` or `apf`.
 | `interceptor`
 
 | `PROFILE_NAME`

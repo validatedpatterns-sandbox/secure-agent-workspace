@@ -1,0 +1,514 @@
+= Images and harness bundles
+
+// Sources:
+// saw:docs/container-images.md:3-31
+// saw:docs/container-images.md:44-53
+// saw:docs/container-images.md:62-75
+// saw:docs/container-images.md:110-151
+// saw:docs/container-images.md:153-160
+// saw:docs/container-images.md:237-248
+// saw:docs/container-images.md:250-270
+// saw:docs/container-images.md:294-317
+// saw:docs/container-images.md:327-348
+// saw:docs/harness-bundles.md:3-26
+// saw:docs/harness-bundles.md:48-67
+// saw:docs/harness-bundles.md:114-119
+// saw:docs/harness-bundles.md:140-146
+// saw:docs/harness-bundles.md:236-241
+// saw:docs/harness-bundles.md:243-322
+// saw:docs/harness-bundles.md:324-364
+// saw:docs/harness-bundles.md:389-424
+// saw:docs/harness-bundles.md:440-448
+// saw:docs/harness-bundles.md:501-502
+// saw:docs/signing.md:3-11
+// saw:docs/signing.md:13-35
+// saw:docs/signing.md:59-82
+// saw:docs/apf.md:5
+// saw:README.md:467-468
+// saw:docs/deployment-guide.md:420
+// saw:Makefile:5-6
+// saw:Makefile-quickstart:200-201
+// saw:Makefile-quickstart:205
+// saw:Makefile-quickstart:300-306
+// saw:Makefile-quickstart:317-318
+// saw:Makefile-quickstart:470-481
+// saw:Makefile-quickstart:592
+// saw:Makefile-quickstart:693-694
+// saw:scripts/images-mirror.sh:4-7
+// saw:scripts/images-mirror.sh:74-78
+// saw:scripts/harness-bundle.sh:13-53
+// saw:scripts/credential-proxy-pin.py:125-145
+// saw:scripts/credential-proxy-pin.py:147-154
+// saw:scripts/e2e-harness.sh:1-21
+// saw:scripts/e2e-harness.sh:44-51
+// saw:scripts/e2e-harness.sh:60-63
+// saw:scripts/e2e-harness.sh:84-91
+// saw:scripts/e2e-harness.sh:287-296
+// saw:tests/installer/conftest.py:424-427
+// saw:.github/workflows/harness-bundles.yml:106-111
+// saw:scripts/e2e-harness.sh:420-428
+// saw:harness-bundles/Containerfile:1-8
+// saw:harness-bundles/ds-default/harness.yaml:1-23
+// saw:.github/workflows/harness-bundles.yml:1-29
+// saw:.github/workflows/harness-bundles.yml:92-127
+// saw:charts/openshell-saw/values.yaml:145-166
+// saw:charts/openshell-saw/values.yaml:193-203
+// saw:charts/openshell-saw/values.yaml:401-415
+// saw:charts/openshell-saw/values.yaml:438-446
+// saw:charts/openshell-saw/templates/_helpers.tpl:281-286
+// saw:charts/saw-bom/values.yaml:18-27
+// saw:charts/openshell-saw/values.yaml:140-151
+// saw:charts/saw-bom/profiles/data-science/default/sandbox.yaml:9-24
+// saw:charts/saw-users/values.yaml:56-57
+// saw:charts/saw-users/templates/_helpers.tpl:274-280
+// saw:charts/governance-interceptor/values.yaml:16
+
+A SAW workspace runs container images that SAW CI publishes, plus versioned OpenShell component images from other projects.
+On top of its image, an OpenClaw sandbox can load a harness bundle: skills, MCP servers, and tool plugins.
+This page explains where the images come from, how SAW pins them by digest, how to add or change a harness bundle, and which artifacts are signed.
+
+== Images that workspaces run
+
+SAW CI publishes public images to `ghcr.io/<lowercase repository owner>/`.
+The shipped defaults use the upstream namespace `ghcr.io/validatedpatterns-sandbox`.
+
+[cols="1,1,2"]
+|===
+|Image |CI tags |Consumers
+
+|`openshell-gateway`
+|`latest`, `sha-<commit>`
+|Podman VM disk, `make images-mirror`, golden image import
+
+|`nemoclaw-cli`
+|`latest`, `sha-<commit>`
+|Installer BOM `spec.nemoclaw.cliImage`
+
+|`nemoclaw-sandbox`
+|`latest`, `sha-<commit>`
+|Data-science default and CUDA profiles
+
+|`governance-interceptor`
+|`latest`, `sha-<commit>`, OpenShell ref
+|Interceptor deployment and image builder
+
+|`saw-credential-proxy`
+|`latest`, `sha-<commit>`
+|Chart default `credentialProxy.image`, digest pinned in `charts/openshell-saw/values.yaml`
+
+|`saw-kubernetes-runtime`
+|`latest`, `sha-<commit>`
+|Container reconciler, preparation and enrollment helpers, standalone projector, relay membership Job
+
+|`saw-harness-<bundle>`
+|Bundle version, `sha-<commit>`
+|Optional digest-pinned `harnessRef.image`
+|===
+
+The `openshell-gateway`, `nemoclaw-cli`, `nemoclaw-sandbox`, `saw-credential-proxy`, `saw-kubernetes-runtime`, and `governance-interceptor` tags are multi-architecture indexes for `linux/amd64` and `linux/arm64`.
+`make images-mirror` on an arm64 cluster gets the arm64 Podman disk; see xref:platform/gpu-and-arm64.adoc[GPU and arm64].
+
+The data-science notebook sandbox runs `saw-openclaw`.
+`.github/workflows/build-openclaw-image.yml` builds it from `images/saw-openclaw/Containerfile` on a digest-pinned AIPCC base and pushes it for linux/amd64 and linux/arm64.
+On `main`, its tags have the form `src-<first 12 hex of the AIPCC base digest>-<full commit SHA>`.
+The `data-science` profile pins the published index by digest in `charts/saw-bom/profiles/data-science/default/sandbox.yaml`.
+
+Some images come from other projects, and SAW CI does not build them.
+They include the versioned OpenShell component images `quay.io/opendatahub/odh-openshell-{cli,gateway,supervisor,sandbox}`, which the installer BOM pins.
+Disconnected deployments must mirror both the GHCR images and these Quay dependencies.
+The full list is in {saw-blob}/docs/container-images.md#intentionally-retained-quay-dependencies[Intentionally retained Quay dependencies].
+
+=== Images from a fork
+
+Fork CI publishes under the fork owner and never into the upstream namespace.
+Running CI in a fork does not change the source of the shipped images.
+To test a fork's images, set `IMAGE_REPO=ghcr.io/<lowercase fork owner>` for mirror and build commands.
+Also override the gateway disk source, the installer `bom.spec.nemoclaw.cliImage`, the interceptor `image`, and the SAW-BOM profile image references.
+Keep those overrides local when you prepare changes for upstream.
+
+[#how-images-are-built]
+== How images are built and pinned
+
+Pull requests build images without registry credentials and without pushing.
+Publishing normally runs on `main` and uses `GITHUB_TOKEN` with `packages: write`.
+Every push checks that the published commit tag (the signed digest for harness images) pulls without credentials, so a private package fails CI.
+
+GHCR can create a new package as private.
+A package administrator must set each package's visibility to *Public* in its GitHub package settings, including newly added harness bundles.
+The first publication of a new package can therefore fail its public-pull check after the push; set the package to Public, then rerun the workflow.
+Public pulls need no registry Secret.
+
+The NemoClaw CLI and governance builds share their recipes between GitHub Actions and OpenShift.
+The canonical recipes live in the `files/` directory of each image-builder chart, and each chart's `values.yaml` holds the build parameters.
+`make sandbox-build` builds audited discovery artifacts first and then the sandbox image in the cluster.
+
+Consumers reference images by digest, never by a moving tag.
+The pins live next to their consumers:
+
+* `charts/openshell-saw/values.yaml` pins the credential proxy as `credentialProxy.image`, with a source comment above it.
+* `charts/governance-interceptor/values.yaml` pins the interceptor as `image`.
+* Each SAW-BOM profile pins its sandbox images in `sandbox.yaml`.
+
+When you pin a new notebook image digest in the BOM profiles and `containerDefaults.profileImageOverrides`, run `make catalog` to regenerate the profile catalogs.
+
+Manual cluster builds keep images in the internal registry by default.
+To publish them, set `IMAGE_REPO=ghcr.io/<your-owner>` explicitly; the build refuses the upstream namespace because CI owns its tags.
+To build an unmerged container backend candidate or prepare the notebook image for a disconnected cluster, follow {saw-blob}/docs/container-images.md#building-a-container-backend-candidate[Building a container backend candidate] in the SAW repository.
+Those builds produce digest-pinned references and do not update running workspaces.
+
+[IMPORTANT]
+====
+Of the images SAW CI publishes, only the `saw-harness-<bundle>` images are signed.
+The gateway, NemoClaw, governance interceptor, and `saw-credential-proxy` images are not, so their digest pin is their only integrity control.
+====
+
+=== Mirror a published image to the internal registry
+
+Mirror an image when the cluster must pull it from its internal registry, for example for the VM gateway disk or a disconnected cluster.
+`make images-mirror` copies `openshell-gateway` by default from `ghcr.io/validatedpatterns-sandbox` into the `openshell-agents` namespace.
+`MIRROR_IMAGES`, `IMAGE_REPO`, `IMAGE_TAG`, and `BUILD_NS` change these defaults.
+The image tag does not select the OpenShell release inside the VM; the installer BOM pins that release separately.
+
+. Log in to the target cluster with `oc login`, then confirm that your session has a bearer token.
+A certificate-based kubeconfig reaches the API but cannot supply the token that `oc registry login` needs.
++
+Check: the command exits without an error.
++
+[source,bash]
+----
+oc whoami --show-token >/dev/null
+----
+// expect: exit 0
+
+. Mirror the exact tag you want.
+A missing tag fails without falling back to `latest`.
+`<commit>` is the full commit SHA of the published build.
++
+Check: the output reports the mirrored image and its `latest` alias.
++
+[source,bash]
+----
+make images-mirror IMAGE_TAG=sha-<commit>
+----
+// expect: contains "Mirrored openshell-gateway:sha-"
+
+Changing the disk source affects only new VM disks.
+To roll back, select a previous `sha-<commit>` tag or GHCR digest and recreate the VM disk through the documented workspace lifecycle.
+
+=== Pin a new credential proxy release
+
+The chart default for the credential proxy is the published multi-arch index pinned in `charts/openshell-saw/values.yaml`.
+After a change under `credential-proxy/` merges, update that pin so deployments run the new build.
+The **proxy-image-pin** CI job fails later pull requests once the new build is published and the pin is stale.
+
+. Wait until the **Credential proxy** workflow on `main` is green for the merged change.
+
+. Fetch the upstream `main` branch.
+If upstream uses a remote other than `origin`, fetch that remote and run `uv run --locked scripts/credential-proxy-pin.py bump --ref upstream/main` instead of the next step.
++
+[source,bash]
+----
+git fetch origin main
+----
+
+. Update the pin.
+`COMMIT=<sha>` selects a particular published build; the commit must have a published `sha-<commit>` index with both linux/amd64 and linux/arm64.
++
+Check: the output shows the old digest, the new digest, and the source commit.
++
+[source,bash]
+----
+make credential-proxy-pin
+----
+// expect: contains "Credential proxy pin:"
+
+. Run the online check that the CI job runs.
++
+Check: the pin matches the published build.
++
+[source,bash]
+----
+make credential-proxy-pin-check
+----
+// expect: contains "OK: credential proxy pin matches"
++
+The check prints `OK` only when `credential-proxy/` in your checkout matches the pinned commit; otherwise it prints a `::warning::` line.
+
+. Open a pull request with the `values.yaml` change.
++
+Check: the diff includes the chart values file.
++
+[source,bash]
+----
+git diff --stat
+----
+// expect: contains "charts/openshell-saw/values.yaml"
+
+For a disconnected cluster, mirror the selected tag with `MIRROR_IMAGES=saw-credential-proxy IMAGE_TAG=sha-<commit> make images-mirror`.
+Then set `defaults.openshellSaw.credentialProxy.image` (GitOps) or `CREDENTIAL_PROXY_IMAGE` (quickstart) to the mirrored digest.
+The chart refuses empty and tag-only overrides.
+
+== Harness bundles
+
+A harness bundle is what an OpenClaw sandbox loads on top of its image: skills, MCP servers, and tool code.
+A sandbox in a SAW-BOM profile names its bundle with `harnessRef`.
+The installer mounts the bundle read-only at `/sandbox/harness`, exactly as written, without copying or converting anything.
+
+A bundle is a directory `harness-bundles/<bundle>/` with this layout:
+
+[cols="1,2"]
+|===
+|Path |Content
+
+|`harness.yaml`
+|`kind: HarnessBundle` with name, version, and governance entries; only the installer reads it
+
+|`plugin.json`
+|Agent Plugins manifest; OpenClaw loads `skills/` and `mcp.json` from the bundle root
+
+|`skills/<name>/SKILL.md`
+|Skills
+
+|`mcp.json`
+|MCP servers
+
+|`mcp/`
+|Files that a stdio MCP server runs (optional)
+
+|`plugins/<id>/`
+|Native OpenClaw tool plugins
+|===
+
+`harness-bundles/ds-default` is the sample, with the `pattern-author` skill, the `saw-echo` tool plugin, and a stdio `saw-mcp-echo` MCP server.
+
+A bundle never holds a key.
+A server that needs an API key reads a placeholder environment variable from an OpenShell provider attached to the sandbox, and the namespace credential proxy adds the real key on requests to bound HTTPS endpoints.
+A remote MCP server, and a plugin or stdio server that calls a service, names a `governanceProfile` in `harness.yaml`.
+The sandbox must have a provider of that type.
+For the full rules on MCP servers, keys, tool actions, and state directories, see {saw-blob}/docs/harness-bundles.md[Harness bundles] in the SAW repository.
+
+=== Two ways to ship a bundle
+
+[cols="1,2,2"]
+|===
+|Way |`harnessRef` |Limits
+
+|OCI image (recommended)
+|`image: ghcr.io/<owner>/saw-harness-<bundle>@sha256:<digest>`
+|The installer verifies the cosign signature before it uses the image.
+
+|Inline, in the `saw-bom` chart
+|`name: <bundle>`, optional `digest`
+|The bundle lives in `charts/saw-bom/harness/<bundle>/` and ships in the profiles ConfigMap, so it must fit 1 MiB and keeps no file modes.
+|===
+
+The image is `FROM scratch` with the bundle tree at its root (`harness-bundles/Containerfile`).
+Either way, the installer fills a Podman volume that belongs to the sandbox and mounts it read-only.
+An update refills the volume in place, and the running sandbox is kept.
+A bundle that does not fit the inline limits ships as an image.
+
+Harness bundles are opt-in: `harnessEnabled` is `false` in the `saw-bom` chart, and with it off every sandbox loses its `harnessRef`.
+In `saw-users`, a user's `harnessEnabled: true` turns it on and also sets `allowDriverConfig: true` on that user's `openshell-saw` application.
+A profile with a required harness turns it on for its users automatically.
+
+=== What happens at apply
+
+For each sandbox with a `harnessRef`, the installer:
+
+. Reads the bundle: from the volume when it already holds this source intact, otherwise by pulling the image by digest or by taking the inline bundle from the ConfigMap.
+. Checks governance against the gateway's live profile catalog for the workspace; nothing is written before this passes.
+. Fills the volume if its content differs.
+. Creates or recreates the sandbox with the volume mounted read-only at `/sandbox/harness`.
+. Points the OpenClaw load paths at `/sandbox/harness` and `/sandbox/harness/plugins`.
+. Verifies the volume content, the read-only mount, and the OpenClaw configuration.
+. Removes harness volumes that no enabled sandbox wants.
+
+`--dry-run` still reads the bundle, verifies an image signature, and runs the governance check, but skips volume writes and sandbox changes.
+
+[WARNING]
+====
+A recreated sandbox loses agent work outside `/sandbox/persist` and other data volumes, as with a Pod restart.
+The installer recreates a sandbox when you add `harnessRef` to an existing one, remove it, or when an image signature is refused.
+====
+
+=== Add or change a harness bundle
+
+Write your own bundle when the agents in a profile need skills, MCP servers, or tool plugins that the sample does not provide.
+This procedure ships the bundle as a signed OCI image, the recommended way.
+Run the commands from the root of your SAW repository checkout.
+`<bundle>` is the bundle name and `<owner>` is the lowercase owner of the repository that publishes it.
+
+. Copy the sample bundle as a starting point.
++
+Check: the new directory holds a `harness.yaml`.
++
+[source,bash]
+----
+cp -r harness-bundles/ds-default harness-bundles/<bundle>
+ls harness-bundles/<bundle>
+----
+// expect: contains "harness.yaml"
+
+. Replace the sample's skills, plugins, and MCP servers with your own, and set `metadata.name` and `spec.version` in `harness.yaml`.
+Name a `governanceProfile` for every remote MCP server and for every plugin or stdio server that calls a service:
++
+[source,yaml]
+----
+spec:
+  agent: openclaw
+  version: 0.1.0
+  plugins: []
+  mcpServers:
+    - name: local-mcp
+      governanceProfile: local-mcp
+----
++
+Tool plugins are self-contained ES modules, because nothing runs `npm install` in the bundle.
+A server that downloads code at start (`npx -y <package>`) fetches it outside the bundle digest; vendor it when that matters.
+
+. Build the bundle locally.
+The build first runs the same bundle check that the installer runs, so it needs Python with PyYAML.
+It uses Podman unless `CONTAINER_ENGINE` names another engine.
++
+Check: the output names the local image `saw-harness-<bundle>:dev`.
++
+[source,bash]
+----
+make harness-bundle-build HARNESS_BUNDLE=<bundle>
+----
+// expect: contains "built saw-harness-"
+
+. Open a pull request with the bundle.
+Pull requests only build the image.
+When the change merges to `main`, `.github/workflows/harness-bundles.yml` pushes `ghcr.io/<owner>/saw-harness-<bundle>:<version>`, signs the digest with cosign, and prints the digest-pinned `harnessRef` in the job summary.
+For a new package, set its visibility to Public and rerun the workflow, as described in <<how-images-are-built>>.
+
+. Reference the image by digest in the sandbox of your SAW-BOM profile (`charts/saw-bom/profiles/<profile>/<workspace>/sandbox.yaml`):
++
+[source,yaml]
+----
+harnessRef:
+  image: ghcr.io/<owner>/saw-harness-<bundle>@sha256:<digest>
+----
+
+. Set the cosign identity that the installer accepts.
+The default `harness.cosign.identity` is empty, and an empty identity refuses every image-sourced harness.
+Set it to the keyless GitHub Actions identity of `.github/workflows/harness-bundles.yml` in the repository that publishes the bundle, which signs only on `main`.
+The installer tests use an identity of this form, where `<owner>/<repo>` is that repository:
++
+[source,text]
+----
+https://github.com/<owner>/<repo>/.github/workflows/harness-bundles.yml@refs/heads/main
+----
++
+`harness.cosign.issuer` defaults to `https://token.actions.githubusercontent.com`.
+With `saw-users`, set the identity under `defaults.openshellSaw.harness.cosign`, which is merged into each user's values.
+Without `saw-users`, set `harness.cosign.identity` on the `openshell-saw` chart directly.
++
+Check: cosign verifies the image digest against that identity and issuer (this needs `cosign` installed locally).
++
+[source,bash]
+----
+cosign verify \
+  --certificate-identity 'https://github.com/<owner>/<repo>/.github/workflows/harness-bundles.yml@refs/heads/main' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/<owner>/saw-harness-<bundle>@sha256:<digest>
+----
+// expect: exit 0
+
+. Turn harness bundles on for the users who need them with `harnessEnabled: true` in their `saw-users` entry, and apply the change the way your deployment applies configuration.
+Without `saw-users`, set `harnessEnabled: true` on the `saw-bom` chart and `allowDriverConfig: true` on the `openshell-saw` chart; a `harnessRef` without `allowDriverConfig` fails at apply time.
+
+. Verify the bundle on a running workspace.
+The test changes nothing; it checks the read-only mount, the applied content, OpenClaw loading, governance, the cosign signature, and the volume labels.
+The signature check runs only when `cosign` is installed locally and `HARNESS_COSIGN_IDENTITY` and `HARNESS_COSIGN_ISSUER` hold the same values as `harness.cosign`; otherwise the test skips it and can still pass.
+`<saw-name>` is the name of the SAW deployment.
+The test expects the sandbox `notebook` in the workspace `default`; add `--sandbox <sandbox>` or `--workspace <workspace>` to `E2E_ARGS` for others.
++
+Check: the summary reports that the harness test passed, including the cosign check.
++
+[source,bash]
+----
+HARNESS_COSIGN_IDENTITY='https://github.com/<owner>/<repo>/.github/workflows/harness-bundles.yml@refs/heads/main' \
+HARNESS_COSIGN_ISSUER=https://token.actions.githubusercontent.com \
+make test-harness-e2e OPENSHELL_SAW_NAME=<saw-name> E2E_ARGS='--bundle <bundle>'
+----
+// expect: contains "PASSED" and contains "cosign verifies the applied image"
+
+[WARNING]
+====
+`make harness-bundle-push` does not sign the image.
+The installer refuses an image without a valid signature for the configured identity before it mounts anything.
+If you point `harnessRef` at such an image, an existing sandbox with a harness is recreated without it and the apply fails.
+====
+
+`make harness-bundle-push HARNESS_BUNDLE=<bundle> HARNESS_REPO=ghcr.io/<owner>/saw-harness-<bundle>` builds the bundle, pushes it under its version tag, and prints the digest-pinned `harnessRef`.
+
+To ship a small bundle inline instead, put it in `charts/saw-bom/harness/<bundle>/` and reference it with `harnessRef: {name: <bundle>}`.
+Inline bundles skip the signature check.
+
+== Signing and verification
+
+The signing layers on this page are independent, and each protects a different artifact.
+
+[cols="1,2,2"]
+|===
+|Layer |Protects |Mechanism
+
+|Installer bundle and BOM components
+|What the gateway VM installs and runs
+|A cosign signature over the installer bundle, and a per-pull Podman policy for each signed component
+
+|Container images
+|Harness-bundle images only
+|Keyless cosign in `.github/workflows/harness-bundles.yml`
+|===
+
+The shared governance interceptor governs all workspaces by default.
+Container and Kata workspaces always use it; APF is available for VM workspaces only.
+
+=== Installer bundle and BOM components
+
+`signing.mode` is `off`, `warn`, or `enforce`, and the chart default is `warn`.
+The effective mode is the stricter of that value and a floor that the golden image pins at `/etc/saw/signing-mode`.
+Build a production image with `signing.floor: enforce`, so that a namespace editor cannot set `mode: off` next to a modified `apply_bom.py`.
+
+`/usr/libexec/saw/verify-bundle` checks a cosign signature over the installer bundle manifest before `apply_bom.py` runs.
+CI signs the bundle with `.github/workflows/sign-installer-bundle.yml` and the GitHub Actions secret `COSIGN_PRIVATE_KEY`.
+The public key lives in the golden image under `/etc/saw/trust` and in `signing.trustKeys`.
+For each BOM component with a `signature`, `apply_bom.py` pulls the digest under a one-image Podman policy that uses `keyRef`.
+A keyless `identity` and `issuer` on a component is accepted as a BOM shape but always fails verification today, so use `keyRef`.
+
+The retained `quay.io/opendatahub/odh-openshell-*` images carry key-based cosign signatures, but their publisher key is not yet in `/etc/saw/trust`.
+Keep `signing.mode: warn` until that key is known.
+
+[WARNING]
+====
+With `signing.mode: warn`, the installer records an unsigned component and still installs it.
+Only `enforce` refuses the install.
+====
+For the manifest format, key custody, and rotation, see {saw-blob}/docs/versioned-bom-installer.md#signing[Signing in the versioned BOM installer guide].
+
+=== Container images
+
+Of the images CI publishes to GHCR, only the `saw-harness-<bundle>` images are signed.
+The gateway, NemoClaw, governance interceptor, and `saw-credential-proxy` images are not signed today, so pin them by digest.
+
+Keyless signing uses the workflow's GitHub Actions OIDC identity and records the signature in the public Rekor transparency log.
+There is no private signing key to manage for these images: a verifier matches the signing identity of the `harness-bundles.yml` workflow.
+The workflow signs before its public-pull check, so a visibility failure never skips signing.
+
+The installer verifies a harness image against `harness.cosign.identity` and `harness.cosign.issuer` before it uses the image or a cached volume.
+A missing or wrong signature refuses the apply before anything is mounted, and an existing sandbox with that harness is recreated without it.
+`harness.cosign.cacheTtlSeconds` reuses a successful verification for up to 300 seconds, the default; set it to `0` to check online on every apply.
+Once the cache expires, a failed verification, even from a network outage, removes the active harness and fails the apply.
+
+Verification needs the image registry and the public Sigstore hosts `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev`.
+The default `egress.allow` list includes `ghcr.io` and `pkg-containers.githubusercontent.com`, and the EgressFirewall adds the two Sigstore hosts when harness bundles are on (`allowDriverConfig`).
+A harness image on another registry needs that registry and its blob host under `egress.extraAllow`; see xref:admin/network-security.adoc[Network security].
+
+[IMPORTANT]
+====
+Keep registry and Sigstore access available while image harnesses are in use.
+The five-minute verification cache reduces repeated checks; it is not offline support.
+====

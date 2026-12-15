@@ -1,11 +1,14 @@
 = Prerequisites
 
 // Sources:
-// saw:README.md:60-73
-// saw:README.md:88-111
+// saw:README.md:64-70
+// saw:README.md:88-115
+// saw:README.md:297-300
+// saw:docs/deployment-guide.md:332-337
+// saw:docs/deployment-guide.md:406
 // openshell:docs/kubernetes/openshift.mdx:24-26
 // openshell:docs/kubernetes/openshift.mdx:30-40
-// saw:docs/arm64.md:1-4
+// saw:docs/arm64.md:1-3
 
 Verify that your cluster, workstation, and accounts meet these requirements before you install Secure Agent Workspace.
 
@@ -30,99 +33,82 @@ SAW requires the following cluster configuration.
 OpenShell requires OpenShift 4.19 or later because RHCOS kernels in OpenShift 4.16 through 4.18 are built without Landlock, and sandbox startup fails its Landlock probe on those releases.
 SAW sets its minimum at 4.22.
 
-OVN-Kubernetes is required because OpenShell creates `NetworkPolicy` resources to isolate sandbox workloads.
-Kubernetes does not verify that the CNI applies them.
-Without a CNI that enforces ingress and egress `NetworkPolicy`, sandbox workloads may bypass supervisor network policy through direct connections.
+The `openshell-saw` chart renders an `EgressFirewall` (`k8s.ovn.org/v1`) in each sandbox namespace, and that kind needs OVN-Kubernetes.
+On another network plugin the kind is unknown and the Argo CD sync fails.
+The cluster must also support `AdminNetworkPolicy` (OVN-Kubernetes), which keeps a workspace's pods off every other pod in the cluster once NetworkPolicy is enabled for that workspace.
+`make saw-init` checks for it.
+
+OpenShell creates `NetworkPolicy` resources in sandbox namespaces, but Kubernetes does not verify that the CNI applies them.
+Without enforcement, sandbox workloads may bypass supervisor network policy through direct connections.
 
 [WARNING]
 ====
 Your cluster must enforce ingress and egress `NetworkPolicy` in every sandbox namespace.
-OVN-Kubernetes on OpenShift satisfies this requirement.
 ====
 
 arm64 clusters are supported.
 OpenShift Virtualization runs guests on the host architecture.
 On an arm64 cluster, the golden VM disk, in-VM components, sandbox images, and pattern pods must all have arm64 builds.
-See the xref:reference/troubleshooting.adoc[Troubleshooting] page for arm64-specific considerations.
+See the {saw-blob}/docs/arm64.md[arm64 notes] in the SAW repository for image details.
 
 == Resource requirements
 
 Each VM workspace and the platform itself need the following resources.
 
-[cols="1,1,1,1",options="header"]
+[cols="1,1,1",options="header"]
 |===
-| Resource | Per VM workspace | Platform | Total (one workspace)
+| Resource | Per VM workspace | Platform
 
 | CPU
 | 4 cores
 | 8 cores
-| 12 cores
 
 | Memory
 | 8 GiB
 | 16 GiB
-| 24 GiB
 
 | Storage
 | 40 GiB
 | 50 GiB
-| 90 GiB
 |===
 
 These values come from the SAW requirements table.
-Scale the cluster by adding the per-VM-workspace column for each additional user.
 
 == CLI tools
 
 Install the following tools on the machine where you run the deployment.
+The SAW requirements list gives a version only for `helm` and the `openshell` CLI.
 
-[cols="1,2",options="header"]
-|===
-| Tool | Version
-
-| `oc`
-| OpenShift CLI matching your cluster version
-
-| `helm`
-| 3.x
-
-| `jq`
-| Any current release
-
-| `curl`
-| Any current release
-
-| `openssl`
-| Any current release
-
-| `uv`
-| Any current release
-
-| Podman
-| Any current release
-
-| `openshell` CLI
-| 0.1.x (from the {openshell-repo}/releases[OpenShell releases page])
-|===
+* `oc`
+* `helm` 3.x
+* `jq`
+* `curl`
+* `openssl`
+* `uv`
+* Podman
+* `openshell` CLI 0.1.x, from the {openshell-repo}/releases[OpenShell releases page]
 
 == Accounts and access
 
 cluster-admin privileges::
-The installer creates namespaces, operators, custom resources, and cluster-scoped RBAC.
-You need cluster-admin for the full installation and for the quickstart.
-End users do not need cluster-admin; they only need their Keycloak account and the `openshell` CLI.
+You need cluster-admin for the install.
+End users do not need cluster-admin.
+They only need their Keycloak account and the `openshell` CLI.
 
 Inference provider key::
 You need a key for at least one inference provider, or your own OpenAI-compatible endpoint.
-Provider keys are stored in Vault and injected into workspaces through External Secrets.
+SAW keeps provider keys outside the sandbox, in Vault with External Secrets.
 
 == Optional components
 
 Kata workspaces::
 Kata workspaces require OpenShift sandboxed containers.
-The pattern installs its operator.
+They also need workers with KVM (bare metal or nested virtualization).
+The pattern installs the OpenShift sandboxed containers operator.
 Kata registration requires its installed CSV to be `Succeeded`, in addition to runtime and worker readiness.
 
 Trustee::
 The optional Red Hat build of Trustee installation is controlled by `global.confidential.enabled`.
 It defaults to false and does not activate confidential workspaces by itself.
+A separately enabled {saw-blob}/docs/trustee-credential-bridge.md[credential bridge] stages registration-specific Vault values without opening guest access.
+The {saw-blob}/docs/confidential-supervisor.md[confidential supervisor guide] covers optional SNP, TDX, and Azure profiles, measurement approval, and qualification.

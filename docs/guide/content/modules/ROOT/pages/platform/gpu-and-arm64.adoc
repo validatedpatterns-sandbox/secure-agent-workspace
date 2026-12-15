@@ -1,0 +1,462 @@
+= GPU and arm64
+
+// Sources:
+// saw:docs/gpu-passthrough.md:1-224
+// saw:docs/arm64.md:1-18
+// saw:charts/openshift-cnv/values.yaml:1-16
+// saw:charts/openshift-cnv/templates/hyperconverged.yaml:1-23
+// saw:charts/openshell-saw/values.yaml:72-75,84-96,103-104
+// saw:charts/openshell-saw/templates/_helpers.tpl:169-181
+// saw:charts/openshell-saw/templates/virtualmachine.yaml:5-8,78-82,158-164
+// saw:charts/saw-bom/profiles/data-science/cuda-dev/sandbox.yaml:29-40
+// saw:Makefile-quickstart:1-6,29-30,36-42,169-175,205-249,262-297,317-318,432-436,465-467,592-593
+// saw:scripts/prereqs-check.sh:57
+// saw:scripts/gpu-prereqs-check.sh:1-21
+// saw:scripts/openshell-saw-create.sh:117-133
+// saw:scripts/openshell-saw-vm-ssh.sh:90
+// saw:scripts/images-mirror.sh:4-7,57-59
+// saw:image-builder-charts/helm/openshell-gateway-image/templates/_helpers.tpl:5-13
+// saw:image-builder-charts/helm/openshell-gateway-image/templates/buildconfig.yaml:269-303,357-360
+// saw:image-builder-charts/helm/openshell-gateway-image/templates/golden-image.yaml:1-6
+// saw:charts/governance-interceptor/values.yaml:16
+// openshift-docs:modules/oc-by-example-content.adoc:1765
+
+This page covers two hardware cases for VM workspaces: passing an NVIDIA GPU through to a sandbox, and running SAW on an arm64 cluster.
+Both need cluster preparation before you create workspaces.
+Read the xref:platform/index.adoc[Platform/AI engineer guide] overview first, and see xref:user/workspace-backends.adoc[Workspace backends] for the VM backend these steps use.
+
+[#gpu-passthrough]
+== GPU passthrough
+
+GPU support is opt in at every layer.
+The device passes through this chain:
+
+[source,text]
+----
+GPU node (VFIO) -> KubeVirt VM (hostDevices) -> guest NVIDIA driver
+                -> Podman CDI -> OpenShell sandbox (--gpu COUNT)
+----
+
+A normal SAW asks for no GPU.
+An existing VM disk is not rebuilt when its Helm values change, so create a new SAW for GPU validation.
+
+=== Requirements
+
+Check these points before you change the cluster:
+
+* The GPU node exposes `/dev/kvm`, `/dev/iommu`, and a nonempty `/sys/kernel/iommu_groups`.
+* The GPU is bound to `nvgrace_gpu_vfio_pci` on Grace, or to the appropriate VFIO driver on other hardware.
+* You have recorded the exact `VENDOR:DEVICE` ID from `lspci -Dnnk -d 10de:`.
+KubeVirt rejects wildcards.
+* The node advertises an allocatable GPU host resource, and its GPUs are not still assigned to ordinary pods.
+A `vm-passthrough` workload label changes who can use those devices.
+
+The chart comments name bare-metal nodes, or a hypervisor that exposes an IOMMU, as a requirement.
+Standard cloud GPU VMs such as AWS `g5.2xlarge` do not expose one.
+
+Grace (arm64)::
+KubeVirt is at least v1.9 and has the `GraceIOVirtualization`, `PCINUMAAwareTopology`, and `IOMMUFD` alpha gates.
+The node uses the static CPU manager.
+The VM uses `vm.architecture: arm64`, `vm.machineType: virt`, and `vm.dedicatedCpuPlacement: true`.
+
+x86_64 (for example, L40S)::
+Use a GPU bound to `vfio-pci`.
+This path does not need the Grace-specific KubeVirt v1.9 minimum or the alpha gates.
+Leave `vm.architecture` and `vm.machineType` empty to use the KubeVirt x86 defaults.
+Dedicated CPU placement is optional; when you enable it, the node needs the static CPU manager.
+
+[WARNING]
+====
+Enabling the alpha gates and the static CPU manager can reboot nodes.
+These changes need approval from the cluster owner.
+====
+
+=== Settings
+
+[cols="2,3,1"]
+|===
+|Setting |Effect |Default
+
+|`gpu.enabled` (`charts/openshift-cnv`)
+|Adds a `permittedHostDevices` list to the `HyperConverged/kubevirt-hyperconverged` resource.
+|`false`
+
+|`gpu.pciHostDevices` (`charts/openshift-cnv`)
+|One entry per device, each with `pciDeviceSelector` (`VENDOR:DEVICE`) and `resourceName`.
+Rendering fails if the list or either field is empty.
+|empty
+
+|`externalResourceProvider` (per `gpu.pciHostDevices` entry)
+|`true` when the NVIDIA GPU Operator's sandbox device plugin advertises the resource; `false` when KubeVirt advertises a device bound to `vfio-pci` itself.
+|`true`
+
+|`vm.gpu.enabled` (`charts/openshell-saw`)
+|Passes the GPU into the workspace VM as KubeVirt `hostDevices`, and makes the VM use the `openshell-gateway-gpu` golden image unless `source.dataSource` is set.
+|`false`
+
+|`vm.gpu.count`
+|Number of host devices; must be at least 1.
+|`1`
+
+|`vm.gpu.deviceName`
+|Required when `vm.gpu.enabled` is `true`; must match the `resourceName` in the `HyperConverged` entry.
+|empty
+
+|`vm.architecture`, `vm.machineType`, `vm.dedicatedCpuPlacement`
+|VM shape; Grace passthrough needs `arm64`, `virt`, and `true`.
+With a GPU or dedicated CPUs, the chart sets a memory limit equal to the request.
+|empty, empty, `false`
+
+|`gpu.enabled`, `gpu.count` (SAW-BOM sandbox)
+|Requests the GPU for one sandbox (`openshell sandbox create --gpu`).
+This is independent of `vm.gpu.enabled`.
+|`false`, `1` (shipped value of `cuda-sandbox`)
+
+|`GATEWAY_GPU` (make variable)
+|`true` makes `make gateway-build-podman` build the separate `openshell-gateway-gpu` image.
+|`false`
+
+|`GPU_ENABLED`, `GPU_COUNT`, `GPU_DEVICE_NAME` (make variables)
+|Optional command line overrides for `vm.gpu.*` in `make saw-create`, and inputs to `make prereqs-check`.
+Make defaults do not override the values file.
+|`false`, `1`, empty
+|===
+
+=== Enable GPU passthrough
+
+Each step below adds one layer of the chain.
+Do them in order, because each layer depends on the one before it.
+
+. **Add the GPU to the `HyperConverged` resource.**
++
+Write local Helm values for `charts/openshift-cnv`, with the actual PCI ID and the resource name your cluster advertises:
++
+[source,yaml]
+----
+gpu:
+  enabled: true
+  pciHostDevices:
+    - pciDeviceSelector: "<vendor>:<device>"
+      resourceName: "<resource-name>"
+      externalResourceProvider: true
+----
++
+Replace `<vendor>:<device>` with the ID from `lspci` and `<resource-name>` with the advertised resource name.
+Keep these values outside the repository, and supply them through the Pattern's `extraParameters` or a local values file.
+The chart does not bind a driver, label a node, or enable alpha gates.
++
+[CAUTION]
+====
+Enabling these values replaces the whole `pciHostDevices` list.
+Copy all existing entries into your values first.
+====
+
+. **Build the GPU golden image.**
++
+[source,bash]
+----
+make gateway-build-podman GATEWAY_GPU=true
+----
++
+This builds only `openshell-gateway-gpu` objects: ImageStream, BuildConfig, golden DataVolume, DataSource, and their RBAC.
+The normal `openshell-gateway:latest` image stays untouched.
+`make images-mirror` mirrors only the normal `openshell-gateway` tag into the build namespace and does not touch `openshell-gateway-gpu`.
+If you built the normal golden image natively on an arm64 cluster, do not run `make images-mirror` afterwards: it replaces the `openshell-gateway` tag.
+The image installs the NVIDIA open DKMS driver and the Container Toolkit.
+The build can take long, so finish it before a maintenance freeze.
++
+Check: the `openshell-gateway-gpu:latest` image exists in the build namespace.
++
+[source,bash]
+----
+oc get istag openshell-gateway-gpu:latest -n openshell-agents
+----
+// expect: exit 0
++
+Also check the rendered BuildConfig and the package installation logs.
+
+. **Check the GPU prerequisites.**
++
+The check reads the `HyperConverged` entry and the node allocatable; it installs nothing.
+`make quickstart-prereqs-check` accepts the same variables.
+Set `GPU_COUNT` to check for more than one device.
++
+Check: the output confirms the `HyperConverged` entry and an allocatable device on one node.
++
+[source,bash]
+----
+make prereqs-check GPU_ENABLED=true GPU_DEVICE_NAME=<resource-name>
+----
+// expect: exit 0 and contains "HyperConverged GPU entry:" and contains "on one node"
+
+. **Write the workspace values file.**
++
+Create a local values file with the host device resource, the VM shape, and the disk size.
+This example is the Grace shape:
++
+[source,yaml]
+----
+vm:
+  cores: 16
+  memory: 64Gi
+  diskSize: 200Gi
+  architecture: arm64
+  machineType: virt
+  dedicatedCpuPlacement: true
+  gpu:
+    enabled: true
+    count: 1
+    deviceName: "<resource-name>"
+----
++
+On x86_64, leave out `architecture` and `machineType`.
+
+. **Enable the GPU for the sandbox.**
++
+In a local copy of the chart, set the SAW-BOM field of the sandbox that needs the device:
++
+[source,yaml]
+----
+gpu:
+  enabled: true
+  count: 1
+----
++
+The shipped `cuda-sandbox` has `gpu.enabled: false`.
+The installer passes `--gpu COUNT` only for enabled sandboxes, then verifies `nvidia-smi -L` inside each one.
+
+. **Create the SAW.**
++
+[source,bash]
+----
+make saw-create OPENSHELL_SAW_NAME=<name> PROVIDER=<provider> MODEL=<model> SAW_VALUES_FILE=<values-file>
+----
++
+Replace `<name>` with the workspace name, `<provider>` and `<model>` with the inference provider and model, and `<values-file>` with the file from the previous step.
+Add any provider credentials that the profile requires.
+
+. **Verify the GPU in the guest.**
++
+Open a shell in the VM:
++
+[source,bash]
+----
+make saw-vm-ssh OPENSHELL_SAW_NAME=<name>
+----
++
+In the guest, check the driver, the generated CDI file, rootless Podman, and the units:
++
+[source,bash]
+----
+nvidia-smi
+grep -A4 "path: /dev/nvidia-uvm" /etc/cdi/nvidia.yaml
+sudo -u cloud-user podman run --rm --device nvidia.com/gpu=all \
+  <image-already-in-cloud-users-store> nvidia-smi -L
+systemctl status nvidia-driver-setup saw-gpu-devices saw-install saw-apply
+----
++
+Replace `<image-already-in-cloud-users-store>` with an image that `cloud-user` has already pulled.
++
+Check: the `saw-gpu-devices` unit is active.
++
+[source,bash]
+----
+systemctl is-active saw-gpu-devices
+----
+// expect: exit 0
+
+. **Verify the GPU in the sandbox.**
++
+In the guest, run `openshell sandbox exec` after the checks above.
+Replace `<sandbox>` and `<workspace>` with the sandbox and workspace names.
++
+Check: `nvidia-smi -L` succeeds inside the sandbox.
++
+[source,bash]
+----
+openshell sandbox exec -n <sandbox> --workspace <workspace> --no-login-shell -- nvidia-smi -L
+----
+// expect: exit 0
++
+Reboot the VM and repeat the guest and sandbox checks to prove that the per-boot unit works.
+
+=== GitOps deployment
+
+To manage GPU workspaces through GitOps instead, pass the `gpu` values of the `openshift-cnv` chart through the clustergroup's `applications.openshift-cnv` overrides or an `extraValueFiles` overlay.
+Set each user's VM request in `overrides/saw-users.yaml`:
+
+[source,yaml]
+----
+users:
+  - name: gpu1
+    values:
+      vm:
+        dedicatedCpuPlacement: true
+        gpu:
+          enabled: true
+          count: 1
+          deviceName: "<resource-name>"
+----
+
+Enable the sandbox separately with `gpu.enabled: true` in the desired profile's `sandbox.yaml`, then run `make catalog` and push the GitOps branch.
+The shipped profile stays GPU-off.
+Change managed objects through GitOps values, because Argo CD self-healing can revert manual patches.
+With a `route.hostTemplate` extension that limits `+{app}+` to 19 characters, choose a user name of at most 9 characters so that `<name>-dashboard` fits.
+
+=== When OpenShift Virtualization is platform-owned
+
+The `openshift-cnv` application manages `HyperConverged/kubevirt-hyperconverged`.
+Where the cluster platform owns OpenShift Virtualization, exclude its namespace, Subscription, and application from the Pattern, so that install and uninstall cannot take ownership of them:
+
+[source,yaml]
+----
+clusterGroup:
+  namespaces:
+    openshift-cnv:
+      disabled: true
+  subscriptions:
+    openshift-virtualization: null
+  applications:
+    openshift-cnv: null
+----
+
+[WARNING]
+====
+Use `disabled: true` for namespace entries.
+In clustergroup 0.9.58, a null namespace entry still creates the namespace and an OperatorGroup, which can break an existing operator with `TooManyOperatorGroups`.
+Render the root clustergroup chart before installing and confirm that it contains no CNV namespace, OperatorGroup, Subscription, or application.
+====
+
+=== Diagnose GPU problems
+
+* A VMI stuck in Pending can be a host resource or NUMA scheduling problem.
+Inspect the virt-launcher events and the kubelet topology manager before you change the VM.
+* If NVML reports `Insufficient Permissions`, inspect the `/dev/nvidia-caps` nodes, their SELinux labels, and the CDI entries.
+* Compare the rootless Podman result with the sandbox result before you change the governance Landlock policy.
+Add device paths only if a sandbox denial is confirmed while Podman succeeds.
+Then check the kernel Landlock audit logs and retest both GPU and CPU sandboxes.
+* After a manual driver update, restart `saw-gpu-devices.service` to regenerate the CDI file.
+
+=== GPU limits
+
+* Every boot runs `saw-gpu-devices.service` before `saw-install.service`.
+It loads `nvidia-uvm`, checks `nvidia-smi -L`, sets SELinux labels, and regenerates `/etc/cdi/nvidia.yaml`.
+If it fails, the installer does not run on a GPU-enabled VM.
+* The governance filesystem policy permits the NVIDIA control, UVM, and capability paths and the first GPU device path.
+For multiple GPUs, add each additional `/dev/nvidia<N>` path to your deployment's policy.
+These rules do not attach a GPU to a CPU-only sandbox.
+* The aarch64 RPM dependency resolution on Fedora 44 must be confirmed with the target builder before you rely on the GPU image.
+* When a sandbox's GPU request changes, the installer recreates the sandbox and carries its `/sandbox` files over.
+The `saw.redhat.com/gpu` label records the count; a missing label means no GPU, so existing CPU sandboxes keep running after an upgrade.
+* For OIDC, the issuer CA is held in `~cloud-user/.config/openshell/issuer-trust.pem` and the gateway drop-in, not in the guest system trust store.
+
+== arm64 clusters
+
+OpenShift Virtualization runs guests on the host architecture.
+On an arm64 cluster, the golden VM disk, the in-VM components, the sandbox images, and the pattern pods must all have arm64 builds.
+GPU passthrough on arm64 has the separate requirements described in <<gpu-passthrough>>.
+
+=== Images on arm64
+
+* The InstallerBOM pins the OpenShell CLI, gateway, supervisor, and sandbox runtime by multi-architecture index digest.
+Podman in the VM pulls its own architecture.
+* `make images-mirror` copies the multi-architecture Podman golden disk, and each node pulls its own architecture.
+* The `build-openshell-gateway`, `build-governance-interceptor`, `build-nemoclaw-sandbox`, and `build-nemoclaw-cli` workflows build on amd64 and arm64 and merge the digests into one GHCR tag.
+* `saw-credential-proxy` builds on amd64 and arm64, and the chart default pins the multi-architecture index, so arm64 needs no image override.
+An override must be digest-pinned, with an index digest for multi-architecture images.
+An in-cluster pull request build is single-architecture; set it in `defaults.openshellSaw.credentialProxy.image` only on a matching cluster.
+
+=== Prepare an arm64 cluster
+
+Prepare the cluster before the pattern install, so that every image that workspaces pull exists for arm64.
+Use the normal pattern install workflow only for a new deployment; during an upgrade, preserve the existing Pattern CR and workspaces.
+
+. **Confirm the platform.**
++
+Make sure the internal image registry is available with persistent storage before you build.
+Confirm that the OpenShift Virtualization, Keycloak, RHDH, External Secrets, and Pipelines operators support your OpenShift version and architecture.
+
+. **Check each published image for arm64.**
++
+Replace `<image>` with a published tag, for example the governance interceptor or NemoClaw sandbox image.
++
+Check: the command succeeds, and its listing includes an arm64 entry.
++
+[source,bash]
+----
+oc image info --show-multiarch <image>
+----
+// expect: exit 0
+
+. **Build the images that lack arm64.**
++
+Until the governance interceptor's GHCR tag includes arm64, build it in the cluster:
++
+[source,bash]
+----
+make governance-interceptor-build-local
+----
++
+Then set the `image` value of the `governance-interceptor` application to the resulting in-cluster ImageStream tag.
++
+If the NemoClaw sandbox or CLI tags lack arm64, build them for the cluster architecture.
+`sandbox-build` detects a single architecture among schedulable nodes; on a mixed cluster, set `BUILD_ARCH=arm64` or `BUILD_ARCH=amd64`.
+Set `IMAGE_REPO` to a namespace you control only when you intend to publish; the Makefile refuses the upstream namespace.
+After a push, verify the pushed digest and update the workspace image values.
++
+Check: without `IMAGE_REPO`, each build reports that it kept the image in the cluster.
++
+[source,bash]
+----
+make sandbox-build BUILD_ARCH=arm64
+make cli-build
+----
+// expect: exit 0 and contains "Image kept in"
+
+. **Provide the golden VM image.**
++
+Both ways below produce the same `openshell-gateway:latest` tag in the build namespace, so choose one.
+To mirror the multi-architecture disk, run:
++
+[source,bash]
+----
+make images-mirror
+----
++
+To build the disk on the cluster instead, run `make gateway-build-podman`.
+The build picks the Fedora Cloud image and cosign by the build node's architecture.
+After a native build, do not run `make images-mirror`; see the GPU golden image step in <<gpu-passthrough>>.
++
+[CAUTION]
+====
+A new build replaces the shared golden image tag.
+Check the existing image and DataVolume before you rebuild.
+====
++
+Check: the golden ImageStreamTag exists before you create workspaces.
++
+[source,bash]
+----
+oc get istag openshell-gateway:latest -n openshell-agents
+----
+// expect: exit 0
++
+After an on-cluster build, also check its golden DataVolume:
++
+[source,bash]
+----
+oc get dv openshell-gateway-golden -n openshell-agents
+----
+// expect: exit 0
+
+=== arm64 limits
+
+* SAW VMs on both architectures require Podman.
+* Without an explicit `IMAGE_REPO`, a manual build stays in the internal registry.
+* The `BuildConfig` of `sandbox-build` pins its pod to the selected architecture.
+
+== Next steps
+
+* xref:platform/images-and-bundles.adoc[Images and harness bundles] describes the images workspaces run and how they are pinned.
+* xref:platform/kata-confidential.adoc[Kata and confidential workspaces] covers the other workspace isolation options.
+* xref:reference/make-targets.adoc[Make targets] lists every target on this page.

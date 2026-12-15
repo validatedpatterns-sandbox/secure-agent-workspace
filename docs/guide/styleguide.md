@@ -6,7 +6,7 @@ Project terms and rules that every page follows, on top of the built-in style ru
 
 - "SAW" means Secure Agent Workspace. It is a domain term; prose-check hits for this sense are false positives.
 - Product names are spelled exactly: Secure Agent Workspace, OpenShell, OpenShift.
-- Persona names: "Administrator" and "User".
+- Persona names: "Administrator", "User", and "Platform/AI engineer".
 - Capitalize Kubernetes kinds: Pod, ConfigMap, Secret, Service, Namespace, Deployment.
 
 ## Rules

@@ -1,18 +1,51 @@
 = User guide
 
 // Sources:
-// saw:README.md:37-39
-// saw:README.md:302-304
-// saw:README.md:306-330
-// saw:README.md:350-358
-// saw:docs/bom-architecture.md:130-140
-// openshell:docs/about/architecture.mdx:18-24
+// saw:README.md:3-14
+// saw:README.md:60-63
+// saw:README.md:68-72
+// saw:README.md:335-337
+// saw:README.md:339-360
+// saw:README.md:380-388
+// saw:docs/bom-architecture.md:78-94
+// saw:docs/bom-architecture.md:134-138
+// saw:docs/bom-architecture.md:234-240
+// saw:docs/custom-inference.md:213-214
+// openshell:README.md:24
+// openshell:docs/about/architecture.mdx:15-19
+// openshell:docs/kubernetes/openshift.mdx:1-6
+// saw:README.md:97-99
+// openshift-docs:welcome/ocp-overview.adoc:12,26
 
-Secure Agent Workspace gives each user an isolated workspace on an OpenShift platform managed by an administrator.
-The workspace runs NVIDIA OpenShell, which provides the sandbox and gateway for an AI agent.
-SAW supports OpenClaw, a standalone agent, and NemoClaw, a NemoClaw-managed agent with inference routing.
-Both expose browser, terminal, and GUI workflows through the OpenClaw gateway.
-This section shows how to sign in, connect to a sandbox, and choose an inference provider.
+As a User, you use this section to sign in to your own Secure Agent Workspace (SAW) and work with an AI agent from a browser, a terminal, or a GUI.
+Agents are most useful when they can read files, install packages, call APIs, and use credentials.
+Giving an agent that capability must not give it unrestricted access to your data, secrets, or network.
+In your workspace the agent has that capability, while only you can reach the workspace and the provider keys stay outside the agent.
+Argo CD deploys the platform from the Administrator's Git repository, including the list of users, and you can also create your own workspaces in Red Hat Developer Hub.
+OpenShell can also be installed on OpenShift on its own; SAW adds per-user sign-in, provider keys kept outside the agent, and governance around it, so you only need your Keycloak account and the `openshell` CLI.
+
+== What the parts are
+
+OpenShift is a Kubernetes container platform for developing and running containerized applications.
+Your workspace runs on it, either as a VM, as pods in your own namespace, or as pods in OpenShift sandboxed containers (Kata).
+
+OpenShell is the runtime that runs your agent in an isolated sandbox.
+Kernel controls confine which files the agent can access and which system calls it can make, and every network connection passes a policy check before it leaves the sandbox.
+OpenShell supplies credential placeholders to the agent and adds real credentials only to requests bound for approved endpoints.
+Its gateway is the control plane: it manages the lifecycle of your sandboxes and gives you connectivity to them.
+The `openshell` CLI talks to that gateway after you sign in through Keycloak.
+
+OpenClaw is the AI agent your workspace runs; you work with it through its terminal UI or GUI.
+Each sandbox has a type that decides how the agent runs.
+In an `openclaw` sandbox, OpenClaw runs on its own.
+In a `nemoclaw` sandbox, NemoClaw starts and manages the agent, and the sandbox onboards its own inference provider settings.
+Both types run OpenClaw's own gateway (separate from the OpenShell gateway) inside the sandbox, and you reach the terminal UI and GUI through it.
+A `generic` sandbox is a plain sandbox for tools and scripts, with no agent gateway.
+
+SAW connects these parts.
+Keycloak handles OIDC sign-in, Vault and External Secrets keep provider keys outside the sandbox, and a fail-closed governance service approves OpenShell gateway operations.
+
+== Pages in this section
 
 xref:user/getting-started.adoc[Getting started]::
 Sign in to your workspace, configure the OpenShell CLI, and verify that your sandboxes are running.

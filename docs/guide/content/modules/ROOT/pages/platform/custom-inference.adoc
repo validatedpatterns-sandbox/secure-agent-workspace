@@ -1,0 +1,462 @@
+= Custom inference
+
+// Sources:
+// saw:docs/custom-inference.md:1-25
+// saw:docs/custom-inference.md:29-46,52-58
+// saw:docs/custom-inference.md:60-68
+// saw:docs/custom-inference.md:70-96
+// saw:docs/custom-inference.md:118-123
+// saw:docs/custom-inference.md:127-139
+// saw:docs/custom-inference.md:143-151
+// saw:docs/custom-inference.md:168-173,178-180
+// saw:docs/custom-inference.md:210-214
+// saw:README.md:216-276
+// saw:README.md:390-399
+// saw:README.md:401-463
+// saw:charts/saw-bom/profiles/custom-inference/default/workspace.yaml:1-7
+// saw:charts/saw-bom/profiles/custom-inference/default/providers.yaml:6-19
+// saw:charts/saw-bom/profiles/custom-inference/default/sandbox.yaml:5-33
+// saw:charts/governance-policy/values.yaml:1-12,22-58
+// saw:overrides/governance-profiles.yaml:4-27
+// saw:values-secret.yaml.template:22-74
+// saw:charts/openshell-saw/values.yaml:398-400
+// saw:charts/saw-bom/profiles/data-science/default/providers.yaml:15-25
+// saw:charts/saw-bom/profiles/data-science/default/sandbox.yaml:12-16
+// saw:docs/container-installation.md:113
+// saw:docs/apf.md:5
+// saw:scripts/saw-profile-catalog.py:9-27,31-33,51-56
+// saw:overrides/saw-users.yaml:1-26
+// saw:scripts/generate-keys.sh:24-25
+// saw:scripts/saw-init.sh:4
+// saw:Makefile-quickstart:59,453-455,483-485
+
+Custom inference lets a workspace use a model server of your own (vLLM, Ollama, NIM, or any OpenAI-compatible server) instead of a cloud provider.
+SAW does not deploy a model on the cluster.
+The agent calls an existing server that you name.
+
+== How custom inference works
+
+Three pieces work together:
+
+[cols="1,2,1",options="header"]
+|===
+| Where | What | Changed by
+
+| `deploymentProfiles.custom-inference` in the `governance-policy` chart
+| The host or hosts that the API key may reach.
+| Git (`overrides/governance-profiles.yaml`)
+
+| `inference` Secret in Vault
+| `url`, `model`, and `api_key`.
+| `load-secrets` or the portal
+
+| `charts/saw-bom/profiles/custom-inference`
+| Provider `type: custom-inference`, and the sandbox `inference:` block that reads the Secret.
+| Shipped
+|===
+
+The `custom-inference` SAW-BOM profile creates the workspace `default` with one OpenClaw sandbox, `notebook`.
+Its provider `custom-inference` holds only the credential, from key `api_key` of the `inference` Secret.
+The sandbox's `inference:` block reads the endpoint (`url`) and the model (`model`) from the same Secret, states the protocol `openai`, and sets `timeoutSeconds` to `"300"`.
+The installer validates the URL and onboards OpenClaw against it.
+
+The API key never enters the VM or the sandbox.
+The namespace credential proxy replaces a marker with the key, and only for the host of `url` in the Secret.
+The gateway's governance profile separately permits the sandbox binary to reach that host.
+
+The installer reads every profile from the gateway's live catalog, which the shared governance interceptor serves by default.
+If the `custom-inference` profile is not there yet (the `governance-policy` application has not synced, or the entry is missing), the apply fails before it creates anything, with a message naming `deploymentProfiles`.
+
+For the other settings of the profile, see xref:reference/bom-profiles.adoc[SAW-BOM profiles].
+For the governance profile rules, see xref:admin/governance.adoc[Governance].
+
+== Endpoint requirements
+
+* A keyed endpoint uses HTTPS on port 443 with a publicly trusted certificate.
+Other HTTPS ports are refused.
+* HTTP bypasses credential injection and sends only a marker, so use it only for a keyless server.
+* The credential proxy must reach keyed HTTPS endpoints.
+The VM must reach keyless HTTP endpoints such as `http://vllm.<ns>.svc:8000/v1`.
+* `localhost` is refused.
+* `url` has the form `http(s)://host[:port][/path]`, without credentials, query, or fragment.
+The installer rejects anything else without logging the value.
+
+Use the same host in every step below.
+
+== Set up custom inference for a VM workspace
+
+You approve the host in the governance profile, open egress to it, select the profile for the user, and store the endpoint in the `inference` Secret.
+The steps use `<host>` for the host of your endpoint (for example `api.inference.example.com`), `<user>` for the user name, and `<served-model>` for the model name that the server serves.
+
+. **Approve the host in the governance profile.**
++
+`overrides/governance-profiles.yaml` is the values file that the `governance-policy` application reads over the chart's defaults.
+The chart already defines `custom-inference` with its credential and binaries, so set only `endpoints`.
+The file already has a `deploymentProfiles:` key; add the `custom-inference:` entry under it:
++
+[source,yaml]
+----
+deploymentProfiles:
+  custom-inference:
+    endpoints:
+      - host: <host>
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: read-write
+----
++
+Check: the file holds the `custom-inference` entry with its endpoint.
++
+[source,bash]
+----
+grep -n -A3 '^  custom-inference:' overrides/governance-profiles.yaml
+----
+// expect: contains "endpoints"
+
+. **Allow egress to the host.**
++
+A host outside the cluster must be allowed by the VM firewall.
+Add it to `egress.extraAllow` under `defaults.openshellSaw` in `overrides/saw-users.yaml` (or in one user's `values`):
++
+[source,yaml]
+----
+defaults:
+  openshellSaw:
+    egress:
+      extraAllow:
+        - <host>
+----
++
+An in-cluster Service (`*.svc`) needs a `networkPolicy.extraEgress` rule instead, as described in xref:admin/network-security.adoc[Network security].
++
+Check: the host is listed under `extraAllow`.
++
+[source,bash]
+----
+grep -n -A2 '^[^#]*extraAllow' overrides/saw-users.yaml
+----
+// expect: contains "<host>"
+
+. **Select the profile for the user.**
++
+Give the user entry in `overrides/saw-users.yaml` the `custom-inference` profile.
+The shipped file has `users: []`; replace it with the list:
++
+[source,yaml]
+----
+users:
+  - name: <user>
+    profiles: [custom-inference]
+----
++
+Check: the user entry selects the profile.
++
+[source,bash]
+----
+grep -n '^[^#]*profiles: \[custom-inference\]' overrides/saw-users.yaml
+----
+// expect: contains "custom-inference"
+
+. **Store the endpoint in the `inference` Secret.**
++
+In the `inference` entry of your secrets file (`make saw-init` creates `~/values-secret.yaml`), set the endpoint, the model, and the key:
++
+[source,yaml]
+----
+- name: inference
+  fields:
+    - name: url
+      value: https://<host>/v1
+    - name: model
+      value: <served-model>
+    - name: api_key
+      path: ~/.custom-inference-api-key
+----
++
+`url` is the OpenAI-compatible base URL, ending in `/v1`.
+The shipped entry sets `provider` to `build`, and the installer refuses a key labelled for another service.
+Remove that field or set it to `custom-inference`; leave it out of a Secret that also serves data-science workspaces.
++
+The entry also takes four optional model settings: `thinking` (`off`, `minimal`, `low`, `medium`, or `high`), `reasoning` (`true` or `false`), `max_tokens`, and `context_window`.
+A key that is absent or empty is not applied, so OpenClaw keeps its own default.
++
+Check: the entry names the endpoint URL.
++
+[source,bash]
+----
+grep -n -A6 'name: inference$' ~/values-secret.yaml
+----
+// expect: contains "name: url"
+
+. **Load the secrets, create missing accounts, and push.**
++
+[source,bash]
+----
+./pattern.sh make load-secrets
+make keycloak-add-users
+git add overrides
+git commit -m "Configure custom inference"
+git push
+----
++
+Push to the branch that Argo CD watches.
++
+Check: the governance and workspace applications are Synced and Healthy.
++
+[source,bash]
+----
+oc -n vp-gitops get applications.argoproj.io governance-policy saw-<user> saw-<user>-bom saw-<user>-secrets
+----
+// expect: contains "Healthy" and not-contains "OutOfSync"
+
+. **Restart an existing VM and wait for the installer.**
++
+A new VM applies its inputs on boot.
+Restart only an existing VM:
++
+[source,bash]
+----
+make saw-restart OPENSHELL_SAW_NAME=<user>
+----
++
+Argo CD health is not proof that the in-VM installer finished.
++
+Check: the installer log reports `apply: Done`.
++
+[source,bash]
+----
+make saw-logs OPENSHELL_SAW_NAME=<user> FOLLOW=false
+----
+// expect: contains "apply: Done"
+
+=== Change the endpoint
+
+Change `url` in the Secret, and `host` and `port` in `overrides/governance-profiles.yaml` and `extraAllow`.
+Push, then restart the VM with `make saw-restart OPENSHELL_SAW_NAME=<user>`.
+The sandbox is not recreated, so `/sandbox` is untouched.
+OpenClaw is onboarded again against the new URL.
+
+== Set up custom inference for a container workspace
+
+A container workspace takes the endpoint from its user entry, not from the Secret.
+Its runtime never reads the Secret, so the URL goes in `customInferenceURL` and the model in `modelInputs`.
+The steps use `bob` as the user name.
+
+[IMPORTANT]
+====
+The host of `customInferenceURL` must be the only endpoint of `deploymentProfiles.custom-inference`.
+Otherwise the runtime controller refuses the provider (`ProviderProfileMismatch`).
+After any change to `overrides/governance-profiles.yaml`, the reviewed boundary of container workspaces must be approved again (see xref:admin/governance.adoc[Governance]).
+====
+
+. **Create the user's Keycloak account and get its subject.**
++
+[source,bash]
+----
+make keycloak-add-user KC_USER=bob
+----
++
+Check: the account exists and its subject prints; the user entry needs the subject later.
++
+[source,bash]
+----
+make keycloak-user-info KC_USER=bob
+----
+// expect: exit 0
+
+. **Create and load a secrets file for the user's key.**
++
+Secret names must be unique within a file, so do not append a second `inference` entry to the installation's secrets file.
+Create `~/values-secret-bob.yaml`:
++
+[source,yaml]
+----
+version: "2.0"
+secrets:
+  - name: inference
+    vaultPrefixes:
+      - hub/saw-bob
+    fields:
+      - name: api_key
+        path: ~/.bob-inference-key
+----
++
+If web search is enabled, also copy the `web-search` entry from `values-secret.yaml.template` into this file with `vaultPrefixes: [hub/saw-bob]`.
+The profile's `brave` provider reads that Secret.
++
+To share an existing key instead, add `hub/saw-bob` to that entry's `vaultPrefixes` (for example `[hub, hub/saw-bob]`) and load the installation's secrets file.
++
+Check: loading the user's file finishes without an error.
++
+[source,bash]
+----
+VALUES_SECRET="$HOME/values-secret-bob.yaml" ./pattern.sh make load-secrets
+----
+// expect: exit 0
+
+. **Approve the host in the governance profile.**
++
+Set `endpoints` under `deploymentProfiles.custom-inference` in `overrides/governance-profiles.yaml`, as in the first step for a VM workspace.
++
+Check: the file holds the `custom-inference` entry with its endpoint.
++
+[source,bash]
+----
+grep -n -A3 '^  custom-inference:' overrides/governance-profiles.yaml
+----
+// expect: contains "endpoints"
+
+. **Add the user entry.**
++
+In `overrides/saw-users.yaml`, select the profile and set `customInferenceURL` and `modelInputs`.
+Replace the shipped `users: []` with the list, or add the entry to your existing list:
++
+[source,yaml]
+----
+users:
+  - name: bob
+    ownerSubject: <subject>
+    profiles: [custom-inference]
+    vaultPrefix: secret/data/hub
+    customInferenceURL: https://<host>/v1
+    modelInputs:
+      inference.model: <served-model>
+    values:
+      deployment: {mode: container}
+----
++
+Replace `<subject>` with the subject from the first step.
+For more on user entries, see xref:admin/user-management.adoc[User management].
++
+Check: the entry sets the endpoint URL.
++
+[source,bash]
+----
+grep -n '^[^#]*customInferenceURL' overrides/saw-users.yaml
+----
+// expect: contains "customInferenceURL"
+
+. **Push and check the applications.**
++
+[source,bash]
+----
+git add overrides/
+git commit -m "Add bob (container)"
+git push
+----
++
+Check: Argo CD lists the user's applications.
++
+[source,bash]
+----
+oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-bob|saw-c-'
+----
+// expect: contains "saw-"
+
+== Add a second endpoint
+
+One governance profile covers one credential.
+Do not reuse the `openai` profile for another host.
+The credential proxy binds a deployment-owned provider only to the `url` host of its Secret, even when its governance profile lists more hosts.
+
+A second server with its own key needs a second `deploymentProfiles` entry with its own `id`.
+A provider of that `type` and with that name uses it, because the governance interceptor matches a sandbox's providers by profile id.
+For the shipped `custom-inference` SAW-BOM profile, that also means a copy of the profile with that type.
+
+[NOTE]
+====
+NemoClaw sandboxes onboard their own provider settings.
+The `custom-inference` profile ships only an OpenClaw sandbox.
+====
+
+== Enable OpenAI or Anthropic in the default profile
+
+The `notebook` sandbox of the default `data-science` profile uses the `nvidia` provider.
+The profile also defines `openai` and `anthropic` providers, disabled.
+Enable one when users should pick its models in the notebook chat.
+
+. **Enable the provider.**
++
+Set `enabled: true` for it in `charts/saw-bom/profiles/data-science/default/providers.yaml`:
++
+[source,yaml]
+----
+- name: openai
+  type: openai
+  enabled: true
+  credentialSecret: inference-openai
+  credentialSecretKey: api_key
+----
++
+Check: the provider is enabled.
++
+[source,bash]
+----
+grep -n -A2 'name: openai' charts/saw-bom/profiles/data-science/default/providers.yaml
+----
+// expect: contains "enabled: true"
+
+. **Add the provider to the sandbox.**
++
+In `sandbox.yaml` in the same directory, uncomment the provider under `notebook.providers`:
++
+[source,yaml]
+----
+providers:
+  - nvidia
+  - openai
+----
++
+Check: the provider is listed without a comment marker.
++
+[source,bash]
+----
+grep -n '^        - openai' charts/saw-bom/profiles/data-science/default/sandbox.yaml
+----
+// expect: contains "- openai"
+
+. **Add the provider's key to your secrets file.**
++
+Copy the matching entry from `values-secret.yaml.template`.
+For OpenAI:
++
+[source,yaml]
+----
+- name: inference-openai
+  fields:
+  - name: provider
+    value: openai
+  - name: api_key
+    path: ~/.openai-api-key
+----
++
+For Anthropic, the entry is `inference-anthropic` with `provider` set to `anthropic` and `api_key` read from `~/.anthropic-api-key`.
++
+Check: the entry is in your secrets file.
++
+[source,bash]
+----
+grep -n '^[^#]*name: inference-openai' ~/values-secret.yaml
+----
+// expect: contains "inference-openai"
+
+. **Regenerate the profile catalog, then commit and push.**
++
+[source,bash]
+----
+uv run --locked scripts/saw-profile-catalog.py
+git add charts
+git commit -m "Enable additional inference provider"
+git push
+----
++
+Check: the generated catalog files are up to date.
++
+[source,bash]
+----
+uv run --locked scripts/saw-profile-catalog.py --check
+----
+// expect: exit 0
+
+After the change syncs, users pick the model in the notebook chat's model picker.

@@ -1,16 +1,21 @@
 = Getting started
 
 // Sources:
-// saw:README.md:306-316
-// saw:README.md:318-320
-// saw:README.md:332-334
-// saw:Makefile-quickstart:410-412
-// saw:Makefile-quickstart:445-446
-// saw:Makefile-quickstart:371-373
-// saw:Makefile-quickstart:414-415
+// saw:README.md:339-349
+// saw:README.md:362-364
+// saw:Makefile-quickstart:382-384
+// saw:Makefile-quickstart:415-423
+// saw:Makefile-quickstart:445-448
+// saw:scripts/keycloak-users.sh:9-10
+// saw:scripts/keycloak-users.sh:95-101
+// saw:scripts/saw-configure.sh:4-5
+// saw:scripts/saw-configure.sh:11-17
+// saw:scripts/oidc-login.sh:312-342
 
 Before you can interact with an agent or list sandboxes, you need to authenticate through Keycloak and register your workspace's gateway with the OpenShell CLI.
 Your administrator will tell you which workspace name to use.
+You need the `openshell` CLI and an `oc` session that can read your workspace's gateway Route.
+`make keycloak-password` also reads your password Secret through `oc`.
 
 == Sign in and configure
 
@@ -40,10 +45,10 @@ Enter your username and password to authenticate.
 +
 [source,bash]
 ----
-export OPENSHELL_SAW_NAME=<your-user>
+export OPENSHELL_SAW_NAME=<workspace-name>
 ----
 +
-Replace `<your-user>` with the workspace name your administrator assigned to you.
+Replace `<workspace-name>` with the workspace name your administrator assigned to you.
 
 . **Configure the OpenShell CLI.**
 +
@@ -84,7 +89,7 @@ Check: the output shows your OIDC identity and token status.
 ----
 make whoami
 ----
-// expect: exit 0
+// expect: exit 0 and contains "Identity:"
 
 == Session tips
 

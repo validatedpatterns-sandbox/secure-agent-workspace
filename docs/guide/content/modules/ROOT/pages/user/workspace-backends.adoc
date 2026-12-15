@@ -2,16 +2,27 @@
 
 // Sources:
 // saw:README.md:8-14
+// saw:README.md:278-292
+// saw:README.md:298-303
 // saw:docs/container-workspaces.md:1-6
 // saw:docs/container-workspaces.md:38-53
-// saw:docs/container-workspaces.md:62-65
+// saw:docs/container-workspaces.md:63-76
+// saw:docs/container-workspaces.md:147-174
+// saw:docs/deployment-guide.md:15-31
 // saw:docs/deployment-guide.md:47,55
 // saw:docs/kata-workspaces.md:1-10
-// saw:docs/kata-workspaces.md:33-48
-// saw:docs/kata-workspaces.md:148-172
+// saw:docs/kata-workspaces.md:28-31
+// saw:docs/kata-workspaces.md:73-80
+// saw:docs/kata-workspaces.md:168-177
+// saw:docs/kata-workspaces.md:206-211
+// saw:docs/kata-workspaces.md:221-222
+// saw:docs/kata-workspaces.md:224-232
+// openshell:docs/about/architecture.mdx:111-116
+// saw:docs/apf.md:5
+// saw:README.md:465-470
 
 Every SAW workspace runs on one of three isolation backends.
-The backend determines how the workspace is isolated from other users and from the host, how quickly it starts, and which platform components it requires.
+The backend determines how the workspace is isolated, how quickly it starts, and which platform components it requires.
 All three backends consume the same SAW-BOM profiles, provider profiles, and tool-action policy.
 
 image::workspace-isolation.svg["Workspace isolation backends",role=expand]
@@ -19,11 +30,10 @@ image::workspace-isolation.svg["Workspace isolation backends",role=expand]
 == VM (default)
 
 A VM workspace runs as a single OpenShift Virtualization virtual machine per user.
-The VM contains the OpenShell gateway, supervisor, and agent sandboxes, all inside a full guest kernel.
+The VM holds the OpenShell gateway and the agent sandboxes, which run as Podman containers inside the VM.
 
-VM is the default backend and the most tested path.
-It provides the strongest isolation because every component runs inside its own kernel boundary.
-Startup is slower than the other backends because the platform must boot the virtual machine before the workspace is available.
+VM is the default backend.
+It provides the strongest isolation and is the most tested path.
 
 VM workspaces require the OpenShift Virtualization operator (`openshift-cnv`).
 
@@ -31,33 +41,44 @@ VM workspaces require the OpenShift Virtualization operator (`openshift-cnv`).
 
 A Container workspace runs as Pods in a per-owner namespace (`saw-<owner>`), using the stock OpenShell Kubernetes driver.
 Container mode does not add a workspace CRD or modify the driver.
+Container workspaces start faster than VM workspaces, and they do not need virtualization.
 
-Container workspaces start faster than VMs because Pods launch without a guest kernel boot.
-Isolation between workspaces comes from Kubernetes namespaces, network policies, and admission policies rather than a VM boundary.
+Each workspace has its own gateway.
+The gateway's Kubernetes driver creates a supervisor Pod and an agent-sandbox resource, and the agent-sandbox controller turns that resource into the application Pod.
+The supervisor runs in its own Pod and handles the agent's credentials: the agent's environment holds only placeholders, and the supervisor substitutes the real value only for the endpoints in that provider's profile.
+A NetworkPolicy allows the application Pod to reach only the supervisor Service.
 
-The gateway, supervisor, and workload each run as separate Pods.
-The supervisor Pod handles the agent's network traffic and credentials in its own process, separate from the workload Pod.
+Default-deny network policies apply in the workspace's runtime and control namespaces, and runtime admission and the sandbox network fences apply to the workload in `saw-<owner>`.
 Container mode shares the same SAW-BOM engine (`saw_core.py`) and administrator session code (`saw_admin.py`) as the VM backend.
 
 == Kata
 
-Kata workspaces combine the Container backend's Kubernetes-native architecture with VM-level pod isolation.
-Each workload Pod uses a Kata RuntimeClass provided by the OpenShift sandboxed containers operator.
-The supervisor Pod runs in the same RuntimeClass, so every sandbox is two Kata VMs: one for the workload and one for the supervisor.
+Kata workspaces are container workspaces where the agent and its supervisor each run in their own Kata VM.
+The workload Pod and the supervisor Pod run in the same Kata RuntimeClass, so every sandbox is two Kata VMs.
 The supervisor never shares the workload's guest kernel.
 The gateway runs as an ordinary Pod.
 
-The pattern installs the OpenShift sandboxed containers operator.
-Kata enrollment verifies that the operator's installed CSV is `Succeeded` before proceeding.
+By default, Kata workspaces run in the `saw-kata` RuntimeClass.
+The pattern's `saw-kata` application creates it as a copy of the `kata` class from the OpenShift sandboxed containers operator.
+The pattern installs that operator, but installing it does not turn on the Kata runtime on the workers.
+An administrator turns Kata on once per cluster, which reboots each worker once; see xref:platform/kata-confidential.adoc[Kata and confidential workspaces].
+Kata workspaces need workers with KVM (bare metal or nested virtualization).
+Kata is under private qualification, and the self-service portal's Kata path is not yet covered by it.
 
 The workspace BOM, images, storage, credential routing, relay, and audit flows are shared with Container workspaces.
 Kata startup can take longer than ordinary containers.
-In Kata mode, the gateway chart sets startup timeouts to 900 seconds (compared to the OpenShell default of 300 seconds for container mode) to allow more time for the Kata VM to boot.
+In Kata mode, the gateway chart sets its startup windows to 900 seconds, while Container mode keeps the OpenShell default of 300 seconds.
 
 [NOTE]
 ====
 The registration API accepts `vm`, `container`, and `kata` as deployment modes.
 A registration keeps its mode for its entire lifetime.
+====
+
+[NOTE]
+====
+Container and Kata workspaces are approved automatically by default, so a new workspace starts without an operator reviewing its boundary.
+When your administrator turns automatic approval off, a new workspace waits in `AwaitingApproval` until an operator reviews its boundary.
 ====
 
 == Choosing a backend
@@ -67,19 +88,19 @@ A registration keeps its mode for its entire lifetime.
 | | VM | Container | Kata
 
 | Isolation
-| Full guest kernel per user
-| Namespace and network policy
-| VM-backed Pod (guest kernel per Pod)
+| One OpenShift Virtualization VM per user
+| Namespace, network policy, and admission policy
+| VM-backed Pod (one Kata VM for the workload, one for the supervisor)
 
 | Startup
-| Slowest (VM boot)
-| Fastest (Pod scheduling)
-| Slower than containers (Kata VM boot, 900-second timeout)
+| Slower than Container
+| Faster than VM
+| Slower than ordinary containers (900-second startup windows)
 
 | Platform requirement
 | OpenShift Virtualization
-| OpenShift GitOps, Agent Sandbox controller
-| OpenShift sandboxed containers operator, KVM-capable workers
+| Agent Sandbox controller
+| Agent Sandbox controller, OpenShift sandboxed containers operator, Kata runtime turned on, KVM-capable workers
 
 | Best for
 | Strongest isolation, most tested path
@@ -87,8 +108,7 @@ A registration keeps its mode for its entire lifetime.
 | Container workspaces with VM-backed pod isolation
 |===
 
-All three backends use the same SAW-BOM profiles, governance policy, provider credentials, and tool-action policy.
-Switching backends does not change how you interact with your agent or which inference providers are available.
+The shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only.
 
 For self-service workspace creation through Red Hat Developer Hub, see xref:user/self-service.adoc[Self-service portal].
-Your administrator chooses which backends are enabled for your cluster.
+The portal offers Kata only when the platform administrator enables the mode.

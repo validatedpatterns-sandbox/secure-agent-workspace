@@ -11,8 +11,8 @@ ARG RUST_VERSION=1.95.0
 RUN dnf install -y --nodocs --setopt=install_weak_deps=0 \
         gcc-toolset-15-gcc-c++ make cmake openssl-devel git-core xz binutils clang-devel \
     && dnf clean all
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-        | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}"
+COPY openshell-confidential-carry/install-rust.sh /tmp/install-rust.sh
+RUN sh /tmp/install-rust.sh "${RUST_VERSION}" && rm /tmp/install-rust.sh
 ENV PATH=/root/.cargo/bin:/opt/rh/gcc-toolset-15/root/usr/bin:${PATH} \
     LD_LIBRARY_PATH=/opt/rh/gcc-toolset-15/root/usr/lib64:/opt/rh/gcc-toolset-15/root/usr/lib \
     CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse

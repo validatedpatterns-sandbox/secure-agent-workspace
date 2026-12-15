@@ -242,6 +242,53 @@ recovers. Record actual verifier failures and successes, rather than network
 failure of the guest. If coverage is unresolved, report offline acceptance as
 incomplete. Restore the site's connected state and remove only test policies.
 
+## Require offline coverage of every physical socket
+
+A single guest and one firmware-enumerated identity do not qualify a multi-socket
+host for offline use. Before enabling offline mode, run one fresh SNP guest on
+each socket's NUMA node with KDS still blocked for the fresh verifier. Reuse the
+same collected, verified cache; if a socket needs another endorsement identity,
+collect and verify its public certificate through Vault/ESO before claiming
+coverage. Preserve a failed result rather than allowing connected fallback.
+
+Record the host's online CPU, socket and NUMA mapping (`lscpu -e=CPU,NODE,SOCKET`).
+Use an administrator-reviewed, isolated Kata handler to enable NUMA mapping and
+vCPU pinning for the probes, or use a temporary QEMU launcher that applies
+`numactl --cpunodebind=N --membind=N` before executing the installed QEMU.
+Clone the complete effective CRI-O handler, including `runtime_root` and
+`runtime_pull_image`, and change only its Kata configuration path. Check the
+effective configuration: generated `crio config` output can omit fields.
+Keep the normal handler and node policies intact; do not restart kubelet,
+change CPU Manager or reboot a managed cluster merely
+for this check. Some CRI-O versions show a new handler after reload but require
+a service restart before they can launch it, and another after its removal.
+Arrange explicit maintenance approval before any required restart; it can
+interrupt workloads on a single-node cluster. A displayed handler alone is not
+proof that a probe can start.
+
+For each socket, retain all of the following in private evidence:
+
+- Pod UID, actual runtime handler, initdata digest, sandbox ID and QEMU PID/start
+  time, tied to the selected host/socket/NUMA node.
+- QEMU guest RAM bound to that host NUMA node, through explicit backend
+  settings (`host-nodes=N`, `policy=bind`) or an inherited NUMA launch policy.
+  Confirm the effective `bind:N` policy and resident pages in the actual guest
+  RAM mappings, plus every vCPU thread's host CPU affinity restricted to CPUs
+  on that socket. Check the running process;
+  a requested annotation, NodeAffinity or an in-container `taskset` is not proof.
+- Fresh KBS attestation and own-resource HTTP 200 responses correlated to that
+  guest, with the expected synthetic-value hash. Keep values out of logs.
+- A fresh verifier using OfflineStore only, the verified mounted cache hash, and
+  KDS TCP denial from its effective network context while DNS still works.
+
+If placement is not enforced or either socket fails, offline qualification stays
+open. Do not infer per-socket success from socket count, GET_ID2 output, or an
+unpinned guest. Remove the owned handlers, configuration fragments, probe Pods,
+temporary launchers and network allowances afterward; verify the original
+configuration,
+normal service health, retained registrations and data are preserved. Record
+any approved service restarts and confirm that the node did not reboot.
+
 ## Finish and report
 
 Publish exact source and image digests, software/firmware versions, measurement

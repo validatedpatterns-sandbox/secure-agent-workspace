@@ -1,6 +1,7 @@
 """Measured blueprints must reproduce the gateway's public environment overrides."""
 import copy
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ def test_effective_environment_takes_precedence_and_does_not_read_secrets():
     result = driver.resolve(cm, sts)
     assert result["driver"] == {"gateway_id": "alice", "sandbox_attach_request_timeout_seconds": 900}
     assert result["provenance"]["overrides"] == {"OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS": 900}
+    assert result["provenance"]["openshellCommit"] == driver.OPENSHELL_COMMIT
     assert (cm, sts) == before
 
 
@@ -59,3 +61,18 @@ def test_ambiguous_or_foreign_public_inputs_are_rejected(mutation):
         cm["metadata"][mutation] = "foreign"
     with pytest.raises(ValueError):
         driver.resolve(cm, sts)
+
+
+def test_blueprint_tools_require_review_when_the_openshell_pin_changes():
+    root = Path(__file__).resolve().parents[2]
+    pins = [driver.OPENSHELL_COMMIT]
+    for component in ["supervisor", "gateway"]:
+        dockerfile = (root / f"openshell-{component}-carry/Dockerfile").read_text()
+        pins.append(re.search(r"^ARG OPENSHELL_COMMIT=([a-f0-9]{40})$", dockerfile, re.M)[1])
+    emitter = (root / "tools/confidential/blueprint-emitter.rs").read_text()
+    pins.append(re.search(r'const REVIEWED_OPENSHELL_COMMIT: &str = "([a-f0-9]{40})";', emitter)[1])
+    workflow = (root / ".github/workflows/confidential-source-tests.yml").read_text()
+    pins.append(re.search(r"git checkout --detach ([a-f0-9]{40})", workflow)[1])
+    assert len(set(pins)) == 1, (
+        "OpenShell changed: review OVERRIDES and the blueprint-emitter Pod constructor, "
+        "then update their reviewed commits together with both carries and source CI")

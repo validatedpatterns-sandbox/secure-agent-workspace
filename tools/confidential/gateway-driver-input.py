@@ -16,7 +16,9 @@ import sys
 import tomllib
 
 
-# openshell c2775b8, crates/openshell-gateway/src/lib.rs:kubernetes_config.
+# Review these overrides and blueprint-emitter.rs whenever the carry source changes.
+OPENSHELL_COMMIT = "c2775b8df05619cdd57cb354ea8cd829ec79ee40"
+# crates/openshell-gateway/src/lib.rs:kubernetes_config at OPENSHELL_COMMIT.
 OVERRIDES = {
     "OPENSHELL_RUNTIME_BOOTSTRAP_GRACE_SECONDS": "runtime_bootstrap_grace_seconds",
     "OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS": "sandbox_attach_request_timeout_seconds",
@@ -67,6 +69,7 @@ def resolve(configmap, statefulset):
         return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {"driver": driver, "provenance": {
         "gateway": name, "namespace": namespace, "overrides": applied,
+        "openshellCommit": OPENSHELL_COMMIT,
         "configDataSHA256": digest(configmap["data"]), "gatewayPodSpecSHA256": digest(pod)}}
 
 

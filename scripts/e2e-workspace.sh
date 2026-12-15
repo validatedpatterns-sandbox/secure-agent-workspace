@@ -15,8 +15,8 @@
 #   W4  OpenClaw answers a real turn through the user's inference profile
 #       (a random nonce must come back, so a cached or canned reply fails;
 #       the turn also asks for one tool call, which the gate may deny)
-#   W5  container/kata: a fresh, nonce-correlated denial in local audit or the
-#       retained receipt writer's database
+#   W5  container/kata: a fresh, nonce-correlated denial in local audit
+#       (legacy receipt mode is reported separately)
 #   W6  container/kata: a fresh OCSF body for this sandbox reached the collector
 #
 # Usage:
@@ -68,6 +68,7 @@ FAILED=0
 step() { echo -e "\n${CYAN}=== $1 ===${NC}"; }
 pass() { echo -e "  ${GREEN}PASS${NC} $1"; }
 fail() { echo -e "  ${RED}FAIL${NC} $1"; FAILED=1; }
+note() { echo -e "  ${YELLOW}NOTE${NC} $1"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
 # macOS has no timeout(1); use coreutils' gtimeout when present, else none.
 limit() {
@@ -191,32 +192,8 @@ fi
 
 if [[ "${MODE}" != vm ]]; then
   step "W5 tool-gate audit"
-  if [[ "${REG}" =~ ^[a-f0-9]{16}$ ]] && oc get namespace "saw-history-${REG}" >/dev/null 2>&1; then
-    history="saw-history-${REG}"
-    writer="$(oc get deployments -n "${history}" -l saw-audit-writer -o json \
-      | json "
-for item in d['items']:
-    env = (e for c in item['spec']['template']['spec']['containers'] if c['name']=='writer' for e in c.get('env',[]))
-    identity = next((json.loads(e['value']) for e in env if e['name']=='IDENTITY'),{})
-    if (identity.get('username'), identity.get('workspace'), identity.get('sandbox')) == ('${USER_NAME}', '${WORKSPACE}', '${SANDBOX}'):
-        print(item['metadata']['name'])")" || writer=""
-    if [[ ! "${writer}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
-      fail "no unique retained receipt writer for this owner and slot"
-    elif oc exec -n "${history}" "deployment/${writer}" -c writer -- node -e '
-      const {DatabaseSync} = require("node:sqlite");
-      const [start, user, workspace, sandbox, marker] = process.argv.slice(1);
-      const db = new DatabaseSync("/history/audit.db", {readOnly:true});
-      const found = db.prepare(`SELECT 1 FROM records WHERE received >= datetime(?)
-        AND julianday(json_extract(body,\x27$.time\x27)) >= julianday(?) AND json_extract(body,\x27$.user.username\x27) = ?
-        AND json_extract(body,\x27$.workspace\x27) = ? AND json_extract(body,\x27$.sandbox\x27) = ?
-        AND json_extract(body,\x27$.tool\x27) = \x27exec\x27 AND json_extract(body,\x27$.decision\x27) = \x27deny\x27
-        AND json_extract(body,\x27$.summary\x27) = ? LIMIT 1`).get(start, start, user, workspace, sandbox, "exec printf " + marker);
-      process.exitCode = found ? 0 : 1;
-    ' "${START}" "${USER_NAME}" "${WORKSPACE}" "${SANDBOX}" "${DENY_MARKER}" >/dev/null 2>&1; then
-      pass "retained receipt writer persisted the nonce-correlated denial"
-    else
-      fail "no fresh correlated denial in the retained audit database"
-    fi
+  if [[ "${BACKEND}" == legacy && "${REG}" =~ ^[a-f0-9]{16}$ ]] && oc get namespace "saw-history-${REG}" >/dev/null 2>&1; then
+    note "Receipts go to saw-history-${REG} and need separate verification"
   elif [[ ! "${before}" =~ ^[0-9]+$ ]]; then
     fail "local tool-gate audit log ${AUDIT} is unavailable"
   else

@@ -606,9 +606,8 @@ test-deployment: ## Run the live OpenShift deployment test (read docs first)
 e2e-workspace: .check-saw-name .check-deployment-mode ## Check one workspace end to end: Argo, sandbox, OpenClaw inference, audit, OCSF (OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container|kata|vm)
 	@$(SCRIPTS_DIR)/e2e-workspace.sh --mode "$(DEPLOYMENT_MODE)" --user "$(OPENSHELL_SAW_NAME)" --backend "$(SAW_WORKSPACE_BACKEND)"
 
-DEPLOYMENT_VALIDATION_REPORT ?= deployment-validation.json
 test-dependencies: ## Validate rendered charts and deployment dependencies
-	@uv run --locked scripts/ci/deployment_validation.py --report "$(DEPLOYMENT_VALIDATION_REPORT)"
+	@uv run --locked scripts/ci/deployment_validation.py --report deployment-validation.json
 
 .PHONY: kata-enable kata-disable kata-status kata-operator-check kata-worker-check
 kata-enable: ## Turn on the Kata runtime for Kata workspaces (reboots the workers once)

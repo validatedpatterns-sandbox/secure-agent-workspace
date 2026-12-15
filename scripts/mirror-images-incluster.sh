@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Mirror images from GHCR to the internal registry using in-cluster skopeo Jobs.
-# Use this on macOS where podman-machine TCP connections drop mid-upload for large layers.
+# Used for certificate-based kubeconfigs and on macOS where podman-machine TCP
+# connections drop mid-upload for large layers; also selectable explicitly.
 set -euo pipefail
 
 BUILD_NS="${BUILD_NS:-openshell-agents}"
@@ -25,6 +26,7 @@ read -r -a images <<< "${IMAGES//$'\n'/ }"
 for IMAGE in "${images[@]}"; do
   [[ "$IMAGE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && ${#IMAGE} -le 56 ]] || { echo 'Error: invalid IMAGES entry (mirror Job names must fit 63 characters).' >&2; exit 1; }
 done
+job_template="$(< "${SCRIPTS_DIR}/mirror-images-job.yaml")"
 
 echo "Setting up image-mirror ServiceAccount..."
 oc apply -n "${BUILD_NS}" -f "${SCRIPTS_DIR}/mirror-images-rbac.yaml"
@@ -35,14 +37,16 @@ oc apply -n "${BUILD_NS}" -f "${SCRIPTS_DIR}/mirror-images-rbac.yaml"
 oc adm policy add-scc-to-user nonroot -z image-mirror -n "${BUILD_NS}"
 
 for IMAGE in "${images[@]}"; do
-  export IMAGE BUILD_NS IMAGE_REPO VERSION
   echo "Mirroring ${IMAGE}:${VERSION}..."
   oc delete job "mirror-${IMAGE}" -n "${BUILD_NS}" --ignore-not-found=true
-  # Only substitute template vars; leave runtime shell vars (e.g. ${TOKEN}) intact
-  # shellcheck disable=SC2016
-  envsubst '${IMAGE} ${BUILD_NS} ${IMAGE_REPO} ${VERSION}' \
-    < "${SCRIPTS_DIR}/mirror-images-job.yaml" \
-    | oc apply -n "${BUILD_NS}" -f -
+  # Bash literal replacement needs no envsubst in the pattern utility container.
+  # Only replace the validated template inputs; preserve the Job's shell vars
+  # (e.g. ${TOKEN} and ${HOME}) for expansion inside the running container.
+  job="${job_template//\$\{IMAGE\}/${IMAGE}}"
+  job="${job//\$\{BUILD_NS\}/${BUILD_NS}}"
+  job="${job//\$\{IMAGE_REPO\}/${IMAGE_REPO}}"
+  job="${job//\$\{VERSION\}/${VERSION}}"
+  printf '%s\n' "${job}" | oc apply -n "${BUILD_NS}" -f -
   # `oc wait --for=condition=complete` would sit out its timeout on a failed Job.
   deadline=$(( $(date +%s) + 900 ))
   while :; do

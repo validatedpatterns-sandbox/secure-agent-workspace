@@ -613,8 +613,10 @@ def test_pattern_script_labels_only_ci_utility_containers(tmp_path, run_id):
     env.pop("KUBECONFIG", None)
     env["PODMAN_ARGS_CAPTURE"] = str(capture)
     env.pop("SAW_CI_RUN_ID", None)
+    env.pop("EXTRA_ARGS", None)
     if run_id is not None:
-        env["SAW_CI_RUN_ID"] = run_id
+        # pattern.sh is framework-owned; the label travels in EXTRA_ARGS.
+        pattern_e2e.label_utility_containers(env, run_id)
 
     completed = subprocess.run(
         ["bash", str(pattern_e2e.ROOT / "pattern.sh"), "make", "install"],
@@ -629,6 +631,23 @@ def test_pattern_script_labels_only_ci_utility_containers(tmp_path, run_id):
         label_index = args.index("--label")
         assert args[label_index + 1] == (
             f"{pattern_e2e.UTILITY_CONTAINER_LABEL}={run_id}")
+
+
+
+@pytest.mark.parametrize("run_id", ["", "1 --privileged", "id;rm", "-x"])
+def test_utility_container_label_refuses_unsafe_run_ids(run_id):
+    env = {}
+    with pytest.raises(pattern_e2e.E2EError, match="valid container label"):
+        pattern_e2e.label_utility_containers(env, run_id)
+    assert env == {}
+
+
+def test_utility_container_label_keeps_caller_extra_args(monkeypatch):
+    monkeypatch.setenv("EXTRA_ARGS", "--network host")
+    env = {}
+    pattern_e2e.label_utility_containers(env, "42")
+    pattern_e2e.label_utility_containers(env, "42")
+    assert env["EXTRA_ARGS"] == f"--network host --label {pattern_e2e.UTILITY_CONTAINER_LABEL}=42"
 
 
 def test_wait_for_retries_a_timed_out_status_check(runner):

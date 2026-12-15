@@ -118,6 +118,19 @@ if [ -e "$canary" ]; then rm -f "$canary"; echo "verdict: host command RAN"; exi
 echo "verdict: host-exec-refused"
 """
 UTILITY_CONTAINER_LABEL = "saw.redhat.com/ci-run-id"
+
+
+def label_utility_containers(env: dict[str, str], run_id: str) -> None:
+    """Label this run's pattern.sh containers so a timeout can stop them.
+
+    The framework-owned pattern.sh passes EXTRA_ARGS to podman run as
+    whitespace-split words, so the run ID must be a single safe word.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_id):
+        raise E2EError("run ID is not a valid container label value")
+    env["SAW_CI_RUN_ID"] = run_id
+    label = f"--label {UTILITY_CONTAINER_LABEL}={run_id}"
+    env["EXTRA_ARGS"] = " ".join(filter(None, (os.environ.get("EXTRA_ARGS", "").strip(), label)))
 PATTERN_NAMESPACES = (
     "external-secrets", "external-secrets-operator", "openshift-cnv",
     "openshell-agents", "saw-keycloak", "vault", "vp-gitops",
@@ -242,7 +255,7 @@ class Runner:
         self.env["XDG_CONFIG_HOME"] = (
             os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
         if self.run_id:
-            self.env["SAW_CI_RUN_ID"] = self.run_id
+            label_utility_containers(self.env, self.run_id)
         for key in ("CI_KUBECONFIG_FILE", "CI_CA_B64", "CI_INFERENCE_KEY"):
             self.env.pop(key, None)
         self.locked = False
@@ -756,7 +769,7 @@ class Runner:
             raise E2EError("cluster lock has no valid namespace snapshot; recovery stopped")
         self.sha = owner_sha
         self.run_id = owner_id
-        self.env["SAW_CI_RUN_ID"] = self.run_id
+        label_utility_containers(self.env, self.run_id)
         self.run_url = annotations.get("saw.redhat.com/run-url", "unknown run")
         self.branch = annotations.get("saw.redhat.com/target-branch", "")
         self.env["TARGET_BRANCH"] = self.branch

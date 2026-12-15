@@ -50,6 +50,11 @@ RWO class settings use the cluster default. The relay identity runs before
 slot PVCs, and the PVCs and first consumers share an Argo sync wave so that
 `WaitForFirstConsumer` can bind them.
 
+The shipped upstream values send OCSF to the pattern collector on TCP 4317.
+`site.telemetry.collector` scopes gateway and supervisor egress to the collector
+Pods. Set it to `null` when the site supplies its own egress rules. An empty
+`site.telemetry.ocsfEndpoint` disables OCSF export.
+
 Set `site.oidc.caBundle` for a private issuer CA. The gateway mounts a workspace
 ConfigMap and the relay uses the same verified PEM trust unless its own
 `site.relay.caBundle` is set. A site can instead reference an existing workspace
@@ -81,6 +86,8 @@ Retirement waits for an owner-bound stop and the absence of runtime Pods before 
 With `portal.deleteVaultSecrets: true` in the Developer Hub chart, finalization destroys only readable Vault KV v2 versions on approved paths that carry the immutable workspace claim UID. The portal Vault policy needs version reads and permission to update the `destroy` endpoint. Setting `portal.deleteVaultSecrets: false` retains all Vault data. Git values, preseeded or foreign versions, soft-deleted or otherwise unverifiable versions, and per-key Vault metadata are retained for the operator. Keep per-key metadata in place so version numbers cannot be reset during cleanup.
 
 The delete run logs the version disposition for each evaluated path without credential contents. A failed Vault operation keeps the workspace marked deleting. Repeat the delete action to resume. If the credential writer's PipelineRun record is missing, finalization retains Vault entries for the operator. The pilot uses local audit, so export any required audit evidence before requesting deletion.
+
+Ordinary upstream Container and Kata create no Trustee mappings, attestation approvals or KBS grants. Confidential Kata uses the legacy retirement procedure for revoking those approvals and mappings and verifying that a fresh session loses access. [Confidential revocation](confidential-supervisor.md#qualification-and-lifecycle) · [Trustee bridge retirement](trustee-credential-bridge.md#failure-removal-and-trust-boundaries)
 
 ## Shared platform prerequisites
 

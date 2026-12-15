@@ -81,6 +81,15 @@ def test_termination_precedes_preconditioned_foreground_delete(drain, monkeypatc
     assert body["propagationPolicy"] == "Foreground"
 
 
+@pytest.mark.parametrize(("spec", "parent"), [
+    ({"variant": "prod"}, "prod"),
+    ({"clusterGroupName": "prod"}, "prod"),
+    ({}, "hub"),
+])
+def test_parent_application_follows_the_pattern_variant(drain, spec, parent):
+    assert drain.parent_application({"spec": spec}) == f"{drain.PATTERN}-{parent}"
+
+
 def test_disable_is_guarded_by_pattern_uid_and_entire_spec(drain, monkeypatch):
     pattern = {"metadata": {"uid": "pattern-uid", "resourceVersion": "3",
                             "namespace": "patterns-operator", "name": drain.PATTERN},

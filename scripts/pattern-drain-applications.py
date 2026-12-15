@@ -114,6 +114,13 @@ def drain_child(child):
             "preconditions": {"uid": m["uid"], "resourceVersion": m["resourceVersion"]}})
 
 
+def parent_application(pattern):
+    # pattern-install writes spec.variant (main.variant) or the deprecated
+    # spec.clusterGroupName, never both.
+    spec = pattern["spec"]
+    return PATTERN + "-" + (spec.get("variant") or spec.get("clusterGroupName") or "hub")
+
+
 def main():
     exists = subprocess.run([str(Path(__file__).with_name("pattern-exists.sh"))])
     if exists.returncode == 1:
@@ -122,7 +129,7 @@ def main():
     pattern = get(PATTERNS, PATTERN, PATTERN_NS)
     if not pattern:
         raise RuntimeError("Pattern identity could not be verified in patterns-operator")
-    parent_name = PATTERN + "-" + pattern["spec"].get("clusterGroupName", "hub")
+    parent_name = parent_application(pattern)
     ids = {}
     for name in CHARTS:
         child = get(GROUP, name, ARGO_NS)

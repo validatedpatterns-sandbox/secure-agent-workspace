@@ -140,6 +140,13 @@ clusterGroup:
       extraValueFiles:
         - /overrides/saw-container.yaml
         - /overrides/saw-users.yaml
+      # Argo owns hook-state finalizers on the VM child Applications.
+      # Preserve those during sync while still managing cascade cleanup.
+      ignoreDifferences:
+        - group: argoproj.io
+          kind: Application
+          jqPathExpressions:
+            - '.metadata.finalizers[]? | select(. == "pre-delete-finalizer.argocd.argoproj.io" or . == "pre-delete-finalizer.argocd.argoproj.io/cleanup")'
       overrides:
         - name: ownerResolution.enabled
           value: "true"
@@ -161,6 +168,8 @@ clusterGroup:
           value: '{{ .Values.global.confidential.airgap }}'
           forceString: false
       syncPolicy:
+        syncOptions:
+          - RespectIgnoreDifferences=true
         automated:
           prune: true
           selfHeal: true

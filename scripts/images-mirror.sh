@@ -29,6 +29,16 @@ if [[ "$(uname -s)" == Darwin || "${SAW_MIRROR_IN_CLUSTER:-0}" == 1 ]]; then
   exit
 fi
 
+# Certificate-based kubeconfigs (including VP CI's) can create Jobs through the
+# API, but cannot supply the bearer token that `oc registry login` needs. Let the
+# Job authenticate to the registry with its own mounted ServiceAccount token.
+# Never print the current session's token.
+if ! oc whoami --show-token >/dev/null 2>&1; then
+  echo "No bearer token in the current session; using in-cluster image mirror jobs."
+  in_cluster "${images}"
+  exit
+fi
+
 registry=""
 for ((i=1; i<=30; i++)); do
   registry="$(oc get routes -n openshift-image-registry -o json |

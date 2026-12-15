@@ -50,13 +50,30 @@ def test_vm_specific_commands_fail_before_acting_on_container_workspace(target):
     assert "This command operates on VMs" in result.stderr
 
 
+def test_pattern_install_stays_the_plain_framework_install():
+    """install runs SAW's prerequisites; pattern-install is the framework
+    install with none of them, for when the install recipe is overridden."""
+    plain = run_make("-n", "pattern-install")
+    assert plain.returncode == 0, plain.stderr
+    assert "rhvp.cluster_utils.install" in plain.stdout
+    assert "saw-init.sh" not in plain.stdout and "saw-gitops-bootstrap" not in plain.stdout
+
+
 def test_help_lists_public_targets_once_without_make_warnings():
     result = run_make("help")
     assert result.returncode == 0, result.stderr
-    assert not result.stderr
+    # The framework's Makefile-common defines uninstall; SAW replaces that
+    # recipe with its drain-and-cleanup lifecycle. That is the only expected
+    # override.
+    warnings = result.stderr.splitlines()
+    assert len(warnings) == 2, result.stderr
+    assert re.search(r"^Makefile-quickstart:\d+: warning: overriding recipe for target 'uninstall'$", warnings[0])
+    assert re.search(r"^Makefile-common:\d+: warning: ignoring old recipe for target 'uninstall'$", warnings[1])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    assert re.search(r"^  uninstall +Uninstall the pattern, then clean operator state$",
+                     plain, re.MULTILINE)
     targets = (
-        "pattern-install uninstall pre-uninstall lint test test-deployment "
+        "pre-uninstall lint test test-deployment "
         "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build "
         "gateway-build-podman images-mirror keycloak-deploy "
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "
@@ -504,6 +521,7 @@ def test_image_mirror_uses_selected_ghcr_tag_without_fallback(tmp_path, tag):
     log = tmp_path / "mirror.log"
     executable(bindir / "uname", 'printf "Linux\\n"\n')
     executable(bindir / "oc", r'''case "$*" in
+  "whoami --show-token") echo test-session-token ;;
   "get routes -n openshift-image-registry -o json")
     echo '{"items":[{"metadata":{"name":"default-route"},"spec":{"host":"registry.example"}}]}' ;;
   "image mirror "*)
@@ -519,6 +537,7 @@ esac
     env.pop("XDG_RUNTIME_DIR", None)   # the utility container has none
     result = run_make("images-mirror", f"IMAGE_TAG={tag}", env=env)
     assert result.returncode == 0, result.stderr
+    assert "test-session-token" not in result.stdout + result.stderr
     # Login and mirror share a private auth file, never the default location.
     login, = logins.read_text().splitlines()
     auth = login.split("--registry-config=", 1)[1]
@@ -541,6 +560,60 @@ esac
     assert len(log.read_text().splitlines()) == 1
     assert ":latest" not in log.read_text()
     assert "image mirror failed for ghcr.io/validatedpatterns-sandbox/openshell-gateway:sha-missing" in result.stderr
+
+
+@pytest.mark.parametrize("tag", ["latest", "sha-review"])
+@pytest.mark.parametrize("job_fails", [False, True])
+def test_image_mirror_without_a_session_token_uses_job_credentials(tmp_path, tag, job_fails):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "oc.log"
+    job = tmp_path / "job.yaml"
+    executable(bindir / "uname", 'echo Linux\n')
+    executable(bindir / "oc", r'''echo "$*" >> "$OC_LOG"
+case "$*" in
+  "whoami --show-token")
+    echo "error: no token is currently in use for this session" >&2; exit 1 ;;
+  "registry login "*|"image mirror "*|"get routes "*) exit 99 ;;
+  "apply -n ci-build -f -") cat > "$JOB_SPEC" ;;
+  "get job mirror-openshell-gateway "*succeeded*)
+    if [[ "$JOB_FAILS" == 0 ]]; then echo 1; fi ;;
+  "get job mirror-openshell-gateway "*Failed*)
+    if [[ "$JOB_FAILS" == 1 ]]; then echo True; fi ;;
+  "logs "*)
+    if [[ "$JOB_FAILS" == 1 ]]; then echo "manifest unknown"; fi ;;
+esac
+exit 0
+''')
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OC_LOG=str(log),
+               JOB_SPEC=str(job), JOB_FAILS=str(int(job_fails)), SAW_MIRROR_IN_CLUSTER="0")
+    result = run_make("images-mirror", f"IMAGE_TAG={tag}", "BUILD_NS=ci-build",
+                      "IMAGE_REPO=ghcr.io/example", env=env)
+    assert (result.returncode != 0) is job_fails, result.stderr
+    assert "No bearer token in the current session; using in-cluster image mirror jobs." in result.stdout
+    assert "no token is currently in use" not in result.stderr
+    calls = log.read_text().splitlines()
+    assert "whoami --show-token" in calls
+    assert not any(call.startswith(("registry login ", "image mirror ", "get routes ", "login "))
+                   for call in calls)
+    assert any("mirror-images-rbac.yaml" in call and "-n ci-build" in call for call in calls)
+    rendered = yaml.safe_load(job.read_text())
+    pod = rendered["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "image-mirror"
+    container = pod["containers"][0]
+    settings = {item["name"]: item["value"] for item in container["env"]}
+    assert settings["MIRROR_REPO"] == "ghcr.io/example"
+    assert settings["MIRROR_TAG"] == tag
+    assert settings["MIRROR_NAMESPACE"] == "ci-build"
+    assert "/var/run/secrets/kubernetes.io/serviceaccount/token" in container["command"][2]
+    tags = [call for call in calls if call.startswith("tag ")]
+    if job_fails:
+        assert "image mirror failed for ghcr.io/example/openshell-gateway:" + tag in result.stderr
+        assert not tags
+    elif tag != "latest":
+        assert tags == [f"tag ci-build/openshell-gateway:{tag} ci-build/openshell-gateway:latest"]
+    else:
+        assert not tags
 
 
 def test_in_cluster_mirror_copies_the_entire_manifest_list():

@@ -2,35 +2,46 @@
 
 // Sources:
 // saw:README.md:1-6
-// saw:README.md:9-15
-// saw:README.md:17-19
-// saw:README.md:60-73
-// saw:README.md:89-100
-// saw:README.md:456-461
-// saw:README.md:548-564
+// saw:README.md:8-14
+// saw:README.md:16-18
+// saw:README.md:60-72
+// saw:README.md:74-81
+// saw:README.md:88-99
+// saw:README.md:296-300
+// saw:README.md:401-404
+// saw:README.md:465-472
+// saw:README.md:474-479
+// saw:README.md:566-582
+// saw:docs/deployment-guide.md:406
 // openshell:README.md:17
 // openshell:README.md:24
 // openshell:README.md:100
+// openshell:docs/about/architecture.mdx:13-15
 // openshell:docs/about/architecture.mdx:18-24
+// openshell:docs/about/architecture.mdx:32
 // openshell:docs/about/architecture.mdx:111-116
 // openshell:docs/kubernetes/openshift.mdx:30-39
 // openshell:docs/how-it-works/policies/overview.mdx:11-14
-// openshell:docs/how-it-works/gateways/authentication.mdx:143-158
+// openshell:docs/how-it-works/gateways/authentication.mdx:283-298
 // openshift-docs:welcome/ocp-overview.adoc:12-24
-// saw:docs/bom-architecture.md:138-139
+// saw:docs/bom-architecture.md:134-137
 // saw:docs/credential-isolation.md:1-15
-// saw:docs/governance-interceptor.md:160-195
+// saw:docs/governance-interceptor.md:195-230
+// saw:docs/container-workspaces.md:168-169
+// saw:charts/saw-users/templates/applications.yaml:3-5
 
-Organizations that want AI agents to read files, call APIs, and use credentials face credential leaks, lateral movement, and ungoverned actions in shared environments.
+AI agents are most useful when they can read files, install packages, call APIs, and use credentials.
+The hard part is giving them that capability without giving them unrestricted access to your data, secrets, or network.
 Secure Agent Workspace (SAW) gives each user an isolated AI agent workspace on OpenShift, with identity, secrets management, governance, and GitOps built in.
 Administrators get a deployable platform that isolates every user.
-Data scientists get sign-in and agent access without managing infrastructure.
+Users sign in with their Keycloak account and reach their own workspace with the `openshell` CLI, without managing infrastructure.
 
 == What the parts are
 
 SAW::
 SAW is a Red Hat Validated Pattern that deploys isolated AI agent workspaces on OpenShift.
-Each workspace runs an agent runtime with sandbox isolation, Keycloak-based sign-in, Vault-managed secrets, and a fail-closed governance service.
+Each workspace runs an agent runtime with sandbox isolation, Keycloak-based sign-in, and Vault-managed secrets.
+Every workspace gateway calls a shared, fail-closed governance service.
 Argo CD keeps the entire platform, including user definitions, in Git.
 
 OpenShell::
@@ -42,7 +53,7 @@ A supervisor sits on the trusted side of the sandbox boundary, enforcing policy,
 
 OpenShift::
 OpenShift is Red Hat's Kubernetes container platform.
-SAW uses OpenShift Virtualization for VM workspaces and OVN-Kubernetes for network policy enforcement.
+SAW uses OpenShift Virtualization for VM workspaces and OVN-Kubernetes for the egress firewall in each workspace namespace.
 SAW uses these capabilities to run one isolated workspace per user.
 
 == How they fit together
@@ -73,13 +84,16 @@ The Validated Pattern deploys operators, Vault, External Secrets, Keycloak, a go
 | In default proxy mode, provider keys stay outside the sandbox
 
 | Governance
-| OpenShell governance interceptor, or APF
+| OpenShell governance interceptor (default); NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only
 | Fail-closed evaluation of bound control-plane RPCs
 
 | GitOps
 | Argo CD (Validated Patterns)
 | Everything, including users, comes from Git
 |===
+
+The shared governance interceptor governs all workspaces by default, and container and Kata workspaces always use it.
+APF serves a signed sandbox policy and provider catalog.
 
 OpenShell can run as a standalone runtime or in a Kubernetes deployment, with gateway authentication and policy controls.
 SAW packages OpenShell into an OpenShift Validated Pattern with per-user workspaces, Keycloak sign-in, Vault-backed secrets, governance, and GitOps.
@@ -121,6 +135,8 @@ A workspace runs on one of three backends:
 
 SAW is a Red Hat Validated Pattern.
 It requires OpenShift 4.22+ on x86_64 or arm64 with OVN-Kubernetes.
+The installation needs cluster-admin access.
+End users only need their Keycloak account and the `openshell` CLI.
 
 Each VM workspace needs 4 CPU cores, 8 GiB of memory, and 40 GiB of storage.
 The platform itself needs 8 CPU cores, 16 GiB of memory, and 50 GiB of storage.
@@ -132,5 +148,8 @@ Start with xref:admin/index.adoc[the Admin guide] to set up the cluster, deploy 
 
 Users::
 Start with xref:user/index.adoc[the User guide] to sign in, create a workspace, and run agents.
+
+Platform/AI engineers::
+Start with xref:platform/index.adoc[the Platform/AI engineer guide] to extend a running deployment, for example with your own inference server or Kata workspaces.
 
 include::ROOT:partial$baseline-note.adoc[]

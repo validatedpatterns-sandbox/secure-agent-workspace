@@ -1,18 +1,24 @@
 = Security model
 
 // Sources:
-// saw:README.md:548-564
-// saw:docs/governance-interceptor.md:160-195
-// openshell:docs/how-it-works/gateways/authentication.mdx:143-158
+// saw:README.md:566-582,593
+// saw:docs/governance-interceptor.md:5,29-33,82-91,146-150,183-185,195-230
+// openshell:docs/how-it-works/gateways/authentication.mdx:282-298
 // openshell:docs/security/best-practices.mdx:12-13
 // openshell:docs/security/best-practices.mdx:28-34
 // openshell:docs/about/architecture.mdx:15
-// saw:docs/deployment-guide.md:79-82,88
+// saw:docs/deployment-guide.md:81-89,333-337,440
 // saw:docs/credential-isolation.md:1-15,108-118
-// saw:charts/openshell-saw/values.yaml:341-349,391-401
-// openshell:docs/extensibility/gateway-interceptors.mdx:83,132-133
-// openshell:docs/observability/overview.mdx:83-95
-// openshell:docs/observability/ocsf-json-export.mdx:10-11,422-436
+// saw:charts/openshell-saw/values.yaml:341-350,392-401,469-472,492-500
+// openshell:docs/extensibility/gateway-interceptors.mdx:83,128-135
+// openshell:docs/observability/overview.mdx:89-95,107,124
+// openshell:docs/observability/ocsf-events.mdx:11,15-28,45,49,69,478-485
+// saw:README.md:465-466
+// saw:docs/apf.md:5
+// saw:charts/governance-interceptor/values.yaml:7-10
+// saw:charts/openshell-saw/templates/_helpers.tpl:353-356
+// saw:docs/container-workspaces.md:168-169
+// saw:charts/saw-users/templates/applications.yaml:3-5
 
 SAW protects agent workspaces through seven layers of security.
 Each layer addresses a different attack surface, and the layers compose so that a failure in one does not compromise the others.
@@ -47,7 +53,7 @@ The following table summarizes each layer, what it protects, and where to find c
 
 | 5. Network
 | Limits which external hosts the sandbox can reach.
-| Default-deny NetworkPolicy, plus an OVN-Kubernetes EgressFirewall that allows only listed hosts.
+| Default-deny NetworkPolicy, plus an OVN-Kubernetes EgressFirewall that allows only listed hosts. An AdminNetworkPolicy keeps the workspace's pods away from other pods in the cluster.
 | xref:admin/network-security.adoc[Network security]
 
 | 6. Governance
@@ -153,8 +159,11 @@ For configuration and rotation procedures, see xref:admin/credentials.adoc[Crede
 
 The governance interceptor is a Kubernetes pod that evaluates gRPC calls from the OpenShell gateway before the gateway handles them.
 It runs with `failurePolicy: "fail_closed"`, meaning that if the governance service is unreachable or returns an error, the operation is rejected.
+Governance is always on.
+The shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only.
+A gateway that uses the shared interceptor takes every provider profile from it.
 
-The interceptor evaluates four RPCs:
+The shared interceptor evaluates four RPCs:
 
 [cols="1,2"]
 |===

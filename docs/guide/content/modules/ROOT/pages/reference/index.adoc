@@ -1,23 +1,28 @@
 = Reference
 
 // Sources:
-// saw:README.md:1-6
+// saw:README.md:1-14
 // saw:README.md:60-73
-// saw:README.md:548-564
-// openshell:docs/about/architecture.mdx:18-24
+// saw:README.md:566-582
+// openshell:docs/about/architecture.mdx:13-15
+// openshift-docs:welcome/ocp-overview.adoc:12
 
-Secure Agent Workspace combines the OpenShell sandbox runtime with OpenShift services for per-user workspaces, identity, secrets, governance, and GitOps.
-These reference pages help administrators operate that deployment by looking up configuration, Make targets, security controls, and diagnostics.
-Use the admin guide for deployment and operating procedures; use this section when you need a specific setting or troubleshooting detail.
+Secure Agent Workspace (SAW) gives each user an isolated AI agent workspace on OpenShift, a Kubernetes container platform.
+A workspace runs as a VM, as containers, or as Kata containers, which are container workspaces in OpenShift sandboxed containers with VM-backed pod isolation.
+Each workspace runs NVIDIA OpenShell, a runtime that confines the agent in an isolated sandbox and checks every network connection against policy before it leaves the sandbox.
+SAW uses Argo CD to deploy, from your Git fork, Keycloak for sign-in, Vault and External Secrets for provider keys, and a fail-closed governance service that every gateway calls.
+Everything, including the list of users, comes from Git.
+The reference pages list the settings, profiles, Make targets, security controls, and diagnostics of that deployment, so you can look up one detail without reading a whole procedure.
+For procedures, use the xref:admin/index.adoc[Admin guide], the xref:user/index.adoc[User guide], or the xref:platform/index.adoc[Platform/AI engineer guide].
 
 xref:reference/configuration.adoc[Configuration]::
-Configuration files (`values-global.yaml`, `values-secret.yaml.template`, overrides) and their key settings.
+Configuration files (`values-global.yaml`, `values-prod.yaml`, `values-secret.yaml.template`, `overrides/saw-users.yaml`, `overrides/saw-container.yaml`, and `overrides/governance-profiles.yaml`) and their key settings.
 
 xref:reference/bom-profiles.adoc[SAW-BOM profiles]::
-The four SAW-BOM profiles (`data-science`, `custom-inference`, `personal-assistant`, `ci-nvidia`) and how to create a custom profile.
+The SAW-BOM profiles that define the workspaces, sandboxes, and providers each user gets, and how to create a custom profile.
 
 xref:reference/make-targets.adoc[Make targets]::
-Every Make target grouped by function: setup, user management, workspace operations, governance, monitoring, testing, and cleanup.
+The documented Make targets grouped by function, from setup and image builds through user management, workspace operations, governance, monitoring, and testing to cleanup.
 
 xref:reference/security.adoc[Security model]::
 The seven security layers, from workspace isolation through fail-closed governance to OCSF audit events, and how they compose.

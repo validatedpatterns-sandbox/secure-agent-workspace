@@ -1,0 +1,108 @@
+= Platform/AI engineer guide
+
+// Sources:
+// saw:README.md:3-6
+// saw:README.md:8-18
+// saw:README.md:296-305
+// saw:README.md:401-404
+// saw:docs/bom-architecture.md:117-129
+// saw:docs/custom-inference.md:3-20
+// saw:docs/custom-inference.md:22-23
+// saw:docs/gpu-passthrough.md:3-11
+// saw:docs/arm64.md:3
+// saw:docs/kata-workspaces.md:3-10
+// saw:docs/kata-workspaces.md:77-80
+// saw:docs/trustee.md:3-5
+// saw:docs/trustee.md:29-33
+// saw:docs/trustee.md:41-46
+// saw:docs/confidential-supervisor.md:3-10
+// saw:docs/confidential-supervisor.md:111-114
+// saw:docs/harness-bundles.md:3-8
+// saw:docs/container-images.md:3-6
+// saw:docs/container-images.md:23
+// saw:docs/signing.md:3-11
+// saw:docs/README.md:46-53
+// openshell:README.md:24
+// openshell:docs/about/architecture.mdx:15
+// openshell:docs/about/architecture.mdx:18-24
+// openshift-docs:welcome/ocp-overview.adoc:12,26
+// openshift-docs:sandboxed_containers/about-openshift-sandboxed-containers.adoc:10-12
+// saw:README.md:76
+// saw:README.md:382
+// saw:docs/trustee-credential-bridge.md:3-6
+// saw:charts/saw-bom/profiles/data-science/default/providers.yaml:11-13
+
+As a Platform/AI engineer, you use this section to extend a Secure Agent Workspace (SAW) deployment that the Administrator already runs.
+Out of the box, workspaces call a cloud inference provider (NVIDIA Build by default), ask for no GPU, and run the images that the upstream project publishes.
+This section is for when you need more: your own model server, GPUs, arm64 clusters, VM-backed isolation for container workspaces, or your own images and harness bundles.
+You can also try the confidential supervisor, which is under qualification.
+GPU passthrough, the Kata runtime, and Trustee are off by default, so the deployment stays unchanged until you turn a feature on.
+
+Start here after the Administrator has a running deployment from xref:admin/index.adoc[the Admin guide].
+
+== What the parts are
+
+OpenShift is a cloud-based Kubernetes container platform for developing and running containerized applications.
+
+OpenShell is the runtime that runs each agent in an isolated sandbox.
+Kernel controls confine which files the agent can access and which system calls it can make, and every network connection passes a policy check before it leaves the sandbox.
+OpenShell supplies credential placeholders to agents and adds real credentials only to requests bound for approved endpoints.
+Its gateway is the control plane that manages the lifecycle of sandboxes.
+A separate supervisor confirms the isolation boundary before it starts the agent, then connects back to the gateway for policy, credentials, logs, and interactive sessions.
+
+SAW gives each user an isolated AI agent workspace on OpenShift, implemented as a Red Hat Validated Pattern.
+Every workspace runs OpenShell with an OpenClaw or NemoClaw AI agent in the sandbox.
+A workspace runs as an OpenShift Virtualization VM (the default), as pods in per-user namespaces, or as pods in OpenShift sandboxed containers (Kata).
+OpenShift sandboxed containers run containerized applications in lightweight virtual machines, which isolates them from other workloads on the cluster.
+
+A SAW-BOM profile describes what a workspace runs.
+Its files under `charts/saw-bom/profiles/` define the providers, such as inference and web search (`providers.yaml`), and the sandboxes (`sandbox.yaml`) of each workspace.
+
+A harness bundle is what a sandbox running the OpenClaw agent loads on top of its image: skills, MCP servers, and tool code.
+A SAW-BOM sandbox names one with `harnessRef`, and the installer mounts it read-only at `/sandbox/harness`.
+
+== What you can add
+
+Your own model server::
+A SAW can use a model server of yours (vLLM, Ollama, or any OpenAI-compatible API) instead of a cloud provider.
+The `custom-inference` SAW-BOM profile reads the endpoint, model, and key from the `inference` Secret.
+The key never enters the VM or sandbox, because the namespace credential proxy adds it only for requests to that host.
+This configures agents to call an existing server; it does not deploy a model on the cluster.
+
+GPU and arm64::
+GPU support is opt in at every layer, from a GPU node through the workspace VM to the OpenShell sandbox.
+A normal SAW asks for no GPU.
+On an arm64 cluster, OpenShift Virtualization runs guests on the host architecture, so the golden VM disk, in-VM components, sandbox images, and pattern pods all need arm64 builds.
+
+Kata and confidential workspaces::
+Kata workspaces are container workspaces where the agent and its supervisor each run in their own Kata VM, so the supervisor never shares the agent's guest kernel.
+You turn the runtime on once per cluster with `make kata-enable`, and each worker reboots once.
+Trustee is an attestation service that verifies the hardware Trusted Execution Environments of confidential containers.
+SAW can install Red Hat build of Trustee as the foundation for confidential workspaces.
+In the confidential supervisor path, provider values are designed to reach the supervisor's memory through Trustee after attestation, and they do not belong in the gateway or the agent environment.
+
+Images and harness bundles::
+Project CI publishes the public container images, and a fork that wants its own images overrides the Make and Helm image references.
+A harness bundle image is optional and pinned by digest in `harnessRef.image`.
+SAW signs the installer bundle that the gateway VM of a workspace installs, and harness-bundle images are signed with cosign.
+Other container images are not signed yet.
+
+== Status and limits
+
+Kata is under private qualification.
+The confidential supervisor hardware implementation is under qualification, and the default installation remains unchanged until you enable it.
+Installing Trustee alone does not turn existing Kata, container, or VM workspaces into confidential workspaces.
+
+== Pages in this section
+
+xref:platform/custom-inference.adoc[Custom inference]::
+Point workspaces at your own OpenAI-compatible model server with the `custom-inference` profile, its governance profile, and the `inference` Secret.
+
+xref:platform/gpu-and-arm64.adoc[GPU and arm64]::
+Pass a GPU through to workspace sandboxes, and run SAW on an arm64 cluster.
+
+xref:platform/kata-confidential.adoc[Kata and confidential workspaces]::
+Turn on the Kata runtime, and add the confidential supervisor with Trustee attestation and the registration credential bridge, which stages selected Vault values into Trustee.
+
+xref:platform/images-and-bundles.adoc[Images and harness bundles]::
+Build, mirror, and pin the container images that workspaces run, ship skills and MCP servers as harness bundles, and sign them.

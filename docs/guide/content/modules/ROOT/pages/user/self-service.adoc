@@ -1,23 +1,29 @@
 = Self-service portal
 
 // Sources:
-// saw:docs/self-service-portal.md:1-12
-// saw:docs/self-service-portal.md:41
-// saw:docs/self-service-portal.md:537
-// saw:docs/self-service-portal.md:168-175
-// saw:docs/self-service-portal.md:195-218
-// saw:docs/self-service-portal.md:284-299
-// saw:docs/self-service-portal.md:525-526
+// saw:docs/self-service-portal.md:1-19
+// saw:docs/self-service-portal.md:25-30
+// saw:docs/self-service-portal.md:42
+// saw:docs/self-service-portal.md:46
+// saw:docs/self-service-portal.md:542
+// saw:docs/self-service-portal.md:163-180
+// saw:docs/self-service-portal.md:213-214
+// saw:docs/self-service-portal.md:247-261
+// saw:docs/self-service-portal.md:302-304
+// saw:docs/self-service-portal.md:529-530
 // saw:docs/rhdh-user-guide.md:120-128
 // saw:docs/rhdh-user-guide.md:148-153
 // saw:docs/rhdh-user-guide.md:168-209
 // saw:docs/rhdh-user-guide.md:357-376
+// saw:charts/openshell-rhdh/files/portal.py:390
+// saw:charts/openshell-rhdh/files/portal.py:1789-1803
 
 Red Hat Developer Hub (RHDH) lets you create and delete your own agent workspace without editing any configuration files.
 You pick a deployment backend and a SAW-BOM profile, enter the API keys the profile needs, and the portal provisions your workspace.
 
 Your API keys go to Vault.
 The workspace itself is an in-cluster registry entry that Argo CD builds into namespace `saw-<user>`, with the profile's OpenShell sandboxes and routes to the sandbox web UIs.
+New container and Kata workspaces also use a control namespace named for you, and their sandboxes run in `saw-<user>`.
 
 == Sign in to Developer Hub
 
@@ -41,11 +47,14 @@ The home page shows two sections: **Actions** (the create and delete templates) 
 **Virtual machine** is the default.
 **Container** appears when the administrator has enabled a container site with an approved profile.
 **Kata** applies an approved RuntimeClass to the OpenShell workers.
+For **Container** and **Kata**, the portal also checks that you, the signed-in owner, are approved for the selected profile.
 All three backends use the same form, registration, and lifecycle pipelines.
 
 . Select a SAW-BOM profile.
 +
 The profile determines which sandboxes and inference providers are configured in your workspace.
++
+For a container or Kata workspace, the `register` task refuses a profile that is not approved for you and lists the approved profiles.
 
 . Enter the credentials the profile requires.
 +
@@ -62,6 +71,14 @@ The form also lists the sandboxes that get their own browser-accessible route un
 
 Argo CD builds the workspace.
 Pipeline `saw-workspace-create` follows it, one task per stage, and the run page shows one step per task.
+
+[NOTE]
+====
+For container registrations, `register` and `argo-cd-apps` verify the registration and the generated Applications.
+The run can still be waiting for site enrollment, storage, or the sandboxes.
+====
+
+For a **Virtual machine** workspace, the tasks are done when:
 
 [cols="1,2",options="header"]
 |===
@@ -104,7 +121,7 @@ Alternatively, select **Create** in the left menu, then choose **Delete my agent
 
 . Confirm and select **Delete workspace**.
 
-Pipeline `saw-workspace-delete` runs three tasks: `unregister`, `argo-cd-removes` (Argo CD deletes the applications, namespace, and VM), and `finish` (the registry entry and keys are removed).
+Pipeline `saw-workspace-delete` runs three tasks: `unregister`, `argo-cd-removes` (Argo CD deletes the applications, the namespace, and, for a VM workspace, the VM), and `finish` (the registry entry and keys are removed).
 Until `finish` completes, the catalog shows your workspace as "Deleting".
 The catalog entry disappears at the next refresh after the pipeline finishes.
 

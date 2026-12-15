@@ -10,7 +10,7 @@ claims:
     kind: contains
     elements: [f_ns, f_ns__title]
     text: Each user's workspace lives in its own namespace, saw-<name>, which holds the gateway, the supervisor, the sandbox, and the credential proxy.
-    sources: ["saw:README.md:74-81"]
+    sources: ["saw:README.md:74-81", "saw:docs/credential-isolation.md:108-109"]
   - id: agents-namespace
     kind: contains
     elements: [f_oa, f_oa__title]
@@ -22,12 +22,12 @@ claims:
     kind: label
     elements: [b_admin]
     text: The administrator installs SAW from their own workstation, with oc, make saw-init, and ./pattern.sh make install.
-    sources: ["saw:README.md:113-164"]
+    sources: ["saw:README.md:117-171"]
   - id: user-workstation
     kind: label
     elements: [b_user]
     text: The user signs in and reaches the workspace from their own machine with make login and the openshell CLI.
-    sources: ["saw:README.md:306-320"]
+    sources: ["saw:README.md:339-350"]
   - id: argo
     kind: label
     elements: [b_argo]
@@ -79,7 +79,7 @@ claims:
     kind: connects
     elements: [a_admin_argo, l_admin_argo]
     text: The administrator forks the repository, pushes it, and runs ./pattern.sh make install; Argo CD then deploys the platform from that fork.
-    sources: ["saw:README.md:117-158", "saw:README.md:60-63"]
+    sources: ["saw:README.md:125-165", "saw:README.md:60-63"]
   - id: argo-syncs
     kind: connects
     elements: [a_argo_ns, l_argo_ns]
@@ -94,12 +94,12 @@ claims:
     kind: connects
     elements: [a_user_kc, l_user_kc]
     text: The user signs in through Keycloak; make login opens the browser for Keycloak sign-in.
-    sources: ["saw:README.md:306-320"]
+    sources: ["saw:README.md:339-350"]
   - id: user-reaches-gateway
     kind: connects
     elements: [a_user_gw, l_user_gw]
     text: The user reaches the gateway through the <name>-gateway Route on port 17670 with TLS passthrough.
-    sources: ["saw:docs/deployment-guide.md:401-407"]
+    sources: ["saw:docs/deployment-guide.md:396-402"]
   - id: gateway-to-supervisor
     kind: connects
     elements: [a_gw_sup, l_gw_sup]
@@ -114,7 +114,7 @@ claims:
     kind: connects
     elements: [a_sbx_prx, l_sbx_prx]
     text: The sandbox driver sends HTTPS traffic to the namespace proxy using https_proxy and carries only nonsecret markers.
-    sources: ["saw:docs/credential-isolation.md:128-134"]
+    sources: ["saw:docs/credential-isolation.md:130-134"]
   - id: proxy-to-provider
     kind: connects
     elements: [a_prx_prov, l_prx_prov]
@@ -124,7 +124,7 @@ claims:
     kind: connects
     elements: [a_gw_gov, l_gw_gov]
     text: The gateway calls the interceptor over gRPC at the configured endpoint with failure_policy fail_closed, so an unreachable interceptor denies every bound operation.
-    sources: ["saw:docs/governance-interceptor.md:160-191"]
+    sources: ["saw:docs/governance-interceptor.md:195-226"]
 
   # --- legend ---------------------------------------------------------------
   - id: legend

@@ -1,100 +1,126 @@
 = Using agents
 
 // Sources:
-// saw:README.md:1-5
-// saw:README.md:69
-// saw:README.md:322-340
-// saw:docs/bom-architecture.md:134-140
-// saw:Makefile-quickstart:497-513
-// saw:docs/deployment-guide.md:785-792
+// saw:README.md:3-6
+// saw:README.md:97-101
+// saw:README.md:352-370
+// saw:docs/bom-architecture.md:132-138
+// saw:Makefile-quickstart:59
+// saw:Makefile-quickstart:75-76
+// saw:Makefile-quickstart:497-504
+// saw:Makefile-quickstart:730-746
+// saw:scripts/check-saw-name.sh:4-8
+// saw:scripts/saw-configure.sh:25-28,48-50
 // saw:scripts/saw-tui.sh:1-32
-// saw:scripts/openshell-saw-gui.sh:1-54
-// saw:scripts/sandbox-ui.sh:1-10
+// saw:scripts/saw-gui.sh:1-78
+// saw:scripts/sandbox-ui.sh:1-11
+// saw:docs/deployment-guide.md:771-777
 
 SAW gives you four ways to interact with an agent in your workspace: a browser UI, a terminal UI (TUI), a graphical UI (GUI), and a direct shell.
-Which one you choose depends on the sandbox type, whether you need a graphical interface, and what you plan to do in the session.
+Which one you choose depends on whether you need a graphical interface and what you plan to do in the session.
 
-Every sandbox runs an OpenClaw gateway.
-OpenClaw sandboxes contain a standalone OpenClaw agent.
-NemoClaw sandboxes add a NemoClaw supervisor that manages the agent and its inference routing.
-Both sandbox types expose the same TUI, GUI, and browser access through the OpenClaw gateway.
+NemoClaw and OpenClaw sandboxes both run an OpenClaw gateway, which you reach through `openshell sandbox exec`.
+An OpenClaw sandbox contains a standalone OpenClaw agent.
+A NemoClaw sandbox starts a NemoClaw supervisor, which manages the agent with inference.
+A generic sandbox is a plain sandbox for tools and scripts and has no OpenClaw gateway, so the TUI and GUI do not apply to it.
+The same `saw-tui` and `saw-gui` targets serve both NemoClaw and OpenClaw sandboxes.
+
+== Before you start
+
+Every target on this page reads your SAW name from `OPENSHELL_SAW_NAME` and stops with an error when it is not set.
+The `saw-tui` and `saw-gui` targets also need the gateway CA certificate that `make saw-configure` stores.
+Complete xref:user/getting-started.adoc[Getting started] first, so that `OPENSHELL_SAW_NAME` is exported and the CLI is configured.
+
+The targets use these variables:
+
+`SANDBOX_NAME`:: The sandbox to open.
+For `saw-tui` and `saw-gui`, the default is the first sandbox that `openshell sandbox list` shows in the workspace.
+`WORKSPACE`:: The OpenShell workspace that holds the sandbox.
+The default is `default`.
+`GUI_PORT`:: The local port for the GUI forward.
+The default is `18789`.
 
 == Browser UI
 
-The `sandbox-ui` target lists the browser routes for all sandbox web UIs in your workspace.
+The `sandbox-ui` target lists the OpenShift routes of the sandbox web UIs in your SAW namespace (`saw-$OPENSHELL_SAW_NAME` by default).
+Use it when you want to open a sandbox's web UI through its route instead of a local forward.
+The output contains no credentials.
+The target calls `oc` and `jq` on your workstation, so it needs both tools and an `oc` session that can read routes in that namespace.
 
 . Run the target.
++
+Check: the output shows one line per route, with the sandbox name, the workspace, and an `https://` URL.
 +
 [source,bash]
 ----
 make sandbox-ui
 ----
-+
-The output shows one line per sandbox with the sandbox name, workspace, and URL.
+// expect: exit 0 and contains "https://"
 
 . Open the URL in your browser.
 
-This method is useful when you want to view or interact with the agent through the sandbox's built-in web interface without setting up a tunnel.
-
 == Terminal UI
 
-The terminal UI launches an OpenClaw TUI session inside the sandbox.
-Use `openclaw-tui` for an OpenClaw sandbox and `nemoclaw-tui` for a NemoClaw sandbox.
-
-=== OpenClaw TUI
+The `saw-tui` target runs `openclaw tui` inside the sandbox through `openshell sandbox exec`, with a terminal attached.
+Use it for interactive agent conversations from your terminal.
 
 . Set `SANDBOX_NAME` and run the target.
 +
 [source,bash]
 ----
-SANDBOX_NAME=notebook make openclaw-tui
+SANDBOX_NAME=notebook make saw-tui
 ----
 +
-The TUI opens in your terminal and connects to the OpenClaw gateway running inside the sandbox.
+The TUI opens in your terminal and connects to the OpenClaw gateway inside the sandbox.
 
-=== NemoClaw TUI
-
-NemoClaw sandboxes require the `WORKSPACE` variable to identify the non-default workspace.
-
-. Set `SANDBOX_NAME`, `WORKSPACE`, and run the target.
+. For a sandbox in a non-default workspace, also set `WORKSPACE`.
 +
 [source,bash]
 ----
-SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make nemoclaw-tui
+SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make saw-tui
 ----
-+
-The TUI opens in your terminal and connects to the same OpenClaw gateway.
-The NemoClaw supervisor manages the agent session, including inference routing.
 
 [NOTE]
 ====
-Both `openclaw-tui` and `nemoclaw-tui` run the same `openclaw tui` command inside the sandbox.
-The difference is which sandbox image and supervisor the target is designed for.
+If the sandbox's `/sandbox/.openclaw/openclaw.json` sets `gateway.auth.password`, the target passes it to the TUI in the `OPENCLAW_GATEWAY_PASSWORD` variable.
 ====
 
 == Graphical UI
 
-The GUI target opens the OpenClaw web UI through an SSH tunnel from your workstation to the sandbox.
+The `saw-gui` target opens the OpenClaw web UI through an SSH forward from a local port on your workstation to port `18789` in the sandbox.
+Use it when you want the full web UI without going through a route.
+
+[WARNING]
+====
+The target stops with an error when the local port is already in use.
+Set `GUI_PORT` to a free port in that case.
+====
 
 . Set `SANDBOX_NAME` and, optionally, `GUI_PORT`, then run the target.
 +
 [source,bash]
 ----
-SANDBOX_NAME=notebook GUI_PORT=18790 make openclaw-gui
+SANDBOX_NAME=notebook GUI_PORT=18790 make saw-gui
 ----
 +
-The default port is `18789`.
-If that port is already in use on your workstation, set `GUI_PORT` to a free port.
-
-. When the tunnel is ready, open the URL printed in the terminal.
+The target opens the UI in your browser.
+If no browser opener is available, it prints the `http://localhost:<port>/` address to open instead, where `<port>` is the value of `GUI_PORT`.
+It then prints `OpenClaw UI is available on local port <port>` and keeps running while the forward is open.
 
 . When prompted for a password, enter the value of `gateway.auth.password` from the sandbox's `/sandbox/.openclaw/openclaw.json`.
 
-A `nemoclaw-gui` target works the same way for NemoClaw sandboxes.
+. When you are done, press Ctrl-C in the terminal to stop the forward.
 
 == Shell access
 
 To run commands directly inside a sandbox, use `openshell sandbox exec`.
+
+[IMPORTANT]
+====
+Do not use `openshell sandbox connect` for shell access.
+In SAW sandboxes the main process is `sleep infinity` (started without a terminal), so `connect` shows nothing.
+Use `exec` instead.
+====
 
 . Open a shell in a sandbox in the default workspace.
 +
@@ -110,13 +136,6 @@ openshell sandbox exec -n notebook -- sh
 openshell sandbox exec -n cuda-sandbox --workspace cuda-dev -- sh
 ----
 
-[IMPORTANT]
-====
-Do not use `openshell sandbox connect` for shell access.
-In SAW sandboxes the main process is `sleep infinity` (started without a terminal), so `connect` shows nothing.
-Use `exec` instead.
-====
-
 == Choosing an access method
 
 [cols="1,2,1"]
@@ -124,16 +143,16 @@ Use `exec` instead.
 | Method | When to use it | Target
 
 | Browser UI
-| View sandbox web UIs without a local tunnel
+| Open sandbox web UIs through their routes
 | `make sandbox-ui`
 
 | Terminal UI
 | Interactive agent conversations from the terminal
-| `make openclaw-tui` or `make nemoclaw-tui`
+| `make saw-tui`
 
 | Graphical UI
-| Full web UI with local port forwarding
-| `make openclaw-gui` or `make nemoclaw-gui`
+| Full OpenClaw web UI through a local port forward
+| `make saw-gui`
 
 | Shell
 | Run commands or debug inside the sandbox

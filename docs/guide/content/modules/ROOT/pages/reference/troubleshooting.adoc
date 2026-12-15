@@ -1,20 +1,24 @@
 = Troubleshooting
 
 // Sources:
-// saw:README.md:526-540
-// saw:README.md:332-334
-// saw:README.md:195-196
-// saw:docs/troubleshooting.md:1-121
-// saw:docs/deployment-guide.md:114-139
+// saw:Makefile:5-6
+// saw:Makefile-quickstart:22,192,450-463,487-488,705-711,725-726
+// saw:README.md:362-363
+// saw:docs/troubleshooting.md:1-119
+// saw:docs/deployment-guide.md:114-151
+// saw:docs/deployment-guide.md:208-223
 // saw:docs/deployment-guide.md:324-328
-// saw:docs/deployment-guide.md:758-763
+// saw:docs/deployment-guide.md:440
+// saw:docs/deployment-guide.md:727-748
+// saw:docs/deployment-guide.md:805-807
 
 This page lists common SAW issues grouped by symptom, the diagnostic commands to identify them, and the fix or the page that covers the topic in depth.
 
 == Diagnostic commands
 
 Use these targets and commands to inspect the state of a workspace before looking at a specific symptom.
-Run them from the repository root with `oc` logged in as a cluster-admin.
+Run the `make` targets from the root of the SAW repository.
+Check the current `oc` context with `oc config current-context` before probing a cluster.
 
 [cols="1,2",options="header"]
 |===
@@ -25,23 +29,26 @@ Run them from the repository root with `oc` logged in as a cluster-admin.
 Does not require `OPENSHELL_SAW_NAME`.
 
 | `make saw-status OPENSHELL_SAW_NAME=<name>`
-| Show the install and apply status of a single workspace.
+| Show the installation status of a single workspace.
+`DEPLOYMENT_MODE` defaults to `vm`; add `DEPLOYMENT_MODE=container` or `DEPLOYMENT_MODE=kata` for a container or Kata workspace.
 
 | `make saw-logs OPENSHELL_SAW_NAME=<name>`
-| Stream the VM installer log until both phases finish.
+| Follow the VM installer log.
+VM workspaces only: the target stops with an error when `DEPLOYMENT_MODE` is not `vm`.
 
 | `make status`
-| Show the state of all SAW resources across every workspace namespace and the platform namespace.
+| Show the status of all OpenShell resources in every SAW namespace and in the platform namespace (`NS`, default `openshell-agents`).
+Does not require `OPENSHELL_SAW_NAME`.
 
 | `oc get events -n saw-<name>`
 | List recent Kubernetes events in a workspace namespace.
-Filter with `\| grep FailedMount` or `\| grep Error` to narrow down the output.
+Filter with `\| grep FailedMount` to find volume mount failures.
 
-| `oc get pod -n saw-<name> -o wide`
-| Check Pod state, restarts, and node placement.
+| `oc get pod -n saw-<name> -l openshell.pattern/role=gateway -o wide`
+| Show the gateway Pod of a VM workspace and the node it runs on.
 |===
 
-For xref:reference/make-targets.adoc[a full list of targets], see the Make targets reference.
+The xref:reference/make-targets.adoc[Make targets reference] lists every target.
 
 == VM does not start
 
@@ -57,7 +64,8 @@ oc get events -n saw-<name> | grep FailedMount
 ----
 +
 The kubelet retries the mount automatically when the missing input appears.
-For the Validated Pattern path, confirm that the ExternalSecret for each provider shows `SecretSynced` and that the Vault key exists at the expected path.
+On the Validated Pattern path, ExternalSecrets pull the provider Secrets from Vault at `<prefix>/<provider>`.
+`<prefix>` is `secret/data/hub` unless the user sets `vaultPrefix`, so confirm that the key exists under that path.
 
 Disk import or clone is stuck::
 Check the DataVolume and its importer Pod:
@@ -78,11 +86,12 @@ For more detail, see xref:admin/network-security.adoc[Network security].
 == Login fails
 
 Cannot verify the OIDC issuer's certificate::
-The installer reports `install: Failed` with this message when the gateway cannot verify the Keycloak certificate against public CAs.
+The installer reports `install: Failed` with this message when the gateway cannot verify the OIDC issuer's certificate against public CAs.
 This is common on lab and bare-metal clusters that keep OpenShift's self-signed `\*.apps` certificate.
 +
 For the Validated Pattern path with the in-cluster Keycloak, the pattern provides the cluster CA automatically.
-Confirm the `saw-ingress-ca` CronJob has run and each workspace namespace has the `saw-ingress-ca` Secret.
+Confirm that the `saw-ingress-ca` job has run (every 10 minutes) and that the workspace namespace has the `saw-ingress-ca` Secret.
+A VM created before the job's first run waits for the Secret and starts within about 10 minutes.
 +
 For the quickstart or an external issuer, set `oidc.caBundle` to your CA bundle.
 Run `make check-oidc-ca` before installing to identify the certificate situation.
@@ -140,7 +149,7 @@ See xref:admin/governance.adoc[Governance] and xref:admin/network-security.adoc[
 == Egress denied
 
 Connection to an outside host times out::
-Every SAW namespace runs both an EgressFirewall and NetworkPolicy.
+Every SAW namespace has two outbound controls: the `EgressFirewall` named `default` and the NetworkPolicies.
 A connection must pass both layers.
 +
 Inspect the policies for the affected namespace:
@@ -152,34 +161,42 @@ oc get egressfirewall default -n saw-<name> -o yaml
 ----
 +
 Compare the denied destination with a known allowed host from the same VM.
-A `000` HTTP code from curl means no HTTP response arrived; the curl exit code distinguishes name resolution failure (exit 6), connection refused (exit 7), and timeout (exit 28).
-Check policy objects and use a positive control before concluding which layer denied the packet.
+A `000` HTTP code from curl only means that no HTTP response arrived.
+The curl exit code and error distinguish name resolution failure, refused connection, and timeout (exit 6, 7, and 28 on the project's test cluster).
+These codes do not show which layer denied the packet.
+Check the policy objects and compare with a positive control before concluding which layer is responsible.
 +
 See xref:admin/network-security.adoc[Network security].
 
 A Pod outside the workspace is unreachable::
-The AdminNetworkPolicy `saw-vm-<namespace>` denies every Pod the NetworkPolicy does not name.
-An in-cluster endpoint needs a `networkPolicy.extraEgress` rule with a namespace or Pod selector and its port; an `ipBlock` peer is not enough.
+The AdminNetworkPolicy `saw-vm-<namespace>` denies every Pod outside the workspace's namespace that its NetworkPolicy does not name, and it comes before any NetworkPolicy.
+Add the Service's namespace, Pod selector, and port to `networkPolicy.extraEgress`.
+The chart passes those peers through the AdminNetworkPolicy and allows them in `saw-vm`.
+An `extraEgress` `ipBlock` peer is not passed, so name in-cluster endpoints by selector.
++
+Check the AdminNetworkPolicy:
 +
 [source,bash]
 ----
 oc get adminnetworkpolicy saw-vm-saw-<name> -o yaml
-helm get values <name> -n saw-<name> -o json | jq '{networkPolicy, kubernetesApi}'
 ----
 
 Uninstall cleanup stalls::
 The cleanup Pod reaches the Kubernetes API through the EgressFirewall rule for `kubernetesApi.to` on `kubernetesApi.port` (by default the control-plane nodes on TCP 6443).
-Check the `saw-cleanup-hook` NetworkPolicy and the cleanup Pod's label `openshell.pattern/role=cleanup`.
+Check the `saw-cleanup-hook` NetworkPolicy, the cleanup Pod's label `openshell.pattern/role=cleanup`, and the Kubernetes API rule in the EgressFirewall.
 Inspect the Pod's failure reason before retrying deletion.
 +
-On hosted control planes, set `kubernetesApi.to` to the API address (`cidrSelector`) and `kubernetesApi.port` to its port.
+A hosted control plane does not serve the API from its nodes.
+There, set `kubernetesApi.to` to the API address (`cidrSelector`) and `kubernetesApi.port` to its port.
 
 == Web search not working
 
 Web-search Secret missing::
 Leaving web search enabled without its Vault key produces `SecretSyncedError` on the ExternalSecret and may cause the VM to stay in `ContainerCreating` with `FailedMount` for `web-search`.
 +
-Set `webSearch: {enabled: false}` in `overrides/saw-users.yaml` for that user (or globally with `global.webSearch.enabled: false` in `values-global.yaml`) to remove web-search from Secret delivery and VM mounts.
+Set `webSearch: {enabled: false}` for that user in `overrides/saw-users.yaml`, or `global.webSearch.enabled: false` in `values-global.yaml` for every user.
+The user's value wins over the global value.
+Turning web search off removes `web-search` and `web-search-meta` from Secret delivery and VM mounts.
 +
 See xref:admin/installation.adoc[Installation] for Secret configuration.
 

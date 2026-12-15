@@ -44,7 +44,7 @@ claims:
     kind: label
     elements: [b_vm_sup]
     text: The VM workspace's gateway uses the podman compute driver, and for Podman the supervisor runs in its own container.
-    sources: ["saw:docs/governance-interceptor.md:166-170", "openshell:docs/about/architecture.mdx:111-115"]
+    sources: ["saw:docs/governance-interceptor.md:201-205", "openshell:docs/about/architecture.mdx:111-115"]
   - id: container-supervisor
     kind: label
     elements: [b_ct_sup]
@@ -54,14 +54,14 @@ claims:
     kind: label
     elements: [b_kt_sup]
     text: Kata workspaces use the same OpenShell Kubernetes driver, so the supervisor runs in its own Pod there too.
-    sources: ["saw:README.md:10-14", "openshell:docs/about/architecture.mdx:111-116"]
+    sources: ["saw:README.md:10-14", "saw:README.md:298-300", "openshell:docs/about/architecture.mdx:111-116"]
 
   # --- where the sandbox runs ----------------------------------------------
   - id: vm-sandbox
     kind: label
     elements: [b_vm_sbx]
     text: In a VM workspace the agent's sandbox is a podman container inside the user's VM.
-    sources: ["saw:docs/governance-interceptor.md:166-170", "saw:docs/deployment-guide.md:20-39"]
+    sources: ["saw:docs/governance-interceptor.md:201-205", "saw:docs/deployment-guide.md:20-39"]
   - id: container-sandbox
     kind: label
     elements: [b_ct_sbx]
@@ -71,14 +71,14 @@ claims:
     kind: label
     elements: [b_kt_sbx]
     text: In a Kata workspace the workload Pod is backed by its own VM through OpenShift sandboxed containers.
-    sources: ["saw:README.md:10-14"]
+    sources: ["saw:README.md:10-14", "saw:README.md:298-300"]
 
   # --- how the supervisor reaches the sandbox -------------------------------
   - id: vm-channel
     kind: connects
     elements: [a_vm, l_vm]
     text: With the Podman runtime the supervisor talks to the sandbox over an authenticated Unix socket on a driver-owned volume.
-    sources: ["openshell:docs/about/architecture.mdx:111-115"]
+    sources: ["openshell:docs/about/architecture.mdx:111-114"]
   - id: container-channel
     kind: connects
     elements: [a_ct, l_ct]
@@ -95,7 +95,7 @@ claims:
     kind: label
     elements: [b_vm_egr]
     text: With the Podman runtime the workload container has networking turned off, so it has no direct egress.
-    sources: ["openshell:docs/about/architecture.mdx:111-115"]
+    sources: ["openshell:docs/about/architecture.mdx:111-114"]
   - id: container-egress
     kind: label
     elements: [b_ct_egr]

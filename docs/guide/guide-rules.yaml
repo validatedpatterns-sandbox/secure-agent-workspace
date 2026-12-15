@@ -1,83 +1,278 @@
 rules:
-  - glob: "content/modules/ROOT/pages/index.adoc"
-    require:
-      - "Validated Pattern"
-      - "OpenShell"
-      - "OpenShift"
-  - glob: "content/modules/ROOT/pages/architecture.adoc"
-    require:
-      - "gateway"
-      - "supervisor"
-      - "sandbox"
-  - glob: "content/modules/ROOT/pages/admin/prerequisites.adoc"
-    require:
-      - "4.22"
-      - "OVN-Kubernetes"
-      - "cluster-admin"
-  - glob: "content/modules/ROOT/pages/admin/installation.adoc"
-    require:
-      - "fork"
-      - "make saw-init"
-      - "pattern.sh"
-    forbid:
-      - "docker"
-  - glob: "content/modules/ROOT/pages/admin/quickstart.adoc"
-    require:
-      - "quickstart"
-  - glob: "content/modules/ROOT/pages/admin/user-management.adoc"
-    require:
-      - "saw-users.yaml"
-      - "keycloak-add-users"
-      - "pruneOnRemove"
-  - glob: "content/modules/ROOT/pages/admin/governance.adoc"
-    require:
-      - "governance"
-      - "fail-closed"
-      - "profile"
-  - glob: "content/modules/ROOT/pages/admin/credentials.adoc"
-    require:
-      - "credential proxy"
-      - "Vault"
-      - "External Secrets"
-  - glob: "content/modules/ROOT/pages/admin/network-security.adoc"
-    require:
-      - "NetworkPolicy"
-      - "EgressFirewall"
-      - "default-deny"
-  - glob: "content/modules/ROOT/pages/admin/day2.adoc"
-    require:
-      - "saw-list"
-      - "saw-status"
-  - glob: "content/modules/ROOT/pages/user/getting-started.adoc"
-    require:
-      - "make login"
-      - "make saw-configure"
-  - glob: "content/modules/ROOT/pages/user/using-agents.adoc"
-    require:
-      - "sandbox-ui"
-      - "openclaw-tui"
-      - "nemoclaw-tui"
-  - glob: "content/modules/ROOT/pages/user/inference-providers.adoc"
-    require:
-      - "NVIDIA Build"
-  - glob: "content/modules/ROOT/pages/user/self-service.adoc"
-    require:
-      - "Developer Hub"
-  - glob: "content/modules/ROOT/pages/user/workspace-backends.adoc"
-    require:
-      - "VM"
-      - "Container"
-      - "Kata"
-  - glob: "content/modules/ROOT/pages/reference/bom-profiles.adoc"
-    require:
-      - "data-science"
-      - "SAW-BOM"
-  - glob: "content/modules/ROOT/pages/reference/configuration.adoc"
-    require:
-      - "values-global.yaml"
-      - "values-secret.yaml"
-  - glob: "content/modules/ROOT/pages/reference/security.adoc"
-    require:
-      - "seven layers"
-      - "fail-closed"
-      - "OCSF"
+- glob: content/modules/ROOT/pages/index.adoc
+  require:
+  - Validated Pattern
+  - OpenShell
+  - OpenShift
+  - xref:platform/index.adoc
+  forbid:
+  - lateral movement
+- glob: content/modules/ROOT/pages/architecture.adoc
+  require:
+  - gateway
+  - supervisor
+  - sandbox
+  - Agent Policy Fabric
+  - saw.redhat.com/control-namespace
+  forbid:
+  - saw-ui-
+- glob: content/modules/ROOT/pages/admin/prerequisites.adoc
+  require:
+  - '4.22'
+  - OVN-Kubernetes
+  - cluster-admin
+- glob: content/modules/ROOT/pages/admin/installation.adoc
+  require:
+  - fork
+  - make saw-init
+  - pattern.sh
+  forbid:
+  - docker
+- glob: content/modules/ROOT/pages/admin/quickstart.adoc
+  require:
+  - quickstart
+- glob: content/modules/ROOT/pages/admin/user-management.adoc
+  require:
+  - saw-users.yaml
+  - keycloak-add-users
+  - pruneOnRemove
+  - keycloak-add-user KC_USER=
+  - make kata-status
+  - AwaitingApproval
+  forbid:
+  - saw-container-defaults.yaml
+  - saw-container-demo.yaml
+- glob: content/modules/ROOT/pages/admin/governance.adoc
+  require:
+  - governance
+  - fail-closed
+  - profile
+  - deploymentProfiles
+  - overrides/governance-profiles.yaml
+  forbid:
+  - openshell provider profile import
+- glob: content/modules/ROOT/pages/admin/credentials.adoc
+  require:
+  - credential proxy
+  - Vault
+  - External Secrets
+- glob: content/modules/ROOT/pages/admin/network-security.adoc
+  require:
+  - NetworkPolicy
+  - EgressFirewall
+  - default-deny
+  - AdminNetworkPolicy
+  - kubernetesApi.to
+  forbid:
+  - endpointslice
+  - prereqs-check
+- glob: content/modules/ROOT/pages/admin/day2.adoc
+  require:
+  - saw-list
+  - saw-status
+  - make uninstall
+  - saw-restart-pending
+  forbid:
+  - pattern-uninstall
+  - git remote add upstream
+- glob: content/modules/ROOT/pages/user/getting-started.adoc
+  require:
+  - make login
+  - make saw-configure
+- glob: content/modules/ROOT/pages/user/using-agents.adoc
+  require:
+  - sandbox-ui
+  - saw-tui
+  - saw-gui
+  - sandbox exec
+  forbid:
+  - openclaw-tui
+  - nemoclaw-tui
+  - openclaw-gui
+  - nemoclaw-gui
+  - openshell-saw-gui.sh
+- glob: content/modules/ROOT/pages/user/inference-providers.adoc
+  require:
+  - NVIDIA Build
+  - deploymentProfiles.custom-inference
+  - xref:platform/custom-inference.adoc
+  forbid:
+  - overrides/governance-profiles/custom-inference.yaml
+  - profiles/examples/custom-inference.yaml
+- glob: content/modules/ROOT/pages/user/self-service.adoc
+  require:
+  - Developer Hub
+  - control namespace
+- glob: content/modules/ROOT/pages/user/workspace-backends.adoc
+  require:
+  - VM
+  - Container
+  - Kata
+  - approved automatically by default
+  - xref:platform/kata-confidential.adoc
+  - saw-kata
+- glob: content/modules/ROOT/pages/reference/bom-profiles.adoc
+  require:
+  - data-science
+  - SAW-BOM
+  - opencode
+  - demo-assistant
+  - demo-developer
+  - deploymentProfiles
+  - xref:platform/custom-inference.adoc
+  forbid:
+  - overrides/governance-profiles/
+  - apf-governance
+  - APF
+- glob: content/modules/ROOT/pages/reference/configuration.adoc
+  require:
+  - values-global.yaml
+  - values-secret.yaml
+  - overrides/governance-profiles.yaml
+  - deploymentProfiles
+  - global.kata.enabled
+  - overrides/saw-container.yaml
+  forbid:
+  - governance-extra-profiles
+  - overrides/governance-profiles/
+  - governance.engine
+  - make generate-keys
+  - per VM
+  - per-VM
+  - apf-governance
+- glob: content/modules/ROOT/pages/reference/security.adoc
+  require:
+  - seven layers
+  - fail-closed
+  - OCSF
+  - AdminNetworkPolicy
+  forbid:
+  - ocsf-json-export
+- glob: content/modules/ROOT/pages/user/index.adoc
+  require:
+  - OpenShell
+  - OpenShift
+  - gateway
+  - Keycloak
+  forbid:
+  - docker
+  - openclaw-tui
+  - nemoclaw-tui
+  - data scientist
+- glob: content/modules/ROOT/pages/reference/index.adoc
+  require:
+  - OpenShell
+  - OpenShift
+  - Kata
+  - xref:platform/index.adoc
+  - xref:reference/configuration.adoc
+  - xref:reference/bom-profiles.adoc
+  - xref:reference/make-targets.adoc
+  - xref:reference/security.adoc
+  - xref:reference/troubleshooting.adoc
+  - Kubernetes container platform
+  - SAW uses Argo CD
+  - overrides/governance-profiles.yaml
+  forbid:
+  - four SAW-BOM profiles
+  - Every Make target
+  - APF
+  - the files in `overrides/`
+- glob: content/modules/ROOT/pages/reference/make-targets.adoc
+  require:
+  - make saw-tui
+  - make saw-gui
+  - make kata-enable
+  - make saw-restart-pending
+  - make apf-workspace-inputs
+  - ./pattern.sh make uninstall
+  forbid:
+  - openclaw-tui
+  - nemoclaw-tui
+  - openclaw-gui
+  - nemoclaw-gui
+  - pattern-uninstall
+  - test-installer
+  - keycloak-issuer
+  - per VM
+  - per-VM
+  - cluster-wide
+- glob: content/modules/ROOT/pages/reference/troubleshooting.adoc
+  require:
+  - kubernetesApi.to
+  - saw-vm-saw-<name>
+  - DEPLOYMENT_MODE
+  forbid:
+  - cleanupApi
+  - pattern-uninstall
+  - openshell-saw-vm-ssh
+  - openclaw-tui
+- glob: content/modules/ROOT/pages/platform/index.adoc
+  require:
+  - custom-inference
+  - make kata-enable
+  - harnessRef
+  - xref:platform/custom-inference.adoc
+  - xref:platform/gpu-and-arm64.adoc
+  - xref:platform/kata-confidential.adoc
+  - xref:platform/images-and-bundles.adoc
+  forbid:
+  - docker
+  - xref:platform/apf-governance.adoc
+- glob: content/modules/ROOT/pages/platform/custom-inference.adoc
+  require:
+  - deploymentProfiles.custom-inference
+  - overrides/governance-profiles.yaml
+  - egress.extraAllow
+  - customInferenceURL
+  - modelInputs
+  - make saw-restart OPENSHELL_SAW_NAME=
+  - make load-secrets
+  - saw-profile-catalog.py
+  forbid:
+  - docker
+  - overrides/governance-profiles/
+  - platform/apf-governance
+- glob: content/modules/ROOT/pages/platform/gpu-and-arm64.adoc
+  require:
+  - GATEWAY_GPU=true
+  - gpu.pciHostDevices
+  - prereqs-check
+  - saw-gpu-devices
+  - BUILD_ARCH
+  - oc image info --show-multiarch
+  forbid:
+  - docker
+  - Docker
+- glob: content/modules/ROOT/pages/platform/kata-confidential.adoc
+  require:
+  - make kata-enable
+  - make kata-status
+  - make kata-worker-check
+  - KATA_SINGLE_NODE
+  - overrides/kata-single-node.example.yaml
+  - INSTALL_WITH_TRUSTEE=true
+  - overrides/trustee-registrations.yaml
+  - scripts/confidential-preflight.py
+  forbid:
+  - docker
+  - platform/apf-governance
+- glob: content/modules/ROOT/pages/platform/images-and-bundles.adoc
+  require:
+  - make images-mirror
+  - make harness-bundle-build
+  - make harness-bundle-push
+  - make credential-proxy-pin
+  - harnessRef
+  - harness.cosign
+  - harness-bundles.yml
+  - test-harness-e2e
+  forbid:
+  - docker
+  - xref:platform/apf-governance
+- glob: content/modules/ROOT/pages/admin/index.adoc
+  require:
+  - OpenShell governance interceptor
+  - VM workspaces only
+  forbid:
+  - switch to NVIDIA Agent Policy Fabric

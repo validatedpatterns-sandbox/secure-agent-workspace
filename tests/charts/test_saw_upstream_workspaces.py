@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from test_openshell_rhdh_chart import one, render
 from test_saw_users_chart import ROOT, by_kind, docs_from, helm, render_file
 
 
@@ -56,6 +57,33 @@ def upstream_config(intake="git", mode="container"):
     return {"global": {"clusterDomain": "pilot.test"},
             "upstreamWorkspaces": {"enabled": True, "site": cfg, "owners": {"pilot": {
                 "intake": intake, "mode": mode, "profile": "data-science"}}}}
+
+
+@pytest.mark.parametrize("issuer_ca,relay_ca", [
+    ("issuer-root\nissuer-intermediate\n", None),
+    ("issuer-root\nissuer-intermediate\n", ""),
+    ("issuer-root\nissuer-intermediate\n", "relay-root\nrelay-intermediate\n"),
+    (None, None),
+])
+def test_provisioning_and_retirement_share_relay_ca(tmp_path, issuer_ca, relay_ca):
+    config = upstream_config()
+    site_values = config["upstreamWorkspaces"]["site"]
+    if issuer_ca is not None:
+        site_values["oidc"]["caBundle"] = issuer_ca
+    if relay_ca is not None:
+        site_values["relay"]["caBundle"] = relay_ca
+    expected = relay_ca or issuer_ca
+
+    docs = docs_from(render_file(tmp_path, [workspace("pilot")], config))
+    sources = one(docs, "Application", "saw-pilot")["spec"]["sources"]
+    relay_sources = [source for source in sources if source["path"] == "charts/saw-workspace-relay"]
+    assert len(relay_sources) == 2
+    for source in relay_sources:
+        assert source["helm"]["valuesObject"].get("caBundle") == expected
+    retirement_config = one(docs, "ConfigMap", "saw-upstream-retirement")["data"]
+    settings = json.loads(retirement_config["settings.json"])
+    assert settings["keycloakCA"] == ("/config/keycloak-ca.crt" if expected else "")
+    assert retirement_config.get("keycloak-ca.crt") == expected
 
 
 @pytest.mark.parametrize("override", [None, "", "ghcr.io/example/runtime@sha256:" + "b" * 64])
@@ -140,18 +168,36 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
     assert "request.resource.version == 'v1alpha1'" in expression
 
 
-@pytest.mark.parametrize("created_kinds", [set(), {"Namespace"}, {"Namespace", "RoleBinding", "Application"}])
-def test_portal_partial_delete_matches_retirement_worker_contract(tmp_path, monkeypatch, created_kinds):
-    docs = docs_from(render_file(tmp_path, [], upstream_config(intake="portal")))
+@pytest.mark.parametrize("created_kinds,app_reconcile_delay", [
+    (set(), 0),
+    ({"Namespace"}, 0),
+    ({"Namespace", "RoleBinding", "Application"}, 0),
+    pytest.param({"Namespace", "RoleBinding", "Application"}, 18 * 60, id="delayed-argo-reconciliation"),
+])
+def test_portal_partial_delete_matches_retirement_worker_contract(tmp_path, monkeypatch, created_kinds, app_reconcile_delay):
+    config = upstream_config(intake="portal")
+    docs = docs_from(render_file(tmp_path, [], config))
+    assert one(docs, "CronJob", "saw-upstream-retirement")["spec"]["schedule"] == "*/1 * * * *"
+    config["keycloak"] = {"host": "sso.apps.pilot.test"}
+    values_file = tmp_path / "portal-values.yaml"
+    values_file.write_text(yaml.safe_dump(config))
+    pipeline = one(render("-f", str(values_file)), "Pipeline", "saw-workspace-delete")
+    wait_task = next(task for task in pipeline["spec"]["tasks"] if task["name"] == "argo-cd-removes")
+    wait_budget = int(next(param["value"] for param in wait_task["params"] if param["name"] == "timeout"))
     cfgs = {doc["metadata"]["name"]: doc for doc in by_kind(docs, "ConfigMap")}
     settings = json.loads(cfgs["saw-upstream-retirement"]["data"]["settings.json"])
     issuer, portal_ns = settings["issuer"], settings["portalNamespace"]
     monkeypatch.setenv("ARGO_NAMESPACE", settings["argoNamespace"])
     monkeypatch.setenv("NAMESPACE", portal_ns)
     monkeypatch.setenv("PIPELINE_RUN", "delete-pilot")
+    portal_files = ROOT / "charts/openshell-rhdh/files"
+    monkeypatch.setenv("CATALOG_PATH", str(portal_files / "profile-catalog.json"))
+    monkeypatch.setenv("RESULT_PATH", str(tmp_path / "result"))
     portal = runpy.run_path(ROOT / "charts/openshell-rhdh/files/portal.py")
     worker = runpy.run_path(ROOT / "charts/saw-users/files/upstream-retirement.py")
     writes, objects = [], {}
+    elapsed = 0
+    app_deletions = {}
 
     def api(method, path, body=None, **_):
         if method == "GET":
@@ -178,7 +224,11 @@ def test_portal_partial_delete_matches_retirement_worker_contract(tmp_path, monk
         if method == "DELETE":
             assert body["propagationPolicy"] == "Foreground"
             assert body["preconditions"]["uid"] == objects[path]["metadata"]["uid"]
-            del objects[path]
+            if app_reconcile_delay and path.startswith(pending.argo_apps + "/"):
+                objects[path]["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+                app_deletions[path] = elapsed + app_reconcile_delay
+            else:
+                del objects[path]
         writes.append((method, path))
         return deepcopy(objects.get(path))
 
@@ -206,10 +256,23 @@ def test_portal_partial_delete_matches_retirement_worker_contract(tmp_path, monk
         portal["_named_workspace"].named_put(k8s, collections[kind], resource, "pilot", claim["metadata"]["uid"], lambda: True)
     monkeypatch.setitem(portal["handle_named"].__globals__, "current_named_subject", lambda *_: entry["ownerSubject"])
     portal["handle_named"](k8s, portal_ns, "pilot", "delete", {"workspaceVersion": "1"}, marker, None, {})
-    for _ in range(20):
-        pending.run(None)
-    done, _ = portal["named_retirement"](k8s, "pilot", objects[marker_path])
-    assert done
+    monkeypatch.setitem(portal["wait_stage"].__globals__, "kube", lambda: k8s)
+
+    def sleep(seconds):
+        nonlocal elapsed
+        previous_minute = elapsed // 60
+        elapsed += seconds
+        if elapsed // 60 > previous_minute:
+            for path, deadline in list(app_deletions.items()):
+                if elapsed >= deadline:
+                    del objects[path]
+                    del app_deletions[path]
+            pending.run(None)
+
+    portal["wait_stage"]("gone", "pilot", wait_budget, sleep=sleep, clock=lambda: elapsed)
+    assert (tmp_path / "result").read_text() == "pilot"
+    if app_reconcile_delay:
+        assert 1200 < elapsed < wait_budget
     deleted = [path for method, path in writes if method == "DELETE"]
     expected = [pending.argo_apps + "/saw-pilot-bom"] if "Application" in created_kinds else []
     if "Namespace" in created_kinds:

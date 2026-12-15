@@ -346,6 +346,9 @@ def test_each_stage_is_a_pipeline_task(docs):
         assert [p["action"] for p in params] == acts
         assert params[0]["arg"] == "$(params.request)"
         assert {p["arg"] for p in params[1:]} == {f"$(tasks.{tasks[0]}.results.user)"}
+        if action == "delete":
+            assert spec["tasks"][1]["timeout"] == "22m0s"
+            assert params[1]["timeout"] == "1200"
 
 
 @pytest.mark.ci_external
@@ -380,6 +383,8 @@ def test_the_templates_follow_the_pipeline_tasks(docs):
     steps = {s["id"]: s for s in create["spec"]["steps"]}
     assert steps["task-sandboxes"]["input"]["path"].endswith("?task=sandboxes&wait=20")
     assert steps["pipeline-check"]["input"]["path"].endswith("?assert=1")
+    removal = next(step for step in delete["spec"]["steps"] if step["id"] == "task-argo-cd-removes")
+    assert len(removal["each"]) == 22 * 3
     assert len(steps["task-sandboxes"]["each"]) * 20 >= 30 * 60
     assert create["spec"]["output"]["text"][0]["content"] == "${{ steps.status.output.body.text }}"
 

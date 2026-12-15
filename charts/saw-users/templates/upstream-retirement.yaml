@@ -3,6 +3,7 @@
 {{- $argo := include "saw-users.argoNamespace" . -}}
 {{- $name := "saw-upstream-retirement" -}}
 {{- $site := $upstream.site -}}
+{{- $keycloakCA := include "saw-users.upstreamRelayCA" $site -}}
 {{- $image := include "saw-users.upstreamReconcilerImage" . -}}
 {{- $sites := dict -}}
 {{- $apps := list -}}
@@ -70,8 +71,8 @@ metadata: {name: {{ $name }}, namespace: {{ $argo }}}
 data:
   settings.json: {{ dict "owners" $sites "argoNamespace" $argo "portalNamespace" $upstream.portalNamespace "issuer" $site.oidc.issuer
       "keycloakNamespace" (dig "relay" "keycloakNamespace" "" $site)
-      "keycloakCA" (ternary "/config/keycloak-ca.crt" "" (not (empty (dig "relay" "caBundle" "" $site)))) | toJson | quote }}
-  {{- with dig "relay" "caBundle" "" $site }}
+      "keycloakCA" (ternary "/config/keycloak-ca.crt" "" (not (empty $keycloakCA))) | toJson | quote }}
+  {{- with $keycloakCA }}
   keycloak-ca.crt: |
 {{ . | indent 4 }}
   {{- end }}

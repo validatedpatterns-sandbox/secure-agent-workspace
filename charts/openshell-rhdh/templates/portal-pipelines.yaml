@@ -9,6 +9,7 @@ so RHDH's Tekton tab draws a workspace's create and delete as a pipeline. */ -}}
 {{- fail "portal.sandboxReadyTimeoutMinutes must be an integer from 1 to 60" -}}
 {{- end -}}
 {{- $taskTimeout := include "openshell-rhdh.minutesDuration" (add (int $readyMinutes) 2) -}}
+{{- $removal := include "openshell-rhdh.workspaceRemovalBudget" . | fromJson -}}
 {{- $intentMinutes := 10 -}}
 {{- $modes := include "openshell-rhdh.deploymentModes" . | fromJsonArray -}}
 {{- if or (has "container" $modes) (has "kata" $modes) -}}
@@ -150,7 +151,7 @@ spec:
     (dict "name" "sandboxes" "action" "wait-ready" "seconds" (printf "%d" (mul (int $readyMinutes) 60)) "timeout" $taskTimeout))
   "delete" (list
     (dict "name" "unregister" "action" "delete" "timeout" "5m0s")
-    (dict "name" "argo-cd-removes" "action" "wait-gone" "seconds" "1200" "timeout" "22m0s")
+    (dict "name" "argo-cd-removes" "action" "wait-gone" "seconds" $removal.waitSeconds "timeout" (include "openshell-rhdh.minutesDuration" $removal.taskMinutes))
     (dict "name" "finish" "action" "finish-delete" "timeout" "5m0s")) }}
 {{- range $action := list "create" "delete" }}
 ---

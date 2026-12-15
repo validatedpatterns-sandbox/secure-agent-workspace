@@ -17,17 +17,13 @@ data:
 {{ include "openshell-rhdh.readinessTemplate" (dict "root" . "template" $state) | indent 4 }}
   {{- end }}
   delete-workspace.yaml: |
-{{- $delete := .Files.Get "files/delete-workspace.yaml" | fromYaml }}
-{{- include "openshell-rhdh.namedVersionStep" (dict "root" . "template" $delete) }}
-{{ toYaml $delete | replace "__PROVISIONER_SA__" .Values.portal.provisionerServiceAccount | indent 4 }}
+{{ include "openshell-rhdh.deleteTemplate" (dict "root" . "path" "files/delete-workspace.yaml") | indent 4 }}
   {{- if .Values.portal.admins }}
   # Administrators (portal.admins): a workspace for another user.
   create-workspace-for-user.yaml: |
 {{ include "openshell-rhdh.createTemplate" (dict "root" . "path" "files/create-workspace-for-user.yaml") | indent 4 }}
   delete-workspace-for-user.yaml: |
-{{- $delete := .Files.Get "files/delete-workspace-for-user.yaml" | fromYaml }}
-{{- include "openshell-rhdh.namedVersionStep" (dict "root" . "template" $delete) }}
-{{ toYaml $delete | replace "__PROVISIONER_SA__" .Values.portal.provisionerServiceAccount | indent 4 }}
+{{ include "openshell-rhdh.deleteTemplate" (dict "root" . "path" "files/delete-workspace-for-user.yaml") | indent 4 }}
   {{- end }}
   {{- if .Values.rhdh.homePage.enabled }}
   # Home page section titles (RHDH i18n overrides, see saw-rhdh-app-config).

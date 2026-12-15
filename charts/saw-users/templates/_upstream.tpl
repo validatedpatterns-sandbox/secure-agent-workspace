@@ -13,6 +13,10 @@
 {{- $image -}}
 {{- end -}}
 
+{{- define "saw-users.upstreamRelayCA" -}}
+{{- default (dig "oidc" "caBundle" "" .) (dig "relay" "caBundle" "" .) -}}
+{{- end -}}
+
 {{- define "saw-users.upstreamResources" -}}
 {{- $root := .root -}}
 {{- $user := .user -}}
@@ -271,7 +275,9 @@
       (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-runtime-policies" "release" $gateway "values" $policy) | fromJson) -}}
 {{- range $slot := $relaySlots -}}
 {{- $siteRelay := required "browser slots require a shared relay configuration" $site.relay | deepCopy -}}
-{{- if and $site.oidc.caBundle (not $siteRelay.caBundle) -}}{{ $_ := set $siteRelay "caBundle" $site.oidc.caBundle -}}{{- end -}}
+{{- with include "saw-users.upstreamRelayCA" $site -}}
+{{- $_ := set $siteRelay "caBundle" . -}}
+{{- end -}}
 {{- $hash := printf "%s/%s" $ns $slot | sha256sum | trunc 16 -}}
 {{- $release := printf "ui-%s" $hash -}}
 {{- $parts := splitList "/" $slot -}}

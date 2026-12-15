@@ -30,6 +30,10 @@ def test_named_forms_work_without_a_legacy_site(tmp_path, mode):
     assert env["KEYCLOAK_SECRET_FILE"] == "/etc/saw-owner-directory/client_secret"
     assert {"name": "owner-directory", "mountPath": "/etc/saw-owner-directory", "readOnly": True} in run["volumeMounts"]
     assert one(docs, "ExternalSecret", "saw-generator-keycloak")
+    pipeline = one(docs, "Pipeline", "saw-workspace-delete")["spec"]
+    assert [stage["timeout"] for stage in pipeline["tasks"]] == ["5m0s", "42m0s", "5m0s"]
+    removal = pipeline["tasks"][1]
+    assert next(param["value"] for param in removal["params"] if param["name"] == "timeout") == "2400"
 
     files = ("portal.py", "named_workspace.py", "workspace.py", "preflight.py", "profile-catalog.json")
     scripts = one(docs, "ConfigMap", "saw-portal-scripts")["data"]
@@ -54,6 +58,12 @@ def test_named_forms_work_without_a_legacy_site(tmp_path, mode):
             assert "restart" in form["parameters"][0]["properties"]["operation"]["enum"]
         if name.startswith("create"):
             assert mode in form["parameters"][-1]["properties"]["deploymentMode"]["enum"]
+        if name.startswith("delete"):
+            run_spec = next(step for step in later if step["id"] == "run")["input"]["body"]["spec"]
+            assert run_spec["timeouts"]["pipeline"] == "1h30m"
+            poll = next(step for step in later if step["id"] == "task-argo-cd-removes")
+            assert poll["input"]["path"].endswith("?task=argo-cd-removes&wait=20")
+            assert len(poll["each"]) == 42 * 3
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])

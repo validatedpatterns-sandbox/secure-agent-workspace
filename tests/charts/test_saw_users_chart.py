@@ -435,6 +435,17 @@ def test_apf_rejects_non_vm_users_with_or_without_projection(tmp_path, mode, pro
     assert "APF is supported only for VM workspaces" in result.stderr
 
 
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_apf_rejects_an_upstream_owner(tmp_path, mode):
+    from test_saw_upstream_workspaces import upstream_config, workspace
+
+    owner = workspace("pilot", mode)
+    owner["apf"] = {"enabled": True, "enforce": True}
+    result = render_file(tmp_path, [owner], upstream_config(mode=mode))
+    assert result.returncode != 0
+    assert "APF is supported only for VM workspaces" in result.stderr
+
+
 @pytest.mark.ci_external
 def test_empty_global_values_are_left_out(tmp_path):
     docs = docs_from(render_file(tmp_path, [ALICE], extra={

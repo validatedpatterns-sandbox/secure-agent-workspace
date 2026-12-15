@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from runpy import run_path
 
-from pytest import fixture, raises
+from pytest import fixture, mark, raises
 
 worker = run_path(str(Path(__file__).resolve().parents[2] / "charts/saw-users/files/upstream-retirement.py"))
 
@@ -128,7 +128,8 @@ def git_workspace():
     return workspace, objects, writes
 
 
-def test_worker_waits_for_drain_then_deletes_exact_objects_foreground(git_workspace):
+@mark.parametrize("resolution", ["resolved", "disabled", "unknown"])
+def test_worker_waits_for_drain_then_deletes_exact_objects_foreground(git_workspace, resolution):
     workspace, objects, writes = git_workspace
 
     workspace.run({"alice": True})
@@ -154,11 +155,27 @@ def test_worker_waits_for_drain_then_deletes_exact_objects_foreground(git_worksp
     assert json.loads(desired["data"]["workspace.json"])["desiredState"] == "Stopped"
     assert not any(path.endswith("/scale") for _, path, _ in writes)
     status = objects[workspace.ns_path + "/configmaps/saw-runtime-status"]
-    status["data"]["status.json"] = json.dumps({"phase": "Stopped", "stopAcknowledgement": {
+    acknowledgement = {
         "namespaceUID": "workspace", "ownerSubject": "alice-sub",
         "ownerIssuer": "https://issuer.example.test/realms/openshell", "desiredUID": "desired",
         "desiredResourceVersion": desired["metadata"]["resourceVersion"],
+    }
+    binding = objects[workspace.ns_path + "/configmaps/saw-owner-subject"]
+    binding["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] = resolution
+    status["data"]["status.json"] = json.dumps({"phase": "Stopped", "stopAcknowledgement": {
+        **acknowledgement, "ownerSubject": "wrong-subject",
     }})
+    workspace.run({})
+    assert not any(path.endswith("/scale") for _, path, _ in writes)
+    status["data"]["status.json"] = json.dumps({"phase": "Stopped", "stopAcknowledgement": acknowledgement})
+    binding["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] = "subject-mismatch"
+    workspace.run({})
+    assert not any(path.endswith("/scale") for _, path, _ in writes)
+    binding["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] = resolution
+    binding["data"]["subject"] = None
+    workspace.run({})
+    assert not any(path.endswith("/scale") for _, path, _ in writes)
+    binding["data"]["subject"] = acknowledgement["ownerSubject"]
     pods = next(objects[path] for path in objects if "/pods?" in path)
     pods["items"] = [{"metadata": {"name": "still-running"}}]
     workspace.run({})
@@ -228,6 +245,62 @@ def test_first_removal_preserves_prune_false_without_runtime_writes(git_workspac
         workspace.run({})
     assert objects[workspace.status_path]["data"]["phase"] == "Retained"
     assert [path for _, path, _ in writes] == [workspace.status_path]
+
+
+@mark.parametrize(("previous", "current"), [(True, "false"), (False, "true"), (True, None)])
+def test_removal_blocks_when_cached_prune_and_claim_cannot_be_verified(git_workspace, previous, current):
+    workspace, objects, writes = git_workspace
+    claim_annotations = objects[workspace.argo_cm + "/saw-claim-alice"]["metadata"]["annotations"]
+    claim_annotations[worker["PRUNE"]] = str(previous).lower()
+    workspace.run({"alice": previous})
+    assert objects[workspace.status_path]["data"]["prune"] == str(previous).lower()
+
+    if current is None:
+        del claim_annotations[worker["PRUNE"]]
+    else:
+        claim_annotations[worker["PRUNE"]] = current
+    writes.clear()
+    for _ in range(3):
+        with raises(worker["Conflict"], match="prune-on-remove"):
+            workspace.run({})
+    assert objects[workspace.status_path]["data"]["phase"] == "Active"
+    assert writes == []
+
+
+def test_claim_is_rechecked_before_each_destructive_step(git_workspace):
+    workspace, objects, writes = git_workspace
+    workspace.run({"alice": True})
+    workspace.run({})
+    data = objects[workspace.status_path]["data"]
+    assert data["phase"] == "Draining"
+    data["phase"] = "Applications"
+    objects[workspace.argo_cm + "/saw-claim-alice"]["metadata"]["annotations"][worker["PRUNE"]] = "false"
+
+    writes.clear()
+    with raises(worker["Conflict"], match="prune-on-remove"):
+        workspace.run({})
+    assert writes == []
+
+
+def test_destructive_step_is_fenced_against_a_concurrent_claim_change(git_workspace):
+    workspace, objects, writes = git_workspace
+    workspace.run({"alice": True})
+    workspace.run({})
+    objects[workspace.status_path]["data"]["phase"] = "Applications"
+    claim = objects[workspace.argo_cm + "/saw-claim-alice"]["metadata"]
+    api = workspace.api
+
+    def change_claim(method, path, body=None):
+        if method == "GET" and path.startswith(workspace.argo_apps + "/"):
+            claim["annotations"][worker["PRUNE"]] = "false"
+            claim["resourceVersion"] = "updated"
+        return api(method, path, body)
+
+    workspace.api = change_claim
+    writes.clear()
+    with raises(worker["Conflict"], match="claim changed"):
+        workspace.run({})
+    assert writes == []
 
 
 def test_drain_verifies_pods_on_later_inventory_pages(git_workspace):

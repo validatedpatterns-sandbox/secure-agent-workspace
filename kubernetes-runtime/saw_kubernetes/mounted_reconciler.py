@@ -222,7 +222,12 @@ class MountedController:
         owner_data = owner.get("data", {})
         if any(obj["metadata"].get("labels", {}).get(OWNER) != self.namespace for obj in (namespace, desired)):
             fail("IdentityConflict")
-        if owner["metadata"].get("annotations", {}).get("saw.redhat.com/owner-resolution") != "resolved":
+        resolution = owner["metadata"].get("annotations", {}).get("saw.redhat.com/owner-resolution")
+        request = _json(desired["data"]["workspace.json"])
+        # The resolver keeps the verified binding when the account is disabled or absent.
+        if resolution != "resolved" and (
+                resolution not in {"disabled", "unknown"} or not owner_data
+                or not isinstance(request, dict) or request.get("desiredState") != "Stopped"):
             fail("OwnerPending")
         if owner_data.get("namespaceUID") != namespace_uid or owner_data.get("issuer") != self.config["ownerIssuer"]:
             fail("IdentityConflict")
@@ -233,7 +238,6 @@ class MountedController:
                     "subject": subject, "mode": self.config["compiler"]["mode"]}
         if state and state.get("identity") != identity:
             fail("IdentityConflict")
-        request = _json(desired["data"]["workspace.json"])
         required = {"profile", "schemaVersion", "desiredState"}
         if (not isinstance(request, dict) or not required <= request.keys()
                 or request.keys() - required - {"restartGeneration", "modelInputs"}

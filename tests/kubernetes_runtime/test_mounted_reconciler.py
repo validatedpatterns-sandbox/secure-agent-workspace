@@ -218,12 +218,15 @@ def test_multiple_writes_share_a_fresh_boundary_but_keep_race_fences(mounted, bo
     assert {name for _, name in gateway.sandboxes} == created
 
 
-def test_stop_uses_retained_plan_during_bom_or_boundary_outage(mounted):
+@pytest.mark.parametrize("resolution", ["resolved", "disabled", "unknown"])
+def test_stop_uses_retained_plan_during_bom_or_boundary_outage(mounted, resolution):
     controller, api, gateway = mounted
     controller.run_once()
     controller.run_once()
     sandbox = gateway.sandboxes[("default", "toolbox")]
     sandbox["status"]["phase"] = "SANDBOX_PHASE_READY"
+    binding = api.objects[api.base + "/configmaps/saw-owner-subject"]
+    binding["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] = resolution
     desired = api.objects[api.base + "/configmaps/saw-workspace-desired"]
     desired["data"]["workspace.json"] = json.dumps({"schemaVersion": 1, "profile": "developer", "desiredState": "Stopped"})
     desired["metadata"]["resourceVersion"] = "next"
@@ -238,6 +241,36 @@ def test_stop_uses_retained_plan_during_bom_or_boundary_outage(mounted):
                                      "stopAcknowledgement": {"namespaceUID": UID, "ownerIssuer": ISSUER,
                                                               "ownerSubject": SUBJECT, "desiredUID": "desired",
                                                               "desiredResourceVersion": "next"}}
+
+
+@pytest.mark.parametrize("resolution", ["disabled", "unknown"])
+def test_inactive_owner_cannot_start_or_stop_after_identity_replacement(mounted, resolution):
+    controller, api, gateway = mounted
+    controller.run_once()
+    calls_before = len(gateway.calls)
+    binding = api.objects[api.base + "/configmaps/saw-owner-subject"]
+    binding["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] = resolution
+    assert controller.run_once() == {"phase": "Pending", "reason": "OwnerPending"}
+    assert len(gateway.calls) == calls_before
+
+    binding["data"]["subject"] = "another-account"
+    desired = api.objects[api.base + "/configmaps/saw-workspace-desired"]
+    desired["data"]["workspace.json"] = json.dumps({"schemaVersion": 1, "profile": "developer", "desiredState": "Stopped"})
+    assert controller.run_once() == {"phase": "Pending", "reason": "IdentityConflict"}
+    assert len(gateway.calls) == calls_before
+
+
+@pytest.mark.parametrize("resolution", ["disabled", "unknown", "subject-mismatch", "lookup-error"])
+def test_unavailable_owner_cannot_stop_without_a_verified_binding(mounted, resolution):
+    controller, api, gateway = mounted
+    binding = api.objects[api.base + "/configmaps/saw-owner-subject"]
+    binding["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] = resolution
+    if resolution in {"disabled", "unknown"}:
+        del binding["data"]
+    desired = api.objects[api.base + "/configmaps/saw-workspace-desired"]
+    desired["data"]["workspace.json"] = json.dumps({"schemaVersion": 1, "profile": "developer", "desiredState": "Stopped"})
+    assert controller.run_once() == {"phase": "Pending", "reason": "OwnerPending"}
+    assert not gateway.calls
 
 
 def test_restart_stops_then_starts_the_same_sandbox_once(mounted):
@@ -265,8 +298,11 @@ def test_restart_stops_then_starts_the_same_sandbox_once(mounted):
     ]
 
 
-def test_unstarted_runtime_acknowledges_only_current_stop_intent(mounted):
+@pytest.mark.parametrize("resolution", ["resolved", "disabled", "unknown"])
+def test_unstarted_runtime_acknowledges_only_current_stop_intent(mounted, resolution):
     controller, api, gateway = mounted
+    binding = api.objects[api.base + "/configmaps/saw-owner-subject"]
+    binding["metadata"]["annotations"]["saw.redhat.com/owner-resolution"] = resolution
     desired = api.objects[api.base + "/configmaps/saw-workspace-desired"]
     desired["data"]["workspace.json"] = json.dumps({"schemaVersion": 1, "profile": "developer", "desiredState": "Stopped"})
     assert controller.run_once() == {"phase": "Stopped", "stopAcknowledgement": {

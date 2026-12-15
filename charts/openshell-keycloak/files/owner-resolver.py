@@ -151,19 +151,22 @@ class Kubernetes:
         return request(self.url + path, method, body, token, ctx=self.ctx)
 
 
-def subject_for(kc, owner):
-    users = kc("/users?exact=true&username=" + urllib.parse.quote(owner)) or []
+def subject_for(kc, owner, *, identify_disabled=False):
+    users = kc("/users?exact=true&username=" + urllib.parse.quote(owner))
+    if not isinstance(users, list) or any(not isinstance(user, dict) for user in users):
+        raise ValueError("invalid Keycloak user lookup response")
     if len(users) != 1:
         return "", "unknown" if not users else "ambiguous"
     user = users[0]
     if user.get("username") != owner:
         return "", "mismatch"
-    if user.get("enabled") is not True:
-        return "", "disabled"
+    status = "resolved" if user.get("enabled") is True else "disabled"
+    if status == "disabled" and not identify_disabled:
+        return "", status
     subject = user.get("id")
     if not isinstance(subject, str) or not SUBJECT_RE.fullmatch(subject):
         return "", "invalid-subject"
-    return subject, "resolved"
+    return subject, status
 
 
 def named_binding(current, namespace_meta, lookup, issuer):
@@ -188,10 +191,11 @@ def named_binding(current, namespace_meta, lookup, issuer):
             subject, status = lookup(namespace_meta["name"].removeprefix("saw-"))
         except (OSError, KeyError, ValueError):
             status = "lookup-error"
-    if status == "resolved":
-        if not SUBJECT_RE.fullmatch(subject) or (previous and subject != previous.get("subject")):
+    if status in {"resolved", "disabled"}:
+        if (not isinstance(subject, str) or not SUBJECT_RE.fullmatch(subject)
+                or (previous and subject != previous.get("subject"))):
             status = "subject-mismatch"
-        else:
+        elif status == "resolved":
             data = {"issuer": expected_issuer, "subject": subject, "namespaceUID": namespace_uid}
     patch = {}
     if data is not None and data != previous:
@@ -225,7 +229,7 @@ def reconcile(kube, kc, issuer=None):
         try:
             current = kube.call(path)
             if meta["labels"].get("saw.redhat.com/workspace-backend") == "upstream":
-                patch = named_binding(current, meta, lambda user: subject_for(kc, user), issuer)
+                patch = named_binding(current, meta, lambda user: subject_for(kc, user, identify_disabled=True), issuer)
                 if patch:
                     kube.call(path, "PATCH", patch)
                 continue

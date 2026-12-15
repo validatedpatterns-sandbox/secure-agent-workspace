@@ -180,6 +180,29 @@ def test_named_owner_binding_never_replaces_existing_subject():
     }}}
 
 
+@pytest.mark.parametrize(("users", "expected"), [
+    ([{"username": "alice", "enabled": False, "id": "verified-subject"}], "disabled"),
+    ([], "unknown"),
+    ([{"username": "alice", "enabled": False, "id": "replacement-subject"}], "subject-mismatch"),
+    (None, "lookup-error"),
+])
+def test_named_owner_resolution_keeps_verified_subject_and_rejects_disabled_replacement(users, expected):
+    issuer = "https://sso.test/realms/openshell"
+    current = {"metadata": {"resourceVersion": "12", "annotations": {
+        "saw.redhat.com/owner-issuer": issuer,
+        "saw.redhat.com/owner-resolution": "resolved",
+    }}, "data": {"issuer": issuer, "subject": "verified-subject", "namespaceUID": "namespace-uid"}}
+
+    def lookup(owner):
+        return resolver.subject_for(lambda _: users, owner, identify_disabled=True)
+
+    patch = resolver.named_binding(current, {"uid": "namespace-uid", "name": "saw-alice"}, lookup, issuer)
+
+    assert patch == {"metadata": {"resourceVersion": "12", "annotations": {
+        "saw.redhat.com/owner-resolution": expected,
+    }}}
+
+
 @pytest.mark.parametrize("wrong_issuer", [None, "https://different.example/realms/test"])
 def test_invalid_named_owner_issuer_marks_mismatch_and_continues(wrong_issuer):
     issuer = "https://sso.test/realms/openshell"

@@ -174,7 +174,8 @@ class Workspace:
 
     def run(self, desired):
         intake = self.scope["intake"]
-        claim = self.api("GET", f"{self.argo_cm}/{self.claim_name}")
+        claim_path = f"{self.argo_cm}/{self.claim_name}"
+        claim = self.api("GET", claim_path)
         status = self.api("GET", self.status_path)
         if not claim or not status:
             return
@@ -202,6 +203,15 @@ class Workspace:
             return
         if wanted and state.get("deletionRun", wanted[0]) != wanted[0]:
             raise Conflict("The deletion request was replaced.")
+
+        claim_prune = meta(claim).get("annotations", {}).get(PRUNE)
+        if intake == "git" and wanted:
+            observed_prune = state.get("prune", claim_prune)
+            if claim_prune not in {"true", "false"} or observed_prune not in {"true", "false"}:
+                raise Conflict("The workspace has no verified prune-on-remove setting.")
+            # The claim and the last active Git selection can sync separately.
+            if claim_prune != observed_prune or (phase != "Active" and claim_prune != "true"):
+                raise Conflict("The claim and retirement state do not authorize the same prune-on-remove action.")
 
         scope = {"intake": intake, "claim_uid": claim_uid if intake == "portal" else None}
         namespace = self.api("GET", self.ns_path)
@@ -236,7 +246,7 @@ class Workspace:
             elif desired is not None and self.owner in desired:
                 prune = "true" if desired[self.owner] else "false"
             else:
-                prune = new.get("prune", meta(claim).get("annotations", {}).get(PRUNE))
+                prune = state.get("prune", claim_prune)
             if prune not in {"true", "false"}:
                 raise Conflict("The workspace has no verified prune-on-remove setting.")
             new["prune"] = prune
@@ -251,6 +261,12 @@ class Workspace:
         if new != state:
             self.save(status, new)
             return
+
+        if intake == "git" and wanted:
+            latest_claim = meta(self.api("GET", claim_path))
+            if (latest_claim.get("uid"), latest_claim.get("resourceVersion")) != (
+                    claim_uid, meta(claim)["resourceVersion"]):
+                raise Conflict("The upstream claim changed during retirement.")
 
         actions = {
             "Draining": lambda: self.drain(namespace, scope, source, apps, runtime, old_apps, workloads),
@@ -363,18 +379,21 @@ class Workspace:
             return True
         status = self.api("GET", ns_cm + "saw-runtime-status")
         binding = self.api("GET", ns_cm + "saw-owner-subject")
-        bound = (binding or {}).get("data", {})
+        bound = (binding or {}).get("data") or {}
         namespace_uid = meta(namespace)["uid"]
+        resolution = meta(binding).get("annotations", {}).get("saw.redhat.com/owner-resolution")
+        subject = bound.get("subject")
         if (bound.get("namespaceUID") != namespace_uid or bound.get("issuer") != self.config["issuer"]
-                or meta(binding).get("annotations", {}).get("saw.redhat.com/owner-resolution") != "resolved"
-                or not bound.get("subject")):
+                or resolution not in {"resolved", "disabled", "unknown"}
+                or not isinstance(subject, str) or not re.fullmatch(r"[A-Za-z0-9._:@/-]{1,255}", subject)):
             return False
-        if scope["intake"] == "portal" and bound["subject"] != source["ownerSubject"]:
+        if scope["intake"] == "portal" and (subject, bound["issuer"]) != (
+                source["ownerSubject"], source["ownerIssuer"]):
             raise Conflict("The runtime owner differs from the authoritative claim.")
         result = json.loads((status or {}).get("data", {}).get("status.json", "{}"))
         return (meta(status).get("labels", {}).get(RUNTIME_OWNER) == self.namespace
                 and result.get("phase") == "Stopped" and result.get("stopAcknowledgement") == {
-                    "namespaceUID": namespace_uid, "ownerSubject": bound["subject"], "ownerIssuer": bound["issuer"],
+                    "namespaceUID": namespace_uid, "ownerSubject": subject, "ownerIssuer": bound["issuer"],
                     "desiredUID": meta(desired)["uid"], "desiredResourceVersion": meta(desired)["resourceVersion"],
                 })
 

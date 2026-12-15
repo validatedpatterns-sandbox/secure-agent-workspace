@@ -5,11 +5,18 @@
 {{- $portalApplications := dict -}}
 {{- if $inventory.enabled -}}
 {{- $users := dict -}}
-{{- range .Values.users -}}{{ $_ := set $users .name . -}}{{- end -}}
+{{- $apfApplications := dict -}}
+{{- range .Values.users -}}
+{{- $_ := set $users .name . -}}
+{{- if and (dig "enabled" false (.apf | default dict)) (not (hasKey $inventory.owners .name))
+    (eq (dig "deployment" "mode" "vm" (.values | default dict)) "vm") -}}
+{{- $_ := set $apfApplications (printf "%s-apf" .name) true -}}
+{{- end -}}
+{{- end -}}
 {{- range $owner, $approval := $inventory.owners }}
 {{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,17}[a-z0-9])?$" $owner))
     (hasSuffix "-gateway" $owner) (hasSuffix "-bom" $owner) (hasSuffix "-secrets" $owner)
-    (hasKey $users (printf "%s-gateway" $owner)) -}}
+    (hasKey $users (printf "%s-gateway" $owner)) (hasKey $apfApplications $owner) -}}
 {{- fail (printf "upstream workspace %q collides with another Application name" $owner) -}}
 {{- end -}}
 {{- $user := index $users $owner -}}

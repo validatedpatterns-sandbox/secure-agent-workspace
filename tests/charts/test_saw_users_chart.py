@@ -446,6 +446,26 @@ def test_apf_rejects_an_upstream_owner(tmp_path, mode):
     assert "APF is supported only for VM workspaces" in result.stderr
 
 
+@pytest.mark.parametrize("intake", ["git", "portal"])
+@pytest.mark.parametrize("apf_enabled", [False, True])
+def test_apf_application_cannot_collide_with_an_upstream_owner(tmp_path, intake, apf_enabled):
+    from test_saw_upstream_workspaces import upstream_config, workspace
+
+    config = upstream_config(intake=intake)
+    owners = config["upstreamWorkspaces"]["owners"]
+    owners["pilot-apf"] = owners.pop("pilot")
+    users = [{"name": "pilot", "apf": {"enabled": apf_enabled}}]
+    if intake == "git":
+        users.append(workspace("pilot-apf"))
+    result = render_file(tmp_path, users, config)
+
+    if apf_enabled:
+        assert result.returncode != 0
+        assert 'upstream workspace "pilot-apf" collides with another Application name' in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.ci_external
 def test_empty_global_values_are_left_out(tmp_path):
     docs = docs_from(render_file(tmp_path, [ALICE], extra={

@@ -356,6 +356,41 @@ def test_retained_identity_detects_same_name_replacement(runtime):
         reconciler.reconcile(plan, generation=1)
 
 
+def test_grant_relay_does_not_save_retained_workspace_identity(runtime, monkeypatch):
+    plan, gateway, reconciler, _ = runtime
+    workspace_id = str(uuid.uuid4())
+    gateway.workspaces["default"]["metadata"]["id"] = workspace_id
+    ready(runtime)
+    assert reconciler.store.load()["objectIDs"]["workspace//default"] == workspace_id
+    monkeypatch.setattr(reconciler.store, "save", lambda _: pytest.fail("relay rewrote retained state"))
+    gateway.calls.clear()
+
+    reconciler.grant_relay(plan, "default", "relay-sub")
+    reconciler.grant_relay(plan, "default", "relay-sub")
+
+    grants = [request for method, request in gateway.calls if method == "AddWorkspaceMember"]
+    assert [grant["principal_subject"] for grant in grants] == ["relay-sub"]
+    assert grants[0]["role"] == "WORKSPACE_ROLE_USER"
+
+
+@pytest.mark.parametrize(("metadata_change", "message"), [
+    ({"id": "replacement-id"}, "retained workspace identity"),
+    ({"deletion_time": "2026-01-01T00:00:00Z"}, "managed object is being deleted"),
+])
+def test_grant_relay_rejects_conflicting_workspace_identity(runtime, monkeypatch, metadata_change, message):
+    plan, gateway, reconciler, _ = runtime
+    ready(runtime)
+    gateway.workspaces["default"]["metadata"].update(metadata_change)
+    monkeypatch.setattr(reconciler.store, "save", lambda _: pytest.fail("relay rewrote retained state"))
+    gateway.calls.clear()
+
+    with pytest.raises(ContractError, match=message) as exc:
+        reconciler.grant_relay(plan, "default", "relay-sub")
+
+    assert exc.value.safe_reason == "IdentityConflict"
+    assert [method for method, _ in gateway.calls] == ["GetWorkspace"]
+
+
 def test_foreign_object_is_not_adopted(runtime):
     plan, gateway, reconciler, _ = runtime
     ready(runtime)

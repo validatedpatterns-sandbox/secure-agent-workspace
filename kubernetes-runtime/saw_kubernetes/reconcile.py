@@ -142,7 +142,7 @@ class Reconciler:
         # Observe on the next pass, including ALREADY_EXISTS and ambiguous
         # timeouts. Never assume the mutation response proves convergence.
 
-    def _identity(self, kind, workspace, name, obj, plan, state, default=False):
+    def _identity(self, kind, workspace, name, obj, plan, state, default=False, *, persist=True):
         meta = obj.get("metadata", {})
         labels = meta.get("labels", {})
         if meta.get("deletion_time"):
@@ -155,12 +155,13 @@ class Reconciler:
             raise ContractError("refusing to adopt an object owned by another installation",
                                 safe_reason="IdentityConflict")
         key = f"{kind}/{workspace}/{name}"
-        previous = state.setdefault("objectIDs", {}).get(key)
+        previous = state.get("objectIDs", {}).get(key)
         if previous is not None and previous != meta["id"]:
             raise ContractError("same-name replacement detected; explicit recovery is required",
                                 safe_reason="IdentityConflict")
-        state["objectIDs"][key] = meta["id"]
-        self.store.save(state)
+        if persist:
+            state.setdefault("objectIDs", {})[key] = meta["id"]
+            self.store.save(state)
 
     @staticmethod
     def _sandbox_spec_matches(actual, desired):
@@ -380,7 +381,8 @@ class Reconciler:
             active = self._get("GetWorkspace", {"name": workspace}, "workspace")
             if not identifier or not active or active.get("metadata", {}).get("id") != identifier:
                 raise ContractError("relay requires the retained workspace identity", safe_reason="IdentityConflict")
-            self._identity("workspace", "", workspace, active, plan, state, default=workspace == "default")
+            self._identity("workspace", "", workspace, active, plan, state,
+                           default=workspace == "default", persist=False)
             members = self.workspace_members(workspace)
             if (subject == plan["ownerSubject"] or members.get(plan["ownerSubject"]) != "WORKSPACE_ROLE_ADMIN"
                     or members.get(subject) not in (None, "WORKSPACE_ROLE_USER")):

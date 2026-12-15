@@ -242,16 +242,41 @@ def test_config_refuses_invalid_mode_contract(ab, tmp_path, mode, proxy, error):
 @pytest.mark.parametrize("advertises", [False, True])
 def test_direct_apf_refresh_requires_live_gateway_metadata(ab, config, fake_env, advertises):
     profiles, ws, p = small_profile(ab, refresh_strategy="oauth2_refresh_token")
-    cfg = {**direct(config), "governanceEngine": "apf"}
+    cfg = {**direct(config), "governanceEngine": "apf",
+           "refreshEgress": {"enabled": True, "allowHosts": ["oauth2.googleapis.com"]}}
     a = ab.ProfileApplier(ab.Shell(), cfg, {})
     a.catalogs["default"] = {"nvidia": {"integrate.api.nvidia.com"}}
-    credential = {"name": "api_key", "source": {"kind": "oauth2"}}
+    credential = {"name": "api_key", "env_vars": ["NVIDIA_API_KEY"], "source": {"kind": "oauth2"}}
     if advertises:
-        credential["refresh"] = {"strategy": "oauth2_refresh_token"}
+        credential["refresh"] = {"strategy": "oauth2_refresh_token", "token_url": "https://oauth2.googleapis.com/token"}
     a.catalog_details["default"] = {"nvidia": {"credentials": [credential]}}
     if advertises:
         a.preflight(profiles)
     else:
-        with pytest.raises(ab.InstallerError, match="APF does not advertise"):
+        with pytest.raises(ab.InstallerError, match="missing from governance"):
             a.preflight(profiles)
+    assert fake_env.openshell_calls() == []
+
+
+@pytest.mark.parametrize("issuer,error", [
+    ("https://oauth2.googleapis.com/token", None),
+    ("https://outside.example.test/token", "not in the VM egress allowlist"),
+    ("https://oauth2.googleapis.com:8443/token", "HTTPS on port 443"),
+    (None, "missing from governance"),
+])
+def test_direct_mode_checks_refresh_before_provider_changes(ab, config, fake_env, issuer, error):
+    profiles, _, _ = small_profile(ab, credential_secret_key="custom-key", refresh_strategy="oauth2_refresh_token")
+    cfg = direct(config)
+    cfg["refreshEgress"] = {"enabled": True, "allowHosts": ["oauth2.googleapis.com"]}
+    applier = ab.ProfileApplier(ab.Shell(), cfg, {})
+    applier.catalogs["default"] = {"nvidia": {"integrate.api.nvidia.com"}}
+    credential = {"name": "api_key", "env_vars": ["NVIDIA_API_KEY"]}
+    if issuer:
+        credential["refresh"] = {"strategy": "oauth2_refresh_token", "token_url": issuer}
+    applier.catalog_details["default"] = {"nvidia": {"credentials": [credential]}}
+    if error:
+        with pytest.raises(ab.InstallerError, match=error):
+            applier.preflight(profiles)
+    else:
+        applier.preflight(profiles)
     assert fake_env.openshell_calls() == []

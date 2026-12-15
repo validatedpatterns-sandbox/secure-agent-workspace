@@ -274,6 +274,7 @@ def test_apf_ports_only_reach_the_workspace_apf_pod():
     expected = {"podSelector": {"matchLabels": {
         "app.kubernetes.io/name": "apf", "app.kubernetes.io/instance": "saw-apf"}}}
     docs = render("--namespace", "saw-saw-test", "--set", "governance.engine=apf",
+                  "--set", "credentialProxy.enabled=false",
                   "--set-string", "governance.apf.caBundle=-----BEGIN CERTIFICATE-----fixture")
     vm = policies(docs)["saw-vm"]["spec"]
     for port in (18081, 9099):

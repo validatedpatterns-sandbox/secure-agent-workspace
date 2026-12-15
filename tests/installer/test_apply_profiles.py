@@ -584,19 +584,16 @@ def test_the_installer_never_imports_a_profile(ab, fake_env, config, profiles, c
     assert not hasattr(ab.ProfileApplier, "import_provider_profile")
 
 
-def test_credential_proxy_profile_ids_in_source_fixtures_come_from_a_file(ab, tmp_path):
-    """Unrendered source only: Helm embeds the list in the signed file."""
-    (tmp_path / "credential-proxy-profiles.json").write_text('["brave", "github"]')
-    assert ab.proxy_host_profiles(tmp_path) == {"brave", "github"}
-    assert ab.proxy_host_profiles(tmp_path / "missing") == set()
-
-
-def test_rendered_installer_uses_the_embedded_credential_proxy_profile_ids(ab, tmp_path, monkeypatch):
-    """A rendered installer ignores any file next to it: the ids are part of
-    the signed apply_bom.py (PR #202 review, 3)."""
-    (tmp_path / "credential-proxy-profiles.json").write_text('["planted"]')
-    monkeypatch.setattr(ab, "_CREDENTIAL_PROXY_PROFILES_JSON", '["brave", "github"]')
-    assert ab.proxy_host_profiles(tmp_path) == {"brave", "github"}
+@pytest.mark.parametrize("issuer,allowed,expected", [
+    ("https://oauth2.googleapis.com/token", True, None),
+    ("https://oauth2.googleapis.com/token", False, "allowlist"),
+    ("https://oauth2.googleapis.com:8443/token", True, "port 443"),
+    ("https://oauth2.googleapis.com/token?x=y", True, "without userinfo"),
+    ("https://user@oauth2.googleapis.com/token", True, "without userinfo"),
+])
+def test_direct_refresh_issuer_remains_egress_checked(ab, issuer, allowed, expected):
+    issue = ab.validate_refresh_issuer(issuer, {"enabled": True, "allowHosts": ["oauth2.googleapis.com"] if allowed else []})
+    assert issue is None if expected is None else expected in issue
 
 
 def test_verify_fails_when_openclaw_cannot_run_in_the_sandbox(ab, fake_env, config, profiles, creds):

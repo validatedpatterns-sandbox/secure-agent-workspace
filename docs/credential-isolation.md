@@ -196,6 +196,25 @@ for the release and mirror commands. The proxy CA hook creates a namespace
 CA Secret and its public ConfigMap before the VM and proxy Deployment. The
 CA ConfigMap is a required VM disk in proxy mode.
 
+The proxy reads profiles from the same governance Service as the VM gateway.
+Its ConfigMap carries bindings and an allowlist, not profile or OAuth metadata.
+The Secret's `url` can still bind a keyed custom HTTPS endpoint, and an optional
+Secret `provider` narrows a binding with multiple provider types.
+
+The proxy polls every 30 seconds and exposes `catalogRevision`, `catalogAgeSeconds`,
+and `catalogStale` on `/healthz` and `/readyz` (port 8081). It serves no keys
+before the first valid snapshot or after two minutes without a successful read.
+Validate on a fresh OpenShift cluster using the [Pattern installation
+steps](../README.md#installation) and [container enrollment](container-installation.md#pattern-and-rhdh-enablement).
+Change only the governance profile and measure from when governance starts
+serving the new revision. The VM proxy must apply the change within one poll
+plus its five-second RPC deadline, with its pod unchanged and no user-chart
+sync. Also verify a container workspace still uses native providers.
+
+Do not ship the chart cutover before APF has an authenticated, workspace-scoped
+snapshot path and Gmail refresh passes through it. The proxy must not use the
+shared interceptor for an APF workspace.
+
 Before a production rollout, verify the deployed OpenShell gateway accepts
 `https_proxy`, `proxy_ca_bundle`, and `proxy_connect_by_hostname`; that the
 supervisor accepts proxy-signed HTTP/1.1 TLS; and that OpenClaw and NemoClaw
@@ -263,9 +282,8 @@ gateway PKI and causes the same sandbox recreation.
   is refused. Configure failures stop apply; failed initial rotation is retried
   on the next apply. `oauth2.googleapis.com` must remain in `egress.allow`.
 - In proxy mode Gmail OAuth2 refresh runs in the namespace credential proxy. A binding
-  with `refresh: true` gets its token URL only from the shipped provider
-  profile, never from a Secret, Vault or the VM: a tenant-controlled URL
-  could redirect the client secret. The proxy reads `client_id`,
+  with `refresh: true` gets its token URL from the active governance catalog. The URL never
+  comes from a Secret, Vault or the VM. The proxy reads `client_id`,
   `client_secret`, and `refresh_token`, caches access tokens in memory, and
   refreshes five minutes before expiry. Material keys never get their own
   marker or binding. The VM receives only `saw-cred.gmail.access_token`.

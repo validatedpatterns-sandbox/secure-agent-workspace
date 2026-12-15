@@ -10,7 +10,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = ROOT / "charts/governance-policy/profiles"
-SAW_COPIES = ROOT / "charts/openshell-saw/files/provider-profiles"
 SAW_VALUES = ROOT / "charts/openshell-saw/values.yaml"
 POLICY_CHART = ROOT / "charts/governance-policy"
 SAW_CHART = ROOT / "charts/openshell-saw"
@@ -96,21 +95,6 @@ def test_allowlist_has_no_unexplained_reverse_drift():
     assert not unexplained, (
         "remove these hosts from charts/openshell-saw/values.yaml egress.allow or "
         "document why they are needed in ALLOW_EXCEPTIONS: " + ", ".join(sorted(unexplained)))
-
-
-@pytest.mark.ci_external
-def test_installer_profile_copies_mirror_governance_policy():
-    """The credential proxy's copy of every shipped profile (the hosts it binds
-    each key to at render time), as exact copies kept by scripts/saw-profile-catalog.py
-    (`make catalog`; the pre-commit hook and the Profile catalog workflow run
-    it). A hand-maintained subset left github and web-search out (found in
-    review)."""
-    copies = {p.name: p.read_text() for p in SAW_COPIES.glob("*.yaml")}
-    shipped = {p.name: p.read_text() for p in PROFILES.glob("*.yaml")}
-    assert set(copies) == set(shipped), "run `make catalog`"
-    for name, text in shipped.items():
-        assert copies[name] == text, f"run `make catalog` ({name} differs)"
-    assert not (SAW_COPIES / "examples").exists()
 
 
 @pytest.mark.ci_external

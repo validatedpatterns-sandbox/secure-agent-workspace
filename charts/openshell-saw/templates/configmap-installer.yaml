@@ -1,4 +1,3 @@
-{{- include "openshell-sandbox.validateRefreshEgress" . -}}
 {{- /*
 Everything the in-guest installer needs except credentials. Attached to the
 VM as a read-only disk and mounted at /run/saw/installer on every boot, so
@@ -73,20 +72,6 @@ installer and its runtime-user copy therefore remain one executable artifact.
 {{- fail "apply_bom.py must contain exactly one UI transport embedding marker" -}}
 {{- end -}}
 {{- $applyBom = replace $uiMarker (printf "_SAW_UI_LIMIT_EMBEDDED_B64 = %q" (b64enc $uiSource)) $applyBom -}}
-{{- /* The profile ids whose hosts the credential proxy binds a key to (its
-copy of the governance-policy chart's shipped profiles), embedded in the same
-signed file: a new adjacent file would change the manifest set that golden
-images' verify-bundle checks. The installer reads every profile itself from
-the gateway, which the interceptor serves. */ -}}
-{{- $proxyProfiles := list }}
-{{- range $path, $_ := .Files.Glob "files/provider-profiles/*.yaml" }}
-{{- $proxyProfiles = append $proxyProfiles (trimSuffix ".yaml" (base $path)) }}
-{{- end }}
-{{- $proxyMarker := "_CREDENTIAL_PROXY_PROFILES_JSON = \"__CREDENTIAL_PROXY_PROFILES_JSON__\"" -}}
-{{- if ne (len (regexFindAll $proxyMarker $applyBom -1)) 1 -}}
-{{- fail "apply_bom.py must contain exactly one credential-proxy profile marker" -}}
-{{- end -}}
-{{- $applyBom = replace $proxyMarker (printf "_CREDENTIAL_PROXY_PROFILES_JSON = %q" ($proxyProfiles | toJson)) $applyBom -}}
 {{- $signMode := .Values.signing.mode | default "warn" }}
 {{- if not (or (eq $signMode "off") (eq $signMode "warn") (eq $signMode "enforce")) }}
 {{- fail (printf "signing.mode must be off, warn, or enforce, got %q" $signMode) }}
@@ -162,6 +147,9 @@ the gateway, which the interceptor serves. */ -}}
               "enabled" (eq (toString $trusted.enabled) "true")
               "cidrs" ($trusted.cidrs | default (list "127.0.0.1/32" "::1/128"))
               "deviceAutoApprove" (ne (toString $trusted.deviceAutoApprove) "false"))) }}
+{{- if eq $config.credentialMode "direct" }}
+{{- $_ := set $config "refreshEgress" (dict "enabled" .Values.egress.enabled "allowHosts" (include "openshell-sandbox.egressHosts" . | fromJsonArray)) }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -425,6 +425,16 @@ def test_apf_prepares_and_enforces_per_vm(tmp_path):
     assert "governance" not in helm_values(app(docs, "saw-bob"))
 
 
+@pytest.mark.parametrize("mode", ["container", "kata"])
+@pytest.mark.parametrize("projection", [False, True])
+def test_apf_rejects_non_vm_users_with_or_without_projection(tmp_path, mode, projection):
+    user, extra = container_alice(values={"deployment": {"mode": mode}},
+                                  apf={"enabled": True, "enforce": True})
+    result = render_file(tmp_path, [user], {**extra, "projection": {"enabled": projection}})
+    assert result.returncode != 0
+    assert "APF is supported only for VM workspaces" in result.stderr
+
+
 @pytest.mark.ci_external
 def test_empty_global_values_are_left_out(tmp_path):
     docs = docs_from(render_file(tmp_path, [ALICE], extra={

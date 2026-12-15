@@ -826,11 +826,6 @@ def test_installer_configmap_ships_the_real_files(default_docs, ab):
         assert source.count(marker) == 1
         source = source.replace(marker, field+' = "'+base64.b64encode(shared).decode("ascii")+'"')
         assert "saw_"+name+".py" not in data
-    # The credential-proxy profile ids, embedded the same way (PR #202 review, 3).
-    marker = '_CREDENTIAL_PROXY_PROFILES_JSON = "__CREDENTIAL_PROXY_PROFILES_JSON__"'
-    assert source.count(marker) == 1
-    ids = sorted(p.stem for p in (CHART / "files/provider-profiles").glob("*.yaml"))
-    source = source.replace(marker, "_CREDENTIAL_PROXY_PROFILES_JSON = " + json.dumps(json.dumps(ids, separators=(",", ":"))))
     assert data["apply_bom.py"] == source
     assert data["setup-dashboard.sh"] == (CHART / "files" / "installer" / "setup-dashboard.sh").read_text()
     bom = yaml.safe_load(data["installer-bom.yaml"])
@@ -1140,10 +1135,9 @@ def test_pattern_uses_the_on_demand_ssh_key_secret():
     assert "data" not in docs[("Secret", "saw-test-ssh-pubkey")]
 
 
-# -- provider profiles (governance-policy and the installer's copies) ---------
+# -- provider profiles (governance-policy) ------------------------------------
 
 GOVERNANCE_PROFILES = ROOT / "charts" / "governance-policy" / "profiles"
-SAW_PROFILES = CHART / "files" / "provider-profiles"
 
 
 @pytest.mark.ci_external
@@ -1161,7 +1155,7 @@ def test_governance_profiles_carry_their_id():
 def test_every_profile_names_its_binaries():
     """OpenShell 0.1.x: a profile whose endpoints list no binaries allows
     nothing, and removed fields (provider_type) must not linger."""
-    for path in sorted(GOVERNANCE_PROFILES.glob("*.yaml")) + sorted(SAW_PROFILES.glob("*.yaml")):
+    for path in sorted(GOVERNANCE_PROFILES.glob("*.yaml")):
         doc = yaml.safe_load(path.read_text())
         assert "provider_type" not in doc, path.name
         if doc.get("endpoints"):
@@ -1196,22 +1190,6 @@ def test_governance_policy_configmap_ships_tool_actions():
     assert policy["data"]["tool-actions.yaml"] == (
         ROOT / "charts" / "governance-policy" / "tool-actions.yaml").read_text()
     assert "policy.yaml" in policy["data"]
-
-
-def test_the_signed_installer_embeds_the_credential_proxy_profile_ids(default_docs):
-    """The installer reads every profile from the gateway (the interceptor's
-    catalog). The ids the credential proxy binds by host are embedded in the
-    signed apply_bom.py, not shipped as a new file: golden images' verifier
-    checks a fixed set of files (PR #202 review, 3)."""
-    import ast
-    data = installer_data(default_docs)
-    assert not any(key.startswith("provider-profile-") for key in data)
-    assert "credential-proxy-profiles.json" not in data
-    tree = ast.parse(data["apply_bom.py"])
-    embedded, = [node.value.value for node in tree.body if isinstance(node, ast.Assign)
-                 and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["_CREDENTIAL_PROXY_PROFILES_JSON"]]
-    shipped = {p.stem for p in (ROOT / "charts/governance-policy/profiles").glob("*.yaml")}
-    assert set(json.loads(embedded)) == shipped
 
 
 def test_the_installer_manifest_set_is_what_golden_images_verify(default_docs):

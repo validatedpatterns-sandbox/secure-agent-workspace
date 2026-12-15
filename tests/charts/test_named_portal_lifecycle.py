@@ -52,6 +52,7 @@ def test_named_forms_work_without_a_legacy_site(tmp_path, mode):
         assert current["id"] == "workspace-version"
         selector = "&workspace=" if name.startswith("delete") else "&user=" if name.endswith("for-user") else ""
         assert current["input"]["path"].startswith("/proxy/saw-status/workspace?reference=1" + selector)
+        assert ("&retirement=1" in current["input"]["path"]) is (name == "delete-workspace-for-user")
         request = next(step for step in later if step["id"] == "request")
         assert "workspaceVersion" in request["input"]["body"]["stringData"]
         if name == "set-workspace-state":

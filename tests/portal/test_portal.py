@@ -717,8 +717,14 @@ def world(portal, monkeypatch, tmp_path):
     monkeypatch.setenv("KEYCLOAK_REALM", "test")
     monkeypatch.setenv("KEYCLOAK_CLIENT_ID", "directory-test")
     monkeypatch.setenv("KEYCLOAK_SECRET_FILE", str(tmp_path / "directory-secret"))
-    monkeypatch.setattr(portal, "keycloak_user_ids", lambda *args, **kwargs: {
-        "alice": "478fdd1f-8db9-41e8-97ad-b563215c89e9"})
+    class Directory:
+        def call(self, method, path):
+            if path == "/users?exact=true&username=alice":
+                return [{"username": "alice", "enabled": True,
+                         "id": "478fdd1f-8db9-41e8-97ad-b563215c89e9"}]
+            return []
+
+    monkeypatch.setattr(portal, "keycloak_admin", lambda *args, **kwargs: Directory())
     yield fake, Tokens(auth, scaffolder)
     server.shutdown()
 
@@ -1742,6 +1748,105 @@ def test_status_of_another_users_workspace_is_for_admins(status_call, monkeypatc
     assert get("/status/workspace?user=alice", user="bob")[0] == 403
     code, body = get("/status/workspace?user=alice", user="admin")
     assert code == 200 and body["user"] == "alice" and body["phase"] == "registered"
+
+
+@pytest.mark.parametrize("case", [
+    "enabled", "owner", "disabled", "missing", "reassigned", "reassigned-disabled", "ambiguous", "invalid-response",
+    "wrong-name", "unavailable", "wrong-claim", "mutable-claim", "missing-claim", "wrong-registry-owner",
+    "wrong-admin", "disabled-admin",
+])
+def test_named_admin_retirement_uses_the_retained_owner_claim(portal, world, status_call, monkeypatch, case):
+    fake, get = status_call
+    tokens = world[1]
+    issuer = "https://directory.test/realms/test"
+    subject = "478fdd1f-8db9-41e8-97ad-b563215c89e9"
+    admin = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
+    replacement = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
+    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm", "container"]')
+    monkeypatch.setenv("PORTAL_ADMINS", "admin")
+    monkeypatch.setenv("SAW_PORTAL_ADMIN_SUBJECTS", json.dumps({"admin": admin}))
+    entry = portal.registry_entry("alice", "data-science", mode="container")
+    entry.update(backend="upstream", ownerIssuer=issuer, ownerSubject=subject, desiredState="Stopped")
+    fake.objects[REGISTRY] = {"metadata": {"uid": "registry", "resourceVersion": "17",
+                                           "labels": {portal.WORKSPACE_LABEL: "true",
+                                                      "openshell.pattern/owner": "alice"}},
+                              "data": {"user.json": json.dumps(entry)}}
+    claim = portal.named_claim(portal.kube(), "alice", fake.objects[REGISTRY], create=True)
+    claim_path = portal.named_object("claim", "alice")
+    if case == "missing-claim":
+        del fake.objects[claim_path]
+    elif case == "wrong-claim":
+        fake.objects[claim_path]["data"]["registryUID"] = "other-registry"
+    elif case == "mutable-claim":
+        fake.objects[claim_path]["immutable"] = False
+    elif case == "wrong-registry-owner":
+        fake.objects[REGISTRY]["metadata"]["labels"]["openshell.pattern/owner"] = "bob"
+
+    class Directory:
+        def call(self, method, path):
+            assert method == "GET"
+            if path == "/users?exact=true&username=admin":
+                return [{"username": "admin", "enabled": case != "disabled-admin",
+                         "id": replacement if case == "wrong-admin" else admin}]
+            assert path == "/users?exact=true&username=alice"
+            if case == "unavailable":
+                raise portal.HttpError(503, "directory unavailable")
+            account = {"username": "bob" if case == "wrong-name" else "alice",
+                       "enabled": case not in {"disabled", "reassigned-disabled"},
+                       "id": replacement if case.startswith("reassigned") else subject}
+            if case == "missing":
+                return []
+            if case == "invalid-response":
+                return None
+            if case == "ambiguous":
+                return [account, {**account, "id": replacement}]
+            return [account]
+
+    def directory(url, realm, client_id, secret, insecure=False):
+        assert (url, realm, client_id, secret) == (
+            "https://directory.test", "test", "directory-test", "synthetic-directory-client")
+        assert insecure is False
+        return Directory()
+
+    monkeypatch.setattr(portal, "keycloak_admin", directory)
+    workspace = "component:default/saw-alice"
+    reference = f"/status/workspace?reference=1&workspace={workspace}"
+    retirement = reference + "&retirement=1"
+
+    def submit(caller, action="delete", version="17", **data):
+        fake.request("saw-req-2", {"action": action, "token": tokens.token(sub=f"user:default/{caller}"),
+                                   "workspace": workspace, "workspaceVersion": version, **data})
+        return portal.main([action, "saw-req-2"])
+
+    permitted = case in {"enabled", "owner", "disabled", "missing"}
+    code, body = get(retirement, user="admin")
+    if permitted:
+        assert (code, body) == (200, {"workspaceVersion": "17"})
+    else:
+        assert code in (403, 502) and "workspaceVersion" not in body
+    assert get(retirement, user="bob")[0] == 403
+    assert get(retirement, user="alice")[0] == 403
+    assert submit("bob") == 1
+    if not permitted:
+        assert submit("admin") == 1
+        assert not portal.is_deleting(fake.objects[REGISTRY])
+        return
+
+    assert submit("admin", version="16") == 1
+    assert submit("admin", action="create", forUser="alice", runtimeAction="start") == 1
+    if case in {"disabled", "missing"}:
+        assert get(reference, user="admin")[0] != 200
+        assert submit("alice", action="create", runtimeAction="start") == 1
+        assert submit("alice") == 1
+    assert not portal.is_deleting(fake.objects[REGISTRY])
+    if case == "owner":
+        assert get(reference, user="alice") == (200, body)
+    caller = "alice" if case == "owner" else "admin"
+    assert submit(caller, version=body["workspaceVersion"]) == 0
+    marker = fake.objects[REGISTRY]
+    assert portal.is_deleting(marker)
+    assert marker["metadata"]["annotations"][portal.DELETION_ANNOTATION] == "fixture-registration"
+    assert portal.read_entry(marker) == entry and fake.objects[claim_path] == claim
 
 
 def test_the_realm_users_come_from_the_keycloak_group(portal, tmp_path, monkeypatch):

@@ -334,6 +334,9 @@ dependency and its credential fields shared by all deployment branches. */ -}}
 {{- $query = printf "%s&user=${{ parameters.forUser }}" $query -}}
 {{- else if hasPrefix "delete-saw-workspace" $name -}}
 {{- $query = printf "%s&workspace=${{ parameters.workspace }}" $query -}}
+{{- if eq $name "delete-saw-workspace-for-user" -}}
+{{- $query = printf "%s&retirement=1" $query -}}
+{{- end -}}
 {{- end -}}
 {{- $step := dict "id" "workspace-version" "name" "Verify the current workspace"
     "action" "http:backstage:request" "input" (dict "method" "GET"

@@ -1348,18 +1348,25 @@ def keycloak_group_members(url, realm, client_id, secret, group, insecure=False)
         first += 100
 
 
-def keycloak_user_ids(url, realm, client_id, secret, names, insecure=False):
-    """{user name: Keycloak user id} for the names the realm has. The id is
-    the `sub` of the user's tokens, which OpenShell knows them by."""
+def keycloak_user_ids(url, realm, client_id, secret, names, insecure=False, *, include_disabled=False):
+    """Return the realm's exact username to subject mappings for enabled users.
+
+    A retirement lookup includes disabled accounts and accepts only an empty
+    result as proof that an account is absent.
+    """
     kc = keycloak_admin(url, realm, client_id, secret, insecure)
     out = {}
     for name in names:
-        users = kc.call("GET", "/users?exact=true&username="
-                        + urllib.parse.quote(name)) or []
-        if len(users) == 1 and users[0].get("username") == name and users[0].get("enabled") is True:
-            subject = users[0].get("id")
-            if isinstance(subject, str) and subject:
+        users = kc.call("GET", "/users?exact=true&username=" + urllib.parse.quote(name))
+        if isinstance(users, list) and len(users) == 1 and isinstance(users[0], dict):
+            account = users[0]
+            subject, enabled = account.get("id"), account.get("enabled")
+            if (account.get("username") == name and isinstance(subject, str) and subject
+                    and (enabled is True or (include_disabled and enabled is False))):
                 out[name] = subject
+                continue
+        if include_disabled and users != []:
+            raise PortalError("The current workspace owner could not be verified.")
     return out
 
 
@@ -1844,7 +1851,10 @@ def named_claim(k8s, user, registry, *, create=False):
     return existing
 
 
-def current_named_subject(user, issuer):
+NAMED_SUBJECT_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def current_named_subject(user, issuer, *, allow_offboarded=False):
     realm = env("KEYCLOAK_REALM")
     url = env("KEYCLOAK_URL").rstrip("/")
     if issuer != f"{url}/realms/{realm}":
@@ -1852,15 +1862,32 @@ def current_named_subject(user, issuer):
     try:
         client_secret = _Path(env("KEYCLOAK_SECRET_FILE")).read_text().strip()
         subject = keycloak_user_ids(url, realm, env("KEYCLOAK_CLIENT_ID"), client_secret,
-                                    [user], insecure=False).get(user)
+                                    [user], insecure=False, include_disabled=allow_offboarded).get(user)
     except (OSError, ValueError, KeyError) as exc:
         raise PortalError("The current workspace owner could not be verified.") from exc
-    if not subject or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", subject):
+    if allow_offboarded and subject is None:
+        return None
+    if not subject or not NAMED_SUBJECT_RE.fullmatch(subject):
         raise PortalError("The current workspace owner could not be verified.")
     return subject
 
 
-def handle_named(k8s, ns, user, action, data, cm, approval, catalog):
+def check_named_retirement(k8s, user, marker, caller):
+    entry = read_entry(marker)
+    issuer, retained = entry.get("ownerIssuer"), entry.get("ownerSubject")
+    pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
+    if caller not in admins() or current_named_subject(caller, issuer) != pins.get(caller):
+        raise PortalError("The workspace administrator binding has changed.")
+    if (entry.get("name") != user or marker["metadata"].get("labels", {}).get("openshell.pattern/owner") != user
+            or not isinstance(retained, str) or not NAMED_SUBJECT_RE.fullmatch(retained)):
+        raise PortalError("The retained workspace owner is invalid.")
+    named_claim(k8s, user, marker)
+    subject = current_named_subject(user, issuer, allow_offboarded=True)
+    if subject is not None and subject != retained:
+        raise PortalError("The current owner does not match the workspace binding.")
+
+
+def handle_named(k8s, ns, user, action, data, cm, approval, catalog, *, retiring_admin=None):
     meta = cm["metadata"] if cm else {}
     entry = read_entry(cm)
     recorded = entry.get("backend") == "upstream"
@@ -1872,15 +1899,20 @@ def handle_named(k8s, ns, user, action, data, cm, approval, catalog):
     if (data.get("workspaceVersion") or "") != expected_version:
         raise PortalError("The request does not match the current workspace version.")
     issuer = entry.get("ownerIssuer") if recorded else approval["issuer"]
-    subject = current_named_subject(user, issuer)
-    if recorded and entry["ownerSubject"] != subject:
-        raise PortalError("The current owner does not match the workspace binding.")
+    if action == "delete" and retiring_admin:
+        check_named_retirement(k8s, user, cm, retiring_admin)
+    else:
+        subject = current_named_subject(user, issuer)
+        if recorded and entry["ownerSubject"] != subject:
+            raise PortalError("The current owner does not match the workspace binding.")
+    check_credential_writer(k8s, ns, cm)
     if (cm and is_deleting(cm)) and action != "delete":
         raise PortalError("This workspace is being removed.")
     registry = f"/api/v1/namespaces/{ns}/configmaps"
     name = f"saw-ws-{user}"
     if action == "delete":
-        named_claim(k8s, user, cm)
+        if not retiring_admin:
+            named_claim(k8s, user, cm)
         # The retirement reconciler owns teardown and publishes its completion.
         meta.setdefault("annotations", {}).setdefault(DELETION_ANNOTATION, pipeline_run())
         meta.setdefault("labels", {})[DELETING_LABEL] = "true"
@@ -2126,11 +2158,11 @@ def handle(action, request_name):
         if named or (approval and approval["intake"] == "portal" and cm is None):
             if caller != user and "runtimeAction" in data:
                 raise PortalError("Only the workspace owner may change its running state.")
-            if caller != user:
+            retiring_admin = caller if caller != user and action == "delete" else None
+            if caller != user and not retiring_admin:
                 pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
                 check_container_identity(caller, {"subject": pins.get(caller)})
-            check_credential_writer(k8s, ns, cm)
-            handle_named(k8s, ns, user, action, data, cm, approval, catalog)
+            handle_named(k8s, ns, user, action, data, cm, approval, catalog, retiring_admin=retiring_admin)
             write_result(user)
             k8s.call("DELETE", path, ok404=True)
             return
@@ -2614,6 +2646,7 @@ def serve():
         def _status(self, url):
             """GET /status/run/<pipelinerun>[?wait=S][&assert=1]
             GET /status/workspace[?for=<stage>&wait=S][&assert=ready][&user=<u>, admins]
+            GET /status/workspace?reference=1&retirement=1&workspace=saw-<u> (admins)
 
             For the caller named by the Backstage token in X-Saw-Token. wait
             holds the answer until the run ends / the stage is reached / it
@@ -2652,6 +2685,10 @@ def serve():
                         who = workspace_user(arg("workspace")) if arg("workspace") else arg("user") or caller
                     except PortalError as exc:
                         return self._send(400, {"error": str(exc)})
+                    reference = bool(arg("reference"))
+                    retirement = reference and arg("retirement") == "1"
+                    if retirement and caller not in admins():
+                        return self._send(403, {"error": "Workspace retirement lookup requires an administrator"})
                     if who != caller and caller not in admins():
                         return self._send(403, {"error": f"{caller} may only see their own workspace"})
                     try:
@@ -2660,7 +2697,15 @@ def serve():
                         return self._send(400, {"error": str(exc)})
                     marker = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{who}", ok404=True)
                     entry = read_entry(marker)
-                    if entry.get("backend") == "upstream":
+                    named = entry.get("backend") == "upstream"
+                    if named and retirement:
+                        try:
+                            check_named_retirement(k8s, who, marker, caller)
+                        except HttpError:
+                            raise
+                        except PortalError as exc:
+                            return self._send(403, {"error": str(exc)})
+                    elif named:
                         issuer = entry["ownerIssuer"]
                         if current_named_subject(who, issuer) != entry["ownerSubject"]:
                             return self._send(403, {"error": "The workspace owner binding has changed"})
@@ -2668,8 +2713,8 @@ def serve():
                             pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
                             if current_named_subject(caller, issuer) != pins.get(caller):
                                 return self._send(403, {"error": "The workspace administrator binding has changed"})
-                    if arg("reference"):
-                        version = marker["metadata"]["resourceVersion"] if entry.get("backend") == "upstream" else ""
+                    if reference:
+                        version = marker["metadata"]["resourceVersion"] if named else ""
                         return self._send(200, {"workspaceVersion": version})
                     body = wait_for(lambda: workspace_status(k8s, who, catalog, ns, argo_ns, domain),
                                     lambda st: st["failed"] or reached(st), wait)

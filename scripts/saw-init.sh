@@ -10,8 +10,9 @@
 #     enable it (unsupported override), never a failure;
 #   - the AdminNetworkPolicy API (workspace network isolation, all modes);
 #   - for container or Kata users: OVN-Kubernetes,
-#     ValidatingAdmissionPolicy and a pullable runtime image; with auditReceipts,
-#     also a shared-filesystem (ReadWriteMany) StorageClass (offers to create one);
+#     ValidatingAdmissionPolicy and a pullable runtime image; auditReceipts and
+#     approved upstream profiles with gate slots also require a ReadWriteMany
+#     StorageClass;
 #   - StorageClass saw-shared, a copy of the shared-filesystem class: the fixed
 #     name the container charts use, so no class name goes into Git.
 #
@@ -45,7 +46,7 @@ fi
 # Users and the runtime image from the same files the pattern reads.
 # SAW_USERS_VALUES_FILE may name either file, so read users and defaults from
 # all of them.
-read -r container_users vm_needed image receipts upstream_image upstream_users legacy_container < <(python3 - "${root}/charts/saw-users/values.yaml" "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
+read -r container_users vm_needed image receipts upstream_image upstream_users legacy_container upstream_shared_class < <(python3 - "${root}/charts/saw-users/values.yaml" "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
 import sys, yaml
 
 def read_values(path):
@@ -55,15 +56,16 @@ def read_values(path):
     except FileNotFoundError:
         return {}
 
-names, image, seen, users, vm, receipts = [], "", set(), 0, False, False
-upstream = {}
-upstream_image = ""
-chart_upstream = read_values(sys.argv[1]).get("upstreamWorkspaces") or {}
-for path in sys.argv[2:]:
-    if path in seen:
-        continue
-    seen.add(path)
-    doc = read_values(path)
+def merge_values(base, override):
+    result = dict(base)
+    for key, value in override.items():
+        previous = result.get(key)
+        result[key] = merge_values(previous, value) if isinstance(previous, dict) and isinstance(value, dict) else value
+    return result
+
+names, image, users, vm, receipts = [], "", 0, False, False
+docs = {path: read_values(path) for path in dict.fromkeys(sys.argv[2:])}
+for doc in docs.values():
     for u in doc.get("users") or []:
         users += 1
         mode = ((u.get("values") or {}).get("deployment") or {}).get("mode")
@@ -75,16 +77,33 @@ for path in sys.argv[2:]:
     image = image or ((doc.get("containerDefaults") or {}).get("automaticEnrollment") or {}).get("image", "")
     sites = [doc.get("containerDefaults") or {}] + list((doc.get("containerSites") or {}).values())
     receipts = receipts or any(isinstance(s, dict) and s.get("auditReceipts") is True for s in sites)
-    pilot = doc.get("upstreamWorkspaces") or {}
-    if pilot.get("enabled") is True:
-        upstream.update(pilot.get("owners") or {})
-        upstream_image = (pilot.get("site") or {}).get("reconcilerImage", "") or upstream_image
-legacy = [name for name in names if name not in upstream]
-selected = [name for name, v in upstream.items() if v.get("mode") in ("container", "kata")]
-print(",".join(dict.fromkeys(names + selected)) or "-", "yes" if vm or not users else "no",
-      image or "-", "yes" if receipts else "no", upstream_image or chart_upstream.get("defaultReconcilerImage") or "-",
-      ",".join(selected) or "-",
-      "yes" if legacy else "no")
+
+# The pattern overlays the user values on the Container/Kata site defaults.
+upstream = read_values(sys.argv[1]).get("upstreamWorkspaces") or {}
+for path in dict.fromkeys(reversed(sys.argv[2:])):
+    doc = docs[path]
+    if "upstreamWorkspaces" in doc:
+        override = doc["upstreamWorkspaces"]
+        upstream = merge_values(upstream, override) if override is not None else {}
+site = upstream.get("site") or {}
+owners = (upstream.get("owners") or {}) if upstream.get("enabled") else {}
+legacy = [name for name in names if name not in owners]
+selected = {name: approval for name, approval in owners.items()
+            if approval and approval.get("mode") in ("container", "kata")
+            and approval.get("intake") in ("git", "portal")}
+profiles = site.get("profiles") or {}
+shared_class = ""
+for approval in selected.values():
+    profile = profiles.get(approval.get("profile")) or {}
+    slots = profile.get("slots") or {}
+    # The companion chart enables a gate unless toString(toolGate) is "false".
+    if any(slot.get("toolGate") is not False and slot.get("toolGate") != "false" for slot in slots.values()):
+        shared_class = (site.get("storage") or {}).get("sharedClass") or "saw-shared"
+        break
+print(",".join(dict.fromkeys(names + list(selected))) or "-", "yes" if vm or not users else "no",
+      image or "-", "yes" if receipts else "no",
+      site.get("reconcilerImage") or upstream.get("defaultReconcilerImage") or "-",
+      ",".join(selected) or "-", "yes" if legacy else "no", shared_class)
 EOF
 )
 
@@ -157,10 +176,14 @@ oc api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
   | grep -q '^validatingadmissionpolicies' \
   && ok "ValidatingAdmissionPolicy API" || fail "ValidatingAdmissionPolicy API is missing"
 
-# A shared filesystem is only needed for signed audit receipts (auditReceipts).
-if [ "$receipts" = yes ]; then
-  if "${script_dir}/shared-storage.sh"; then :; else failed=1; fi
-else
+# Gates use the class from the upstream site. Legacy audit receipts still
+# require saw-shared even when an upstream site names a different class.
+if [ -n "$upstream_shared_class" ]; then
+  "${script_dir}/shared-storage.sh" --require-class "$upstream_shared_class" || failed=1
+fi
+if [ "$receipts" = yes ] && [ "$upstream_shared_class" != saw-shared ]; then
+  "${script_dir}/shared-storage.sh" || failed=1
+elif [ -z "$upstream_shared_class" ]; then
   "${script_dir}/shared-storage.sh" --classes-only || true
 fi
 

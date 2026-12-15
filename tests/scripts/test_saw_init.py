@@ -25,7 +25,7 @@ def stub(path, body):
     path.chmod(0o755)
 
 
-def run(tmp_path, users, oidc_exit=0, defaults="containerDefaults: {}\n", storage_exit=0, **extra):
+def run(tmp_path, users, oidc_exit=0, defaults="containerDefaults: {}\n", storage_exit=0, user_values=None, **extra):
     repo = tmp_path / "repo"
     scripts = repo / "scripts"
     scripts.mkdir(parents=True)
@@ -43,6 +43,9 @@ def run(tmp_path, users, oidc_exit=0, defaults="containerDefaults: {}\n", storag
     users_file.write_text("users:\n" + "".join(
         f"  - name: {name}\n    values: {{deployment: {{mode: {mode}}}}}\n" for name, mode in users) if users
         else "users: []\n")
+    if user_values:
+        with users_file.open("a") as values:
+            yaml.safe_dump(user_values, values)
     (repo / "overrides/saw-container.yaml").write_text(defaults)
     chart_values = repo / "charts/saw-users/values.yaml"
     chart_values.parent.mkdir(parents=True)
@@ -102,6 +105,53 @@ def test_receipts_require_a_shared_filesystem(tmp_path):
     result, calls = run(tmp_path, [("alice", "container")], defaults=receipts, storage_exit=1)
     assert result.returncode != 0
     assert "shared-storage.sh" in calls and "--classes-only" not in calls
+
+
+@pytest.mark.parametrize(("mode", "intake", "configured_class", "required_class"), [
+    ("container", "git", "", "saw-shared"),
+    ("kata", "portal", "gate-rwx", "gate-rwx"),
+])
+def test_approved_gates_require_shared_storage_without_receipts(tmp_path, mode, intake, configured_class, required_class):
+    defaults = yaml.safe_dump({
+        "containerDefaults": {"auditReceipts": False},
+        "upstreamWorkspaces": {
+            "enabled": True,
+            "owners": {"pilot": {"intake": intake, "mode": mode, "profile": "data-science"}},
+            "site": {"profiles": {"data-science": {"slots": {"default/notebook": {}}}},
+                     "storage": {"sharedClass": configured_class}},
+        },
+    })
+    users = [("pilot", mode)] if intake == "git" else []
+    result, calls = run(tmp_path, users, defaults=defaults, storage_exit=1)
+    assert result.returncode == 1
+    assert calls[-3:] == ["shared-storage.sh", "--require-class", required_class]
+    assert "SAW init: ready" not in result.stdout
+
+
+@pytest.mark.parametrize("tool_gate", [False, "false", "False"])
+def test_gate_check_uses_effective_profile_and_class_overrides(tmp_path, tool_gate):
+    defaults = yaml.safe_dump({"upstreamWorkspaces": {
+        "enabled": True,
+        "site": {
+            "profiles": {
+                "selected": {"slots": {"default/notebook": {"toolGate": True}}},
+                "unselected": {"slots": {"default/notebook": {}}},
+            },
+            "storage": {"sharedClass": "default-rwx"},
+        },
+    }})
+    user_values = {"upstreamWorkspaces": {
+        "owners": {"pilot": {"intake": "git", "mode": "container", "profile": "selected"}},
+        "site": {"profiles": {"selected": {"slots": {"default/notebook": {"toolGate": tool_gate}}}},
+                 "storage": {"sharedClass": "override-rwx"}},
+    }}
+    result, calls = run(tmp_path, [("pilot", "container")], defaults=defaults, user_values=user_values, storage_exit=1)
+    if tool_gate == "False":
+        assert result.returncode == 1
+        assert calls[-3:] == ["shared-storage.sh", "--require-class", "override-rwx"]
+    else:
+        assert result.returncode == 0, result.stderr
+        assert calls[-2:] == ["shared-storage.sh", "--classes-only"]
 
 
 @pytest.mark.parametrize(("override", "succeeds"), [(None, True), ("", True), ("ghcr.io/example/runtime:latest", False)])

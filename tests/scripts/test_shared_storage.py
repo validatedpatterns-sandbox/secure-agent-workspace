@@ -71,6 +71,7 @@ def copies(tmp_path, items, *args):
     oc.write_text(f"""#!/usr/bin/env bash
 case "$*" in
   "get storageclass -o json") cat {tmp_path}/classes.json ;;
+  "get storageclass/"*) jq -r .provisioner {tmp_path}/${{2#*/}}.json 2>/dev/null || true ;;
   "get storageclass "*" -o json") cat {tmp_path}/$3.json ;;
   "get storageclass "*) [ -f {tmp_path}/$3.json ] ;;
   "create -f -") cat >> {created}; echo --- >> {created} ;;
@@ -114,3 +115,38 @@ def test_classes_only_creates_the_copy_only_where_the_cluster_can_back_it(tmp_pa
     assert result.returncode == 0, result.stderr
     assert [m["metadata"]["name"] for m in made] == (["saw-shared"] if CEPHFS in items else [])
     assert not result.stderr
+
+
+def test_the_default_gate_class_is_prepared_when_needed(tmp_path):
+    result, made = copies(tmp_path, [CEPHFS], "--require-class", "saw-shared")
+    assert result.returncode == 0, result.stderr
+    assert [item["metadata"]["name"] for item in made] == ["saw-shared"]
+
+
+def test_the_default_gate_class_requires_shared_filesystem_storage(tmp_path):
+    result, made = copies(tmp_path, [RBD], "--require-class", "saw-shared")
+    assert result.returncode == 1
+    assert "no shared-filesystem (ReadWriteMany) StorageClass" in result.stderr
+    assert made == []
+
+
+def test_a_missing_custom_gate_class_fails_even_when_another_class_is_available(tmp_path):
+    result, made = copies(tmp_path, [CEPHFS], "--require-class", "gate-rwx")
+    assert result.returncode == 1
+    assert "upstream gate StorageClass gate-rwx is missing" in result.stderr
+    assert made == []
+
+
+def test_a_gate_class_with_a_known_block_provisioner_is_rejected(tmp_path):
+    result, made = copies(tmp_path, [CEPHFS, RBD], "--require-class", "rbd")
+    assert result.returncode == 1
+    assert "rbd.csi.ceph.com, which cannot provide ReadWriteMany filesystem volumes" in result.stderr
+    assert made == []
+
+
+def test_an_explicit_vendor_gate_class_is_accepted_when_present(tmp_path):
+    vendor_class = {"metadata": {"name": "gate-rwx"}, "provisioner": "example.com/filesystem"}
+    result, made = copies(tmp_path, [vendor_class], "--require-class", "gate-rwx")
+    assert result.returncode == 0, result.stderr
+    assert "upstream gate StorageClass gate-rwx exists" in result.stdout
+    assert made == []

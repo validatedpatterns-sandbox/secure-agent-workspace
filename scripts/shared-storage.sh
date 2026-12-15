@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Ensure a shared-filesystem (ReadWriteMany) StorageClass for container workspaces.
 #
-# The audit exchange volume is mounted by several Pods at once, so it needs a
-# ReadWriteMany class (CephFS, NFS, EFS, ...). Block classes such as EBS
-# (gp3-csi) cannot serve it. This script:
+# The audit exchange and upstream gate volumes are mounted by several Pods at
+# once, so they need a ReadWriteMany class (CephFS, NFS, EFS, ...). Block classes
+# such as EBS (gp3-csi) cannot serve them. This script:
 #   - a known shared-filesystem class exists -> continue
 #   - otherwise, by SAW_SHARED_STORAGE:
 #       unset / none  -> print the options and fail (nothing is created)
@@ -23,6 +23,8 @@
 # volumes use the cluster's default class). An existing saw-shared is kept.
 # --classes-only creates just the copy, and only when the cluster can back it
 # (make saw-init uses it before any container user exists).
+# --require-class NAME checks an upstream gate's exact class. It can prepare a
+# missing saw-shared via the normal setup path. Other names are site-managed.
 #
 # Env: SAW_SHARED_STORAGE, SAW_EFS_STORAGECLASS (saw-efs), SAW_NFS_STORAGECLASS
 #      (saw-nfs), SAW_NFS_NAMESPACE (saw-nfs), SAW_NFS_SIZE (20Gi),
@@ -38,6 +40,32 @@ CLASSES_ONLY=0
 [ "${1:-}" = --classes-only ] && CLASSES_ONLY=1
 
 err() { echo "$@" >&2; }
+if [ "${1:-}" = --require-class ]; then
+  required_class="${2:?name the required StorageClass}"
+  if ! provisioner="$(oc get "storageclass/${required_class}" --ignore-not-found -o jsonpath='{.provisioner}')"; then
+    err "  FAIL  could not check upstream gate StorageClass ${required_class}"
+    exit 1
+  fi
+  case "$provisioner" in
+    "")
+      if [ "$required_class" != saw-shared ]; then
+        err "  FAIL  upstream gate StorageClass ${required_class} is missing; provide the ReadWriteMany class configured in upstreamWorkspaces.site.storage.sharedClass"
+        exit 1
+      fi
+      ;;
+    ebs.csi.aws.com|kubernetes.io/aws-ebs|rbd.csi.ceph.com|*.rbd.csi.ceph.com)
+      err "  FAIL  upstream gate StorageClass ${required_class} uses ${provisioner}, which cannot provide ReadWriteMany filesystem volumes"
+      exit 1
+      ;;
+    *)
+      # StorageClasses do not advertise access modes; the site qualifies its
+      # existing provisioner and filesystem for RWX.
+      echo "  ok    upstream gate StorageClass ${required_class} exists"
+      exit 0
+      ;;
+  esac
+fi
+
 interactive() { [ -t 0 ] && [ -t 1 ]; }
 ask_yes() {
   [ "${SAW_STORAGE_ASSUME_YES:-0}" = 1 ] && return 0

@@ -43,7 +43,9 @@ and set deliberate precedence for any policy that can affect the same traffic.
 The pilot reads `upstreamWorkspaces.site.storage` for explicit classes. Use
 `gatewayClass` for the gateway's SQLite volume, `reconcilerClass` for the
 controller ledger, `workspaceClass` for sandbox data and local audit, and
-`sharedClass` for the read-only sandbox gate backed by a shared volume. Empty
+`sharedClass` for the read-only sandbox gate backed by a ReadWriteMany volume.
+When an approved profile has a gated slot, `make saw-init` requires that exact
+StorageClass. An empty `sharedClass` uses `saw-shared`. Empty
 RWO class settings use the cluster default. The relay identity runs before
 slot PVCs, and the PVCs and first consumers share an Argo sync wave so that
 `WaitForFirstConsumer` can bind them.

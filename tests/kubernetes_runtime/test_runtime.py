@@ -64,7 +64,49 @@ def test_compiler_is_deterministic_and_uses_stock_driver_envelope(source):
         "claim_name": "workspace-toolbox", "read_only": False}
     assert driver["containers"]["agent"]["volume_mounts"] == [
         {"name": "saw-workspace", "mount_path": "/sandbox/workspace", "read_only": False}]
+    assert driver["containers"]["agent"]["resources"] == {
+        "requests": {"cpu": "500m", "memory": "1Gi"},
+        "limits": {"cpu": "2", "memory": "4Gi"},
+    }
     assert first["claims"] == [{"name": "workspace-toolbox", "uid": "pvc-uid", "workspace": "default"}]
+
+
+@pytest.mark.parametrize("configured, expected", [
+    (
+        {"requests": {"cpu": "750m", "ephemeral-storage": "1Gi"}},
+        {"requests": {"cpu": "750m", "memory": "1Gi", "ephemeral-storage": "1Gi"},
+         "limits": {"cpu": "2", "memory": "4Gi"}},
+    ),
+    (
+        {"requests": {"cpu": "750m", "memory": "1536Mi", "ephemeral-storage": "1Gi"},
+         "limits": {"cpu": "1", "memory": "2Gi", "ephemeral-storage": "1024Mi"}},
+        {"requests": {"cpu": "750m", "memory": "1536Mi", "ephemeral-storage": "1Gi"},
+         "limits": {"cpu": "1", "memory": "2Gi", "ephemeral-storage": "1024Mi"}},
+    ),
+])
+def test_compiler_fills_missing_budgets_and_preserves_overrides(source, configured, expected):
+    binding = source[1]["bindings"]["default/toolbox"]
+    binding["resources"] = copy.deepcopy(configured)
+    plan = compile_profile(*source)
+    template = plan["workspaces"][0]["sandboxes"][0]["spec"]["template"]
+    assert template["driver_config"]["kubernetes"]["containers"]["agent"]["resources"] == expected
+    assert binding["resources"] == configured
+
+
+@pytest.mark.parametrize("resources, message", [
+    ({"requests": {"cpu": 1}}, "positive supported quantity strings"),
+    ({"limits": {"memory": "0"}}, "positive supported quantity strings"),
+    ({"limits": {"memory": "1GB"}}, "positive supported quantity strings"),
+    ({"limits": {"memory": "9000000Ti"}}, "quantity exceeds the supported range"),
+    ({"limits": {"cpu": "499m"}}, "cpu request exceeds its limit"),
+    ({"requests": {"memory": "4097Mi"}}, "memory request exceeds its limit"),
+    ({"requests": {"ephemeral-storage": "1Gi"}, "limits": {"ephemeral-storage": "1023Mi"}},
+     "ephemeral-storage request exceeds its limit"),
+])
+def test_compiler_rejects_invalid_effective_budgets(source, resources, message):
+    source[1]["bindings"]["default/toolbox"]["resources"] = resources
+    with pytest.raises(ContractError, match=message):
+        compile_profile(*source)
 
 
 def test_mount_count_respects_governance_envelope(source):

@@ -23,7 +23,13 @@ REVISION = "saw.redhat.com/desired-sha256"
 MANAGED = "saw.redhat.com/managed-by"
 NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?\Z")
 IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}\Z")
-QUANTITY = re.compile(r"[1-9][0-9]*(?:m|Ki|Mi|Gi|Ti)?\Z")
+QUANTITY = re.compile(r"([1-9][0-9]*)(m|Ki|Mi|Gi|Ti)?\Z")
+QUANTITY_MILLI_SCALE = {None: 1000, "m": 1, "Ki": 1000 * 1024, "Mi": 1000 * 1024**2,
+                        "Gi": 1000 * 1024**3, "Ti": 1000 * 1024**4}
+AGENT_RESOURCES = {
+    "requests": {"cpu": "500m", "memory": "1Gi"},
+    "limits": {"cpu": "2", "memory": "4Gi"},
+}
 
 
 SAFE_FAILURE_REASONS = frozenset({
@@ -89,6 +95,36 @@ def _claim(binding, workspace, mount_path, volume_name):
     return volume, mount, reference
 
 
+def _quantity_in_milli_units(value):
+    quantity = QUANTITY.fullmatch(value) if isinstance(value, str) else None
+    if not quantity:
+        raise ContractError("resource quantities must be positive supported quantity strings")
+    digits, unit = quantity.groups()
+    if len(digits) > 19:
+        raise ContractError("resource quantity exceeds the supported range")
+    amount = int(digits) * QUANTITY_MILLI_SCALE[unit]
+    if amount > (2**63 - 1) * 1000:
+        raise ContractError("resource quantity exceeds the supported range")
+    return amount
+
+
+def _agent_resources(configured):
+    mapping(configured, {"requests", "limits"}, set(), "resources")
+    effective = {}
+    amounts = {}
+    for group, defaults in AGENT_RESOURCES.items():
+        overrides = mapping(configured.get(group, {}), {"cpu", "memory", "ephemeral-storage"},
+                            set(), "resource quantities")
+        effective[group] = defaults | overrides
+        amounts[group] = {key: _quantity_in_milli_units(value)
+                          for key, value in effective[group].items()}
+    for key, request in amounts["requests"].items():
+        limit = amounts["limits"].get(key)
+        if limit is not None and request > limit:
+            raise ContractError(f"{key} request exceeds its limit")
+    return effective
+
+
 def _storage(binding, workspace):
     mapping(binding, {"workspace", "mounts", "resources", "browser", "toolGate"}, {"workspace"}, "sandbox binding")
     volume, mount, reference = _claim(binding["workspace"], workspace, "/sandbox/workspace", "saw-workspace")
@@ -142,12 +178,7 @@ def _storage(binding, workspace):
         if any(r["name"] == reference["name"] for r in refs):
             raise ContractError("one PVC cannot be attached through multiple bindings")
         volumes.append(volume); mounts.append(mount); refs.append(reference)
-    resources = binding.get("resources", {})
-    mapping(resources, {"requests", "limits"}, set(), "resources")
-    for group in resources.values():
-        mapping(group, {"cpu", "memory", "ephemeral-storage"}, set(), "resource quantities")
-        if any(not isinstance(v, str) or not QUANTITY.fullmatch(v) for v in group.values()):
-            raise ContractError("resource quantities must be positive supported quantity strings")
+    resources = _agent_resources(binding.get("resources", {}))
     return {"volumes": volumes, "containers": {"agent": {
         "volume_mounts": mounts, "resources": resources}}}, refs
 

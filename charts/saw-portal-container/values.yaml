@@ -45,8 +45,8 @@ siteDefaults:
     # Enrollment policy (enabled, autoApprove), the runtime image, build
     # namespace and relay Keycloak settings come from the site itself
     # (saw-users containerDefaults), because the workspace projector reads and
-    # checks them before this chart's defaults are merged. Only the compute
-    # request for the enrollment Job defaults here.
+    # checks them before this chart's defaults are merged. Enrollment
+    # publishes these resources in each sandbox's agent binding.
     resources:
       requests: {cpu: 500m, memory: 1Gi}
       limits: {cpu: "2", memory: 4Gi}

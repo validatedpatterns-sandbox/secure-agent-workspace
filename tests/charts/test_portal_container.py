@@ -917,6 +917,28 @@ def test_container_gateways_have_no_route_by_default():
     assert all(".apps." not in san for san in identity["serverSans"])
 
 
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_workspace_limit_range_sets_companion_defaults_before_gateway(mode):
+    gateway, _ = _portal_apps(copy.deepcopy(SITE))
+    gateway["deployment"] = {"mode": mode}
+    if mode == "kata":
+        gateway["kubernetes"]["workload"]["runtimeClassName"] = "saw-kata"
+    namespace = "saw-" + U
+    rendered = render("openshell-saw-kubernetes", U, namespace, gateway)
+    limits, = [obj for obj in rendered if obj["kind"] == "LimitRange"]
+    statefulset, = [obj for obj in rendered if obj["kind"] == "StatefulSet"]
+    assert limits["metadata"]["name"] == "saw-workspace-limits"
+    assert limits["metadata"]["namespace"] == namespace
+    wave = "argocd.argoproj.io/sync-wave"
+    assert int(limits["metadata"]["annotations"][wave]) < int(
+        statefulset["metadata"].get("annotations", {}).get(wave, 0))
+    assert limits["spec"]["limits"] == [{
+        "type": "Container",
+        "defaultRequest": {"cpu": "100m", "memory": "128Mi"},
+        "default": {"cpu": "1", "memory": "1Gi"},
+    }]
+
+
 @pytest.mark.parametrize("host, expected", [
     (None, f"{U}-gateway-saw-{U}.apps.cluster.example.com"),
     ("cli.example.test", "cli.example.test"),

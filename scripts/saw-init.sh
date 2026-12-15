@@ -45,19 +45,25 @@ fi
 # Users and the runtime image from the same files the pattern reads.
 # SAW_USERS_VALUES_FILE may name either file, so read users and defaults from
 # all of them.
-read -r container_users vm_needed image receipts upstream_image upstream_users legacy_container < <(python3 - "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
+read -r container_users vm_needed image receipts upstream_image upstream_users legacy_container < <(python3 - "${root}/charts/saw-users/values.yaml" "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
 import sys, yaml
+
+def read_values(path):
+    try:
+        with open(path) as source:
+            return yaml.safe_load(source) or {}
+    except FileNotFoundError:
+        return {}
+
 names, image, seen, users, vm, receipts = [], "", set(), 0, False, False
 upstream = {}
 upstream_image = ""
-for path in sys.argv[1:]:
+chart_upstream = read_values(sys.argv[1]).get("upstreamWorkspaces") or {}
+for path in sys.argv[2:]:
     if path in seen:
         continue
     seen.add(path)
-    try:
-        doc = yaml.safe_load(open(path)) or {}
-    except FileNotFoundError:
-        continue
+    doc = read_values(path)
     for u in doc.get("users") or []:
         users += 1
         mode = ((u.get("values") or {}).get("deployment") or {}).get("mode")
@@ -76,7 +82,8 @@ for path in sys.argv[1:]:
 legacy = [name for name in names if name not in upstream]
 selected = [name for name, v in upstream.items() if v.get("mode") in ("container", "kata")]
 print(",".join(dict.fromkeys(names + selected)) or "-", "yes" if vm or not users else "no",
-      image or "-", "yes" if receipts else "no", upstream_image or "-", ",".join(selected) or "-",
+      image or "-", "yes" if receipts else "no", upstream_image or chart_upstream.get("defaultReconcilerImage") or "-",
+      ",".join(selected) or "-",
       "yes" if legacy else "no")
 EOF
 )

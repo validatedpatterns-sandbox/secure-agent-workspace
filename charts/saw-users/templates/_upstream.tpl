@@ -4,6 +4,15 @@
       "path" .path "helm" (dict "releaseName" .release "valuesObject" .values) | toJson -}}
 {{- end -}}
 
+{{- define "saw-users.upstreamReconcilerImage" -}}
+{{- $upstream := .Values.upstreamWorkspaces -}}
+{{- $image := default $upstream.defaultReconcilerImage $upstream.site.reconcilerImage -}}
+{{- if not (and (kindIs "string" $image) (regexMatch "^[^[:space:]@]+@sha256:[a-f0-9]{64}$" $image)) -}}
+{{- fail "the upstream reconciler image must be an immutable digest" -}}
+{{- end -}}
+{{- $image -}}
+{{- end -}}
+
 {{- define "saw-users.upstreamResources" -}}
 {{- $root := .root -}}
 {{- $user := .user -}}
@@ -220,7 +229,8 @@
 {{- $_ := set $workspace "customInferenceURL" . -}}
 {{- $_ := set $compiler "customInferenceURL" . -}}
 {{- end -}}
-{{- $reconciler := dict "enabled" true "image" (required "qualified reconciler image required" $site.reconcilerImage)
+{{- $reconcilerImage := include "saw-users.upstreamReconcilerImage" $root -}}
+{{- $reconciler := dict "enabled" true "image" $reconcilerImage
       "ownerIssuer" $issuer "approvedProfiles" (list $profile) "compiler" $compiler "allowedImages" $images "relaySlots" $relaySlots
       "modelInputKeys" (keys $modelInputs | sortAlpha) -}}
 {{- with $storage.reconcilerClass -}}{{ $_ := set $reconciler "storageClass" . -}}{{- end -}}
@@ -232,7 +242,7 @@
       (dict "to" (list $govPeer) "ports" (list (dict "protocol" "TCP" "port" 18081)))) -}}
 {{- $companion := dict "gatewayRelease" $gateway "routeHost" $routeHost "workspace" $workspace
       "network" $companionNetwork "reconciler" $reconciler "ownerResolver" $ownerResolver "trustConfigMaps" $trust
-      "bootstrapImage" $site.reconcilerImage -}}
+      "bootstrapImage" $reconcilerImage -}}
 {{- $policyNetwork := required "shared supervisor network contract required" $site.network | deepCopy -}}
 {{- $localPeer := dict "matchLabels" (dict "kubernetes.io/metadata.name" $ns) -}}
 {{- $local := list (dict "name" "gateway" "to" (list (dict "pods" (dict "namespaceSelector" $localPeer
@@ -251,7 +261,7 @@
       "serverTLSSecret" (printf "%s-peer-tls" $gateway) "network" $policyNetwork "slots" $policySlots
       "supervisorImage" (printf "%s/%s@%s" $supervisor.registry $supervisor.repository $supervisor.digest)
       "runtimeImage" (printf "%s/%s@%s" $runtimeImage.registry $runtimeImage.repository $runtimeImage.digest)
-      "preparationImage" $site.reconcilerImage "ocsfEndpoint" ($telemetry.ocsfEndpoint | default "")
+      "preparationImage" $reconcilerImage "ocsfEndpoint" ($telemetry.ocsfEndpoint | default "")
       "agentTraceEndpoint" (ternary ($telemetry.ocsfEndpoint | default "") "" ($telemetry.agentTraces | default false))
       "supervisorCommand" (list "/openshell-supervisor" "--backend-descriptor-file" "/.openshell/supervisor/runtime-descriptor.json"
       "--auth-bundle-file" "/.openshell/supervisor/auth.json" "--workdir" "/sandbox" "--health-socket-path" "/run/openshell/health.sock"
@@ -268,7 +278,7 @@
 {{- $relay := mergeOverwrite $siteRelay (dict "enabled" true "namedWorkspace" true "clientID" (printf "saw-relay-%s" $hash)
       "trustedNamespace" $ns "gatewayNamespace" $ns "gateway" $gateway "workspace" (first $parts) "sandbox" (last $parts)
       "installationID" $ns "gatewayEndpoint" (printf "https://%s.%s.svc.cluster.local:8080" $gateway $ns)
-      "ownerLogin" $owner "issuer" $issuer "sdkImage" $site.reconcilerImage "host" (printf "%s.apps.%s" $release $root.Values.global.clusterDomain)) -}}
+      "ownerLogin" $owner "issuer" $issuer "sdkImage" $reconcilerImage "host" (printf "%s.apps.%s" $release $root.Values.global.clusterDomain)) -}}
 {{- $companionSources = append $companionSources (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner
       "path" "charts/saw-workspace-relay" "release" $release "values" $relay) | fromJson) -}}
 {{- end -}}

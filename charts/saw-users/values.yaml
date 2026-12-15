@@ -14,6 +14,9 @@ upstreamWorkspaces:
   owners: {}
   project: saw-upstream
   portalNamespace: saw-portal
+  # Published multi-architecture build of 4845eef1 with the mounted reconciler.
+  # Set site.reconcilerImage for a digest-pinned mirror or candidate build.
+  defaultReconcilerImage: "ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:fafe00d2659ff7a5db1d2323227ae4535545fdddbf5f15c9884e3b32893715a0"
   site: {}
 
 # Operator-owned revision pins for individual owners, in global.repoURL.

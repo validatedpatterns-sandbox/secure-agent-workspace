@@ -3,8 +3,7 @@
 {{- $argo := include "saw-users.argoNamespace" . -}}
 {{- $name := "saw-upstream-retirement" -}}
 {{- $site := $upstream.site -}}
-{{- $image := required "retirement requires the site runtime image" $site.reconcilerImage -}}
-{{- if not (regexMatch "^.+@sha256:[a-f0-9]{64}$" $image) -}}{{ fail "retirement requires a digest-pinned image" }}{{- end -}}
+{{- $image := include "saw-users.upstreamReconcilerImage" . -}}
 {{- $sites := dict -}}
 {{- $apps := list -}}
 {{- $namespaceNames := list -}}

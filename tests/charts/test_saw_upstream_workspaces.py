@@ -58,6 +58,30 @@ def upstream_config(intake="git", mode="container"):
                 "intake": intake, "mode": mode, "profile": "data-science"}}}}
 
 
+@pytest.mark.parametrize("override", [None, "", "ghcr.io/example/runtime@sha256:" + "b" * 64])
+def test_upstream_runtime_image_defaults_and_can_be_overridden(tmp_path, override):
+    inputs = upstream_config()
+    config = inputs["upstreamWorkspaces"]
+    chart_values = yaml.safe_load((ROOT / "charts/saw-users/values.yaml").read_text())
+    default = chart_values["upstreamWorkspaces"]["defaultReconcilerImage"]
+    del config["site"]["reconcilerImage"]
+    if override is not None:
+        config["site"]["reconcilerImage"] = override
+
+    docs = docs_from(render_file(tmp_path, [workspace("pilot")], inputs))
+    companion = next(app for app in by_kind(docs, "Application") if app["metadata"]["name"] == "saw-pilot")
+    values = {source["path"]: source["helm"]["valuesObject"] for source in companion["spec"]["sources"]}
+    expected = override or default
+    retirement = next(job for job in by_kind(docs, "CronJob")
+                      if job["metadata"]["name"] == "saw-upstream-retirement")
+
+    assert values["charts/saw-container-workspace"]["reconciler"]["image"] == expected
+    assert values["charts/saw-container-workspace"]["bootstrapImage"] == expected
+    assert values["charts/saw-runtime-policies"]["preparationImage"] == expected
+    assert values["charts/saw-workspace-relay"]["sdkImage"] == expected
+    assert retirement["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"] == expected
+
+
 @pytest.mark.parametrize("mode", ["container", "kata"])
 def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_path, mode):
     docs = docs_from(render_file(tmp_path, [workspace("pilot", mode)], upstream_config(mode=mode)))

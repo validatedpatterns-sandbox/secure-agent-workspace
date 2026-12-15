@@ -5,6 +5,7 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,6 +44,9 @@ def run(tmp_path, users, oidc_exit=0, defaults="containerDefaults: {}\n", storag
         f"  - name: {name}\n    values: {{deployment: {{mode: {mode}}}}}\n" for name, mode in users) if users
         else "users: []\n")
     (repo / "overrides/saw-container.yaml").write_text(defaults)
+    chart_values = repo / "charts/saw-users/values.yaml"
+    chart_values.parent.mkdir(parents=True)
+    shutil.copy(ROOT / "charts/saw-users/values.yaml", chart_values)
     env = {k: v for k, v in os.environ.items() if k not in ("DEPLOYMENT_MODE", "OPENSHELL_SAW_NAME")}
     env.update(PATH=f"{bin_dir}:{os.environ['PATH']}", SAW_INIT_SKIP_IMAGE_CHECK="1", **extra)
     result = subprocess.run([str(scripts / "saw-init.sh")], cwd=repo, env=env, capture_output=True, text=True)
@@ -100,14 +104,14 @@ def test_receipts_require_a_shared_filesystem(tmp_path):
     assert "shared-storage.sh" in calls and "--classes-only" not in calls
 
 
-def test_upstream_reservation_requires_published_runtime_pin_even_when_network_probe_skipped(tmp_path):
-    defaults = """\
-upstreamWorkspaces:
-  enabled: true
-  owners:
-    pilot: {intake: git, mode: kata, profile: data-science}
-"""
+@pytest.mark.parametrize(("override", "succeeds"), [(None, True), ("", True), ("ghcr.io/example/runtime:latest", False)])
+def test_upstream_runtime_check_uses_chart_pin_unless_site_overrides(tmp_path, override, succeeds):
+    upstream = {"enabled": True, "owners": {"pilot": {"intake": "git", "mode": "kata", "profile": "data-science"}}}
+    if override is not None:
+        upstream["site"] = {"reconcilerImage": override}
+    defaults = yaml.safe_dump({"upstreamWorkspaces": upstream})
     result, _ = run(tmp_path, [("pilot", "kata")], defaults=defaults)
-    assert result.returncode == 1
-    assert "upstreamWorkspaces.site.reconcilerImage" in result.stderr
+    assert result.returncode == (0 if succeeds else 1), result.stderr
+    if not succeeds:
+        assert "upstreamWorkspaces.site.reconcilerImage" in result.stderr
     assert "Agent Sandbox API" in result.stdout

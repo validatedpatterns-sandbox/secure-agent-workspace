@@ -27,8 +27,9 @@ upstreamWorkspaces:
   # Example explicit canary entry:
   #   pilot: {intake: git, mode: container, profile: data-science}
   site:
-    # Set the qualified runtime image and the real site issuer and egress
-    # before admitting names. For Kata also set kataRuntimeClassDigest.
+    # Set the real site issuer and egress before admitting names.
+    # For Kata also set kataRuntimeClassDigest.
+    # Optional digest-pinned image override for mirrors or candidate builds.
     reconcilerImage: ""
     oidc:
       issuer: ""

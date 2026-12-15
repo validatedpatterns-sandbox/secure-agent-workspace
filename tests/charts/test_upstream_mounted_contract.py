@@ -45,6 +45,16 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     runtime_policies = next(s for s in apps[namespace]["sources"] if s["path"] == "charts/saw-runtime-policies")
     bom = apps[namespace + "-bom"]["source"]
     gateway_values = apps[namespace + "-gateway"]["source"]["helm"]["valuesObject"]
+    collector = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "openshell-agents"}},
+                 "podSelector": {"matchLabels": {"app.kubernetes.io/name": "saw-ocsf-collector",
+                                                 "app.kubernetes.io/component": "opentelemetry-collector"}}}
+    endpoint = "http://saw-ocsf-collector.openshell-agents.svc:4317"
+    assert gateway_values["gatewayConfig"]["openshell.gateway.otlp.ocsf"] == {"enabled": True, "endpoint": endpoint}
+    policy_values = runtime_policies["helm"]["valuesObject"]
+    assert policy_values["ocsfEndpoint"] == endpoint
+    assert policy_values["agentTraceEndpoint"] == ""
+    gateway_egress = {"to": [collector], "ports": [{"protocol": "TCP", "port": 4317}]}
+    assert gateway_egress in companion["helm"]["valuesObject"]["network"]["gateway"]["egress"]
     assert gateway_values["server"]["dataStorageClass"] == "gateway-data"
     assert gateway_values["server"]["oidc"]["caConfigMapName"] == "saw-pilot-gateway-oidc-ca"
     assert gateway_values["upstreamProxy"]["caBundle"] == {
@@ -75,6 +85,14 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     resources = {base: next(d for d in parent if d["kind"] == "Namespace")}
     children = render(companion)
     by_kind_name = {(doc["kind"], doc["metadata"]["name"]): doc for doc in children}
+    gateway_policy = by_kind_name["NetworkPolicy", namespace + "-gateway-gateway-connectivity"]
+    assert gateway_egress in gateway_policy["spec"]["egress"]
+    policy_docs = render(runtime_policies)
+    supervisor_egress = next(doc["spec"]["egress"] for doc in policy_docs if doc["kind"] == "AdminNetworkPolicy")
+    assert {"name": "ocsf-collector", "action": "Pass", "to": [{"pods": collector}],
+            "ports": [{"portNumber": {"protocol": "TCP", "port": 4317}}]} in supervisor_egress
+    rule_names = [rule["name"] for rule in supervisor_egress]
+    assert rule_names.index("ocsf-collector") < rule_names.index("deny-private-networks")
     reconciler = by_kind_name["Deployment", namespace + "-gateway-reconciler"]
     pod = reconciler["spec"]["template"]["spec"]
     admission = by_kind_name["ValidatingAdmissionPolicy", namespace + "-gateway-sandbox-pods"]["spec"]
@@ -121,7 +139,7 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
               "AdminNetworkPolicy": "/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies/",
               "ValidatingAdmissionPolicy": "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/",
               "ValidatingAdmissionPolicyBinding": "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/"}
-    for doc in parent + children + render(bom) + render(runtime_policies):
+    for doc in parent + children + render(bom) + policy_docs:
         kind = doc["kind"]
         endpoint = {"ConfigMap": "configmaps", "PersistentVolumeClaim": "persistentvolumeclaims"}.get(kind)
         if endpoint and doc["metadata"].get("namespace", namespace) == namespace:
@@ -197,6 +215,49 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     controller._publish_models(selected, identity, 1)
     persisted = tmp_path / "gates" / "saw-gate-notebook" / "bundle" / "model.json"
     assert json.loads(persisted.read_text()) == {"model": "nvidia/another-model", "generation": 2, "settings": {}}
+
+
+@pytest.mark.parametrize("case", ["disabled", "custom", "site-managed", "existing-rule"])
+def test_upstream_telemetry_respects_site_overrides(tmp_path, case):
+    inputs = upstream_config()
+    site = inputs["upstreamWorkspaces"]["site"]
+    endpoint = "https://collector.site-telemetry.svc:9443" if case != "disabled" else ""
+    labels = {"app.kubernetes.io/name": "site-collector", "app.kubernetes.io/component": "telemetry"}
+    telemetry = {"ocsfEndpoint": endpoint, "agentTraces": True}
+    if case == "custom":
+        telemetry["collector"] = {"namespace": "site-telemetry", "podLabels": labels, "port": 9443}
+    elif case == "site-managed":
+        telemetry["collector"] = None
+    elif case == "existing-rule":
+        explicit = {"name": "ocsf-collector", "to": [{"networks": ["192.0.2.11/32"]}],
+                    "ports": [{"portNumber": {"protocol": "TCP", "port": 9443}}]}
+        site["network"]["egress"].append(explicit)
+    site["telemetry"] = telemetry
+    overrides = tmp_path / "site.yaml"
+    overrides.write_text(yaml.safe_dump({**inputs, "users": [workspace("pilot")]}))
+    parent = docs_from(helm("template", "saw-users", str(ROOT / "charts/saw-users"),
+                            "-f", str(ROOT / "overrides/saw-container.yaml"), "-f", str(overrides)))
+    apps = {d["metadata"]["name"]: d["spec"] for d in parent if d["kind"] == "Application"}
+    gateway = apps["saw-pilot-gateway"]["source"]["helm"]["valuesObject"]["gatewayConfig"]
+    sources = {s["path"]: s["helm"]["valuesObject"] for s in apps["saw-pilot"]["sources"]}
+    companion = sources["charts/saw-container-workspace"]["network"]["gateway"]["egress"]
+    runtime = sources["charts/saw-runtime-policies"]
+    assert runtime["ocsfEndpoint"] == runtime["agentTraceEndpoint"] == endpoint
+    otlp = {key: value for key, value in gateway.items() if key.startswith("openshell.gateway.otlp.")}
+    assert otlp == ({f"openshell.gateway.otlp.{name}": {"enabled": True, "endpoint": endpoint}
+                     for name in ("ocsf", "agent")} if endpoint else {})
+    collector_rules = [rule for rule in runtime["network"]["egress"] if rule["name"] == "ocsf-collector"]
+    if case == "custom":
+        peer = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "site-telemetry"}},
+                "podSelector": {"matchLabels": labels}}
+        assert collector_rules == [{"name": "ocsf-collector", "to": [{"pods": peer}],
+                                    "ports": [{"portNumber": {"protocol": "TCP", "port": 9443}}]}]
+        assert {"to": [peer], "ports": [{"protocol": "TCP", "port": 9443}]} in companion
+    elif case == "existing-rule":
+        assert collector_rules == [explicit]
+    else:
+        assert not collector_rules
+        assert not {4317, 9443} & {port["port"] for rule in companion for port in rule["ports"]}
 
 
 def test_mixed_upstream_owners_share_site_priorities_with_disjoint_subjects(tmp_path):

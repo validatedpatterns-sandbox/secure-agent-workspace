@@ -152,6 +152,8 @@ def test_render_failure_diagnostics_are_safe(monkeypatch, capsys, package, tmp_p
 def test_invalid_contract_shape_cannot_expose_rendered_values(monkeypatch, capsys, package,
                                                               tmp_path, interceptors):
     report = tmp_path / "report.json"
+    values = tmp_path / "values.yaml"
+    values.write_text("{}\n")
     rendered = """\
 kind: ConfigMap
 metadata: {name: gateway-config}
@@ -178,7 +180,7 @@ spec:
         args, 0, stdout=rendered
     ))
 
-    assert check.main(["--chart", str(package), "--report", str(report)]) == 1
+    assert check.main(["--chart", str(package), "--values", str(values), "--report", str(report)]) == 1
     output = capsys.readouterr()
     findings = json.loads(report.read_text())["findings"]
     assert findings

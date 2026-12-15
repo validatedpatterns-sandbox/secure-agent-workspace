@@ -129,10 +129,22 @@
 {{- $_ := set $gatewayValues "upstreamProxy" (dict "url" .url "connectByHostname" true "caBundle" (dict "configMapName" $proxyCA "key" $proxyKey)) -}}
 {{- end -}}
 {{- $telemetry := $site.telemetry | default dict -}}
+{{- $collectorPeer := dict -}}
+{{- $collectorPort := 0 -}}
 {{- with $telemetry.ocsfEndpoint -}}
 {{- $_ := set $gatewayValues.gatewayConfig "openshell.gateway.otlp.ocsf" (dict "enabled" true "endpoint" .) -}}
 {{- if $telemetry.agentTraces -}}
 {{- $_ := set $gatewayValues.gatewayConfig "openshell.gateway.otlp.agent" (dict "enabled" true "endpoint" .) -}}
+{{- end -}}
+{{- with $telemetry.collector -}}
+{{- $collectorPort = int .port -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" (toString .namespace)))
+    (not (kindIs "map" .podLabels)) (not .podLabels)
+    (not (regexMatch "^[0-9]+$" (toString .port))) (lt $collectorPort 1) (gt $collectorPort 65535) -}}
+{{- fail "telemetry.collector requires a namespace, explicit pod labels and a valid TCP port" -}}
+{{- end -}}
+{{- $collectorPeer = dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .namespace))
+      "podSelector" (dict "matchLabels" .podLabels) -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $mode "kata" -}}
@@ -244,6 +256,10 @@
       "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "governance-interceptor")) -}}
 {{- $_ := set $companionNetwork.gateway "egress" (prepend ($companionNetwork.gateway.egress | default list)
       (dict "to" (list $govPeer) "ports" (list (dict "protocol" "TCP" "port" 18081)))) -}}
+{{- if $collectorPeer -}}
+{{- $_ := set $companionNetwork.gateway "egress" (append $companionNetwork.gateway.egress
+      (dict "to" (list $collectorPeer) "ports" (list (dict "protocol" "TCP" "port" $collectorPort)))) -}}
+{{- end -}}
 {{- $companion := dict "gatewayRelease" $gateway "routeHost" $routeHost "workspace" $workspace
       "network" $companionNetwork "reconciler" $reconciler "ownerResolver" $ownerResolver "trustConfigMaps" $trust
       "bootstrapImage" $reconcilerImage -}}
@@ -256,6 +272,18 @@
        "podSelector" (dict "matchLabels" (dict "openshell.ai/boundary-role" "workload" "openshell.ai/gateway-id" $gateway)))))
        "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 5500)))) -}}
 {{- $_ := set $policyNetwork "egress" (concat ($policyNetwork.egress | default list) $local) -}}
+{{- if $collectorPeer -}}
+{{- /* Keep the supervisor rule a site already supplied under this name. */ -}}
+{{- $siteCollectorRule := false -}}
+{{- range $policyNetwork.egress -}}
+{{- if eq .name "ocsf-collector" -}}{{- $siteCollectorRule = true -}}{{- end -}}
+{{- end -}}
+{{- if not $siteCollectorRule -}}
+{{- $_ := set $policyNetwork "egress" (append $policyNetwork.egress
+      (dict "name" "ocsf-collector" "to" (list (dict "pods" $collectorPeer))
+      "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" $collectorPort))))) -}}
+{{- end -}}
+{{- end -}}
 {{- $runtimeClass := ternary "saw-kata" "" (eq $mode "kata") -}}
 {{- $supervisor := $gatewayValues.supervisor.image -}}
 {{- $runtimeImage := $gatewayValues.sandboxRuntime.image -}}

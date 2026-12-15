@@ -43,6 +43,18 @@ upstreamWorkspaces:
       sharedClass: saw-shared
     governanceNamespace: openshell-agents
     gatewayRoute: false
+    telemetry:
+      # Best-effort OCSF export over OTLP/gRPC. Use an empty endpoint to disable it.
+      ocsfEndpoint: http://saw-ocsf-collector.openshell-agents.svc:4317
+      agentTraces: false
+      # Match the collector's pods and receiver port. For a collector reached
+      # through site-managed egress rules, set collector to null.
+      collector:
+        namespace: openshell-agents
+        podLabels:
+          app.kubernetes.io/name: saw-ocsf-collector
+          app.kubernetes.io/component: opentelemetry-collector
+        port: 4317
     companionNetwork:
       # Shared by API policies for disjoint named workspace namespaces.
       api: {priority: 50, to: [], port: 6443}

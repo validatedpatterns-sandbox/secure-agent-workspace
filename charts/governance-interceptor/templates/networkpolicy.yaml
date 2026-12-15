@@ -1,3 +1,4 @@
+{{- if eq (include "governance.engine" .) "interceptor" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -6,10 +7,10 @@ metadata:
     app.kubernetes.io/name: governance-interceptor
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
-  # The pod serving port {{ .Values.port }}: this chart's interceptor, or APF.
+  # The shared OpenShell interceptor.
   podSelector:
     matchLabels:
-      {{- include "governance.podSelector" . | nindent 6 }}
+      app.kubernetes.io/name: governance-interceptor
   policyTypes:
     - Ingress
   ingress:
@@ -40,3 +41,4 @@ spec:
               app.kubernetes.io/instance: {{ .gatewayId | quote }}
               openshell.pattern/role: gateway
         {{- end }}
+{{- end }}

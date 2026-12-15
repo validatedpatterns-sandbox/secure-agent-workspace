@@ -286,7 +286,7 @@ Targets for deploying the governance layer and managing provider profiles.
 | Check the committed APF bundle: hashes, signature, and freshness.
 
 | `make governance-apf`
-| Quickstart: run APF as the governance interceptor. Set `GHCR_USER` and `GHCR_TOKEN`.
+| Stage APF for one quickstart VM. Requires `OPENSHELL_SAW_NAME`.
 |===
 
 See xref:admin/governance.adoc[Governance].

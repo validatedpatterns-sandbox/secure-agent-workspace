@@ -45,10 +45,6 @@ For task-oriented instructions, see the pages linked from each section.
 | Enable web search for all users. When `false`, the Brave API key is not required. Per-user `webSearch.enabled` in `overrides/saw-users.yaml` overrides this value. You can also set it at install time with `WEB_SEARCH_ENABLED=false`.
 | `true`
 
-| `global.governance.engine`
-| The service that governs every SAW gateway. Valid values: `interceptor` (the OpenShell governance interceptor) and `apf` (NVIDIA Agent Policy Fabric). You can override this at install time with `GOVERNANCE_ENGINE=apf` instead of editing the file.
-| `interceptor`
-
 | `main.clusterGroupName`
 | Name of the cluster group that `values-prod.yaml` defines.
 | `prod`
@@ -162,9 +158,8 @@ Additional inference providers (OpenAI, Anthropic)::
 Commented out by default.
 Enable each provider by uncommenting its block and adding the provider name to the SAW-BOM profile's `notebook.providers` list.
 
-APF governance (`ghcr`, `apf-signing`)::
-Required only when `global.governance.engine` is set to `apf`.
-Provides the GitHub Container Registry credentials and the APF signing key.
+VM APF governance (`apf-runtime`)::
+Required for each VM that opts into APF. Run `make apf-workspace-inputs` to prepare a per-workspace loader file.
 
 Per-user credentials (`slack`, `gmail`)::
 Commented out by default.

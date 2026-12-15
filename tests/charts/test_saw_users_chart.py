@@ -414,34 +414,25 @@ def test_registry_pull_secret_uses_shared_vault_entry(tmp_path):
 
 
 @pytest.mark.ci_external
-def test_apf_engine_reaches_per_user_saw_policy(tmp_path):
-    docs = docs_from(render_file(tmp_path, [ALICE], {
-        "global": {"governance": {"engine": "apf"}}}))
-    values = helm_values(app(docs, "saw-alice"))
-    assert values["global"]["governance"]["engine"] == "apf"
-    path = tmp_path / "saw-values.yaml"
-    path.write_text(yaml.safe_dump(values))
-    rendered = helm("template", "alice", str(SAW_CHART), "-n", "saw-alice",
-                    "-f", str(path))
-    assert rendered.returncode == 0, rendered.stderr
-    policies = [doc for doc in yaml.safe_load_all(rendered.stdout) if doc
-                and doc.get("kind") == "NetworkPolicy"
-                and doc["metadata"]["name"] == "saw-vm"]
-    # The pattern stages this off by default; select the first user here.
-    assert not policies
-    # No cluster addresses are needed to turn it on.
-    values["networkPolicy"]["enabled"] = True
-    path.write_text(yaml.safe_dump(values))
-    rendered = helm("template", "alice", str(SAW_CHART), "-n", "saw-alice",
-                    "-f", str(path))
-    assert rendered.returncode == 0, rendered.stderr
-    vm_policy = next(doc for doc in yaml.safe_load_all(rendered.stdout) if doc
-                     and doc.get("kind") == "NetworkPolicy"
-                     and doc["metadata"]["name"] == "saw-vm")
-    assert any(peer.get("podSelector", {}).get("matchLabels") == {
-        "app.kubernetes.io/name": "apf",
-        "app.kubernetes.io/instance": "governance-interceptor"}
-        for rule in vm_policy["spec"]["egress"] for peer in rule["to"])
+def test_apf_prepares_and_enforces_per_vm(tmp_path):
+    alice = {**ALICE, "apf": {"enabled": True}}
+    docs = docs_from(render_file(tmp_path, [alice, {"name": "bob"}]))
+    assert helm_values(app(docs, "saw-alice-apf"))["apf"]["workspace"] == "alice"
+    assert "governance" not in helm_values(app(docs, "saw-alice"))
+    alice["apf"].update(enforce=True, caBundle="-----BEGIN CERTIFICATE-----fixture")
+    docs = docs_from(render_file(tmp_path, [alice, {"name": "bob"}]))
+    assert helm_values(app(docs, "saw-alice"))["governance"]["engine"] == "apf"
+    assert "governance" not in helm_values(app(docs, "saw-bob"))
+
+
+@pytest.mark.parametrize("mode", ["container", "kata"])
+@pytest.mark.parametrize("projection", [False, True])
+def test_apf_rejects_non_vm_users_with_or_without_projection(tmp_path, mode, projection):
+    user, extra = container_alice(values={"deployment": {"mode": mode}},
+                                  apf={"enabled": True, "enforce": True})
+    result = render_file(tmp_path, [user], {**extra, "projection": {"enabled": projection}})
+    assert result.returncode != 0
+    assert "APF is supported only for VM workspaces" in result.stderr
 
 
 @pytest.mark.ci_external
@@ -530,8 +521,7 @@ def test_only_the_globals_openshell_saw_reads_are_passed(tmp_path):
                    "deletePattern": "no", "multiSourceSupport": True, "sshPublicKey": "ssh-ed25519 AAA",
                    "governance": {"engine": "apf"}}}))
     assert helm_values(app(docs, "saw-alice"))["global"] == {
-        "clusterDomain": "example.com", "sshPublicKey": "ssh-ed25519 AAA",
-        "governance": {"engine": "apf"}}
+        "clusterDomain": "example.com", "sshPublicKey": "ssh-ed25519 AAA"}
 
 
 @pytest.mark.ci_external

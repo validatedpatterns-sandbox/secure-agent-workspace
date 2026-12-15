@@ -184,6 +184,10 @@ data:
 {{ toPrettyJson $config | indent 4 }}
   gateway.env: |
 {{ include "openshell-sandbox.gatewayEnv" . | indent 4 }}
+  {{- if eq (include "openshell-sandbox.governanceEngine" .) "apf" }}
+  saw-apf-ca.pem: |
+{{ include "openshell-sandbox.apfCA" . | indent 4 }}
+  {{- end }}
   gateway.toml: |
 {{ include "openshell-sandbox.gatewayToml" . | indent 4 }}
   saw-gateway-pki: |

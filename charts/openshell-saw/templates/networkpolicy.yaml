@@ -7,8 +7,7 @@
 {{- range $importTargets -}}
   {{- if not (has .port $cdiPorts) -}}{{- $cdiPorts = append $cdiPorts .port -}}{{- end -}}
 {{- end -}}
-{{- $globalGovernance := (.Values.global | default dict).governance | default dict -}}
-{{- $engine := $globalGovernance.engine | default (.Values.governance.engine | default "interceptor") -}}
+{{- $engine := include "openshell-sandbox.governanceEngine" . -}}
 {{- if not (has $engine (list "interceptor" "apf")) -}}
   {{- fail (printf "governance engine must be interceptor or apf, not %q" $engine) -}}
 {{- end -}}
@@ -94,19 +93,23 @@ spec:
         - {protocol: TCP, port: 3128}
         - {protocol: TCP, port: 8081}
     {{- end }}
-    {{- if $np.allow.governanceInterceptor }}
+    {{- if eq $engine "apf" }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: apf
+              app.kubernetes.io/instance: saw-apf
+      ports:
+        - {protocol: TCP, port: 18081}
+        - {protocol: TCP, port: 9099}
+    {{- else if $np.allow.governanceInterceptor }}
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.governance.namespace | quote }}
           podSelector:
             matchLabels:
-              {{- if eq $engine "apf" }}
-              app.kubernetes.io/name: apf
-              app.kubernetes.io/instance: governance-interceptor
-              {{- else }}
               app.kubernetes.io/name: governance-interceptor
-              {{- end }}
       ports:
         - protocol: TCP
           port: {{ .Values.governance.port }}

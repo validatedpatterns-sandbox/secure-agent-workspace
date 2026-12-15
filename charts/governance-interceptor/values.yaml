@@ -6,13 +6,8 @@
 # governance-policy chart, which creates the ConfigMap this
 # deployment mounts. Governance is always on.
 
-# Which interceptor serves the governance-interceptor Service (port 18081):
-#   interceptor  the OpenShell governance interceptor below, reading the
-#                governance-policy ConfigMaps (default)
-#   apf          NVIDIA Agent Policy Fabric (private chart and images on
-#                ghcr.io), serving a signed bundle built from the same
-#                governance-policy files. See docs/apf.md.
-# The pattern sets global.governance.engine (values-global.yaml), which wins.
+# The shared interceptor uses the default engine. Use a separate workspace
+# release with engine=apf to provision NVIDIA APF.
 engine: interceptor
 
 # NVIDIA/OpenShell v0.1.10 interceptor with the SAW extension that admits the
@@ -46,68 +41,64 @@ sawNamespaceLabel:
 # This enables network reachability, not policy or driver-config authorization.
 kubernetesGateways: []
 
-# --- engine: apf -------------------------------------------------------------
+# A separate release per VM workspace. These three artifacts are built
+# from NVIDIA/agent-policy-fabric at 5bc7544054b2f23c9fce9c477b2f2bef4d61a18f.
 apf:
-  # The APF chart (private OCI chart on GHCR).
   chart:
-    repoURL: ghcr.io/mkhaas/apf/charts
-    name: apf
-    # The driver-config preview line: APF admits the installer's harness mount
-    # from the driver_config allowlist in the signed SandboxPolicy
-    # (scripts/apf-bundle.py), and denies every other driver config.
-    version: 0.2.2-driverconfig
-  # Pattern: an Argo CD Application installs the APF chart. Quickstart (no
-  # Argo CD) turns this off and `make governance-apf` runs helm instead.
+    repoURL: oci://ghcr.io/validatedpatterns-sandbox/charts/apf
+    digest: sha256:875ab0e77027df48de93db3714a9c105d4aaa54e35b5b49dfb83c5b4af96647a
   application:
     enabled: true
-  # Pattern: ExternalSecrets read the GHCR credential and the signing seed
-  # from Vault (values-secret.yaml: ghcr, apf-signing). Quickstart turns this
-  # off and `make governance-apf` creates the Secrets with oc.
   externalSecrets:
     enabled: true
-    vaultPrefix: secret/data/hub
-    refreshInterval: 15s
+    vaultPrefix: ""
     secretStoreRef:
       name: vault-backend
       kind: ClusterSecretStore
-  # Secret names in this namespace.
-  pullSecret: ghcr-pull
-  signingSecret: governance-apf-signing
-  # ConfigMaps this chart makes from files/apf (scripts/apf-bundle.py).
+  workspace: ""
   bundleConfigMap: governance-apf-bundle
   trustConfigMap: governance-apf-trust
-  # Values for the APF chart. The release is named governance-interceptor,
-  # and fullnameOverride keeps the Service name the SAW gateways call.
+  # Bump after replacing externally managed runtime inputs (never use secret
+  # contents as values). Signed bundle changes also trigger a rollout.
+  runtimeRevision: "1"
   values:
-    fullnameOverride: governance-interceptor
+    fullnameOverride: saw-apf
     openshift: true
-    interceptor:
-      port: 18081
-      failurePolicy: fail_closed
-      timeout: 500ms
-      allowInsecureTransport: true
-      # APF would call back to one gateway here; SAW has a gateway per user
-      # VM, and they read the catalog through SnapshotProviderProfiles.
-      gatewayEndpoint: ""
-      # The SAW gateways' compute driver. APF admits driver config only for
-      # this driver (a mount under another driver key is denied).
-      computeDriver: podman
-    bundle:
-      manifest: bundle.yaml
-    tier: 1
-    # APF images for OpenShell 0.1.x: Describe returns the extension
-    # protocol metadata (PeerMetadata, protocol 1.0) the SAW gateways
-    # require, and the gateway enforces the driver_config allowlist. Both
-    # are multi-arch (amd64, arm64). 0.1.0 is APF's crate version, not an
-    # older release. apf-compile ships inside the policy-service image; SAW
-    # signs its bundle with scripts/apf-bundle.py and does not need it.
-    gateway:
-      image: ghcr.io/mkhaas/apf/apf-policy-gateway:0.1.0-driverconfig.3
+    policyGateway:
+      image:
+        registry: ghcr.io
+        repository: validatedpatterns-sandbox/apf-policy-gateway
+        digest: sha256:2bbbc386146199c466043bd96156d2388549506dbba37f2c608c4bf31a4dac16
+      openshell:
+        admission:
+          port: 18081
+          tlsSecret: saw-apf-admission
+        egress:
+          enabled: true
+          port: 9099
+          tlsSecret: saw-apf-egress
+      extraArgs:
+        - --openshell-compute-driver=podman
     policyService:
-      image: ghcr.io/mkhaas/apf/apf-policy-service:0.1.0-driverconfig.3
+      image:
+        registry: ghcr.io
+        repository: validatedpatterns-sandbox/apf-policy-service
+        digest: sha256:93894d97c719497bd4d2a064896b6b1b05f2b96e59d94a7c01cf1bb2886fa9be
+      bundle:
+        source: local
+        local:
+          manifest: bundle/manifest.yaml
+      http:
+        tokenSecret: saw-apf-runtime
+      signing:
+        existingSecret: saw-apf-runtime
+    persistence:
+      state:
+        enabled: true
+        retain: true
+      audit:
+        enabled: true
 
-# Where the APF Application object is created. The pattern injects
-# global.vpArgoNamespace; argo.namespace is the fallback.
 argo:
   namespace: vp-gitops
   project: default

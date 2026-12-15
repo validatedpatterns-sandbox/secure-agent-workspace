@@ -912,14 +912,10 @@ def install_opts(*args, env=None):
                     "probe-install-opts", *args, env=env)
 
 
-def test_governance_engine_selects_the_engine_at_install():
-    """`./pattern.sh make install GOVERNANCE_ENGINE=apf`: a Pattern
-    extraParameter, which the operator passes to every application."""
-    result = install_opts("GOVERNANCE_ENGINE=apf")
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == [
-        "--set", "main.extraParameters[0].name=global.governance.engine",
-        "--set-string", "main.extraParameters[0].value=apf"]
+def test_pattern_rejects_a_global_apf_install():
+    result = run_make("-n", "install", "GOVERNANCE_ENGINE=apf")
+    assert result.returncode != 0
+    assert "Pattern APF is selected per VM" in result.stderr
 
 
 def test_values_global_decides_without_an_explicit_engine():
@@ -934,7 +930,7 @@ def test_the_engine_switch_keeps_other_helm_options():
     env = {**os.environ, "EXTRA_HELM_OPTS": "--set main.foo=bar"}
     result = install_opts("GOVERNANCE_ENGINE=interceptor", env=env)
     assert result.stdout.split()[:2] == ["--set", "main.foo=bar"]
-    assert result.stdout.endswith("main.extraParameters[0].value=interceptor")
+    assert "global.governance.engine" not in result.stdout
 
 
 def test_an_unknown_engine_stops_the_install():
@@ -951,22 +947,12 @@ def test_web_search_can_be_disabled_at_install():
         "--set-string", "main.extraParameters[0].value=false"]
 
 
-def test_both_install_knobs_get_contiguous_parameter_indices():
-    result = install_opts("GOVERNANCE_ENGINE=apf", "WEB_SEARCH_ENABLED=false")
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == [
-        "--set", "main.extraParameters[0].name=global.governance.engine",
-        "--set-string", "main.extraParameters[0].value=apf",
-        "--set", "main.extraParameters[1].name=global.webSearch.enabled",
-        "--set-string", "main.extraParameters[1].value=false"]
-
-
-def test_confidential_install_propagates_all_five_parameters():
+def test_confidential_install_propagates_all_four_parameters():
     result = install_opts("GOVERNANCE_ENGINE=interceptor", "WEB_SEARCH_ENABLED=false",
                           "INSTALL_WITH_TRUSTEE=true", "CONFIDENTIAL_HARDWARE=amd-snp",
                           "CONFIDENTIAL_AIRGAP=true")
     assert result.returncode == 0, result.stderr
-    fields = [("global.governance.engine", "interceptor"), ("global.webSearch.enabled", "false"),
+    fields = [("global.webSearch.enabled", "false"),
               ("global.confidential.enabled", "true"), ("global.confidential.hardware", "amd-snp"),
               ("global.confidential.airgap", "true")]
     expected = []

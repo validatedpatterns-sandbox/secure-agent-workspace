@@ -31,7 +31,7 @@ GATEWAY_PODMAN_IMAGE = $(if $(filter true,$(GATEWAY_GPU)),openshell-gateway-gpu,
 # interceptor (OpenShell governance interceptor) or apf (docs/apf.md)
 GOVERNANCE_ENGINE ?= interceptor
 # Python for the APF bundle tooling (scripts/apf-bundle.py needs cryptography).
-APF_PYTHON ?= python3
+APF_PYTHON ?= uv run --locked python
 # Preserve whether callers explicitly set GPU options; chart defaults and
 # SAW_VALUES_FILE must not be overwritten by Make's convenience defaults.
 GPU_ENABLED_OVERRIDE := $(if $(filter undefined,$(origin GPU_ENABLED)),false,true)
@@ -93,7 +93,11 @@ ifneq ($(findstring $(origin GOVERNANCE_ENGINE),command line environment),)
 ifeq ($(filter interceptor apf,$(GOVERNANCE_ENGINE)),)
 $(error GOVERNANCE_ENGINE must be interceptor or apf, not "$(GOVERNANCE_ENGINE)")
 endif
-SAW_INSTALL_PARAMETERS += global.governance.engine=$(GOVERNANCE_ENGINE)
+ifneq ($(filter install,$(MAKECMDGOALS)),)
+ifeq ($(GOVERNANCE_ENGINE),apf)
+$(error Pattern APF is selected per VM in overrides/saw-users.yaml. See docs/apf.md)
+endif
+endif
 endif
 ifneq ($(findstring $(origin WEB_SEARCH_ENABLED),command line environment),)
 ifneq ($(WEB_SEARCH_ENABLED),true)
@@ -534,7 +538,9 @@ governance-demo: .check-saw-name ## Run governance interceptor demo
 # --- APF (Agent Policy Fabric) governance: docs/apf.md ---
 
 APF_SEED ?= $(HOME)/.apf-keys/apf.seed
-GHCR_USER ?=
+APF_INPUT_DIR ?= $(HOME)/.apf-keys/$(OPENSHELL_SAW_NAME)
+APF_RUNTIME_REVISION ?= 1
+export APF_INPUT_DIR APF_RUNTIME_REVISION
 
 apf-keys: ## Create the APF signing key (seed in APF_SEED, public key in the chart)
 	@APF_SEED=$(APF_SEED) $(APF_PYTHON) scripts/apf-bundle.py keygen
@@ -545,8 +551,12 @@ apf-bundle: ## Sign charts/governance-policy into the APF bundle (commit it to y
 apf-bundle-check: ## Check the committed APF bundle: hashes, signature, up to date
 	@$(APF_PYTHON) scripts/apf-bundle.py verify
 
-governance-apf: ## Quickstart: run APF as the governance interceptor (GHCR_USER=, GHCR_TOKEN= env)
-	@NS=$(NS) APF_SEED=$(APF_SEED) GHCR_USER=$(GHCR_USER) PYTHON=$(APF_PYTHON) $(SCRIPTS_DIR)/governance-apf.sh
+.PHONY: apf-workspace-inputs
+apf-workspace-inputs: .check-saw-name ## Prepare runtime inputs for one VM using its public gateway identity
+	@$(APF_PYTHON) scripts/apf-workspace-inputs.py "$(OPENSHELL_SAW_NAME)" "$(APF_INPUT_DIR)"
+
+governance-apf: .check-saw-name ## Stage APF beside the selected quickstart VM
+	@$(SCRIPTS_DIR)/governance-apf.sh
 
 # --- Test ---
 

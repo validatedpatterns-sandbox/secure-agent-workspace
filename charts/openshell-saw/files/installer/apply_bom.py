@@ -1995,6 +1995,11 @@ def sync_gateway_config(inputs, cfg, etc_dir, home, owner=None, dry_run=False):
         user_dir / "gateway.env": (merge_user_env(chart_env, current_env), owner),
         user_dir / "gateway.toml": (chart_toml, owner),
     }
+    if cfg.get("governanceEngine") == "apf":
+        apf_ca = inputs.installer / "saw-apf-ca.pem"
+        if not apf_ca.is_file() or not certificate_fingerprint(apf_ca):
+            raise InstallerError("APF serving CA is missing or invalid")
+        wanted[etc_dir / "saw-apf-ca.pem"] = (apf_ca.read_text(encoding="utf-8"), None)
     legacy_dropin = home / SAN_DROPIN
     if dry_run:
         stale = [str(p) for p, (text, _) in wanted.items()
@@ -4702,6 +4707,12 @@ class ProfileApplier:
             for provider in ws.providers:
                 for value in (*provider.credential_values.values(), *provider.refresh_material.values()):
                     self.sh.add_secret(value)
+        if self.cfg.get("governanceEngine") == "apf" and not self.sh.dry_run:
+            result = self.cli("settings", "set", "--global", "--key",
+                              "agent_policy_proposals_enabled", "--value", "false",
+                              "--yes", check=False, quiet=True)
+            if not result.ok:
+                raise InstallerError("could not disable agent policy proposals on the APF gateway")
         self.preflight(profiles)
         self.reconcile_owner_memberships()
         for profile, ws in enabled_workspaces(profiles):

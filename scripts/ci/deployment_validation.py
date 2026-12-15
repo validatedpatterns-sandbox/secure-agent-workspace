@@ -286,10 +286,6 @@ def collect_references(output_dir: Path | None = None) -> list[Reference]:
     for path in sorted(set(paths)):
         source = path.relative_to(ROOT).as_posix()
         values = read_yaml(path)
-        if source == "charts/governance-interceptor/values.yaml":
-            engine = read_yaml(ROOT / "values-global.yaml")["global"]["governance"]["engine"]
-            if engine != "apf":
-                values.pop("apf", None)
         found.extend(walk_values(values, source))
     if output_dir is not None:
         for path in output_dir.glob("image-builder-charts_helm_*.yaml"):

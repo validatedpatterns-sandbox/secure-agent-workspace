@@ -1,0 +1,121 @@
+"""Verify the per-workspace APF credentials with a stubbed gateway SSH command."""
+
+import base64
+import importlib.util
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+import yaml
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/apf-workspace-inputs.py"
+SPEC = importlib.util.spec_from_file_location("apf_workspace_inputs", SCRIPT)
+inputs = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(inputs)
+
+
+def public_pem(key):
+    return key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode()
+
+
+def stub_ssh(monkeypatch, kid, pem, returncode=0):
+    def run(command, *, env, capture_output, text, check):
+        assert Path(command[0]).name == "openshell-saw-vm-ssh.sh"
+        assert env["SAW_NS"] == "saw-alice" and env["VM_NAME"] == "alice"
+        return subprocess.CompletedProcess(command, returncode, f"{kid}\n{pem}", "")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+
+
+@pytest.mark.parametrize(("kid", "key_type", "returncode", "error"), [
+    ("kid has spaces", "ed25519", 0, "Invalid OpenShell gateway signing key ID"),
+    ("gateway-1", "invalid", 0, "Invalid OpenShell gateway public key"),
+    ("gateway-1", "ec", 0, "requires an Ed25519 public key"),
+    ("gateway-1", "invalid", 1, "Could not read the gateway public identity"),
+])
+def test_gateway_identity_rejects_bad_ssh_result(monkeypatch, kid, key_type, returncode, error):
+    pem = {
+        "ed25519": lambda: public_pem(ed25519.Ed25519PrivateKey.generate()),
+        "ec": lambda: public_pem(ec.generate_private_key(ec.SECP256R1())),
+        "invalid": lambda: "not a public key",
+    }[key_type]()
+    stub_ssh(monkeypatch, kid, pem, returncode)
+    with pytest.raises(SystemExit, match=error):
+        inputs.gateway_identity("alice")
+
+
+@pytest.fixture
+def workspace_inputs(monkeypatch, tmp_path):
+    output = tmp_path / "inputs"
+    pem = public_pem(ed25519.Ed25519PrivateKey.generate())
+    stub_ssh(monkeypatch, "gateway-1", pem)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "alice", str(output)])
+    previous_mask = os.umask(0o077)
+    try:
+        inputs.main()
+        yield output, pem
+    finally:
+        os.umask(previous_mask)
+
+
+def test_generated_listener_trust_and_credentials(workspace_inputs):
+    output, pem = workspace_inputs
+    ca = x509.load_pem_x509_certificate((output / "ca.pem").read_bytes())
+    assert ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    listener_keys = []
+    expected_fields = {"document_signing_seed", "token"}
+    for name, surface in [("admission", "interceptor"), ("egress", "middleware")]:
+        expected_fields.update(f"{name}_{field}" for field in ("key", "cert", "trust"))
+        trust = tomllib.loads((output / f"{name}_trust").read_text())
+        assert trust["issuer"] == "openshell-gateway:alice"
+        assert trust["audience"] == f"urn:openshell:extension:{surface}:alice"
+        assert trust["kid"] == "gateway-1" and trust["public_key_pem"] == pem
+        cert = x509.load_pem_x509_certificate((output / f"{name}_cert").read_bytes())
+        cert.verify_directly_issued_by(ca)
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        assert names.get_values_for_type(x509.DNSName) == ["saw-apf.saw-alice.svc.cluster.local"]
+        key = serialization.load_pem_private_key((output / f"{name}_key").read_bytes(), password=None)
+        assert key.public_key() == cert.public_key()
+        listener_keys.append(public_pem(key))
+    assert len(set(listener_keys)) == 2
+
+    signing_seed = (output / "document_signing_seed").read_bytes().strip()
+    seed_has_prefix = signing_seed.startswith(b"ed25519:")
+    seed_size = len(base64.b64decode(signing_seed.removeprefix(b"ed25519:"), validate=True))
+    assert seed_has_prefix and seed_size == 32
+    assert (output / "token").stat().st_size > 32
+    assert output.stat().st_mode & 0o777 == 0o700
+    for name in expected_fields:
+        assert (output / name).stat().st_mode & 0o777 == 0o600
+    entry, = yaml.safe_load((output / "values-secret.yaml").read_text())["secrets"]
+    assert entry["name"] == "apf-runtime" and entry["vaultPrefixes"] == ["hub/saw-alice"]
+    assert {field["name"]: Path(field["path"]) for field in entry["fields"]} == {
+        name: output / name for name in expected_fields
+    }
+
+
+@pytest.mark.parametrize("changed", ["kid", "public_key"])
+def test_existing_inputs_reject_a_changed_gateway(monkeypatch, workspace_inputs, changed, capsys):
+    output, pem = workspace_inputs
+    original_key = (output / "admission_key").read_bytes()
+    inputs.main()
+    reused_identity = (output / "admission_key").read_bytes() == original_key
+    assert reused_identity
+    if changed == "kid":
+        stub_ssh(monkeypatch, "gateway-2", pem)
+    else:
+        stub_ssh(monkeypatch, "gateway-1", public_pem(ed25519.Ed25519PrivateKey.generate()))
+    with pytest.raises(SystemExit) as error:
+        inputs.main()
+    assert error.value.code == 2
+    assert "APF inputs trust a different gateway identity" in capsys.readouterr().err
+    preserved_identity = (output / "admission_key").read_bytes() == original_key
+    assert preserved_identity

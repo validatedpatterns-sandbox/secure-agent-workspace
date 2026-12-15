@@ -175,12 +175,9 @@ def generator_defaults(docs):
 
 
 @pytest.mark.ci_external
-def test_portal_workspaces_get_the_governance_engine():
-    """A portal workspace's gateway must use the pattern's engine: without
-    global.governance, saw-users renders interceptor bindings against APF."""
+def test_portal_workspaces_ignore_legacy_global_apf_switch():
     values = generator_defaults(render("--set", "global.governance.engine=apf"))
-    assert values["global"]["governance"] == {"engine": "apf"}
-    assert "governance" in yaml.safe_load((ROOT / "charts" / "saw-users" / "values.yaml").read_text())["machineGlobals"]
+    assert "governance" not in values["global"]
 
 
 @pytest.mark.ci_external

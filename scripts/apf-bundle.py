@@ -38,7 +38,8 @@ BUNDLE = APF_DIR / "bundle.tar.gz"
 PUBKEY = APF_DIR / "apf.pub"
 SEED = Path(os.environ.get("APF_SEED", "~/.apf-keys/apf.seed")).expanduser()
 
-MANIFEST = "bundle.yaml"
+MANIFEST = "manifest.yaml"
+LEGACY_MANIFEST = "bundle.yaml"
 BUNDLE_ID = "secure-agent-workspace"
 # The APF chart mounts the keys as apf-dev.seed / apf-dev.pub whatever the key
 # id is, and looks the trust root up by this id.
@@ -275,12 +276,38 @@ def deployment_profiles(policy_dir, shipped):
         yield pid, profile
 
 
+def middleware_hosts(policy_dir, allowed):
+    path = policy_dir / "apf-middleware-hosts.yaml"
+    if not path.is_file():
+        return []
+    hosts = yaml.safe_load(path.read_text())
+    if (not isinstance(hosts, list) or len(hosts) > 32
+            or any(not isinstance(host, str) or host not in allowed for host in hosts)):
+        fail(f"{path}: name up to 32 existing, inspected REST hosts by exact hostname")
+    if len(set(hosts)) != len(hosts):
+        fail(f"{path}: duplicate APF middleware host")
+    return sorted(hosts)
+
+
+def inspected_hosts(endpoints):
+    return {
+        endpoint["host"] for endpoint in endpoints
+        if endpoint.get("host") and re.fullmatch(r"[a-z0-9][a-z0-9.-]*[a-z0-9]", endpoint["host"])
+        and endpoint.get("protocol") == "rest"
+        and endpoint.get("tls") not in ("skip", "passthrough")
+        and not endpoint.get("allow_uninspected_credentials")
+    }
+
+
 def members(policy_dir=None, quiet=False):
     """Bundle member path -> bytes, from governance-policy: profiles/*.yaml
     and the chart's deploymentProfiles, the same set the ConfigMap serves."""
     policy_dir = policy_dir or POLICY_DIR
-    out = {"sandbox/default-policy.yaml":
-           dump(sandbox_policy(yaml.safe_load((policy_dir / "policy.yaml").read_text())), HEADER)}
+    policy = sandbox_policy(yaml.safe_load((policy_dir / "policy.yaml").read_text()))
+    allowed = set()
+    for network in policy["spec"].get("network_policies", {}).values():
+        allowed.update(inspected_hosts(network.get("endpoints", [])))
+    out = {}
     profiles = []
     for path in sorted((policy_dir / "profiles").glob("*.yaml")):
         profile = yaml.safe_load(path.read_text())
@@ -295,7 +322,22 @@ def members(policy_dir=None, quiet=False):
             if not quiet:
                 print(f"apf-bundle: leaving out {pid}.yaml: {reason}", file=sys.stderr)
             continue
-        out[f"provider-profiles/{pid}.yaml"] = dump(provider(profile), HEADER)
+        document = provider(profile)
+        allowed.update(inspected_hosts(document["spec"].get("endpoints", [])))
+        out[f"provider-profiles/{pid}.yaml"] = dump(document, HEADER)
+    hosts = middleware_hosts(policy_dir, allowed)
+    if hosts:
+        policy["spec"]["network_middlewares"] = {
+            "apf_content_policy": {
+                "name": "APF content policy", "middleware": "apf-content-policy",
+                "order": 10, "on_error": "fail_closed", "endpoints": {"include": hosts},
+            }
+        }
+    out["sandbox/default-policy.yaml"] = dump(policy, HEADER)
+    for path in sorted((policy_dir / "apf-rules").glob("*.yaml")):
+        if not hosts:
+            fail(f"{path}: configure APF middleware hosts before adding content rules")
+        out[f"rules/{path.name}"] = path.read_text()
     return {k: v.encode() for k, v in out.items()}
 
 
@@ -338,7 +380,7 @@ def pack(files):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
         for path in sorted(files):
-            info = tarfile.TarInfo(path)
+            info = tarfile.TarInfo(f"bundle/{path}")
             info.size, info.mode, info.mtime = len(files[path]), 0o644, 0
             tar.addfile(info, io.BytesIO(files[path]))
     # gzip stores a timestamp; zero it so an unchanged bundle is byte-identical.
@@ -349,7 +391,22 @@ def pack(files):
 
 def unpack(path):
     with tarfile.open(path, "r:gz") as tar:
-        return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+        files = {}
+        for member in tar.getmembers():
+            if not member.isfile():
+                continue
+            name = member.name.removeprefix("bundle/")
+            if name == LEGACY_MANIFEST:
+                name = MANIFEST
+            if name in files or any(part in ("", ".", "..") for part in name.split("/")):
+                fail("invalid or duplicate path in APF bundle")
+            files[name] = tar.extractfile(member).read()
+        return files
+
+
+def upstream_layout(path):
+    with tarfile.open(path, "r:gz") as tar:
+        return any(m.isfile() and m.name == f"bundle/{MANIFEST}" for m in tar.getmembers())
 
 
 # -- commands ------------------------------------------------------------------
@@ -368,7 +425,7 @@ def cmd_keygen(args):
     os.chmod(SEED, 0o600)   # --force over a file created with looser permissions
     APF_DIR.mkdir(parents=True, exist_ok=True)
     PUBKEY.write_text(f"# APF trust root: verifies the policy bundle (scripts/apf-bundle.py).\ned25519:{pub}\n")
-    print(f"seed:       {SEED} (load it into Vault as apf-signing, see values-secret.yaml.template)")
+    print(f"seed:       {SEED} (keep this offline and use it only to sign bundles)")
     print(f"public key: {PUBKEY.relative_to(ROOT)} (commit it to your deployment branch)")
 
 
@@ -381,7 +438,7 @@ def cmd_build(args):
         old_body, _ = split_signed(old[MANIFEST].decode())
         revision = int(yaml.safe_load(old_body)["policy_revision"])
         old_members = {k: v for k, v in old.items() if k != MANIFEST}
-        if old_members == files and not args.bump:
+        if old_members == files and not args.bump and upstream_layout(BUNDLE):
             # Same policy, but the signature must still match apf.pub (after
             # `make apf-keys --force` the bundle needs re-signing with the new key),
             # and the revision must be above every committed one (not a revert).
@@ -439,7 +496,11 @@ def verify(bundle=None, pubkey=None, policy_dir=None, check_current=True):
 
 def revision_of(data):
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        body, _ = split_signed(tar.extractfile(MANIFEST).read().decode())
+        try:
+            manifest = tar.extractfile(f"bundle/{MANIFEST}")
+        except KeyError:
+            manifest = tar.extractfile(LEGACY_MANIFEST)
+        body, _ = split_signed(manifest.read().decode())
     return int(yaml.safe_load(body)["policy_revision"])
 
 
@@ -469,10 +530,8 @@ def committed_revisions(bundle=None):
 def history_problems(bundle=None):
     """policy_revision must go up with every commit that changes the bundle.
 
-    APF's anti-rollback counter lives in the pod (an emptyDir in the APF chart),
-    so a new pod accepts any validly signed revision. Git is where the bundle
-    comes from: refusing a lower or repeated revision here (and in CI) stops a
-    revert from rolling policy back to an older signed bundle."""
+    Check the deployment branch before the APF service checks the revision
+    against its persistent counter."""
     bundle = Path(bundle or BUNDLE)
     versions = committed_revisions(bundle)
     try:
@@ -489,7 +548,7 @@ def history_problems(bundle=None):
             continue
         if prev and rev <= prev[1]:
             problems.append(f"{label}: policy_revision {rev} does not go above {prev[1]} ({prev[0]}); "
-                            "a new APF pod would accept the rollback. Run `make apf-bundle` "
+                            "APF will reject the rollback. Run `make apf-bundle` "
                             "instead of reverting the bundle")
         if not prev or rev > prev[1]:
             prev = (label, rev)
@@ -505,6 +564,8 @@ def _same_as_head(bundle):
 def cmd_verify(args):
     if not BUNDLE.exists():
         fail(f"no bundle at {BUNDLE.relative_to(ROOT)}; run `make apf-keys apf-bundle`")
+    if not upstream_layout(BUNDLE):
+        fail("bundle uses a legacy layout; re-sign with `make apf-bundle`")
     problems = verify(check_current=not args.integrity_only) + history_problems()
     for p in problems:
         print(f"FAIL: {p}")

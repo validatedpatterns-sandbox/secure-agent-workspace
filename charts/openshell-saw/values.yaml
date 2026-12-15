@@ -349,10 +349,10 @@ governance:
   allowInsecureTransport: true
   failurePolicy: "fail_closed"
   timeout: "500ms"
-  # Which interceptor answers at that endpoint: interceptor (the OpenShell
-  # governance interceptor) or apf (NVIDIA Agent Policy Fabric).
-  # global.governance.engine (the pattern's switch) wins.
+  # This workspace switches only after its separate APF release is Ready.
   engine: interceptor
+  apf:
+    caBundle: ""
   # How the gateway combines its bindings with the ones the interceptor
   # declares (OpenShell binding_policy):
   #   allowlist  only the RPCs and phases listed below; the interceptor must

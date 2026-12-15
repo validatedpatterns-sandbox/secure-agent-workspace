@@ -33,34 +33,57 @@ The existing deployment remains the default for Container and Kata. The upstream
 
 ### Check Argo access before creating a workspace
 
-Check the effective permissions of the **Application controller** in addition
-to the `saw-upstream` AppProject. The project lists allowed destinations and
-kinds. Kubernetes RBAC determines whether sync and automatic deletion work.
-Verify create, patch, update and delete for the resources rendered at the
-pinned revision, including the following shared resources.
+Verify that the `saw-upstream` AppProject permits the rendered destinations and
+kinds. On the destination cluster, check the identity the Argo Application
+controller actually uses to sync each Application. Use the parent Application's
+destination identity for `saw-users` changes, or the Helm install identity for
+the standalone path. These checks cover Kubernetes authorization and admission.
+Verify Argo repository access, manifest generation, and sync separately.
 
-| Scope | Resources managed by the workspace Applications |
-| --- | --- |
-| Cluster | ValidatingAdmissionPolicies and bindings, AdminNetworkPolicies, ClusterRoles and bindings |
-| Governance namespace | The gateway's `-from-workspace` NetworkPolicy |
-| Keycloak namespace | Relay identity Jobs, ServiceAccounts, ConfigMaps, registration Secrets, Roles and RoleBindings |
+Before admitting a disposable owner, render the Kubernetes manifests from the
+pinned parent and workspace Application sources using the site's actual values.
+Use the resulting namespace, kind, name, and verb for each check. Include
+cluster-scoped ValidatingAdmissionPolicies and bindings, AdminNetworkPolicies,
+ClusterRoles and bindings, and the resources in both shared namespaces below.
 
-Check the actual controller service account with `oc auth can-i`. For example,
-on a site using the default `vp-gitops` instance, check both initial creation
-and retirement before provisioning a disposable owner.
+| Namespace | Rendered resources | Operations to verify |
+| --- | --- | --- |
+| `site.governanceNamespace` | NetworkPolicy `saw-<name>-gateway-from-workspace` | Sync and Argo delete |
+| `site.relay.keycloakNamespace` | For each browser slot, the relay identity Job `ui-<id>-create-identity-<revision>`, ServiceAccount `ui-<id>-identity`, ConfigMap `ui-<id>-identity-<revision>`, and Role and RoleBinding `ui-<id>-registration-state` | Sync and Argo delete |
+| `site.relay.keycloakNamespace` | Relay receipt Secret `ui-<id>-registration-state` | Sync. The `Prune=false,Delete=false` annotation retains the receipt for the retirement worker, which reads it to verify and remove the matching Keycloak client. |
+| `site.relay.keycloakNamespace` | Parent `saw-users` Role and RoleBinding `saw-upstream-retirement-keycloak`, when rendered | Sync the initial objects and any changes from the new reservation. Check parent prune permissions if retiring the last reservation with a browser slot. The Role grants the retirement worker `get` on the exact receipt Secret names across approved owners. |
+
+Check `create` for each new resource type, `patch` for server-side apply, and
+`delete` by exact name for resources Argo prunes or removes. Check `update`
+where the owning sync uses it. Server-side apply still requires `create` when
+the object is absent. Kubernetes RBAC cannot restrict `create` with
+`resourceNames`. If the check fails, have the platform operator approve a
+scoped way to provision the exact manifests before proceeding.
+
+Run the checks with the destination identity's approved credentials, or use
+`--as` and `--as-group` for its actual identity and groups if the operator is
+authorized to impersonate them. The example uses contexts configured with the
+actual sync credentials and the default site names. Put the rendered resources
+in the two dry-run files and omit the Application objects themselves. Preserve
+the RBAC `rules`, `roleRef` and `subjects`. Dry-run the shared-namespace
+resources before sync. Check the parent's sync mode as well if it differs
+from server-side apply. A successful `oc auth can-i` for
+a Role or RoleBinding alone does not exercise RBAC privilege-escalation and
+binding checks on the requested rules and subjects.
 
 ```sh
-controller=system:serviceaccount:vp-gitops:vp-gitops-argocd-application-controller
-oc auth can-i create validatingadmissionpolicies.admissionregistration.k8s.io --as="$controller"
-oc auth can-i delete validatingadmissionpolicybindings.admissionregistration.k8s.io/saw-alice-gateway-sandbox-pods --as="$controller"
-oc auth can-i patch networkpolicies.networking.k8s.io/saw-alice-gateway-from-workspace -n openshell-agents --as="$controller"
+oc --context "$workspace_context" auth can-i create networkpolicies.networking.k8s.io -n openshell-agents
+oc --context "$workspace_context" auth can-i patch networkpolicies.networking.k8s.io/saw-alice-gateway-from-workspace -n openshell-agents
+oc --context "$workspace_context" auth can-i delete jobs.batch/"$rendered_identity_job" -n saw-keycloak
+oc --context "$parent_context" auth can-i patch roles.rbac.authorization.k8s.io/saw-upstream-retirement-keycloak -n saw-keycloak
+oc --context "$workspace_context" apply --server-side --dry-run=server -f "$rendered_workspace_shared" -o name
+oc --context "$parent_context" apply --server-side --dry-run=server -f "$rendered_parent_shared" -o name
 ```
 
-Use the real owner and namespaces for named checks. A controller with only
-workspace access can sync the BOM while the gateway waits for governance and
-the relay identity Jobs never start. Keep the required permissions through
-retirement. Verify the three Applications and namespace disappear without
-clearing finalizers by hand.
+A controller with only workspace access can sync the BOM while the gateway
+waits for governance and the relay identity Jobs never start. Keep the
+required permissions through retirement. Verify the three Applications and
+namespace disappear without clearing finalizers by hand.
 
 ### Configure workspace networking and storage
 

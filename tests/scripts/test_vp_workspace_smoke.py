@@ -153,3 +153,47 @@ def test_workspace_marker_on_failed_turn_is_not_success(tmp_path, exit_code, exp
             runner.check_workspace("alice")
     else:
         runner.check_workspace("alice")
+
+
+def test_wait_retries_objects_that_do_not_exist_yet(tmp_path, monkeypatch):
+    runner = smoke.WorkspaceSmoke(tmp_path, "/unused-kubeconfig")
+    replies = iter([RuntimeError("oc failed (1): NotFound"), ValueError("partial JSON"), True])
+
+    def probe():
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    sleeps = []
+    monkeypatch.setattr(smoke.time, "sleep", sleeps.append)
+    runner.wait("CI VMs", probe)
+    assert sleeps == [10, 10]
+
+
+def test_a_guest_that_stopped_retrying_fails_the_wait_at_once(tmp_path, monkeypatch):
+    runner = smoke.WorkspaceSmoke(tmp_path, "/unused-kubeconfig")
+    replies = iter([guest_snapshot("Failed"), subprocess.CompletedProcess(
+        [], 0, "ActiveState=failed\nSubState=failed\nResult=start-limit-hit\n", "")])
+    runner.ssh = lambda user, command: next(replies)
+    monkeypatch.setattr(smoke.time, "sleep", lambda seconds: pytest.fail("must not wait"))
+    with pytest.raises(smoke.SetupFailed, match="stopped retrying"):
+        runner.wait("ciowner guest install/apply", lambda: runner.guest_ready("ciowner"))
+
+
+@pytest.mark.parametrize(("value_files", "configured"), [
+    (["$patternref/overrides/saw-container.yaml", "$patternref/overrides/saw-users-ci.yaml"], True),
+    (["$patternref/overrides/saw-container.yaml"], False),
+])
+def test_ci_users_require_the_ci_values_file(tmp_path, monkeypatch, value_files, configured):
+    runner = smoke.WorkspaceSmoke(tmp_path, "/unused-kubeconfig")
+    app = {"spec": {"sources": [{"helm": {"valueFiles": value_files}}]}}
+    calls = []
+    runner.get = lambda *args: calls.append(args) or app
+    monkeypatch.setattr(smoke.time, "sleep", lambda seconds: pytest.fail("must not wait"))
+    if configured:
+        runner.wait("the saw-users Application", runner.ci_users_configured)
+    else:
+        with pytest.raises(smoke.SetupFailed, match="values-ci.yaml"):
+            runner.wait("the saw-users Application", runner.ci_users_configured)
+    assert calls == [("applications.argoproj.io", "saw-users", "vp-gitops")]

@@ -50,13 +50,30 @@ def test_vm_specific_commands_fail_before_acting_on_container_workspace(target):
     assert "This command operates on VMs" in result.stderr
 
 
+def test_pattern_install_stays_the_plain_framework_install():
+    """install runs SAW's prerequisites; pattern-install is the framework
+    install with none of them, for when the install recipe is overridden."""
+    plain = run_make("-n", "pattern-install")
+    assert plain.returncode == 0, plain.stderr
+    assert "rhvp.cluster_utils.install" in plain.stdout
+    assert "saw-init.sh" not in plain.stdout and "saw-gitops-bootstrap" not in plain.stdout
+
+
 def test_help_lists_public_targets_once_without_make_warnings():
     result = run_make("help")
     assert result.returncode == 0, result.stderr
-    assert not result.stderr
+    # The framework's Makefile-common defines uninstall; SAW replaces that
+    # recipe with its drain-and-cleanup lifecycle. That is the only expected
+    # override.
+    warnings = result.stderr.splitlines()
+    assert len(warnings) == 2, result.stderr
+    assert re.search(r"^Makefile-quickstart:\d+: warning: overriding recipe for target 'uninstall'$", warnings[0])
+    assert re.search(r"^Makefile-common:\d+: warning: ignoring old recipe for target 'uninstall'$", warnings[1])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    assert re.search(r"^  uninstall +Uninstall the pattern, then clean operator state$",
+                     plain, re.MULTILINE)
     targets = (
-        "pattern-install uninstall pre-uninstall lint test test-deployment "
+        "pre-uninstall lint test test-deployment "
         "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build "
         "gateway-build-podman images-mirror keycloak-deploy "
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "

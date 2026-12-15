@@ -23,6 +23,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPANION_CHART = ROOT / "charts/saw-container-workspace"
+RELAY_CHART = ROOT / "charts/saw-workspace-relay"
 CHART_REPOSITORY = "quay.io/ai-openshell/charts/openshell"
 CHART_OCI = f"oci://{CHART_REPOSITORY}"
 CHART_VERSION = "0.1.12"
@@ -116,6 +117,11 @@ def pilot_applications(scratch, *, release, namespace, mode):
         "oidc": {"issuer": "https://issuer.example.test/realms/openshell", "caConfigMapName": "pilot-oidc-ca"},
         "proxy": {"url": "http://proxy.example.test:3128", "caConfigMapName": "pilot-proxy-ca"},
         "companionNetwork": {"api": {"to": [{"networks": ["192.0.2.10/32"]}]}},
+        "relay": {"egress": [
+            {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "openshift-dns"}}}],
+             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
+            {"to": [{"ipBlock": {"cidr": "192.0.2.11/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
+        ]},
     }
     if mode == "kata":
         site["kataRuntimeClassDigest"] = "a" * 64
@@ -147,6 +153,7 @@ def render_pilot(chart, *, release, namespace, mode):
         if (gateway_source["repoURL"], gateway_source["targetRevision"], gateway_source["path"]) != (
                 CHART_OCI, MANIFEST_DIGEST, "."):
             raise CheckError("The pilot gateway Application must use the pinned native OCI source.")
+        validate_pilot_relays(chart.parent, companion["spec"]["sources"], companion_source, namespace)
         documents = []
         for source, package, capabilities in (
             (gateway_source, chart, [SANDBOX_API]),
@@ -162,6 +169,23 @@ def render_pilot(chart, *, release, namespace, mode):
     except (KeyError, StopIteration, TypeError, ValueError):
         raise CheckError("The GitOps render has invalid upstream Application sources or destinations.") from None
     return documents
+
+
+def validate_pilot_relays(scratch, sources, companion_source, namespace):
+    slots = companion_source["helm"]["valuesObject"]["workspace"]["slots"]
+    expected = sorted(name for name, slot in slots.items() if slot.get("ui"))
+    relays = [source["helm"] for source in sources if source["path"] == "charts/saw-workspace-relay"]
+    actual = sorted("{workspace}/{sandbox}".format_map(relay["valuesObject"]) for relay in relays)
+    if actual != expected:
+        raise CheckError("The pilot relay sources must match the approved browser slots.")
+    for index, relay in enumerate(relays):
+        values = scratch / f"relay-{index}-values.json"
+        values.write_text(json.dumps(relay["valuesObject"]), encoding="utf-8")
+        try:
+            parse_render(helm("template", relay["releaseName"], RELAY_CHART,
+                              "--namespace", namespace, "-f", values))
+        except CheckError:
+            raise CheckError("Helm template failed for a generated workspace relay.") from None
 
 
 def render(chart, values, *, release, namespace, mode):
@@ -239,8 +263,11 @@ def main(argv=None):
         parser.error("--namespace must be a DNS label of at most 63 characters")
 
     context = {"release": args.release, "namespace": args.namespace, "mode": args.mode}
+    scope = "combined offline upstream and companion Helm renders with static configuration checks"
+    if args.values is None:
+        scope += " and Helm validation of generated relay sources"
     report = {
-        "scope": "combined offline upstream and companion Helm renders with static configuration checks",
+        "scope": scope,
         "chart": CHART_OCI,
         "version": CHART_VERSION,
         "manifest_digest": MANIFEST_DIGEST,

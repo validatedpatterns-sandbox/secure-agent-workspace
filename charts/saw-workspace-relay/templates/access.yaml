@@ -1,4 +1,7 @@
 {{- if and .Values.enabled .Values.namedWorkspace }}
+{{- if or (not (kindIs "slice" .Values.egress)) (empty .Values.egress) }}
+{{- fail "named relay requires reviewed issuer and DNS egress rules" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: {{ .Release.Name }}, namespace: {{ .Release.Namespace }}}
@@ -14,7 +17,7 @@ spec:
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: {{ .Values.gateway }}}}
       ports: [{protocol: TCP, port: 8080}]
-{{ toYaml (required "reviewed relay issuer and DNS egress required" .Values.egress) | indent 4 }}
+{{ toYaml .Values.egress | indent 4 }}
 {{- else if and .Values.enabled .Values.subject }}
 {{- $v := .Values }}{{- $n := .Release.Name }}{{- $ui := .Release.Namespace }}
 {{- $shared := eq $ui $v.trustedNamespace }}

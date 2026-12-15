@@ -72,6 +72,28 @@ def test_pilot_gateway_configures_ocsf_export(chart, gateway_values):
     assert tomllib.loads(config["data"]["gateway.toml"])["openshell"]["gateway"]["otlp"] == {"ocsf": export}
 
 
+@pytest.mark.parametrize(("invalid", "message"), [
+    ("missing-source", "relay sources must match the approved browser slots"),
+    ("missing-secret", "Helm template failed"),
+    ("empty-egress", "Helm template failed"),
+])
+def test_pilot_check_validates_generated_relay_sources(chart, monkeypatch, invalid, message):
+    context = {"release": RELEASE, "namespace": NAMESPACE, "mode": "container"}
+    gateway, companion = pin.pilot_applications(chart.parent, **context)
+    sources = companion["spec"]["sources"]
+    relay = next(source for source in sources if source["path"] == "charts/saw-workspace-relay")
+    if invalid == "missing-source":
+        sources.remove(relay)
+    elif invalid == "missing-secret":
+        relay["helm"]["valuesObject"]["keycloakProvisionerSecret"] = ""
+    else:
+        relay["helm"]["valuesObject"]["egress"] = []
+    monkeypatch.setattr(pin, "pilot_applications", lambda *args, **kwargs: (gateway, companion))
+
+    with pytest.raises(pin.CheckError, match=message):
+        pin.render_pilot(chart, **context)
+
+
 @pytest.mark.parametrize(("overrides", "error"), [
     (("replicaCount=2",), "multiple gateway replicas cannot share the default per-pod SQLite"),
     (("workload.kind=deployment", "replicaCount=2"), "deployment requires server.externalDbSecret"),

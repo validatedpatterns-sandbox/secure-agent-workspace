@@ -29,13 +29,15 @@
 
 ## Purpose
 
-This guide teaches platform administrators how to deploy, configure, and operate SAW on OpenShift, and teaches data scientists how to sign in and use agent workspaces for their daily work.
+This guide teaches platform administrators how to deploy, configure, and operate SAW on OpenShift, teaches data scientists how to sign in and use agent workspaces for their daily work, and teaches platform and AI engineers how to extend SAW: custom inference profiles, GPU and arm64 clusters, the Kata and confidential runtimes, APF governance, and the images and harness bundles that workspaces run.
 
 ## Persona journeys
 
 **Administrator.** Starts with the prerequisites (cluster, tools, accounts), installs SAW through the full or quickstart path, adds users and configures their workspaces, sets governance profiles and network policies, manages credentials, and operates the platform day to day (monitoring, upgrades, teardown).
 
 **User (data scientist).** Starts with signing in and configuring their workspace, then uses an agent through the browser, terminal, or GUI, picks an inference provider, and optionally creates workspaces through the self-service portal.
+
+**Platform/AI engineer.** Starts from a running SAW deployment and extends it: authors custom inference profiles, enables GPU passthrough and arm64 clusters, turns on the Kata runtime and the confidential supervisor with Trustee, adds NVIDIA APF governance to VM workspaces, and builds, signs, and pins the container images and harness bundles that workspaces run.
 
 ## Pages
 
@@ -79,6 +81,22 @@ This guide teaches platform administrators how to deploy, configure, and operate
 
 17. **Workspace backends** (`content/modules/ROOT/pages/user/workspace-backends.adoc`). VM (default, strongest isolation, slower start), Container (Kubernetes pods, faster starts), Kata (VM-backed pod isolation). How to choose. The `workspace-isolation` diagram. Source hints: `saw:README.md:9-15`.
 
+### Platform/AI engineer section (technical voice)
+
+Added by the 2026-12-15 evolve run. Persona `platform`, entry page `platform/index`.
+
+24. **Platform overview** (`content/modules/ROOT/pages/platform/index.adoc`). What a platform or AI engineer achieves in this section and when they need it (after the Administrator has a running deployment). Follows `overview-contract.md`. Source hints: `saw:README.md`, `saw:docs/README.md`.
+
+25. **Custom inference** (`content/modules/ROOT/pages/platform/custom-inference.adoc`). Authoring a custom inference profile: the SAW-BOM profile files, the provider and sandbox settings, the governance profile it needs, and how users then select it. Source hints: `saw:docs/custom-inference.md`, `saw:charts/saw-bom/profiles/custom-inference/`, `saw:README.md` (Custom inference provider).
+
+26. **GPU and arm64** (`content/modules/ROOT/pages/platform/gpu-and-arm64.adoc`). GPU passthrough to workspaces and running SAW on arm64 clusters: requirements, settings, and checks. Source hints: `saw:docs/gpu-passthrough.md`, `saw:docs/arm64.md`.
+
+27. **Kata and confidential workspaces** (`content/modules/ROOT/pages/platform/kata-confidential.adoc`). Enabling the Kata runtime (`make kata-enable`, `make kata-status`), single-node limits, the confidential supervisor, and Trustee attestation and the credential bridge, with what each adds over the default backends. Source hints: `saw:docs/kata-workspaces.md`, `saw:docs/confidential-supervisor.md`, `saw:docs/trustee.md`, `saw:docs/trustee-credential-bridge.md`.
+
+28. **APF governance** (`content/modules/ROOT/pages/platform/apf-governance.adoc`). NVIDIA Agent Policy Fabric per VM workspace: the signed policy bundle, `make apf-keys`, `make apf-bundle`, workspace inputs, and how it differs from the shared governance interceptor. Source hints: `saw:docs/apf.md`, `saw:README.md` (Governance with APF).
+
+29. **Images and harness bundles** (`content/modules/ROOT/pages/platform/images-and-bundles.adoc`). The container images workspaces run, how they are built and pinned by digest, harness bundles, and image signing and verification. Source hints: `saw:docs/container-images.md`, `saw:docs/harness-bundles.md`, `saw:docs/signing.md`.
+
 ### Reference section (reference voice)
 
 18. **Reference overview** (`content/modules/ROOT/pages/reference/index.adoc`). Index of reference pages. Follows `overview-contract.md`.
@@ -117,7 +135,7 @@ None.
 
 2. **OpenShift version discrepancy.** SAW requires OpenShift 4.22+ (`saw:README.md:89-100`), while OpenShell documents 4.19+ (`openshell:docs/kubernetes/openshift.mdx:24-26`). SAW's higher requirement likely comes from other dependencies (Virtualization operator version, RHBK version). The guide should state SAW's requirement (4.22+) and note it subsumes OpenShell's requirement.
 
-3. **Governance interceptor vs. APF.** The SAW README mentions both the OpenShell governance interceptor and APF as governance options (`saw:README.md:66-73`). The guide should clarify which is default and when to use each.
+3. **Governance interceptor vs. APF.** Resolved in the 2026-12-15 evolve run: the shared OpenShell interceptor serves workspaces by default; APF is optional, per Podman VM workspace (`saw:docs/apf.md:5`). The Governance page names the default; the APF governance page covers APF.
 
 ## Approaches
 

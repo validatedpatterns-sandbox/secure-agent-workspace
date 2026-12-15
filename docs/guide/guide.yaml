@@ -11,6 +11,9 @@ personas:
   - id: user
     title: User
     start: user/index
+  - id: platform
+    title: Platform/AI engineer
+    start: platform/index
 
 sections:
   - id: overview
@@ -21,6 +24,9 @@ sections:
     voice: technical
   - id: user
     title: User guide
+    voice: technical
+  - id: platform
+    title: Platform/AI engineer guide
     voice: technical
   - id: reference
     title: Reference
@@ -38,6 +44,10 @@ validate:
 
 drift:
   schedule: "off"
+
+pages:
+  enabled: true
+  url: https://validatedpatterns-sandbox.github.io/secure-agent-workspace/
 
 upstream:
   target: github

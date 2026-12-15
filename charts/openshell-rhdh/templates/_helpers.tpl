@@ -351,12 +351,6 @@ dependency and its credential fields shared by all deployment branches. */ -}}
 {{- $_ := set $step.input.body.stringData "workspaceVersion" "${{ steps['workspace-version'].output.body.workspaceVersion }}" -}}
 {{- end -}}
 {{- end -}}
-{{- if eq $name "set-saw-workspace-state" -}}
-{{- $_ := set $template.metadata "title" "Stop, start or restart my workspace" -}}
-{{- $operation := (first $template.spec.parameters).properties.operation -}}
-{{- $_ := set $operation "enum" (list "stop" "start" "restart") -}}
-{{- $_ := set $operation "description" "Restart is available for workspaces using upstream OpenShell." -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 

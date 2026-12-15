@@ -1921,13 +1921,11 @@ def handle_named(k8s, ns, user, action, data, cm, approval, catalog, *, retiring
     if "runtimeAction" in data:
         named_claim(k8s, user, cm)
         operation = data["runtimeAction"]
-        if operation not in ("start", "stop", "restart"):
-            raise PortalError("Use start, stop or restart for the workspace.")
+        if operation not in ("start", "stop"):
+            raise PortalError("Use start or stop for the workspace.")
         if meta.get("annotations", {}).get(CREDENTIAL_WRITER):
             raise PortalError("Finish credential publication before changing the workspace state.")
         entry["desiredState"] = "Stopped" if operation == "stop" else "Running"
-        if operation == "restart":
-            advance_named_restart(entry)
         cm["data"]["user.json"] = json.dumps(entry, sort_keys=True)
         k8s.call("PUT", f"{registry}/{name}", cm)
         return

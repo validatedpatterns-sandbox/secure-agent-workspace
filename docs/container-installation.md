@@ -64,7 +64,7 @@ bundle and `site.proxy.caKey` if its key differs from `ca.crt`. Also configure
 Keycloak trust for the platform owner resolver and Developer Hub when required.
 
 The site approves the profile, slot images and inline harness digest. The
-owner can select a model for the approved provider, stop, start or restart the
+owner can select a model for the approved provider and stop or start the
 workspace in Developer Hub. For Git, commit public `modelInputs` and increase
 `restartGeneration` to apply a new selection to an existing workspace. The
 reconciler publishes model changes through the trusted gate and restarts the

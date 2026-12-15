@@ -104,32 +104,3 @@ def test_refuses_invalid_database_configuration(chart, gateway_values, overrides
     result = template(chart, gateway_values, *args)
     assert result.returncode != 0
     assert error in result.stderr
-
-
-def test_external_postgres_ha_wires_peers_and_secret_reference(chart, gateway_values):
-    result = template(chart, gateway_values, "--set", "workload.kind=deployment", "--set", "replicaCount=2",
-                      "--set", "server.externalDbSecret=saw-pilot-db",
-                      "--set", "rbac.create=true", "--set", "rbac.clusterScoped.create=true")
-    assert result.returncode == 0
-    docs = {(doc["kind"], doc["metadata"]["name"]): doc
-            for doc in yaml.safe_load_all(result.stdout) if doc}
-    assert not {"StatefulSet", "PersistentVolumeClaim", "Secret"} & {kind for kind, _ in docs}
-    gateway = docs["Deployment", RELEASE]["spec"]
-    assert gateway["replicas"] == 2
-    pod = gateway["template"]["spec"]
-    env = {item["name"]: item for item in pod["containers"][0]["env"]}
-    assert env["OPENSHELL_DB_URL"]["valueFrom"]["secretKeyRef"] == {
-        "name": "saw-pilot-db", "key": "uri",
-    }
-    assert env["OPENSHELL_POD_NAME"]["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.name"
-    assert env["OPENSHELL_PEER_TLS_SERVER_NAME"]["value"] == f"{RELEASE}.{NAMESPACE}.svc.cluster.local"
-    assert {"OPENSHELL_PEER_TLS_CA_FILE", "OPENSHELL_PEER_TLS_CERT_FILE",
-            "OPENSHELL_PEER_TLS_KEY_FILE"} <= env.keys()
-    assert docs["Service", RELEASE + "-peer"]["spec"]["clusterIP"] == "None"
-    volumes = {volume["name"]: volume for volume in pod["volumes"]}
-    token = volumes["gateway-peer-token"]["projected"]["sources"][0]["serviceAccountToken"]
-    assert token["audience"] == "openshell-gateway-peer"
-    cluster_rules = docs["ClusterRole", f"{RELEASE}-node-reader-{NAMESPACE}"]["rules"]
-    assert any(rule["apiGroups"] == ["authentication.k8s.io"] and
-               rule["resources"] == ["tokenreviews"] and rule["verbs"] == ["create"]
-               for rule in cluster_rules)

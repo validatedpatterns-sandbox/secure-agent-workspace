@@ -56,7 +56,7 @@ def test_named_forms_work_without_a_legacy_site(tmp_path, mode):
         request = next(step for step in later if step["id"] == "request")
         assert "workspaceVersion" in request["input"]["body"]["stringData"]
         if name == "set-workspace-state":
-            assert "restart" in form["parameters"][0]["properties"]["operation"]["enum"]
+            assert form["parameters"][0]["properties"]["operation"]["enum"] == ["stop", "start"]
         if name.startswith("create"):
             assert mode in form["parameters"][-1]["properties"]["deploymentMode"]["enum"]
         if name.startswith("delete"):
@@ -209,18 +209,16 @@ def test_named_portal_publishes_models_and_rejects_stale_or_incompatible_mutatio
     assert status()["message"] != "Stopped"
 
     submit(workspaceVersion=version(), runtimeAction="start")
-    reconcile(k8s, portal_ns, "pilot", approval)
-    acknowledge("GenericReady")
-    assert status()["ready"]
-    submit(workspaceVersion=version(), runtimeAction="restart")
     assert not status()["ready"]
     reconcile(k8s, portal_ns, "pilot", approval)
-    assert json.loads(objects[desired_path]["data"]["workspace.json"])["restartGeneration"] == 2
+    assert json.loads(objects[desired_path]["data"]["workspace.json"])["restartGeneration"] == 1
     assert not status()["ready"]
     acknowledge("GenericReady")
     assert status()["ready"]
 
     before = deepcopy(objects), list(vault)
+    with pytest.raises(portal["PortalError"], match="start or stop"):
+        submit(workspaceVersion=version(), runtimeAction="restart")
     with pytest.raises(portal["PortalError"], match="migration of its retained attachments"):
         submit(workspaceVersion=version(), site={**approval, "profile": "ci-nvidia"},
                **{**payload, "profile": "ci-nvidia"})

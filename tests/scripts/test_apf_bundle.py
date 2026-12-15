@@ -53,7 +53,7 @@ def members(mod):
 
 
 def manifest(mod):
-    body, sig = mod.split_signed(members(mod)["bundle.yaml"].decode())
+    body, sig = mod.split_signed(members(mod)["manifest.yaml"].decode())
     return yaml.safe_load(body), sig, body
 
 
@@ -75,7 +75,7 @@ def test_bundle_layout_matches_the_apf_chart(work):
                       if not work.unsupported(yaml.safe_load(p.read_text())))
     values = yaml.safe_load((work.POLICY_DIR / "values.yaml").read_text())
     profiles += [f"{pid}.yaml" for pid in values["deploymentProfiles"]]
-    assert sorted(names) == sorted(["bundle.yaml", "sandbox/default-policy.yaml"]
+    assert sorted(n.removeprefix("bundle/") for n in names) == sorted(["manifest.yaml", "sandbox/default-policy.yaml"]
                                    + [f"provider-profiles/{p}" for p in profiles])
 
 
@@ -86,7 +86,7 @@ def test_manifest_lists_every_member_with_its_digest(work):
     assert doc["apiVersion"] == "nvidia.agent-policy-fabric.policy/v1alpha1"
     assert doc["kind"] == "PolicyBundle" and doc["policy_revision"] == 1
     listed = {m["path"]: m["sha256"] for m in doc["manifest"]}
-    assert set(listed) == set(files) - {"bundle.yaml"}
+    assert set(listed) == set(files) - {"manifest.yaml"}
     for path, digest in listed.items():
         assert hashlib.sha256(files[path]).hexdigest() == digest
     assert sig["schema"] == "YamlSigilSignature.v1alpha1"
@@ -300,8 +300,7 @@ def commit(mod, msg):
 
 
 def test_reverting_the_bundle_fails_the_check(repo):
-    """APF's counter is per pod (emptyDir): after a rollout it accepts any signed
-    revision. A revert to an older signed bundle must fail in git instead."""
+    """Catch a reversion before the runtime rejects it."""
     repo.cmd_build(Args())
     commit(repo, "r1")
     old = repo.BUNDLE.read_bytes()
@@ -422,13 +421,31 @@ def run_quickstart(tmp_path, **env):
                           capture_output=True, text=True, env=full)
 
 
-def test_quickstart_needs_ghcr_credentials(tmp_path):
-    result = run_quickstart(tmp_path)
+def test_quickstart_requires_a_workspace(tmp_path):
+    result = run_quickstart(tmp_path, OPENSHELL_SAW_NAME="")
     assert result.returncode != 0
-    assert "GHCR_USER and GHCR_TOKEN" in result.stderr
+    assert "OPENSHELL_SAW_NAME is required" in result.stderr
 
 
-def test_quickstart_needs_the_signing_seed(tmp_path):
-    result = run_quickstart(tmp_path, GHCR_USER="u", GHCR_TOKEN="t")
-    assert result.returncode != 0
-    assert "make apf-keys" in result.stderr
+def test_middleware_is_signed_for_exact_inspected_hosts(work):
+    profiles = yaml.safe_load((work.POLICY_DIR / "profiles" / "github.yaml").read_text())
+    host = next(e["host"] for e in profiles["endpoints"] if e["protocol"] == "rest")
+    (work.POLICY_DIR / "apf-middleware-hosts.yaml").write_text(yaml.safe_dump([host]))
+    rules = work.POLICY_DIR / "apf-rules"
+    rules.mkdir()
+    (rules / "control.yaml").write_text("kind: PolicyRule\n")
+    work.cmd_build(Args())
+    files = members(work)
+    policy = yaml.safe_load(files["sandbox/default-policy.yaml"])
+    [middleware] = policy["spec"]["network_middlewares"].values()
+    assert middleware["endpoints"] == {"include": [host]}
+    assert middleware["on_error"] == "fail_closed"
+    assert files["rules/control.yaml"] == b"kind: PolicyRule\n"
+    assert work.verify() == []
+
+
+@pytest.mark.parametrize("host", ["*.github.com", "unlisted.example.com"])
+def test_middleware_cannot_expand_network_policy(work, host):
+    (work.POLICY_DIR / "apf-middleware-hosts.yaml").write_text(yaml.safe_dump([host]))
+    with pytest.raises(SystemExit, match="existing, inspected REST hosts"):
+        work.cmd_build(Args())

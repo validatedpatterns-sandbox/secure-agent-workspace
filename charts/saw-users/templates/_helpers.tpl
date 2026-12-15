@@ -162,6 +162,16 @@ user's `values` on top. Nested maps merge; the user's keys win.
 {{- $_ := set $ac "ownerSubjectSource" "resolved" -}}
 {{- end -}}
 {{- $base = mergeOverwrite $base $overlay -}}
+{{- $apf := $user.apf | default dict -}}
+{{- $governance := index $base "governance" | default dict -}}
+{{- if eq ($governance.engine | default "interceptor") "apf" -}}
+{{- fail "select VM APF with the user's apf.enabled and apf.enforce fields" -}}
+{{- end -}}
+{{- if $apf.enforce -}}
+{{- $_ := set $governance "engine" "apf" -}}
+{{- $_ := set $governance "apf" (dict "caBundle" (required "VM APF requires apf.caBundle" $apf.caBundle)) -}}
+{{- $_ := set $base "governance" $governance -}}
+{{- end -}}
 {{- $proxy := index $base "credentialProxy" | default dict -}}
 {{- $_ := set $proxy "enabled" (eq (include "saw-users.credentialProxyEnabled" .) "true") -}}
 {{- $_ := set $base "credentialProxy" $proxy -}}
@@ -390,7 +400,7 @@ metadata:
     # route never gets a later commit. With it, the dry run's webhook
     # defaults (KubeVirt's included) are on both sides of the diff.
     argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
-  {{- if include "saw-users.prune" (dict "root" $root "user" $user) }}
+  {{- if or (eq .release "saw-apf-inputs") (include "saw-users.prune" (dict "root" $root "user" $user)) }}
   finalizers:
     - {{ $root.Values.argo.finalizer }}
   {{- end }}

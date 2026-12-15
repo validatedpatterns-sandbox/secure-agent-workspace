@@ -415,6 +415,16 @@ helm_opts=(
   --set-string "governance.engine=${GOVERNANCE_ENGINE}"
   --set route.enabled=true --set route.dashboard=true
 )
+if [[ "${GOVERNANCE_ENGINE}" == apf ]]; then
+  apf_inputs="${APF_INPUT_DIR:-$HOME/.apf-keys/${OPENSHELL_SAW_NAME}}"
+  [[ "${DEPLOY_NS}" == "saw-${OPENSHELL_SAW_NAME}" && -s "${apf_inputs}/ca.pem" ]] || {
+    printf '%s\n' 'Run make governance-apf for this workspace before enabling it.' >&2
+    exit 1
+  }
+  oc -n "${DEPLOY_NS}" rollout status deployment/saw-apf --timeout=30s
+  helm_opts+=(--set-file "governance.apf.caBundle=${apf_inputs}/ca.pem"
+    --set networkPolicy.enabled=true)
+fi
 if [[ -n "${CREDENTIAL_PROXY_IMAGE}" ]]; then
   helm_opts+=(--set-string "credentialProxy.image=${CREDENTIAL_PROXY_IMAGE}")
 fi

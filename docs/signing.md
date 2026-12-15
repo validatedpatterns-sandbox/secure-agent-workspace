@@ -39,7 +39,7 @@ rotation: [versioned-bom-installer.md → Signing](versioned-bom-installer.md#si
 
 ## 2. APF policy bundle
 
-With `GOVERNANCE_ENGINE=apf`, the policy in `charts/governance-policy` is served
+For VM workspaces that opt into APF, the policy in `charts/governance-policy` is served
 from a signed bundle instead of plain ConfigMaps. `make apf-bundle` hashes each
 file, signs the manifest with Ed25519, and sets a `policy_revision` that must
 increase on every change (anti-rollback). Only a holder of the seed can change

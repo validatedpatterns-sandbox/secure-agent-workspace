@@ -114,8 +114,6 @@ argo:
 machineGlobals:
   - clusterDomain
   - sshPublicKey
-  # Keep per-user SAW pod selectors aligned with the selected governance engine.
-  - governance
 
 syncWave:
   namespace: "-1"

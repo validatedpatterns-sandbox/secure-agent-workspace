@@ -24,7 +24,10 @@
 {{- if $np.allow.ingressController -}}
   {{- $rules = append $rules (dict "name" "ingress-controller" "to" (list (dict "namespaces" (dict "matchLabels" (dict "policy-group.network.openshift.io/ingress" "")))) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 443)) (dict "portNumber" (dict "protocol" "TCP" "port" 80)))) -}}
 {{- end -}}
-{{- if $np.allow.governanceInterceptor -}}
+{{- if eq (include "openshell-sandbox.governanceEngine" .) "apf" -}}
+  {{- $peer := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Release.Namespace)) "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "apf" "app.kubernetes.io/instance" "saw-apf")) -}}
+  {{- $rules = append $rules (dict "name" "apf" "to" (list (dict "pods" $peer)) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 18081)) (dict "portNumber" (dict "protocol" "TCP" "port" 9099)))) -}}
+{{- else if $np.allow.governanceInterceptor -}}
   {{- $rules = append $rules (dict "name" "governance" "to" (list (dict "namespaces" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.governance.namespace)))) "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" (int .Values.governance.port))))) -}}
 {{- end -}}
 {{- /* extraEgress selector peers, with the rule's own ports. A bare podSelector

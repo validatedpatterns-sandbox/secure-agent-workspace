@@ -270,15 +270,17 @@ def test_hosted_api_stays_hook_only(tmp_path):
 
 
 @pytest.mark.ci_external
-def test_governance_selector_tracks_engine():
-    expected = {"namespaceSelector": {"matchLabels": {
-        "kubernetes.io/metadata.name": "openshell-agents"}},
-        "podSelector": {"matchLabels": {
-            "app.kubernetes.io/name": "apf",
-            "app.kubernetes.io/instance": "governance-interceptor"}}}
-    for flag in ("global.governance.engine=apf", "governance.engine=apf"):
-        vm = policies(render("--set", flag))["saw-vm"]["spec"]
-        assert only_peer(by_port(vm["egress"], 18081)[0]) == expected
+def test_apf_ports_only_reach_the_workspace_apf_pod():
+    expected = {"podSelector": {"matchLabels": {
+        "app.kubernetes.io/name": "apf", "app.kubernetes.io/instance": "saw-apf"}}}
+    docs = render("--namespace", "saw-saw-test", "--set", "governance.engine=apf",
+                  "--set-string", "governance.apf.caBundle=-----BEGIN CERTIFICATE-----fixture")
+    vm = policies(docs)["saw-vm"]["spec"]
+    for port in (18081, 9099):
+        assert only_peer(by_port(vm["egress"], port)[0]) == expected
+    policy = docs[("AdminNetworkPolicy", "saw-vm-saw-saw-test")]["spec"]
+    rule = next(rule for rule in policy["egress"] if rule["name"] == "apf")
+    assert rule["to"][0]["pods"]["podSelector"] == expected["podSelector"]
 
 
 @pytest.mark.ci_external

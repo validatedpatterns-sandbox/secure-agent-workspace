@@ -464,30 +464,12 @@ For more, including a second endpoint and in-cluster model servers, see
 
 ## Governance with APF (optional)
 
-Every gateway calls a fail-closed governance service. The default is the
-OpenShell governance interceptor. You can switch to NVIDIA Agent Policy Fabric
-(APF), which serves the same policy as a signed bundle and keeps an audit
-trail.
+The default governance engine is the OpenShell interceptor. An operator can
+enable NVIDIA Agent Policy Fabric (APF) for an individual VM. APF serves the
+signed sandbox policy and provider catalog and evaluates outbound requests to
+selected hosts. SAW uses public project builds from the NVIDIA source.
 
-1. Get read access to the private APF chart and images on `ghcr.io/mkhaas/apf`.
-   Then save a `read:packages` token in `~/.ghcr-token`.
-2. Create your signing key and bundle, then commit and push them:
-
-   ```bash
-   make apf-keys
-   make apf-bundle
-   git add charts/governance-interceptor/files/apf
-   git commit -m "Sign the APF policy bundle"
-   git push
-   ```
-
-3. Add the `ghcr` and `apf-signing` entries to your secrets file, then run
-   `./pattern.sh make load-secrets`.
-4. Set `global.governance.engine: apf` in `values-global.yaml`, push, then
-   restart each VM workspace once.
-
-Full steps, the quickstart variant, and switching back are in
-[APF](docs/apf.md).
+See [APF setup and rollback](docs/apf.md) for Pattern and quickstart.
 
 ## Quickstart without GitOps
 

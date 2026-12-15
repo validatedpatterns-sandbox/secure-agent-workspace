@@ -215,8 +215,7 @@ clusterGroup:
       path: charts/governance-policy
       extraValueFiles:
         - /overrides/governance-profiles.yaml
-    # prune: switching global.governance.engine removes the interceptor's
-    # Deployment and Service (APF takes over the Service name) and back.
+    # Shared OpenShell interceptor. APF is a separate VM workspace release.
     governance-interceptor:
       name: governance-interceptor
       namespace: openshell-agents

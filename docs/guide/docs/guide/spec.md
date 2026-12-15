@@ -2,21 +2,23 @@
 
 ## Why
 
-**Problem.** Organizations that want their teams to use AI coding agents and assistants face a tension: the agents need broad capabilities (file access, network calls, credentials) to be useful, but granting those capabilities in a shared environment risks credential leaks, lateral movement, and ungoverned actions. Without a managed platform, each team builds its own isolation, and no one audits what the agents actually do. (`saw:README.md:1-6`)
+**Problem.** AI agents are most useful when they can read files, install packages, call APIs, and use credentials, but they should get that capability without unrestricted access to your data, secrets, or network. (`openshell:README.md:24`) Teams that want to give each user such an agent on a shared cluster also need sign-in, owner-only access, and provider keys kept outside the agent. (`saw:README.md:3-6`)
 
-**Outcome.** A platform administrator finishes this guide with a running SAW deployment on OpenShift where every user gets an isolated agent workspace, proxy mode keeps provider keys outside the VM, the governance interceptor evaluates its bound control-plane operations, and audit events record relevant activity. (`saw:docs/governance-interceptor.md:160-195`, `saw:README.md:548-564`) A data scientist finishes the guide able to sign in, pick an inference provider, and work with an AI agent through a browser, a terminal, or a GUI, inside a workspace whose boundaries they do not need to manage. (`saw:README.md:1-6`, `saw:README.md:306-330`)
+**Outcome.** A platform administrator finishes this guide with a running SAW deployment on OpenShift where every user gets an isolated agent workspace, provider keys stay outside the agent, a fail-closed governance service approves gateway operations, and container gateways and sandboxes export OCSF audit events (best-effort). (`saw:README.md:3-6`, `saw:README.md:566-583`, `saw:docs/governance-interceptor.md:195-230`) A user finishes the guide able to sign in, pick an inference provider, and work with an AI agent through a browser, a terminal, or a GUI, inside a workspace whose boundaries they do not need to manage. (`saw:README.md:3-6`, `saw:README.md:339-363`, `saw:README.md:376-388`) A platform or AI engineer finishes it able to extend the deployment with custom inference, GPU and arm64 clusters, the Kata runtime, and their own images and harness bundles. (`saw:README.md:296-305`, `saw:README.md:401-404`, `saw:docs/gpu-passthrough.md:3-11`, `saw:docs/arm64.md:3`, `saw:docs/container-images.md:3-6`, `saw:docs/harness-bundles.md:3-8`)
 
 **Components.**
 
-- *Secure Agent Workspace (SAW)* is a Red Hat Validated Pattern that deploys and manages isolated AI agent workspaces on OpenShift. It wires together identity, secrets, governance, and GitOps so that each user's agent runs inside its own boundary with only the access the platform administrator approved. (`saw:README.md:1-6`, `saw:README.md:17-19`)
-- *OpenShell* is an open-source runtime, now part of the CNCF, that runs autonomous AI agents inside sandboxes with kernel-level enforcement. It has three parts: a gateway that manages sandbox lifecycles, a supervisor on the trusted side of the sandbox boundary that mediates gateway communication, and the sandbox itself where the agent runs. In proxy mode, OpenShell can supply credentials only to requests bound for approved endpoints. SAW also offers a direct mode that places provider keys in the VM. (`openshell:README.md:17`, `openshell:README.md:24`, `openshell:docs/about/architecture.mdx:18-24`, `openshell:docs/about/architecture.mdx:15`, `saw:docs/credential-isolation.md:1-15`)
-- *OpenShift* is Red Hat's Kubernetes container platform. SAW uses OpenShift Virtualization for VM workspaces and OVN-Kubernetes for network policy enforcement. (`openshift-docs:welcome/ocp-overview.adoc:12-24`, `saw:README.md:66-73`, `saw:docs/deployment-guide.md:46-56`)
+- *Secure Agent Workspace (SAW)* is a Red Hat Validated Pattern that deploys and manages isolated AI agent workspaces on OpenShift. It wires together identity, secrets, governance, and GitOps so that each user's agent runs inside its own boundary with only the access the platform administrator approved. (`saw:README.md:3-6`, `saw:README.md:16-18`)
+- *OpenShell* is an open-source runtime that runs autonomous AI agents inside sandboxes with kernel-level enforcement. It has three parts: a gateway that manages sandbox lifecycles, a supervisor on the trusted side of the sandbox boundary that mediates gateway communication, and the sandbox itself where the agent runs. OpenShell supplies credential placeholders to agents and adds the real credentials only to requests for approved endpoints. (`openshell:README.md:24`, `openshell:docs/about/architecture.mdx:13-24`)
+- *SAW proxy mode*, the default, keeps provider keys in a credential proxy in the workspace namespace, outside the VM; SAW also offers a direct mode that places provider keys in the VM. (`saw:docs/credential-isolation.md:1-15`)
+- *OpenClaw* is the AI agent a workspace runs; in a `nemoclaw` sandbox, NemoClaw starts and manages the agent. No pinned source of their own defines them further (open question). (`saw:README.md:4`, `saw:README.md:69`, `saw:docs/bom-architecture.md:136`)
+- *OpenShift* is Red Hat's Kubernetes container platform. SAW uses OpenShift Virtualization for VM workspaces, optionally OpenShift sandboxed containers (Kata), which run containerized applications in lightweight virtual machines, for container workspaces, and OVN-Kubernetes for the egress firewall and network policy. (`openshift-docs:welcome/ocp-overview.adoc:12-26`, `openshift-docs:sandboxed_containers/about-openshift-sandboxed-containers.adoc:10`, `saw:README.md:8-14`, `saw:docs/deployment-guide.md:406`)
 
-**Fit.** SAW is the deployment and integration layer. It deploys OpenShell on OpenShift through Argo CD alongside identity, secrets, governance, and user-provisioning components. OpenShell supplies the sandbox runtime and gateway; OpenShift supplies the cluster and workspace isolation options. Administrators manage the deployment and user configuration through SAW's GitOps workflow. (`saw:docs/container-workspaces.md:38-53`, `saw:README.md:66-73`, `openshell:docs/security/best-practices.mdx:28-35`)
+**Fit.** SAW is the deployment and integration layer. Argo CD deploys the platform from your fork: operators, Vault, External Secrets, Keycloak, the governance service and the self-service portal, and each user entry becomes a workspace. OpenShell supplies the sandbox runtime and gateway; OpenShift supplies the cluster and the workspace backends. (`saw:README.md:60-72`, `saw:docs/container-workspaces.md:38-53`, `openshell:docs/security/best-practices.mdx:28-35`)
 
-**Why this combination.** OpenShell can run standalone or in a Kubernetes deployment, with authentication and policy controls. SAW provides an OpenShift pattern that integrates the runtime with per-user workspaces, identity, secrets, governance, and GitOps. Choose the pattern when you want these components deployed and managed together, rather than assembling and operating each integration separately. (`saw:README.md:9-15`, `saw:README.md:548-564`, `openshell:docs/kubernetes/openshift.mdx:30-39`, `openshell:docs/how-it-works/policies/overview.mdx:11-14`, `openshell:docs/how-it-works/gateways/authentication.mdx:143-158`)
+**Why this combination.** OpenShell can run standalone or in a Kubernetes deployment, with authentication and policy controls. SAW provides an OpenShift pattern that integrates the runtime with per-user workspaces, identity, secrets, governance, and GitOps, where everything, including users, comes from Git. Choose the pattern when you want these components deployed and managed together, rather than assembling and operating each integration separately. (`saw:README.md:60-72`, `saw:README.md:566-582`, `openshell:docs/kubernetes/openshift.mdx:30-39`, `openshell:docs/how-it-works/policies/overview.mdx:11-14`, `openshell:docs/how-it-works/gateways/authentication.mdx:283-298`)
 
-**Status and limits.** SAW is a Red Hat Validated Pattern. It requires OpenShift 4.22 or later on x86_64 or arm64 with OVN-Kubernetes and cluster-admin access. Each VM workspace needs 4 CPU, 8 GiB RAM, and 40 GiB storage; the platform itself needs at least 8 CPU, 16 GiB RAM, and 50 GiB storage. (`saw:README.md:17-19`, `saw:README.md:89-100`)
+**Status and limits.** SAW is a Red Hat Validated Pattern. It requires OpenShift 4.22 or later on x86_64 or arm64 with OVN-Kubernetes and cluster-admin access for the install. Each VM workspace needs 4 CPU, 8 GiB RAM, and 40 GiB storage; the platform itself needs at least 8 CPU, 16 GiB RAM, and 50 GiB storage. Kata is under private qualification, and the confidential supervisor is under qualification. (`saw:README.md:16-18`, `saw:README.md:88-99`, `saw:docs/kata-workspaces.md:3`, `saw:docs/confidential-supervisor.md:7-10`)
 
 ## Start page outline
 
@@ -29,15 +31,15 @@
 
 ## Purpose
 
-This guide teaches platform administrators how to deploy, configure, and operate SAW on OpenShift, teaches data scientists how to sign in and use agent workspaces for their daily work, and teaches platform and AI engineers how to extend SAW: custom inference profiles, GPU and arm64 clusters, the Kata and confidential runtimes, APF governance, and the images and harness bundles that workspaces run.
+This guide teaches platform administrators how to deploy, configure, and operate SAW on OpenShift, teaches users how to sign in and use agent workspaces for their daily work, and teaches platform and AI engineers how to extend SAW: custom inference profiles, GPU and arm64 clusters, the Kata and confidential runtimes, and the images and harness bundles that workspaces run.
 
 ## Persona journeys
 
 **Administrator.** Starts with the prerequisites (cluster, tools, accounts), installs SAW through the full or quickstart path, adds users and configures their workspaces, sets governance profiles and network policies, manages credentials, and operates the platform day to day (monitoring, upgrades, teardown).
 
-**User (data scientist).** Starts with signing in and configuring their workspace, then uses an agent through the browser, terminal, or GUI, picks an inference provider, and optionally creates workspaces through the self-service portal.
+**User.** Starts with signing in and configuring their workspace, then uses an agent through the browser, terminal, or GUI, picks an inference provider, and optionally creates workspaces through the self-service portal.
 
-**Platform/AI engineer.** Starts from a running SAW deployment and extends it: authors custom inference profiles, enables GPU passthrough and arm64 clusters, turns on the Kata runtime and the confidential supervisor with Trustee, adds NVIDIA APF governance to VM workspaces, and builds, signs, and pins the container images and harness bundles that workspaces run.
+**Platform/AI engineer.** Starts from a running SAW deployment and extends it: authors custom inference profiles, enables GPU passthrough and arm64 clusters, turns on the Kata runtime and the confidential supervisor with Trustee, and builds, signs, and pins the container images and harness bundles that workspaces run.
 
 ## Pages
 
@@ -69,7 +71,7 @@ This guide teaches platform administrators how to deploy, configure, and operate
 
 ### User guide section (technical voice)
 
-12. **User overview** (`content/modules/ROOT/pages/user/index.adoc`). What the data scientist achieves in this section and why it matters. Follows `overview-contract.md`. Source hints: `saw:README.md:306-316`.
+12. **User overview** (`content/modules/ROOT/pages/user/index.adoc`). What the User achieves in this section and why it matters. Follows `overview-contract.md`. Source hints: `saw:README.md:306-316`.
 
 13. **Getting started** (`content/modules/ROOT/pages/user/getting-started.adoc`). Signing in via Keycloak (`make login`), configuring the workspace (`make saw-configure`), verifying access. Source hints: `saw:README.md:306-316`.
 
@@ -93,7 +95,7 @@ Added by the 2026-12-15 evolve run. Persona `platform`, entry page `platform/ind
 
 27. **Kata and confidential workspaces** (`content/modules/ROOT/pages/platform/kata-confidential.adoc`). Enabling the Kata runtime (`make kata-enable`, `make kata-status`), single-node limits, the confidential supervisor, and Trustee attestation and the credential bridge, with what each adds over the default backends. Source hints: `saw:docs/kata-workspaces.md`, `saw:docs/confidential-supervisor.md`, `saw:docs/trustee.md`, `saw:docs/trustee-credential-bridge.md`.
 
-28. **APF governance** (`content/modules/ROOT/pages/platform/apf-governance.adoc`). NVIDIA Agent Policy Fabric per VM workspace: the signed policy bundle, `make apf-keys`, `make apf-bundle`, workspace inputs, and how it differs from the shared governance interceptor. Source hints: `saw:docs/apf.md`, `saw:README.md` (Governance with APF).
+28. **APF governance** (`content/modules/ROOT/pages/platform/apf-governance.adoc`), deferred (open question 3). Planned scope, to be revised once the APF scope is settled: the signed policy bundle, `make apf-keys`, `make apf-bundle`, workspace inputs, and how it differs from the shared governance interceptor. Source hints: `saw:docs/apf.md`, `saw:README.md` (Governance with APF).
 
 29. **Images and harness bundles** (`content/modules/ROOT/pages/platform/images-and-bundles.adoc`). The container images workspaces run, how they are built and pinned by digest, harness bundles, and image signing and verification. Source hints: `saw:docs/container-images.md`, `saw:docs/harness-bundles.md`, `saw:docs/signing.md`.
 

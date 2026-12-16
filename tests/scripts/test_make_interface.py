@@ -23,24 +23,20 @@ def executable(path, body):
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize("target,action", [("saw-create", "apply"), ("saw-preflight", "preflight"),
-                                           ("saw-status", "status"), ("saw-delete", "delete")])
-def test_container_make_dispatch_never_calls_vm_operations(tmp_path, target, action):
+@pytest.mark.parametrize("mode", ["container", "kata"])
+@pytest.mark.parametrize("target", ["saw-create", "saw-status", "sandbox-pre-delete", "saw-delete"])
+def test_standalone_make_redirects_kubernetes_lifecycle_to_git_or_developer_hub(tmp_path, target, mode):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "check-saw-name.sh").symlink_to(ROOT / "scripts/check-saw-name.sh")
     marker = tmp_path / "called"
-    (scripts / "container-workspace.py").write_text(
-        'import os,sys\nfrom pathlib import Path\nPath(os.environ["MARKER"]).write_text(sys.argv[1])\n')
-    for filename in ("openshell-saw-create.sh", "saw-delete.sh"):
-        executable(scripts / filename, "exit 99\n")
-    # saw-create checks the cluster first; the real saw-init.sh needs one.
-    executable(scripts / "saw-init.sh", 'touch "$MARKER.init"\n')
-    result = run_make(target, "OPENSHELL_SAW_NAME=alice", "DEPLOYMENT_MODE=container",
-                      "PYTHON=python3", f"SCRIPTS_DIR={scripts}", env=dict(os.environ, MARKER=str(marker)))
-    assert result.returncode == 0, result.stderr
-    assert marker.read_text() == action
-    assert (tmp_path / "called.init").exists() == (target == "saw-create")
+    for filename in ("openshell-saw-create.sh", "saw-delete.sh", "saw-init.sh", "openshell-saw-vm-ssh.sh"):
+        executable(scripts / filename, 'touch "$MARKER"; exit 99\n')
+    result = run_make(target, "OPENSHELL_SAW_NAME=alice", f"DEPLOYMENT_MODE={mode}",
+                      f"SCRIPTS_DIR={scripts}", env=dict(os.environ, MARKER=str(marker)))
+    assert result.returncode != 0
+    assert "overrides/saw-users.yaml or Developer Hub" in result.stderr
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize("target", ["saw-logs", "saw-vm-ssh", "saw-restart", "saw-restart-pending"])

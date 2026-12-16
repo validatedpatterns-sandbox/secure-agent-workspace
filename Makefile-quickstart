@@ -22,8 +22,7 @@ OPENSHELL_INTERCEPTOR_REF ?= v0.1.10
 DEPLOYMENT_MODE ?= vm
 SAW_WORKSPACE_BACKEND ?= auto
 SAW_USERS_VALUES_FILE ?=
-SAW_INSTALL_NAMESPACE ?= saw-workspaces
-export DEPLOYMENT_MODE SAW_USERS_VALUES_FILE SAW_INSTALL_NAMESPACE
+export SAW_USERS_VALUES_FILE
 OPENSHELL_SAW_NAME ?=
 SANDBOX_IMAGE  ?=
 CONTAINER_RUNTIME ?= podman
@@ -349,8 +348,8 @@ uninstall: pre-uninstall ## Uninstall the pattern, then clean operator state
 
 # Clean up one sandbox's VM and DataVolume before saw-delete. This target
 # handles only OPENSHELL_SAW_NAME; pattern uninstall has its own cleanup.
-sandbox-pre-delete: .check-saw-name .check-deployment-mode ## Schedule deletion of a sandbox's VM and disk
-	@if [ "$(DEPLOYMENT_MODE)" = vm ]; then $(SCRIPTS_DIR)/saw-delete.sh pre-delete; fi
+sandbox-pre-delete: .check-saw-name .check-vm-deployment ## Schedule deletion of a sandbox's VM and disk
+	@$(SCRIPTS_DIR)/saw-delete.sh pre-delete
 
 # --- Keycloak / OIDC ---
 
@@ -430,18 +429,8 @@ keycloak-delete: ## Uninstall Keycloak and its database
 
 ##@ Sandbox Operations
 
-saw-create: .check-saw-name .check-deployment-mode ## Provision one SAW using DEPLOYMENT_MODE=vm, container or kata
-	@if [ "$(DEPLOYMENT_MODE)" != vm ]; then \
-		$(SCRIPTS_DIR)/saw-init.sh && \
-		$(or $(PYTHON),uv run --locked python) $(SCRIPTS_DIR)/container-workspace.py apply; \
-	else $(SCRIPTS_DIR)/openshell-saw-create.sh; fi
-
-.PHONY: saw-preflight
-saw-preflight: .check-saw-name .check-deployment-mode ## Check Kubernetes workspace prerequisites without changing the cluster
-	@if [ "$(DEPLOYMENT_MODE)" = vm ]; then \
-		echo "saw-preflight applies to container and kata modes" >&2; exit 1; \
-	fi
-	@$(or $(PYTHON),uv run --locked python) $(SCRIPTS_DIR)/container-workspace.py preflight
+saw-create: .check-saw-name .check-vm-deployment ## Provision one standalone VM workspace
+	@$(SCRIPTS_DIR)/openshell-saw-create.sh
 
 saw-configure: .check-saw-name ## Configure the OpenShell CLI for one gateway
 	@$(SCRIPTS_DIR)/saw-configure.sh
@@ -455,13 +444,9 @@ saw-logs: .check-saw-name .check-vm-deployment ## Follow the VM installer log
 	oc -n "$(SAW_NS)" logs $(if $(filter false,$(FOLLOW)),,-f) \
 		-l "vm.kubevirt.io/name=$(OPENSHELL_SAW_NAME)" -c guest-console-log --tail=-1
 
-saw-status: .check-saw-name .check-deployment-mode ## Show the selected workspace's installation status
-	@if [ "$(DEPLOYMENT_MODE)" != vm ]; then \
-		$(or $(PYTHON),uv run --locked python) $(SCRIPTS_DIR)/container-workspace.py status; \
-	else \
-		$(MAKE) .check-ssh-key && VM_NAME="$(OPENSHELL_SAW_NAME)" \
-		$(SCRIPTS_DIR)/openshell-saw-vm-ssh.sh 'sudo cat /var/lib/saw/status.json'; \
-	fi
+saw-status: .check-saw-name .check-vm-deployment ## Show the VM workspace's installation status
+	@$(MAKE) .check-ssh-key && VM_NAME="$(OPENSHELL_SAW_NAME)" \
+		$(SCRIPTS_DIR)/openshell-saw-vm-ssh.sh 'sudo cat /var/lib/saw/status.json'
 
 saw-vm-ssh: .check-saw-name .check-vm-deployment .check-ssh-key ## Open a VM shell (CMD= runs one command)
 	@VM_NAME="$(OPENSHELL_SAW_NAME)" \
@@ -698,10 +683,8 @@ test-harness-e2e: .check-saw-name ## Verify one SAW's harness bundle on the clus
 
 # --- Teardown ---
 
-saw-delete: sandbox-pre-delete ## Uninstall one sandbox and its owned namespace
-	@if [ "$(DEPLOYMENT_MODE)" != vm ]; then \
-		$(or $(PYTHON),uv run --locked python) $(SCRIPTS_DIR)/container-workspace.py delete; \
-	else $(SCRIPTS_DIR)/saw-delete.sh delete; fi
+saw-delete: sandbox-pre-delete ## Uninstall one VM workspace and its owned namespace
+	@$(SCRIPTS_DIR)/saw-delete.sh delete
 
 .PHONY: .check-deployment-mode
 .check-deployment-mode:
@@ -709,7 +692,7 @@ saw-delete: sandbox-pre-delete ## Uninstall one sandbox and its owned namespace
 
 .PHONY: .check-vm-deployment
 .check-vm-deployment: .check-deployment-mode
-	@test "$(DEPLOYMENT_MODE)" = vm || { echo "This command operates on VMs. For container lifecycle and logs, see docs/container-installation.md." >&2; exit 1; }
+	@test "$(DEPLOYMENT_MODE)" = vm || { echo "This command operates on VMs. Manage Container and Kata workspaces through overrides/saw-users.yaml or Developer Hub. See README.md#add-a-user." >&2; exit 1; }
 
 quickstart-delete: keycloak-delete ## Remove quickstart Keycloak and image releases
 	@set -e; \

@@ -8,36 +8,44 @@ operator inputs and installation. There is no additional SAW workspace CRD.
 ## Choose the installation owner
 
 | Entry point | Desired configuration | Component lifecycle |
-|---|---|---|
-| Validated Pattern | Static entries in `overrides/saw-users.yaml`, with `projection.enabled: true` | Pattern owns the root chart; its ApplicationSet and Argo own container component applications. |
-| Standalone Make | Operator-owned values file; `DEPLOYMENT_MODE=container` | Helm owns one root `saw-users` release; ApplicationSet and Argo own component applications. Developer Hub is not required. |
-| RHDH self-service | Authenticated create/update/delete request plus operator-provided `portal.containerSites` | Existing portal pipelines and generator own the registration; Argo uses the same component charts. |
+| --- | --- | --- |
+| Validated Pattern | An entry in `overrides/saw-users.yaml` | Argo owns the workspace and component Applications. |
+| Developer Hub | An authenticated workspace create request | Developer Hub owns the registration and Argo owns the component resources. |
 
-Use one entry point per registration. Do not Helm-install a workspace already
-owned by the pattern or RHDH. Both VM and container users can coexist in a
-`saw-users` installation. Each registration has one backend; it is not an
-in-place VM-to-container migration setting.
+Use one entry point for each workspace name. VM, Container and Kata users can
+coexist in the same installation. Treat a change of deployment mode as a
+workspace migration.
 
-Kata workspaces run the same container workspace in a Kata VM, with the same
-Kubernetes lifecycle and workspace BOM; for their extra placement steps, follow
-the [Kata installation and Developer Hub guide](kata-workspaces.md).
+## Install Container or Kata workspaces
 
-## Opt in to the upstream gateway pilot
+Container and ordinary Kata use the pinned OpenShell chart. Each workspace
+uses namespace `saw-<name>` and three Applications named `saw-<name>`,
+`saw-<name>-gateway` and `saw-<name>-bom`.
 
-The existing deployment remains the default for Container and Kata. The upstream pilot is for newly reserved names and uses one namespace, `saw-<name>`, with the `saw-<name>`, `saw-<name>-gateway` and `saw-<name>-bom` Applications. Choose one intake for each owner. The Git intake uses `overrides/saw-users.yaml`. The Developer Hub intake uses the authenticated portal. [Compatibility and qualification](upstream-openshell-compatibility.md)
+1. Check Agent Sandbox, Argo OCI manifest generation, OVN-Kubernetes policies
+   and the governance interceptor before creating workspaces.
+2. Configure the shared `openshellWorkspace` settings in
+   `overrides/saw-container.yaml`. Supply site networking, issuer trust and
+   the slot images needed by each workspace profile. Keep the published
+   runtime pin or set `openshellWorkspace.reconcilerImage` to an immutable
+   digest your cluster can pull. For Kata, prepare the worker pool and confirm
+   its RuntimeClass placement. [Kata setup](kata-workspaces.md)
+3. [Add a Git user or create a workspace in Developer Hub](#pattern-and-rhdh-enablement).
+4. Check the three Applications and `saw-runtime-status` in `saw-<name>`.
+   Use the workspace's browser link or run the live E2E check for the selected
+   mode in an approved test workspace.
 
-1. Qualify Agent Sandbox, GitOps OCI manifest generation, OVN-Kubernetes policies and governance before admitting a workspace. The `saw-users` chart pins the published `saw-kubernetes-runtime` image. For a registry mirror or a candidate build, set `upstreamWorkspaces.site.reconcilerImage` to the pullable image reference with its digest.
-2. Set `upstreamWorkspaces.enabled: true` in `overrides/saw-container.yaml`. Supply the reviewed `site` settings for Keycloak, network peers and policy priorities, provider Secret references, and the exact workload slots and images per profile. Kata also requires `site.kataRuntimeClassDigest`. Reserve a new name under `owners.<name>` using `intake: git` or `portal`, `mode: container` or `kata`, and the approved `profile`. Keep the reservation until the workspace has been removed through its owning intake.
-3. Set up the owner's Keycloak account and the normal per-owner Vault values. For Git, add the matching name, profile and `values.deployment.mode` to `overrides/saw-users.yaml` and sync the pattern. For portal intake, use the corresponding Developer Hub action with that reserved name. An external issuer requires the verified subject from the platform operator for Git intake.
-4. Start on a disposable user with synthetic credentials. Check the three exact Applications and `saw-runtime-status` in `saw-<name>`. Then run the live E2E command with the appropriate mode and sandbox. Keep receipt-enabled and confidential Kata users on their qualified legacy path during the pilot.
+The current workspace chart accepts ordinary Container and Kata with local
+audit. Confidential Kata and signed audit receipts require the earlier
+qualified release. The current chart rejects those settings at render time.
 
 ### Check Argo access before creating a workspace
 
 Verify that the `saw-upstream` AppProject permits the rendered destinations and
 kinds. On the destination cluster, check the identity the Argo Application
 controller actually uses to sync each Application. Use the parent Application's
-destination identity for `saw-users` changes, or the Helm install identity for
-the standalone path. These checks cover Kubernetes authorization and admission.
+destination identity for `saw-users` changes. These checks cover Kubernetes
+authorization and admission.
 Verify Argo repository access, manifest generation, and sync separately.
 
 Before admitting a disposable owner, render the Kubernetes manifests from the
@@ -48,10 +56,9 @@ ClusterRoles and bindings, and the resources in both shared namespaces below.
 
 | Namespace | Rendered resources | Operations to verify |
 | --- | --- | --- |
-| `site.governanceNamespace` | NetworkPolicy `saw-<name>-gateway-from-workspace` | Sync and Argo delete |
-| `site.relay.keycloakNamespace` | For each browser slot, the relay identity Job `ui-<id>-create-identity-<revision>`, ServiceAccount `ui-<id>-identity`, ConfigMap `ui-<id>-identity-<revision>`, and Role and RoleBinding `ui-<id>-registration-state` | Sync and Argo delete |
-| `site.relay.keycloakNamespace` | Relay receipt Secret `ui-<id>-registration-state` | Sync. The `Prune=false,Delete=false` annotation retains the receipt for the retirement worker, which reads it to verify and remove the matching Keycloak client. |
-| `site.relay.keycloakNamespace` | Parent `saw-users` Role and RoleBinding `saw-upstream-retirement-keycloak`, when rendered | Sync the initial objects and any changes from the new reservation. Check parent prune permissions if retiring the last reservation with a browser slot. The Role grants the retirement worker `get` on the exact receipt Secret names across approved owners. |
+| `openshellWorkspace.governanceNamespace` | NetworkPolicy `saw-<name>-gateway-from-workspace` | Sync and Argo delete |
+| `openshellWorkspace.relay.keycloakNamespace` | For each browser slot, the relay identity Job `ui-<id>-create-identity-<revision>`, ServiceAccount `ui-<id>-identity`, ConfigMap `ui-<id>-identity-<revision>`, and Role and RoleBinding `ui-<id>-registration-state` | Sync and Argo delete |
+| `openshellWorkspace.relay.keycloakNamespace` | Relay receipt Secret `ui-<id>-registration-state` | Sync. The `Prune=false,Delete=false` annotation retains the receipt for verified Keycloak client cleanup. |
 
 Check `create` for each new resource type, `patch` for server-side apply, and
 `delete` by exact name for resources Argo prunes or removes. Check `update`
@@ -75,7 +82,6 @@ binding checks on the requested rules and subjects.
 oc --context "$workspace_context" auth can-i create networkpolicies.networking.k8s.io -n openshell-agents
 oc --context "$workspace_context" auth can-i patch networkpolicies.networking.k8s.io/saw-alice-gateway-from-workspace -n openshell-agents
 oc --context "$workspace_context" auth can-i delete jobs.batch/"$rendered_identity_job" -n saw-keycloak
-oc --context "$parent_context" auth can-i patch roles.rbac.authorization.k8s.io/saw-upstream-retirement-keycloak -n saw-keycloak
 oc --context "$workspace_context" apply --server-side --dry-run=server -f "$rendered_workspace_shared" -o name
 oc --context "$parent_context" apply --server-side --dry-run=server -f "$rendered_parent_shared" -o name
 ```
@@ -115,8 +121,8 @@ replacement of its PKI.
 
 ### Configure workspace networking and storage
 
-Set `site.companionNetwork.api.priority` for the API policy family and
-`site.network.priority` for the supervisor policy family. Each priority is
+Set `openshellWorkspace.companionNetwork.api.priority` for the API policy family and
+`openshellWorkspace.network.priority` for the supervisor policy family. Each priority is
 site-wide. The per-workspace policies match exact, disjoint namespace names.
 Within each namespace, API access selects labelled platform Pods without a
 boundary role, and the supervisor policy selects only the current gateway's
@@ -124,7 +130,7 @@ supervisors. Review the installed cluster policies for overlapping selectors
 and set deliberate precedence for any policy that can affect the same traffic.
 [OpenShift AdminNetworkPolicy guidance](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/pdf/network_security/OpenShift_Container_Platform-4.20-Network_security-en-US.pdf#page=37)
 
-The pilot reads `upstreamWorkspaces.site.storage` for explicit classes. Use
+The chart reads `openshellWorkspace.storage` for explicit classes. Use
 `gatewayClass` for the gateway's SQLite volume, `reconcilerClass` for the
 controller ledger, `workspaceClass` for sandbox data and local audit, and
 `sharedClass` for the read-only sandbox gate backed by a ReadWriteMany volume.
@@ -135,16 +141,16 @@ slot PVCs, and the PVCs and first consumers share an Argo sync wave so that
 `WaitForFirstConsumer` can bind them.
 
 The shipped upstream values send OCSF to the pattern collector on TCP 4317.
-`site.telemetry.collector` scopes gateway and supervisor egress to the collector
+`openshellWorkspace.telemetry.collector` scopes gateway and supervisor egress to the collector
 Pods. Set it to `null` when the site supplies its own egress rules. An empty
-`site.telemetry.ocsfEndpoint` disables OCSF export.
+`openshellWorkspace.telemetry.ocsfEndpoint` disables OCSF export.
 
-Set `site.oidc.caBundle` for a private issuer CA. The gateway mounts a workspace
+Set `openshellWorkspace.oidc.caBundle` for a private issuer CA. The gateway mounts a workspace
 ConfigMap and the relay uses the same verified PEM trust unless its own
-`site.relay.caBundle` is set. A site can instead reference an existing workspace
-`site.oidc.caConfigMapName` with a `ca.crt` key. For a private upstream proxy,
-set `site.proxy.caBundle`, or `site.proxy.caConfigMapName` for a pre-provisioned
-bundle and `site.proxy.caKey` if its key differs from `ca.crt`. Also configure
+`openshellWorkspace.relay.caBundle` is set. A site can instead reference an existing workspace
+`openshellWorkspace.oidc.caConfigMapName` with a `ca.crt` key. For a private upstream proxy,
+set `openshellWorkspace.proxy.caBundle`, or `openshellWorkspace.proxy.caConfigMapName` for a pre-provisioned
+bundle and `openshellWorkspace.proxy.caKey` if its key differs from `ca.crt`. Also configure
 Keycloak trust for the platform owner resolver and Developer Hub when required.
 
 The site approves the profile, slot images and inline harness digest. The
@@ -158,22 +164,30 @@ Changing an existing workspace's profile or slot image requires a separately
 qualified sandbox replacement path.
 
 ```sh
-make e2e-workspace OPENSHELL_SAW_NAME=pilot DEPLOYMENT_MODE=container SAW_WORKSPACE_BACKEND=upstream
+make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container
 ```
 
-### Retire an upstream workspace
+### Retire a workspace
 
-For Git intake, remove the user from `overrides/saw-users.yaml` and sync while keeping its upstream owner reservation. Git entries with `pruneOnRemove: false` keep the workspace running and record `Retained`. For portal intake, use Developer Hub's delete action. Keep the reservation through `Complete` or `Retained` in the Argo namespace's `saw-retirement-<name>` ConfigMap.
+For a Git-managed workspace, remove the user from
+`overrides/saw-users.yaml` and sync. By default the workspace Applications
+and namespace are pruned. An entry with `pruneOnRemove: false` retains the
+workload resources when the user is removed. Use Developer Hub's delete action
+for a self-service workspace and wait for it to finish before reusing the
+workspace name.
 
-Retirement waits for an owner-bound stop and the absence of runtime Pods before removing the Applications and namespace. The worker uses the relay's retained per-client receipt to remove a verified Keycloak client. A foreign or incomplete receipt or an expired registration token leaves the relay cleanup pending. A Keycloak operator can compare the client ID and `saw.scope` against the namespace UID and slot, then restore the scoped registration token in its retained receipt. Treat `NoReceipt` as an operator disposition and verify the client in Keycloak if the identity Job might have run.
-
-With `portal.deleteVaultSecrets: true` in the Developer Hub chart, finalization destroys only readable Vault KV v2 versions on approved paths that carry the immutable workspace claim UID. The portal Vault policy needs version reads and permission to update the `destroy` endpoint. Setting `portal.deleteVaultSecrets: false` retains all Vault data. Git values, preseeded or foreign versions, soft-deleted or otherwise unverifiable versions, and per-key Vault metadata are retained for the operator. Keep per-key metadata in place so version numbers cannot be reset during cleanup.
-
-The delete run logs the version disposition for each evaluated path without credential contents. A failed Vault operation keeps the workspace marked deleting. Repeat the delete action to resume. If the credential writer's PipelineRun record is missing, finalization retains Vault entries for the operator. The pilot uses local audit, so export any required audit evidence before requesting deletion.
-
-Ordinary upstream Container and Kata create no Trustee mappings, attestation approvals or KBS grants. Confidential Kata uses the legacy retirement procedure for revoking those approvals and mappings and verifying that a fresh session loses access. [Confidential revocation](confidential-supervisor.md#qualification-and-lifecycle) · [Trustee bridge retirement](trustee-credential-bridge.md#failure-removal-and-trust-boundaries)
+Keep Argo CD, Keycloak, and the portal running during retirement. Export any
+required local audit evidence before deleting the workspace. Git-managed Vault
+values remain under operator control. Confidential deployments from an
+earlier release also need their attestation approvals, credentials and Trustee
+mappings revoked. [Confidential revocation](confidential-supervisor.md#qualification-and-lifecycle) · [Trustee bridge retirement](trustee-credential-bridge.md#failure-removal-and-trust-boundaries)
 
 ## Shared platform prerequisites
+
+The detailed enrollment, projector and receipt-audit settings in the sections
+below describe deployments pinned to the earlier workspace charts. Use the
+[current installation steps](#install-container-or-kata-workspaces) for a new
+Container or Kata workspace.
 
 Start with the SAW platform services: Keycloak/owner accounts, governance,
 Vault and External Secrets, image availability and OpenShift GitOps. The
@@ -191,7 +205,7 @@ Additional requirements:
   release or replace its CRDs from a per-workspace install.
 - Argo CD ApplicationSet plugin generators, a project permitting the configured
   destinations/resource kinds, and permission for Argo to manage the runtime,
-  shared control, and retained history namespaces. The standalone projector's
+  shared control, and retained history namespaces. The earlier projector's
   namespace is separate from Argo CD and labelled `argocd.argoproj.io/managed-by`.
 - RWO storage for gateway state, workspace data, the controller ledger and the
   tool gate's audit log. With [audit receipts](#audit-receipts), also a shared
@@ -488,8 +502,8 @@ The selected BOM determines provider Secret names and fields. For example, with
 the default NVIDIA-backed `data-science` profile, store its key in
 `secret/data/hub/saw-alice/inference` as `api_key`. Configure any
 additional enabled provider inputs under the same per-user prefix. RHDH uses
-the existing request-to-Vault pipeline; standalone operators use their normal
-Vault provisioning. Neither the Make helper nor projector loads raw keys.
+the existing request-to-Vault pipeline. Git operators provision credentials
+through Vault.
 
 Native OpenAI, Anthropic and NVIDIA inference use the same provider profiles as
 VMs. Anthropic uses its Messages protocol; NVIDIA model selectors preserve the
@@ -542,311 +556,72 @@ subjects: [{kind: ServiceAccount, name: default, namespace: <governance-namespac
 ```
 
 Keep stock gateway, supervisor, OpenClaw, proxy and audit images at their approved
-pins unless those components are deliberately being changed. The standalone
+pins unless those components are deliberately being changed. The legacy
 `projection.image` is a separate Python helper; its shipped pin does not need to
 change merely because the runtime image changed.
 
 Commit these public pins to the operator's configuration repository, then use
-its normal Argo sync or the documented Make entry point. Wait for component
+its normal Argo sync. Wait for component
 rollouts before capturing the boundary below. Changed helper inputs produce
 new immutable Job names. A changed enrolled boundary still fails closed;
 replacing its approved hash does not replace the immutable enrollment or
 authorize adopting different resource identities.
 
-## Standalone installation and first-site approval
-
-Save the complete public configuration as `container-users.yaml`, then:
-
-```sh
-export DEPLOYMENT_MODE=container
-export OPENSHELL_SAW_NAME=alice
-export SAW_USERS_VALUES_FILE="$PWD/container-users.yaml"
-export SAW_INSTALL_NAMESPACE=saw-workspaces
-make saw-create
-```
-
-The helper renders the chart before making changes, checks the target ingress
-domain and required APIs, rejects a foreign installation identity and installs
-`workspace-alice`. It creates an Argo-managed installation namespace if absent;
-it does not relabel an existing namespace. With enrollment disabled the result
-is `AwaitingApproval`, **not** a running-workspace claim. Argo reconciles the
-foundation while the application sandbox remains absent.
-
-On a cold static installation, the projector identity Job and ApplicationSet
-start asynchronously. A missing plugin Secret error can precede identity
-publication; the ApplicationSet then recovers on its automatic retry. Wait for
-its `ParametersGenerated=True` condition and healthy foundation Applications
-before reviewing the boundary. To verify creation, inspect the generated
-Application's `metadata.ownerReferences` in the Argo namespace. Its controller
-reference must match the ApplicationSet name **and UID**. Check the child
-Application's sync and health independently of its downstream workspace Pods
-and PVCs. Record any failed bootstrap attempts separately from the final
-installation result.
-
-Wait for foundation Applications to be Synced/Healthy. Inspect the exact public
-objects and normalized boundary separately:
-
-```sh
-oc get applications -n vp-gitops -l openshell.pattern/owner=alice
-uv run --locked python scripts/portal-container/inspect-boundary.py \
-  --owner alice --registration "$REGISTRATION" \
-  --installation-id "$INSTALLATION_ID" \
-  --governance-namespace "$GOVERNANCE_NAMESPACE" \
-  --api-server "$EXPECTED_API_SERVER" --show-objects > boundary-objects.json
-uv run --locked python scripts/portal-container/inspect-boundary.py \
-  --owner alice --registration "$REGISTRATION" \
-  --installation-id "$INSTALLATION_ID" \
-  --governance-namespace "$GOVERNANCE_NAMESPACE" \
-  --api-server "$EXPECTED_API_SERVER" > boundary-reference.json
-uv run --locked python scripts/portal-container/inspect-boundary.py \
-  --owner alice --registration "$REGISTRATION" \
-  --installation-id "$INSTALLATION_ID" \
-  --governance-namespace "$GOVERNANCE_NAMESPACE" \
-  --api-server "$EXPECTED_API_SERVER" --profile-digest
-```
-
-These commands read public objects and do not grant approval or read Secrets.
-The RHDH create pipeline stays pending while the operator reviews a fresh container
-registration. Its intent wait uses `portal.sandboxReadyTimeoutMinutes` (at least
-10 minutes). Approve within this budget or the request fails. The VM provisioning
-stage retains its 10-minute wait.
-
-Review the resource specifications against the intended configuration. Put the
-approved reference under `automaticEnrollment.reference` and enable enrollment
-in the values file. Review the rendered BOM and put its digest under
-`automaticEnrollment.approvedProfiles.data-science`; foundation mode requires
-neither placeholder hashes nor a previously approved profile digest. Re-run
-`make saw-create`. For a previously approved site,
-enrollment can be enabled on its first install.
-
-`approvedProfiles` hashes the exact rendered BOM ConfigMap data, including image
-overrides and optional harness bundles. Recompute it when effective inputs differ;
-a standalone approval applies to RHDH only when their rendered data is identical.
-`harnessEnabled` controls optional `harnessRef` bundles. Enrollment attaches the
-audited tool gate independently to each supported agent sandbox.
-
-For an OIDC issuer signed by a private CA, set the public PEM bundle in
-`automaticEnrollment.relay.caBundle`. The relay identity job, token refresh and
-browser login use this trust while retaining TLS certificate and hostname checks.
-Leave it empty for an issuer trusted by the container image’s system roots.
-
-The projector reads the immutable enrollment and relay publications; no one
-copies generated intent or resource UIDs back into Git. Argo then enables the
-reconciler, prepared mounts and owner-only browser relay. `make saw-create`
-waits for the same current-generation, BOM and browser-readiness conditions as
-RHDH. During bootstrap a missing enrollment or relay subject is expected. Both
-projectors can read their existing generated Application to distinguish bootstrap
-from a lost publication. For the same owner, registration and installation, they
-retain the exact prior child parameters if an enrolled binding or published relay
-subject disappears. Other declared owners continue to update. An unreadable
-child, malformed enrollment or ownership mismatch fails projection. Removal of
-a declared static owner remains an intentional prune. When the last static
-container entry is removed with projection still enabled, only the empty
-projector configuration remains for that backend. Argo can prune its children
-without enabling empty-application sync or retaining any projector RBAC. Static sites must sync the
-new namespaced Role granting GET on their named children before using the updated
-projector. No migration of ApplicationSets or child ownership is required.
-If the required Keycloak owner lookup fails, the shared VM/container projection
-also stops until lookup recovers. An unavailable identity service must not be
-interpreted as a missing owner or an empty membership list.
-
-```sh
-make saw-status # JSON readiness and authenticated UI links
-make saw-delete # foreground deletion of this owned registration
-```
-
-The shared installation namespace and retained audit history are not removed
-by per-workspace deletion. Provider material provisioned directly in Vault is
-operator-owned; deleting the standalone Helm release does not erase it.
-
 ## Pattern and RHDH enablement
 
 ### Minimal static entries
 
-The pattern reads two files for `saw-users`. The platform admin sets the
-cluster-wide container settings once in `overrides/saw-container.yaml`
-(`projection` and `containerDefaults`, the site every container user gets).
-Users only add an entry to `overrides/saw-users.yaml`:
+Create the owner's Keycloak account and provision the credentials for the
+selected profile under `secret/data/hub/saw-<name>`. The standard Keycloak
+integration verifies the owner's subject. For a Git workspace with an
+externally managed issuer, set `openshellWorkspace.oidc.external: true` and
+supply the platform-verified `ownerSubject` on the user entry.
+
+Add one entry in `overrides/saw-users.yaml`. The site defines the available
+profiles in `openshellWorkspace.profiles`.
 
 ```yaml
 users:
   - name: alice
-    ownerSubject: <keycloak subject>   # make keycloak-user-info KC_USER=alice
-    profiles: [custom-inference]
-    vaultPrefix: secret/data/hub       # credential base path
+    profiles: [data-science]
     values:
-      deployment: {mode: container}
+      deployment:
+        mode: container
 ```
 
-The chart fills in the rest; an explicit value always wins:
+Use `mode: kata` for a prepared Kata pool. Commit the entry to the branch
+Argo follows and check the workspace:
 
-| Field | Default |
-|---|---|
-| `registration` | `sha256("<name>:<generation>")[:16]`; to start over, remove the entry and let Argo delete it, then add it back with a higher `generation` (default 1); two generations of a user cannot overlap |
-| `installationID` | `uuid5(NAMESPACE_URL, "urn:saw:portal:<name>:<registration>")` |
-| `vaultPrefix` | base path + `/saw-<name>`, the same for every generation; credentials go under it (for example `.../inference`) |
-| `pruneOnRemove`, `intentGeneration` | `true`, `1` |
-| site | `containerDefaults`, overlaid by `containerSites.<name>`; `subject` is the user's `ownerSubject` |
-| chart revisions | Reviewed sites: none. Set `stack.*.revision`, `automaticEnrollment.revision` and `relay.revision` to full commit SHAs; the workspace chart and preflight reject a branch or a missing revision. `autoApprove` sites: `global.targetRevision`, so they follow the pattern's branch like VM users. |
-
-By default (`overrides/saw-container.yaml`) enrollment is on with
-`autoApprove: true`: the enrollment Job still runs its health, admission and
-network checks, then publishes the boundary and BOM it observes instead of
-comparing them with a reviewed `reference` and `approvedProfiles` digest, and
-chart revisions follow the pattern's branch. Later changes to an enrolled
-boundary still fail closed; start a new `generation` to re-enroll.
-
-For production, set `automaticEnrollment.enabled` and `autoApprove` to `false`
-in `overrides/saw-container.yaml`: a new workspace deploys its foundation and
-waits for the reviewed flow below. After the review, set `enabled: true`, the
-reviewed `reference` and the `approvedProfiles` digest under
-`containerSites.<name>.automaticEnrollment`, and pin its chart revisions to
-full SHAs.
-
-**Upgrading from the credential-proxy controller.** Container workspaces
-enrolled before OpenShell-native providers cannot be upgraded in place: their
-approved boundary lists the removed proxy objects, and their controller state
-records proxy-era providers. They report `ReenrollRequired` and make no
-changes. Re-enroll each one by starting a new generation (`generation: <n+1>`
-in `overrides/saw-users.yaml`, or a new request in the portal), copying its
-credentials to the new registration's Vault path first. With
-`pruneOnRemove` (the default) the old registration's namespaces are removed.
-
-Before install, `make saw-init` checks the cluster for these entries: OVN-Kubernetes,
-AdminNetworkPolicy and ValidatingAdmissionPolicy and an anonymous pull of the
-runtime image from inside the cluster. With [audit receipts](#audit-receipts) it
-also needs a shared-filesystem (ReadWriteMany) StorageClass for the audit
-exchange, and creates `saw-shared`, the class name the charts use, as a copy of
-it. `pattern-install` and `make saw-create DEPLOYMENT_MODE=container|kata` run it
-first.
-
-With receipts and no ReadWriteMany class, `saw-init` stops and lists the options; it
-creates nothing unless asked. Install a real shared filesystem first (ODF
-CephFS, EFS, vendor NFS) and `saw-init` only adds its `saw-shared` copy. Two
-opt-ins:
-
-- `SAW_SHARED_STORAGE=efs` offers to create EFS on AWS (filesystem, mount
-  targets, security group, the AWS EFS CSI Driver Operator and StorageClass
-  `saw-efs`) with working `aws` credentials.
-- `SAW_SHARED_STORAGE=nfs`, for development and demo clusters only, creates a
-  privileged NFS server Pod on a default-class volume in namespace `saw-nfs`,
-  the upstream NFS subdirectory provisioner (with a cluster-scoped role) and
-  StorageClass `saw-nfs`, then verifies a read/write mount. It is a single Pod
-  with no replication.
-
-A container entry without `ownerSubject` waits: it renders nothing and is listed
-in the `saw-users-awaiting-owner` ConfigMap, so other users still sync. Set it
-from `make keycloak-user-info KC_USER=<name>` once the account exists. With
-`make saw-create`, an omitted `ownerSubject` is resolved from Keycloak.
-
-For static pattern users, put the same values under `overrides/saw-users.yaml`,
-enable `projection`, commit them and let the existing `saw-users` Application
-reconcile. Its namespace must be separate from Argo CD. VM users keep their
-existing Applications and owner-resolution behavior. A container user's
-resolved `ownerSubject` does not enable an owner override for VM users.
-
-For RHDH, use `portal.containerSitesSecretName` when the site includes owner
-subjects or cluster resource identifiers and the pattern repository is public.
-Create a Secret in `saw-portal` with a `container-sites.json` key. Its JSON
-value is the same owner-to-site map used by `portal.containerSites`. Set only
-the Secret name in the cluster's values file. The create pipeline checks the
-owner and selected profile against this map. The form shows catalog profiles
-for each enabled site mode, so an unapproved owner can see a choice but cannot
-register it.
-
-```yaml
-clusterGroup:
-  applications:
-    openshell-rhdh:
-      overrides:
-        - name: portal.containerSitesSecretName
-          value: saw-portal-container-sites
-          forceString: true
+```sh
+oc -n vp-gitops get applications.argoproj.io saw-alice saw-alice-gateway saw-alice-bom
+oc -n saw-alice get configmap saw-runtime-status
 ```
 
-### Approve the first RHDH container profile
+For a Git-managed workspace, change `desiredState` to `Stopped` or `Running`
+through the same entry. Change public `modelInputs` and increase
+`restartGeneration` to apply a new model selection to an existing workspace.
 
-1. **Review the profile before offering it.** From the reviewed chart revision,
-   render the public BOM with the effective inputs for this owner. Set
-   `profiles: [data-science]` in `bom-values.yaml`. Include its effective
-   `imageOverrides`, `webSearch.enabled` and `harnessEnabled`, matching the
-   intended workspace. Inspect the rendered providers, models, sandbox images
-   and harness files. Hash the ConfigMap's `data` with the same function the
-   live verifier uses.
+### Create a workspace in Developer Hub
 
-   ```sh
-   helm template review charts/saw-bom -f bom-values.yaml \
-     --show-only templates/configmap-bom.yaml > rendered-bom.yaml
-   less rendered-bom.yaml
-   PROFILE_DIGEST=$(PYTHONPATH=kubernetes-runtime uv run --locked python -c \
-     'import yaml; from saw_kubernetes.boundary import fingerprint; print(fingerprint(yaml.safe_load(open("rendered-bom.yaml"))["data"]))')
-   printf '%s\n' "$PROFILE_DIGEST"
-   ```
-
-2. **Offer the approved profile through GitOps.** Merge the following fields
-   into the owner's complete site in `overrides/saw-users.yaml`. Replace the
-   two placeholders with the resolved Keycloak subject and the printed 64-hex
-   digest. Keep the existing component, relay and policy settings.
-
-   ```yaml
-   portal:
-     deploymentModes: [vm, container]
-     pruneOnRemove: true
-     containerSites:
-       alice:
-         subject: <resolved-owner-subject>
-         automaticEnrollment:
-           enabled: false
-           approvedProfiles:
-             data-science: <reviewed-profile-digest>
-   ```
-
-   Commit and push the site change. Wait for `openshell-rhdh` to sync that
-   revision and for the Developer Hub Deployment to finish rolling out. Sign
-   in as the owner, open **Create or update my agent workspace**, choose
-   **Container** and **data-science**, supply the profile's requested
-   credentials in the form, and submit. Argo generates a child Application
-   after the portal's `register` task succeeds. The operator can then inspect
-   the new registration while the pipeline waits for readiness.
-
-3. **Verify the live BOM and approve enrollment.** For a portal registration
-   the registry ConfigMap supplies the registration ID. The inspection tool
-   derives the installation UUID. Set `OWNER`, `GOVERNANCE_NAMESPACE` and
-   the expected cluster API URL before running:
-
-   ```sh
-   REGISTRATION=$(oc -n saw-portal get cm "saw-ws-$OWNER" -o json |
-     jq -er '.data["user.json"] | fromjson | .vaultPrefix | split("/") | last | select(test("^[0-9a-f]{16}$"))')
-   inspect_owner() {
-     uv run --locked python scripts/portal-container/inspect-boundary.py \
-       --owner "$OWNER" --registration "$REGISTRATION" \
-       --governance-namespace "$GOVERNANCE_NAMESPACE" \
-       --api-server "$EXPECTED_API_SERVER" "$@"
-   }
-   LIVE_DIGEST=$(inspect_owner --profile-digest) && test "$LIVE_DIGEST" = "$PROFILE_DIGEST"
-   ```
-
-   Continue only after the comparison succeeds. If it differs, review the
-   effective inputs and the live BOM. Run `inspect_owner --show-objects` and
-   review those specifications, then run `inspect_owner > boundary-reference.json`.
-   Put that reviewed reference in the **same owner's** `automaticEnrollment.reference`,
-   change `enabled` to `true` and commit the change to site Git within the
-   configured approval timeout. Verify the create task reaches ready and open
-   the owner-only chat. The audit and gate claims must be Bound on an
-   RWX-capable filesystem for the audited workspace to run.
-
-Keep `projection.enabled` off for the RHDH-generated child values. The portal
-performs that projection. The Delete form and state actions use the backend
-recorded in the registration.
+Enable the available modes in `portal.deploymentModes`. Developer Hub uses the
+shared `openshellWorkspace` profile and placement settings and the
+installation's Vault writer configuration. Sign in and use the workspace
+creation form to select Container or Kata and a profile. For an authorized
+create-for-user request, choose the verified owner through the form. Follow
+the workspace page for readiness, browser links and lifecycle actions.
 
 ## Updates and current limitations
 
+The enrollment and registration examples below apply to workspaces pinned
+to the earlier charts. Use the Git entry or Developer Hub workspace page for
+updates to the current OpenShell workspaces.
+
 Code rollout can be pinned per owner without changing their registration. The
-operator sets `workspaceRevisions` in `saw-users` values (static/Make), or the same
+operator sets `workspaceRevisions` in `saw-users` values (Git), or the same
 map under `sawUsers.workspaceRevisions` in the RHDH chart:
 
 ```yaml
-sawUsers: # RHDH values; omit this outer key for static/Make values
+sawUsers: # RHDH values; omit this outer key for Git values
   workspaceRevisions:
     existing-owner: <full-existing-commit-sha>
     candidate-owner: <full-reviewed-candidate-sha>
@@ -901,7 +676,7 @@ remain in their separate registration-scoped history namespace.
    revisions of the workspace and relay Applications in Argo CD.
 2. Export workspace data that must survive. Record the profile, owner site,
    and storage inputs. Delete from the RHDH workspace form, via
-   `make saw-delete DEPLOYMENT_MODE=<container|kata> OPENSHELL_SAW_NAME=<owner>`
+   the retirement procedure for the workspace's installed revision
    for the Make entry point, or by removing the owner from the static Git
    configuration with foreground cleanup enabled. Wait for Argo to remove
    the old workspace and relay Applications, UI Routes, `saw-ui-*` namespaces
@@ -989,30 +764,22 @@ The intent CLI accepts `--restart-generation`. When updating with
 including absence on legacy intents. The value ranges from zero through the
 intent generation and cannot decrease.
 
-### External CLI access (opt-in gateway route)
+### External CLI access (optional gateway Route)
 
-A container or Kata gateway has no Route by default: owners reach their
-sandboxes through the browser relay. To let owners use the OpenShell CLI from
-their own machines, turn on a passthrough Route for the site:
+Container and Kata gateways serve browser relays within the cluster. To
+enable a passthrough Route for new workspaces, set the shared value:
 
 ```yaml
-# overrides/saw-container.yaml (or containerSites.<name>)
-containerDefaults:
-  stack:
-    gateway:
-      values:
-        route:
-          enabled: true
-          # host: cli-<name>.example.com   # default: <owner>-gateway-saw-<owner>.apps.<cluster domain>
+# overrides/saw-container.yaml
+openshellWorkspace:
+  gatewayRoute: true
 ```
 
-The host is added to the gateway's server certificate, so the CLI validates
-it. The owner then runs `make saw-configure OPENSHELL_SAW_NAME=<owner>`,
-which reads the gateway CA from the `<owner>-gateway-ca` ConfigMap in the control
-namespace. Then run `openshell gateway login`. The gateway
-still accepts only OIDC users of its workspace and its operator identities.
-Turning the Route on changes the enrolled identity and gateway values, so an
-existing workspace needs a new generation.
+The Route host is `saw-<name>-gateway.apps.<clusterDomain>`. Certgen includes
+that host when it issues the server certificate. Verify the Route against the
+public CA in `saw-<name>-gateway-public-ca`. An existing workspace created
+without the Route host needs a coordinated certificate change before external
+clients can use that host.
 
 ### Network access and storage
 

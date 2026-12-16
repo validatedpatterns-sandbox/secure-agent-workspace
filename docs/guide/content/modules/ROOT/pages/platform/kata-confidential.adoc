@@ -188,22 +188,22 @@ It refuses while confidential containers are on (`global.confidential.enabled` w
 
 === Runtime class binding
 
-Kata users run in the `saw-kata` RuntimeClass unless their site names another class (`kata.runtimeClassName` in `overrides/saw-users.yaml`).
-The `saw-kata` application creates `saw-kata` as a copy of the operator's `kata` class, with the `openshell.ai/sandbox-attachable=true` label that OpenShell requires.
-On an `autoApprove` site, the workspace projector binds the user to the class's live UID and placement digest when it first projects the workspace.
-Enrollment then fails closed if the class is later replaced or its placement changes.
-A reviewed site binds the class explicitly; the {saw-blob}/docs/kata-workspaces.md#standalone-workspace-on-an-existing-kata-pool[SAW Kata guide] shows how to compute the UID and digest.
+Ordinary Kata uses the platform's `saw-kata` RuntimeClass for workload and supervisor Pods.
+The platform adds the `openshell.ai/sandbox-attachable=true` label that OpenShell requires.
+The reconciler checks the class identity and the site-approved placement digest.
+For a custom worker pool, review `saw-kata` and update `openshellWorkspace.kataRuntimeClassDigest` in `overrides/saw-container.yaml`.
+The {saw-blob}/docs/kata-workspaces.md#deployment-mode-and-placement[SAW Kata guide] shows how to calculate the digest.
 
-To check a Kata workspace before you create it, run the read-only preflight with `DEPLOYMENT_MODE=kata`:
+Before adding a Kata user, check operator and pool readiness:
 
 [source,bash]
 ----
-DEPLOYMENT_MODE=kata OPENSHELL_SAW_NAME=alice \
-  SAW_USERS_VALUES_FILE="$PWD/container-users.yaml" \
-  make -f Makefile-quickstart saw-preflight
+make kata-operator-check
+make kata-status
+oc get runtimeclass saw-kata -o yaml
 ----
 
-Among other checks, the preflight passes a KataConfig only when its ready node count matches its nonzero node count, the installation is not in progress, and an installed node matches the approved worker selector.
+Compare the installed nodes and their readiness to the intended Kata pool before creating the workspace through Git or Developer Hub.
 
 [#single-node]
 == Single-node clusters
@@ -429,6 +429,11 @@ Stopping the bridge does not detach credentials already staged in KBS; retire th
 ====
 
 == Prepare the confidential supervisor
+
+The current OpenShell workspace chart accepts ordinary Kata with local audit.
+It rejects confidential workspace settings. The Trustee and hardware steps
+below remain prerequisites for existing confidential deployments pinned to a
+qualified release. Use that release's workspace and attestation configuration.
 
 The confidential supervisor receives its provider credential only after the guest attests to Trustee.
 SAW does not create an ordinary runtime with a confidential-looking name: the operator must create `kata-cc` with a genuine SNP or TDX handler on native hardware, or `kata-remote` on Azure.

@@ -65,10 +65,6 @@ def test_attached_model_fields_follow_enabled_sandbox_providers(scratch, enabled
 
 def test_list_names_every_generated_file():
     listed = outputs()
-    # Catalogs, owner/admin forms, shared broker inputs and the governance mirrors.
-    mirrored = [p for p in listed if p.startswith("charts/openshell-saw/files/provider-profiles/")]
-    shipped = sorted(p.name for p in (ROOT / "charts/governance-policy/profiles").glob("*.yaml"))
-    # ... plus the mirror directory itself (so a removed mirror is staged too).
     for unused in ("charts/saw-users/templates/_governed-proxy-policy.tpl",
                    "charts/saw-users/files/governed-profiles.json"):
         assert unused not in listed
@@ -76,9 +72,7 @@ def test_list_names_every_generated_file():
     assert "charts/openshell-rhdh/files/workspace.py" in listed
     assert "charts/openshell-rhdh/files/saw_keycloak_admin.py" in listed
     assert UI_MIRROR in listed
-    assert len(listed) == 10 + len(shipped) + 1
-    assert sorted(p.rsplit("/", 1)[1] for p in mirrored) == shipped
-    assert "charts/openshell-saw/files/provider-profiles" in listed
+    assert len(listed) == 10
     assert "charts/openshell-rhdh/files/create-workspace.yaml" in listed
     assert "charts/saw-users/files/profile-catalog.json" in listed
     assert all((ROOT / p).is_file() or (ROOT / p).is_dir() for p in listed)
@@ -89,9 +83,7 @@ def scratch(tmp_path):
     """A git repo with the generator, the profiles and their outputs, and a
     PATH whose python/python3 are this interpreter (it has PyYAML)."""
     repo = tmp_path / "repo"
-    for rel in ["scripts/saw-profile-catalog.py", ".githooks/pre-commit", "charts/openshell-saw/templates/_governed-proxy-policy.tpl", "charts/saw-users/files/workspace.py", "charts/openshell-keycloak/files/saw_keycloak_admin.py", UI_SOURCE, *outputs()]:
-        if (ROOT / rel).is_dir():          # the mirror directory is listed as an owned path
-            continue
+    for rel in ["scripts/saw-profile-catalog.py", ".githooks/pre-commit", "charts/saw-users/files/workspace.py", "charts/openshell-keycloak/files/saw_keycloak_admin.py", UI_SOURCE, *outputs()]:
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, repo / rel)
     shutil.copytree(ROOT / "charts" / "saw-bom" / "profiles", repo / "charts" / "saw-bom" / "profiles")
@@ -266,42 +258,3 @@ def test_source_or_mirror_only_change_runs_generation(scratch, change_source):
 
 def test_the_hook_is_executable():
     assert os.access(HOOK, os.X_OK)
-
-
-def test_the_workflow_and_hook_see_an_added_and_a_removed_governance_profile(scratch, tmp_path):
-    """Review: `git diff` misses an untracked (new) mirror file, and --list
-    left out mirrors the generator removes, so adding or dropping a
-    governance profile could report "up to date" with the installer mirror
-    out of step. Both stage the generator's owned paths with `git add -A`."""
-    repo, env, git = scratch
-    origin = tmp_path / "origin.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
-    git("remote", "add", "origin", str(origin))
-    git("checkout", "-q", "-b", "feat")
-    gov = repo / "charts" / "governance-policy" / "profiles"
-    (gov / "acme-llm.yaml").write_text("id: acme-llm\ncategory: inference\nendpoints: []\n")
-    (gov / "gemini.yaml").unlink()
-    git("add", "-A")
-    git("commit", "-q", "-m", "swap a governance profile", "--no-verify")   # mirror not regenerated
-    subprocess.run([sys.executable, "scripts/saw-profile-catalog.py"], cwd=repo, env=env, check=True)
-    listed = subprocess.run([sys.executable, "scripts/saw-profile-catalog.py", "--list"],
-                            cwd=repo, env=env, capture_output=True, text=True, check=True).stdout.split()
-    assert "charts/openshell-saw/files/provider-profiles/acme-llm.yaml" in listed
-    assert "charts/openshell-saw/files/provider-profiles" in listed   # the directory: removals too
-
-    result = run_step(repo, env, same_repo=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "up to date" not in result.stdout
-    tree = subprocess.run(["git", "--git-dir", str(origin), "ls-tree", "--name-only", "feat",
-                           "charts/openshell-saw/files/provider-profiles/"],
-                          capture_output=True, text=True, check=True).stdout.split()
-    assert "charts/openshell-saw/files/provider-profiles/acme-llm.yaml" in tree
-    assert "charts/openshell-saw/files/provider-profiles/gemini.yaml" not in tree
-
-    # The hook does the same on a commit that touches a governance profile.
-    git("config", "core.hooksPath", ".githooks")
-    (gov / "acme-llm.yaml").write_text("id: acme-llm\ncategory: inference\nendpoints: [{host: llm.acme, port: 443}]\n")
-    git("add", "charts/governance-policy/profiles/acme-llm.yaml")
-    git("commit", "-q", "-m", "edit acme-llm")
-    shown = git("show", "--stat", "--format=", "HEAD").stdout
-    assert "provider-profiles/acme-llm.yaml" in shown

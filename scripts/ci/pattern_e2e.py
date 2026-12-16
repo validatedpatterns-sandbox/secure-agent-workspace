@@ -1035,11 +1035,11 @@ class Runner:
         self.build_attempted = True
         self.update_lock_data({"build-attempted": "true"})
         for target in ("sandbox-build", "cli-build", "gateway-build-podman",
-                       "governance-interceptor-build", "credential-proxy-build"):
+                       "governance-interceptor-build"):
             print(f"{now()} build {target}", flush=True)
             self.run_image_build(target)
         names = ("nemoclaw-discovery-runtime", "nemoclaw-sandbox", "nemoclaw-cli",
-                 "openshell-gateway", "governance-interceptor", "saw-credential-proxy")
+                 "openshell-gateway", "governance-interceptor")
         for name in names:
             builds = self.oc_json("get", "builds", "-n", NAMESPACE,
                                   "-l", f"buildconfig={name}")
@@ -1127,8 +1127,6 @@ class Runner:
              f"{guest_registry}/nemoclaw-cli@{digests['nemoclaw-cli']}"),
             ("defaults.openshellSaw.source.registryURL",
              f"docker://{registry}/openshell-gateway@{digests['openshell-gateway']}"),
-            ("defaults.openshellSaw.credentialProxy.image",
-             f"{registry}/saw-credential-proxy@{digests['saw-credential-proxy']}"),
             ("defaults.openshellSaw.registry.host", REGISTRY_HOST),
             ("defaults.openshellSaw.registry.caBundleBase64", registry_ca),
             ("defaults.openshellSaw.registry.authSecret", "registry-pull"),
@@ -1372,8 +1370,9 @@ class Runner:
             if cfg.get("credentialMode", "proxy") == "proxy":
                 proxy = self.oc_json("get", "deployment", f"{user}-credential-proxy", "-n", namespace)
                 actual = proxy["spec"]["template"]["spec"]["containers"][0]["image"]
-                if actual != f"{registry}/saw-credential-proxy@{digests['saw-credential-proxy']}":
-                    raise E2EError(f"{user} credential proxy does not use the new build digest")
+                pinned = yaml.safe_load((ROOT / "charts/openshell-saw/values.yaml").read_text())["credentialProxy"]["image"]
+                if actual != pinned:
+                    raise E2EError(f"{user} credential proxy does not use the chart image pin")
             bom = yaml.safe_load(config["data"]["installer-bom.yaml"])
             cli_image = bom["spec"]["nemoclaw"]["cliImage"]
             if cli_image != f"{guest_registry}/nemoclaw-cli@{digests['nemoclaw-cli']}":

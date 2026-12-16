@@ -10,6 +10,8 @@
 // openshell:docs/kubernetes/openshift.mdx:30-40
 // saw:docs/arm64.md:1-3
 
+// Validated on a live cluster (run 2026-12-15-validate, finding G-2): see admin/installation.adoc.
+
 Verify that your cluster, workstation, and accounts meet these requirements before you install Secure Agent Workspace.
 
 == Cluster requirements
@@ -92,6 +94,7 @@ The SAW requirements list gives a version only for `helm` and the `openshell` CL
 
 cluster-admin privileges::
 You need cluster-admin for the install.
+To run `make install` again later, or `make kata-enable`, you must also be `kubeadmin` or a member of a group named `cluster-admins` (see xref:admin/installation.adoc[Installation]).
 End users do not need cluster-admin.
 They only need their Keycloak account and the `openshell` CLI.
 

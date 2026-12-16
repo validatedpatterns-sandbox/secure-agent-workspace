@@ -4,8 +4,13 @@
 // saw:README.md:117-171
 // saw:docs/deployment-guide.md:41-55,64-247
 // saw:docs/deployment-guide.md:729-734
+// saw:values-secret.yaml.template:76-88
 // saw:README.md:81,96-98,196-201
 // openshift-docs:modules/learning-getting-started-accessing-cli.adoc:43-54
+
+// Validated on a live cluster (run 2026-12-15-validate, finding G-2): the Patterns
+// operator's ValidatingAdmissionPolicy patterns-cr-creation refuses Pattern updates
+// from a cluster-admin user who is not kubeadmin or in a group named cluster-admins.
 
 Argo CD deploys Secure Agent Workspace from a Git repository that you control.
 The installation creates the platform operators, Vault, Keycloak, the governance layer, and the golden VM image.
@@ -66,6 +71,9 @@ Put each key in a file, one line with no trailing newline:
 * `~/.brave-api-key` is optional, for web search.
 +
 `~/values-secret.yaml` already points at these files.
++
+Without a Brave key, delete the `web-search` entry from `~/values-secret.yaml`.
+Otherwise loading the secrets fails, because the entry reads `~/.brave-api-key`.
 
 . **Deploy the pattern.**
 +
@@ -83,6 +91,16 @@ Without a Brave key, pass `WEB_SEARCH_ENABLED=false` as a make variable, so that
 +
 Argo CD follows the branch you install from, so keep it pushed.
 To use a branch other than the one checked out, set `TARGET_BRANCH` and `TARGET_ORIGIN`.
++
+After the first install, the Patterns operator accepts changes to the pattern only from `kubeadmin` or a member of a group named `cluster-admins`.
+Before you run `make install` again (for example, with another `TARGET_BRANCH`) or `make kata-enable` as another cluster-admin user, add that user to the group:
++
+[source,bash]
+----
+oc adm groups new cluster-admins <admin-user>
+----
++
+If the group exists, use `oc adm groups add-users cluster-admins <admin-user>`.
 +
 Check: Argo CD reports the applications as healthy and synced.
 +

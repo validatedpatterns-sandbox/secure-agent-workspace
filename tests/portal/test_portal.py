@@ -105,10 +105,11 @@ def test_named_finish_delete_honors_policy_and_retries_vault(portal, monkeypatch
     monkeypatch.setenv("NAMESPACE", "portal")
     monkeypatch.setenv("ARGO_NAMESPACE", "argocd")
     monkeypatch.setenv("CATALOG_PATH", "catalog")
+    monkeypatch.setenv("PIPELINE_RUN", "old-delete")
     monkeypatch.setenv("DELETE_VAULT_SECRETS", str(case != "disabled").lower())
     issuer = "https://issuer.example/realms/test"
     entry = portal.registry_entry("alice", "demo", mode="container")
-    entry.update(backend="upstream", ownerIssuer=issuer, ownerSubject="subject", vaultNames=["inference"])
+    entry.update(backend="upstream", workspaceSource="portal", ownerIssuer=issuer, ownerSubject="subject", vaultNames=["inference"])
     if case == "invalid-path":
         entry["vaultPrefix"] = "secret/data/hub/saw-another-owner"
     annotations = {portal.DELETION_ANNOTATION: "old-delete"}
@@ -119,14 +120,6 @@ def test_named_finish_delete_honors_policy_and_retries_vault(portal, monkeypatch
         path: {"metadata": {"uid": "registry", "resourceVersion": "1",
                             "labels": {portal.DELETING_LABEL: "true"}, "annotations": annotations},
                "data": {"user.json": json.dumps(entry)}},
-        portal.named_object("claim", "alice"): {
-            "metadata": {"uid": "claim", "labels": portal.named_labels("alice")}, "immutable": True,
-            "data": {"owner": "alice", "mode": "container", "backend": "upstream", "intake": "portal",
-                     "registryUID": "registry", "ownerIssuer": issuer, "ownerSubject": "subject"},
-        },
-        portal.named_object("retirement", "alice"): {
-            "data": {"claimUID": "claim", "registryUID": "registry", "deletionRun": "old-delete", "phase": "Complete"},
-        },
     }
 
     class K8s:
@@ -144,7 +137,7 @@ def test_named_finish_delete_honors_policy_and_retries_vault(portal, monkeypatch
     class Vault:
         def destroy_named(self, key, claim_uid, current):
             assert case == "enabled"
-            assert (key, claim_uid) == ("hub/saw-alice/inference", "claim")
+            assert (key, claim_uid) == ("hub/saw-alice/inference", "registry")
             assert current()
             attempts.append(key)
             if len(attempts) == 1:
@@ -161,7 +154,7 @@ def test_named_finish_delete_honors_policy_and_retries_vault(portal, monkeypatch
         assert path in objects and not attempts
         return
     if case == "running-writer":
-        with pytest.raises(portal.PortalError, match="writer is still active"):
+        with pytest.raises(portal.PortalError, match="another pipeline is publishing"):
             portal.finish_delete("alice")
         assert path in objects and not attempts
         return
@@ -376,52 +369,6 @@ def catalog(portal):
     return portal.load_catalog(CATALOG)
 
 
-def test_per_user_auto_approve_false_overrides_the_default(portal, monkeypatch):
-    # Same override as tests/charts/test_saw_users_chart.py: the portal and the
-    # saw-users chart must agree that a per-user false wins.
-    defaults = {"automaticEnrollment": {"autoApprove": True, "image": "runtime@sha256:" + "a" * 64}}
-    monkeypatch.setenv("SAW_CONTAINER_DEFAULTS", json.dumps(defaults))
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps(
-        {"alice": {"automaticEnrollment": {"autoApprove": False}}}))
-    monkeypatch.delenv("SAW_TARGET_REVISION", raising=False)
-    alice = portal.container_site("alice", subject="11111111-1111-4111-8111-111111111111")
-    assert alice["automaticEnrollment"] == {"autoApprove": False, "image": "runtime@sha256:" + "a" * 64}
-    assert portal.auto_approved(alice) is False
-    assert portal.auto_approved(portal.container_site(
-        "bob", subject="22222222-2222-4222-8222-222222222222")) is True
-
-
-@pytest.mark.parametrize("auto_approve", [True, False])
-def test_only_auto_approve_sites_follow_the_pattern_branch(portal, monkeypatch, auto_approve):
-    # Same rule as the saw-portal-container chart (tests/charts/test_portal_container.py).
-    site = yaml.safe_load((ROOT / "tests/fixtures/container-site.yaml").read_text())["portal"]["containerSites"]["alice"]
-    for item in site["stack"].values():
-        item.pop("revision")
-    site["automaticEnrollment"].pop("revision")
-    site["automaticEnrollment"]["relay"].pop("revision")
-    site["automaticEnrollment"]["autoApprove"] = auto_approve
-    site["credentialBindings"] = []
-    monkeypatch.setenv("SAW_CONTAINER_DEFAULTS", json.dumps(site))
-    monkeypatch.setenv("SAW_CONTAINER_SITES", "{}")
-    monkeypatch.setenv("SAW_TARGET_REVISION", "main")
-    resolved = portal.container_site("alice", subject=site["subject"])
-    revisions = {item.get("revision") for item in resolved["stack"].values()}
-    assert revisions == ({"main"} if auto_approve else {None})
-    assert portal._preflight.configuration_facts(resolved)["revisions"] is auto_approve
-
-
-def test_preflight_gets_the_bindings_the_chart_renders(portal, catalog):
-    # Same list as saw-users.credentialBindings: nvidia also serves build,
-    # and a refreshable credential is marked for OpenShell's refresh flow.
-    assert portal.credential_bindings(catalog["personal-assistant"]) == [
-        {"secret": "gmail", "key": "access_token", "type": "gmail", "refresh": "oauth2_refresh_token"},
-        {"secret": "inference", "key": "api_key", "type": "nvidia"},
-        {"secret": "inference", "key": "api_key", "type": "build"},
-        {"secret": "slack", "key": "bot_token", "type": "slack"},
-    ]
-    assert portal.credential_bindings({}) == []
-
-
 def test_a_request_gets_the_profiles_secrets(portal, catalog):
     profile, secrets = portal.parse_request({
         "profile": "data-science", "inference.api_key": " nvapi-1 ", "web-search.api_key": "brave-1",
@@ -463,19 +410,6 @@ def test_generator_params_are_one_user_saw_users_values(portal):
     assert params["name"] == "alice"
     assert json.loads(params["values"]) == {**defaults, "users": [
         {**ws, "values": {"deployment": {"mode": "vm"}}}]}
-
-
-def test_operator_pin_selects_application_and_child_source_without_changing_other_owners(portal):
-    defaults = {"global": {"repoURL": "https://example.com/repo.git", "targetRevision": "legacy"},
-                "workspaceRevisions": {"alice": "a"*40}}
-    users = [{"name": name, "profiles": ["data-science"], "workspaceRevisions": {name: "b"*40}}
-             for name in ("alice", "bob")]
-    params = portal.generator_params(users, defaults)
-    assert [p["revision"] for p in params] == ["a"*40, "legacy"]
-    for p in params:
-        values = json.loads(p["values"])
-        assert values["global"] == {"repoURL": defaults["global"]["repoURL"], "targetRevision": p["revision"]}
-        assert "workspaceRevisions" not in values
 
 
 def entity_docs(text):
@@ -648,49 +582,6 @@ NEW_KEYS = "hub/saw-alice/" + GEN[1]   # a replacement's
 @pytest.fixture
 def world(portal, monkeypatch, tmp_path):
     fake = Fake()
-    fake.objects[portal._preflight.OSC_SUBSCRIPTIONS_PATH] = {"items": [{
-        "metadata": {"namespace": portal._preflight.OSC_NAMESPACE},
-        "spec": {"name": "sandboxed-containers-operator"}, "status": {"installedCSV": "osc.v1"}}]}
-    fake.objects[portal._preflight.OSC_CSVS_PATH] = {"items": [{
-        "metadata": {"name": "osc.v1", "namespace": portal._preflight.OSC_NAMESPACE},
-        "status": {"phase": "Succeeded"}}]}
-    fake.objects["/apis/config.openshift.io/v1/clusterversions/version"] = {
-        "status": {"conditions": [{"type": "Available", "status": "True"}],
-                   "desired": {"version": "4.22.0"}}}
-    for crd_name in ("applications.argoproj.io", "applicationsets.argoproj.io",
-                     "sandboxes.agents.x-k8s.io", "externalsecrets.external-secrets.io",
-                     "adminnetworkpolicies.policy.networking.k8s.io",
-                     "kataconfigs.kataconfiguration.openshift.io"):
-        fake.objects["/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + crd_name] = {
-            "status": {"conditions": [{"type": "Established", "status": "True"}]}}
-    fake.objects["/apis/admissionregistration.k8s.io/v1"] = {
-        "groupVersion": "admissionregistration.k8s.io/v1",
-        "resources": [{"name": "validatingadmissionpolicies"},
-                      {"name": "validatingadmissionpolicybindings"}],
-    }
-    fake.objects["/apis/storage.k8s.io/v1/storageclasses"] = {"items": [{
-        "metadata": {"name": "test-default",
-                     "annotations": {"storageclass.kubernetes.io/is-default-class": "true"}}}]}
-    fake.objects["/apis/external-secrets.io/v1/clustersecretstores"] = {"items": [{
-        "metadata": {"name": "vault-backend"},
-        "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}
-    fake.objects["/apis/kataconfiguration.openshift.io/v1/kataconfigs"] = {"items": [{
-        "status": {"conditions": [{"type": "InProgress", "status": "False"}],
-                   "kataNodes": {"nodeCount": 1, "readyNodeCount": 1,
-                                 "installed": ["worker-a"]}}}]}
-    fake.objects["/api/v1/nodes"] = {"items": [{
-        "metadata": {"name": "worker-a", "labels": {
-            "kubernetes.io/arch": "amd64", "node-role.kubernetes.io/worker": "",
-            "saw.example.com/kata-pool": "true"}},
-        "status": {"conditions": [{"type": "Ready", "status": "True"}]}, "spec": {}}]}
-    kata_site = synthetic_preflight_site(portal, {}, "kata")
-    kata_name = kata_site["kataRuntimeClass"]["name"]
-    fake.objects["/apis/node.k8s.io/v1/runtimeclasses/" + kata_name] = {
-        "metadata": {"name": kata_name, "uid": kata_site["kataRuntimeClass"]["uid"],
-                     "labels": {"openshell.ai/sandbox-attachable": "true"}},
-        "handler": "kata", "scheduling": {"nodeSelector": {"saw.example.com/kata-pool": "true"}},
-        "overhead": {"podFixed": {"memory": "128Mi"}},
-    }
     server, url = fake.serve()
     auth, scaffolder = Signer("auth"), Signer("scaffolder")
     sa = tmp_path / "sa"
@@ -740,71 +631,6 @@ class Tokens:
 def ds_request(signer, **extra):
     return {"action": "create", "token": signer.token(), "profile": "data-science",
             "inference.api_key": "nvapi-1", "web-search.api_key": "brave-1", **extra}
-
-
-def synthetic_preflight_site(portal, site, mode="container"):
-    """A cluster-agnostic passing site for the read-only workspace gate."""
-    site = json.loads(json.dumps(site))
-    pin = "a" * 40
-    image = "registry.example.invalid/saw@sha256:" + "b" * 64
-    overrides = site.setdefault("profileImageOverrides", {})
-    for profile in ("data-science", "custom-inference", "ci-nvidia"):
-        overrides.setdefault(profile, {}).setdefault("notebook", image)
-    site.setdefault("providerAllowHosts", ["api.example.invalid"])
-    site.setdefault("providerPolicy", {"allowHosts": ["api.example.invalid"]})
-    site.setdefault("stack", {
-        "identity": {"revision": pin, "values": {"secretStore": "vault-backend"}},
-        "policy": {"revision": pin, "values": {"enabled": True}},
-        "proxy": {"revision": pin, "values": {
-            "image": image, "network": {"bootstrapEgress": [{"to": ["api.example.invalid"]}]},
-        }},
-        "gateway": {"revision": pin, "values": {"image": image}},
-        "audit": {"revision": pin, "values": {"image": image}},
-    })
-    enrollment = site.get("automaticEnrollment")
-    if isinstance(enrollment, dict):
-        # These registration tests use foundation mode unless they provide an
-        # explicit reviewed boundary reference.
-        enrollment.setdefault("enabled", False)
-        enrollment.setdefault("revision", pin)
-    if mode == "kata":
-        runtime = {
-            "metadata": {"name": "saw-kata", "uid": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-                          "labels": {"openshell.ai/sandbox-attachable": "true"}},
-            "handler": "kata",
-            "scheduling": {"nodeSelector": {"saw.example.com/kata-pool": "true"}},
-            "overhead": {"podFixed": {"memory": "128Mi"}},
-        }
-        site["kataRuntimeClass"] = {
-            "name": runtime["metadata"]["name"], "uid": runtime["metadata"]["uid"],
-            "sha256": portal._preflight.runtime_placement_digest(runtime),
-        }
-    return site
-
-
-@pytest.mark.parametrize("mode", ["container", "kata"])
-def test_portal_rejects_nontraversable_image_before_vault(portal, world, monkeypatch, capsys, mode):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"data-science": "a" * 64}},
-    }, mode)
-    del site["profileImageOverrides"]["data-science"]["notebook"]
-    # Exercise the legacy image regardless of the current published default.
-    catalog_path = Path(portal.env("CATALOG_PATH"))
-    fixture_catalog = json.loads(catalog_path.read_text())
-    for workspace in fixture_catalog["profiles"]["data-science"]["workspaces"]:
-        for sandbox in workspace["sandboxes"]:
-            if sandbox["name"] == "notebook":
-                sandbox["image"] = next(iter(portal._preflight.NON_TRAVERSABLE_WORKLOAD_IMAGES))
-    catalog_path.write_text(json.dumps(fixture_catalog))
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", json.dumps(["vm", mode]))
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.request("saw-req-inaccessible", ds_request(
-        signer, deploymentMode=mode, profile="data-science"))
-    assert portal.main(["create", "saw-req-inaccessible"]) != 0
-    assert "WorkloadImageNotNamespaceAccessible" in capsys.readouterr().out
-    assert not fake.vault and REGISTRY not in fake.objects
 
 
 def test_create_writes_vault_and_the_registry(portal, world):
@@ -1372,74 +1198,6 @@ def test_custom_inference_waits_for_the_webui_and_sandbox_ui(
                        "https://alice-default-notebook-ui.apps.example.com"]
 
 
-@pytest.mark.parametrize("reason,rpc_code,expected", [
-    ("GatewayMismatch", None, "Container reconciliation failed (GatewayMismatch)"),
-    ("CoreRpcRejected", "FAILED_PRECONDITION",
-     "Container reconciliation failed (OpenShell FAILED_PRECONDITION)"),
-    ("private-token", None, "Container reconciliation failed"),
-    (["private-token"], None, "Container reconciliation failed"),
-])
-def test_container_failure_report_shows_only_safe_reason_codes(portal, reason, rpc_code, expected):
-    workspace = portal._workspace
-
-    def digest(value):
-        encoded = workspace.json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-        return workspace.hashlib.sha256(encoded).hexdigest()
-
-    files = {"profiles__data-science__default__workspace.yaml": "workspace source"}
-    profile_uid = "profile-uid"
-    intent = {
-        "schemaVersion": 1,
-        "generation": 1,
-        "desiredState": "Running",
-        "profileRef": {"name": "saw-bom-profiles", "uid": profile_uid,
-                       "sha256": digest(files)},
-        "bindings": {"ownerSubject": "owner-subject", "namespace": "saw-alice",
-                     "mode": "container", "ownerID": "installation-id"},
-    }
-    runtime_status = {
-        "schemaVersion": 1,
-        "observedGeneration": 1,
-        "inputRevision": digest({"intent": intent, "files": files}),
-        "phase": "Blocked",
-        "reason": reason,
-    }
-    if rpc_code:
-        runtime_status["rpcCode"] = rpc_code
-    app = {
-        "metadata": {"labels": {"openshell.pattern/owner": "alice"}},
-        "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"},
-                   "operationState": {"phase": "Succeeded"}},
-    }
-    resources = {
-        "/apis/argoproj.io/v1alpha1/namespaces/vp-gitops/applications/saw-alice": app,
-        "/api/v1/namespaces/saw-alice/configmaps/saw-runtime-intent": {
-            "metadata": {"labels": {"saw.redhat.com/runtime-owner": "installation-id"}},
-            "data": {"intent.json": json.dumps(intent)},
-        },
-        "/api/v1/namespaces/saw-alice/configmaps/saw-runtime-status": {
-            "metadata": {"labels": {"saw.redhat.com/runtime-owner": "installation-id",
-                                      "saw.redhat.com/managed-by": "kubernetes-runtime-controller"}},
-            "data": {"status.json": json.dumps(runtime_status)},
-        },
-        "/api/v1/namespaces/saw-alice/configmaps/saw-bom-profiles": {
-            "metadata": {"uid": profile_uid}, "data": files,
-        },
-    }
-    entry = {"name": "alice", "registration": "generation-1", "installationID": "installation-id",
-             "intentGeneration": 1,
-             "profiles": ["data-science"], "desiredState": "Running",
-             "values": {"deployment": {"mode": "container"}}}
-
-    result = workspace.container_status(
-        lambda path: resources.get(path), entry, {"subject": "owner-subject"},
-        "vp-gitops", "example.com", lambda _url: False,
-    )
-    assert result["failed"] is True
-    assert result["message"] == expected
-    assert "private-token" not in result["message"]
-
-
 def test_sandbox_uis_do_not_hide_an_unavailable_openshell_webui(portal, world):
     fake = world[0]
     fake.objects[REGISTRY] = {"metadata": {"name": "saw-ws-alice"},
@@ -1585,38 +1343,6 @@ def test_status_reports_the_callers_workspace(status_call):
     code, body = get("/status/workspace", user="bob")
     assert code == 200 and body["user"] == "bob" and body["phase"] == "none"
     assert get("/status/workspace?for=nonsense")[0] == 400
-
-
-def test_named_lifecycle_status_uses_the_authorized_marker(portal, world, status_call, monkeypatch):
-    fake, get = status_call
-    entry = portal.registry_entry("alice", "data-science", mode="container")
-    entry.update(backend="upstream", ownerIssuer="https://directory.test/realms/test",
-                 ownerSubject="478fdd1f-8db9-41e8-97ad-b563215c89e9", desiredState="Running")
-    marker = fake.objects[REGISTRY]
-    marker["data"]["user.json"] = json.dumps(entry)
-    marker["metadata"].update(uid="registry", resourceVersion="17")
-    portal.named_claim(portal.kube(), "alice", marker, create=True)
-
-    def current_subject(user, issuer):
-        assert (user, issuer) == ("alice", entry["ownerIssuer"])
-        marker["metadata"]["resourceVersion"] = "18"
-        return entry["ownerSubject"]
-
-    monkeypatch.setattr(portal, "current_named_subject", current_subject)
-    code, body = get("/status/workspace")
-    assert code == 200 and body["workspaceVersion"] == "17"
-
-    def stop(version):
-        fake.request("saw-req-2", {"action": "create", "token": world[1].token(),
-                                   "runtimeAction": "stop", "workspaceVersion": version})
-        return portal.main(["create", "saw-req-2"])
-
-    assert stop(body["workspaceVersion"]) == 1
-    assert portal.read_entry(fake.objects[REGISTRY])["desiredState"] == "Running"
-    code, body = get("/status/workspace")
-    assert code == 200 and body["workspaceVersion"] == "18"
-    assert stop(body["workspaceVersion"]) == 0
-    assert portal.read_entry(fake.objects[REGISTRY])["desiredState"] == "Stopped"
 
 
 def test_a_failed_workspace_ends_the_wait_at_once(status_call):
@@ -1780,105 +1506,6 @@ def test_status_of_another_users_workspace_is_for_admins(status_call, monkeypatc
     assert get("/status/workspace?user=alice", user="bob")[0] == 403
     code, body = get("/status/workspace?user=alice", user="admin")
     assert code == 200 and body["user"] == "alice" and body["phase"] == "registered"
-
-
-@pytest.mark.parametrize("case", [
-    "enabled", "owner", "disabled", "missing", "reassigned", "reassigned-disabled", "ambiguous", "invalid-response",
-    "wrong-name", "unavailable", "wrong-claim", "mutable-claim", "missing-claim", "wrong-registry-owner",
-    "wrong-admin", "disabled-admin",
-])
-def test_named_admin_retirement_uses_the_retained_owner_claim(portal, world, status_call, monkeypatch, case):
-    fake, get = status_call
-    tokens = world[1]
-    issuer = "https://directory.test/realms/test"
-    subject = "478fdd1f-8db9-41e8-97ad-b563215c89e9"
-    admin = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
-    replacement = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm", "container"]')
-    monkeypatch.setenv("PORTAL_ADMINS", "admin")
-    monkeypatch.setenv("SAW_PORTAL_ADMIN_SUBJECTS", json.dumps({"admin": admin}))
-    entry = portal.registry_entry("alice", "data-science", mode="container")
-    entry.update(backend="upstream", ownerIssuer=issuer, ownerSubject=subject, desiredState="Stopped")
-    fake.objects[REGISTRY] = {"metadata": {"uid": "registry", "resourceVersion": "17",
-                                           "labels": {portal.WORKSPACE_LABEL: "true",
-                                                      "openshell.pattern/owner": "alice"}},
-                              "data": {"user.json": json.dumps(entry)}}
-    claim = portal.named_claim(portal.kube(), "alice", fake.objects[REGISTRY], create=True)
-    claim_path = portal.named_object("claim", "alice")
-    if case == "missing-claim":
-        del fake.objects[claim_path]
-    elif case == "wrong-claim":
-        fake.objects[claim_path]["data"]["registryUID"] = "other-registry"
-    elif case == "mutable-claim":
-        fake.objects[claim_path]["immutable"] = False
-    elif case == "wrong-registry-owner":
-        fake.objects[REGISTRY]["metadata"]["labels"]["openshell.pattern/owner"] = "bob"
-
-    class Directory:
-        def call(self, method, path):
-            assert method == "GET"
-            if path == "/users?exact=true&username=admin":
-                return [{"username": "admin", "enabled": case != "disabled-admin",
-                         "id": replacement if case == "wrong-admin" else admin}]
-            assert path == "/users?exact=true&username=alice"
-            if case == "unavailable":
-                raise portal.HttpError(503, "directory unavailable")
-            account = {"username": "bob" if case == "wrong-name" else "alice",
-                       "enabled": case not in {"disabled", "reassigned-disabled"},
-                       "id": replacement if case.startswith("reassigned") else subject}
-            if case == "missing":
-                return []
-            if case == "invalid-response":
-                return None
-            if case == "ambiguous":
-                return [account, {**account, "id": replacement}]
-            return [account]
-
-    def directory(url, realm, client_id, secret, insecure=False):
-        assert (url, realm, client_id, secret) == (
-            "https://directory.test", "test", "directory-test", "synthetic-directory-client")
-        assert insecure is False
-        return Directory()
-
-    monkeypatch.setattr(portal, "keycloak_admin", directory)
-    workspace = "component:default/saw-alice"
-    reference = f"/status/workspace?reference=1&workspace={workspace}"
-    retirement = reference + "&retirement=1"
-
-    def submit(caller, action="delete", version="17", **data):
-        fake.request("saw-req-2", {"action": action, "token": tokens.token(sub=f"user:default/{caller}"),
-                                   "workspace": workspace, "workspaceVersion": version, **data})
-        return portal.main([action, "saw-req-2"])
-
-    permitted = case in {"enabled", "owner", "disabled", "missing"}
-    code, body = get(retirement, user="admin")
-    if permitted:
-        assert (code, body) == (200, {"workspaceVersion": "17"})
-    else:
-        assert code in (403, 502) and "workspaceVersion" not in body
-    assert get(retirement, user="bob")[0] == 403
-    assert get(retirement, user="alice")[0] == 403
-    assert submit("bob") == 1
-    if not permitted:
-        assert submit("admin") == 1
-        assert not portal.is_deleting(fake.objects[REGISTRY])
-        return
-
-    assert submit("admin", version="16") == 1
-    assert submit("admin", action="create", forUser="alice", runtimeAction="start") == 1
-    if case in {"disabled", "missing"}:
-        assert get(reference, user="admin")[0] != 200
-        assert submit("alice", action="create", runtimeAction="start") == 1
-        assert submit("alice") == 1
-    assert not portal.is_deleting(fake.objects[REGISTRY])
-    if case == "owner":
-        assert get(reference, user="alice") == (200, body)
-    caller = "alice" if case == "owner" else "admin"
-    assert submit(caller, version=body["workspaceVersion"]) == 0
-    marker = fake.objects[REGISTRY]
-    assert portal.is_deleting(marker)
-    assert marker["metadata"]["annotations"][portal.DELETION_ANNOTATION] == "fixture-registration"
-    assert portal.read_entry(marker) == entry and fake.objects[claim_path] == claim
 
 
 def test_the_realm_users_come_from_the_keycloak_group(portal, tmp_path, monkeypatch):
@@ -2194,8 +1821,7 @@ def test_concurrent_create_cannot_replace_a_different_mode(portal, world):
 def test_mode_serializes_through_registry_to_gitops(portal, mode):
     entry = portal.registry_entry("alice", "data-science", GEN[0], mode)
     if mode == "container":
-        with pytest.raises(portal.PortalError, match="container site is missing"):
-            portal.generator_params([entry], {})
+        assert portal.generator_params([entry], {}) == []
         return
     [params] = portal.generator_params([entry], {"defaults": {"openshellSaw": {
         "deployment": {"mode": "container"}}}})
@@ -2256,383 +1882,6 @@ def test_linked_runtime_tracks_owner_and_current_generation(portal):
     assert portal.linked_runtime_phase(reader, {"runtime":ref}) == "Unknown"
 
 
-@pytest.mark.parametrize("fault,expected", [
-    ("profile", "approved profiles: audited-openclaw"),
-    ("cleanup", "enable portal.pruneOnRemove"),
-])
-def test_container_preflight_explains_profile_and_cleanup_failures(portal, world, monkeypatch, capsys, fault, expected):
-    fake, signer = world
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a"*64}},
-    })
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    monkeypatch.setenv("PRUNE_ON_REMOVE", "false" if fault == "cleanup" else "true")
-    fake.request("saw-req-rejected", ds_request(signer, deploymentMode="container",
-        profile="data-science" if fault == "profile" else "audited-openclaw"))
-    assert portal.main(["create", "saw-req-rejected"]) != 0
-    captured = capsys.readouterr()
-    assert expected in captured.out + captured.err
-    assert not fake.vault and REGISTRY not in fake.objects
-
-
-@pytest.mark.parametrize("mode", ["container", "kata"])
-def test_portal_accepts_documented_site_without_generated_provider_policy(
-        portal, world, monkeypatch, mode):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a" * 64}},
-    }, mode)
-    del site["providerPolicy"]
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", json.dumps(["vm", mode]))
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.request("saw-req-p1234", ds_request(
-        signer, deploymentMode=mode, profile="audited-openclaw"))
-    assert portal.main(["create", "saw-req-p1234"]) == 0
-    assert REGISTRY in fake.objects
-
-
-@pytest.mark.parametrize("mode", ["container", "kata"])
-@pytest.mark.parametrize("pinned", [False, True])
-def test_container_portal_register_update_delete(portal, world, monkeypatch, mode, pinned):
-    fake, signer = world
-    subject = "478fdd1f-8db9-41e8-97ad-b563215c89e9"
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", json.dumps(["vm", mode]))
-    site = synthetic_preflight_site(portal, {
-        "subject": subject, "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a"*64}},
-    }, mode)
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    monkeypatch.setenv("SAW_PINNED_WORKSPACES", json.dumps(["alice"] if pinned else []))
-    stable = "saw-ctl-" + hashlib.sha256(b"alice").hexdigest()[:20]
-    control = "saw-ctl-" + GEN[0] if pinned else stable
-    for i in [1, 2]:
-        fake.request("saw-req-" + str(i), ds_request(signer, deploymentMode=mode,
-                    profile="audited-openclaw", **{"inference.api_key":f"test-{i}"}))
-        assert portal.main(["create", "saw-req-" + str(i)]) == 0
-        entry = portal.read_entry(fake.objects[REGISTRY])
-        assert entry["intentGeneration"] == i and portal.entry_generation("alice", entry) == GEN[0]
-        assert entry.get("controlNamespace") == (None if pinned else stable)
-        assert fake.vault == {f"{KEYS}/inference":{"api_key":f"test-{i}", "provider":"openai"}}
-        assert portal.generator_params([{**entry,"ownerSubject":"other-subject"}], {}) == []
-        output = portal.generator_params([{**entry,"ownerSubject":subject}], {},
-                                         catalog=portal.load_catalog(os.environ["CATALOG_PATH"]))[0]
-        values = json.loads(output["values"])
-        user = values["users"][0]
-        assert values["containerSites"]["alice"]["controlNamespace"] == control
-        assert user["values"]["deployment"]["mode"] == mode
-        assert user["installationID"] == portal.installation_id("alice", GEN[0])
-        assert "test-" not in output["values"]
-        legacy = "saw-ui-" + "f" * 16
-        if i == 1:
-            entry["uiNamespaces"] = [legacy]
-            fake.objects[REGISTRY]["data"]["user.json"] = json.dumps(entry)
-        else:
-            assert legacy in entry["uiNamespaces"]
-    fake.request("saw-req-3", {"token":signer.token(), "action":"delete", "workspace":"component:default/saw-alice"})
-    assert portal.main(["delete","saw-req-3"]) == 0
-    ns = f"/api/v1/namespaces/{control}"
-    fake.objects[ns] = {"metadata":{"name":ns.split("/")[-1]}}
-    gone, detail = portal.removal_status(portal.kube(), "alice", "vp-gitops", entry)
-    assert not gone and ns.split("/")[-1] in detail
-    if not pinned:
-        assert portal.main(["finish-delete", "alice"]) == 1
-        assert fake.vault and REGISTRY in fake.objects
-    del fake.objects[ns]
-    legacy_path = f"/api/v1/namespaces/{legacy}"
-    fake.objects[legacy_path] = {"metadata": {"name": legacy}}
-    assert not portal.removal_status(portal.kube(), "alice", "vp-gitops", entry)[0]
-    del fake.objects[legacy_path]
-    history = f"/api/v1/namespaces/saw-history-{GEN[0]}"
-    fake.objects[history] = {"metadata": {"name": history.rsplit("/", 1)[-1]}}
-    assert portal.removal_status(portal.kube(), "alice", "vp-gitops", entry)[0]
-    assert portal.main(["finish-delete","alice"]) == 0
-    assert not fake.vault and REGISTRY not in fake.objects
-    assert history in fake.objects
-    monkeypatch.setenv("SAW_PINNED_WORKSPACES", "[]")
-    fake.request("saw-req-4", ds_request(signer, deploymentMode=mode, profile="audited-openclaw"))
-    assert portal.main(["create", "saw-req-4"]) == 0
-    replacement = portal.read_entry(fake.objects[REGISTRY])
-    assert portal.entry_generation("alice", replacement) == GEN[1]
-    assert replacement["controlNamespace"] == stable
-
-
-def test_kata_portal_preflight_rejects_changed_runtime_before_vault(portal, world, monkeypatch, capsys):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a" * 64}},
-    }, "kata")
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","kata"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    runtime_name = site["kataRuntimeClass"]["name"]
-    fake.objects[f"/apis/node.k8s.io/v1/runtimeclasses/{runtime_name}"]["handler"] = "runc"
-    fake.request("saw-req-katabad", ds_request(
-        signer, deploymentMode="kata", profile="audited-openclaw"))
-
-    assert portal.main(["create", "saw-req-katabad"]) == 1
-    assert "Kata preflight failed: RuntimeClassHandlerMismatch" in capsys.readouterr().out
-    assert not fake.vault and REGISTRY not in fake.objects
-
-
-@pytest.mark.parametrize("missing", ["subscription", "csv", "failed-csv"])
-def test_kata_registration_requires_installed_operator_before_vault(
-        portal, world, monkeypatch, capsys, missing):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a" * 64}},
-    }, "kata")
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","kata"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    if missing == "subscription":
-        fake.objects[portal._preflight.OSC_SUBSCRIPTIONS_PATH] = {"items": []}
-    elif missing == "csv":
-        fake.objects[portal._preflight.OSC_CSVS_PATH] = {"items": []}
-    else:
-        fake.objects[portal._preflight.OSC_CSVS_PATH]["items"][0]["status"]["phase"] = "Failed"
-    fake.request("saw-req-nooperator", ds_request(
-        signer, deploymentMode="kata", profile="audited-openclaw"))
-    assert portal.main(["create", "saw-req-nooperator"]) == 1
-    assert "SandboxedContainersUnavailable" in capsys.readouterr().out
-    assert not fake.vault and REGISTRY not in fake.objects
-
-
-def test_first_kata_registration_checks_approval_shape_without_existing_namespace(portal):
-    site = synthetic_preflight_site(portal, {
-        "automaticEnrollment": {
-            "enabled": True,
-            "reference": {
-                "validation": "a" * 64,
-                "binding": "b" * 64,
-                "sandboxPlacement": "c" * 64,
-                "sandboxPlacementBinding": "d" * 64,
-            },
-        },
-    }, "kata")
-
-    class EmptyKubernetes:
-        def __init__(self):
-            self.paths = []
-
-        def call(self, method, path, **kwargs):
-            self.paths.append(path)
-            assert method == "GET"
-            assert kwargs.get("ok404") is True
-            return None
-
-    reader = EmptyKubernetes()
-    portal.check_live_boundary_approval(
-        reader, "alice", site, "kata", "audited-openclaw", {})
-    assert reader.paths == ["/api/v1/namespaces/saw-alice"]
-
-
-def test_first_kata_registration_rejects_missing_approval_before_namespace_read(portal):
-    site = synthetic_preflight_site(portal, {
-        "automaticEnrollment": {"enabled": True, "reference": {"validation": "a" * 64}},
-    }, "kata")
-
-    class EmptyKubernetes:
-        def call(self, *args, **kwargs):
-            pytest.fail("The missing approval must fail before a cluster read")
-
-    with pytest.raises(portal.PortalError, match="BoundaryApprovalMissing"):
-        portal.check_live_boundary_approval(
-            EmptyKubernetes(), "alice", site, "kata", "audited-openclaw", {})
-
-
-def install_live_boundary_fixtures(portal, fake, site, mode="kata"):
-    owner = "alice"
-    registration = GEN[0]
-    owner_id = portal.installation_id(owner, registration)
-    fake.objects["/api/v1/namespaces/saw-" + owner] = {
-        "metadata": {"name": "saw-" + owner, "labels": {
-            portal.PORTAL_NS_LABEL: "true",
-            "saw.redhat.com/registration": registration,
-            "saw.redhat.com/runtime-owner": owner_id,
-        }},
-    }
-    catalog = portal.load_catalog(os.environ["CATALOG_PATH"])
-    slots = sorted(portal.sandbox_targets(
-        owner, registration, catalog["audited-openclaw"]))
-    relays = [portal.hashlib.sha256((registration + "/" + slot).encode()).hexdigest()[:16]
-              if len(slots) > 1 else registration for slot in slots]
-    policy = "saw-saw-" + owner + "-runtime"
-    validation_spec = {
-        "controlNamespace": "saw-ctl-" + registration,
-        "installation": owner_id,
-        "mode": mode,
-        "runtimeClass": site.get("kataRuntimeClass", {}).get("name", ""),
-        "gatewaySlots": [owner + "-" + relay[:8] for relay in relays] if len(slots) > 1 else [],
-        "gateRelays": ["gate-" + relay + "-claims" for relay in relays],
-        "browserProofs": ["ui-" + relay + "-browser-proof" for relay in relays],
-    }
-    validation_path = "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/" + policy
-    fake.objects[validation_path] = {
-        "kind": "ValidatingAdmissionPolicy",
-        "metadata": {"name": policy, "generation": 1},
-        "spec": validation_spec,
-        "status": {"observedGeneration": 1, "typeChecking": {"expressionWarnings": []}},
-    }
-    binding_spec = {"policyName": policy, "validationActions": ["Deny"]}
-    binding_path = "/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/" + policy
-    fake.objects[binding_path] = {
-        "kind": "ValidatingAdmissionPolicyBinding",
-        "metadata": {"name": policy, "generation": 1},
-        "spec": binding_spec,
-    }
-    reference = {
-        "validation": portal._preflight.validation_policy_digest(
-            validation_spec, owner, registration, owner_id, slots),
-        "binding": portal._preflight.fingerprint(binding_spec),
-    }
-    if mode == "kata":
-        placement_name = policy + "-kata"
-        placement_spec = {"runtimeClassName": site["kataRuntimeClass"]["name"]}
-        placement_binding_spec = {"policyName": placement_name, "validationActions": ["Deny"]}
-        fake.objects["/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/" + placement_name] = {
-            "kind": "ValidatingAdmissionPolicy",
-            "metadata": {"name": placement_name, "generation": 1},
-            "spec": placement_spec,
-            "status": {"observedGeneration": 1, "typeChecking": {"expressionWarnings": []}},
-        }
-        fake.objects["/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/" + placement_name] = {
-            "kind": "ValidatingAdmissionPolicyBinding",
-            "metadata": {"name": placement_name, "generation": 1},
-            "spec": placement_binding_spec,
-        }
-        reference["sandboxPlacement"] = portal._preflight.fingerprint(placement_spec)
-        reference["sandboxPlacementBinding"] = portal._preflight.fingerprint(placement_binding_spec)
-    site["automaticEnrollment"]["enabled"] = True
-    site["automaticEnrollment"]["reference"] = reference
-    return validation_path
-
-
-@pytest.mark.parametrize("change", ["validation", "binding"])
-def test_kata_portal_preflight_rejects_changed_admission_approval_before_vault(
-        portal, world, monkeypatch, capsys, change):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a" * 64}},
-    }, "kata")
-    validation_path = install_live_boundary_fixtures(portal, fake, site)
-    if change == "validation":
-        fake.objects[validation_path]["spec"]["runtimeClass"] = "unapproved-runtime"
-    else:
-        fake.objects["/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/"
-                     "saw-saw-alice-runtime"]["spec"]["validationActions"] = ["Audit"]
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","kata"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.request("saw-req-boundarybad", ds_request(
-        signer, deploymentMode="kata", profile="audited-openclaw"))
-
-    assert portal.main(["create", "saw-req-boundarybad"]) == 1
-    output = capsys.readouterr().out
-    assert "Workspace preflight failed: BoundaryApprovalChanged" in output
-    assert not fake.vault and REGISTRY not in fake.objects
-
-
-def test_kata_portal_preflight_accepts_the_approved_live_boundary(
-        portal, world, monkeypatch):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a" * 64}},
-    }, "kata")
-    install_live_boundary_fixtures(portal, fake, site)
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","kata"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    existing = portal.registry_entry("alice", "audited-openclaw", GEN[0], "kata")
-    portal.put_configmap(portal.kube(), "saw-portal", "saw-ws-alice",
-                         {"user.json": json.dumps(existing)}, {portal.WORKSPACE_LABEL: "true"})
-    fake.request("saw-req-boundaryok", ds_request(
-        signer, deploymentMode="kata", profile="audited-openclaw"))
-
-    assert portal.main(["create", "saw-req-boundaryok"]) == 0
-    assert fake.vault and REGISTRY in fake.objects
-    assert "controlNamespace" not in portal.read_entry(fake.objects[REGISTRY])
-
-
-def test_container_portal_preflight_rejects_sealed_vault_before_vault_write(portal, world, monkeypatch, capsys):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a" * 64}},
-    })
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.vault_health = {"initialized": True, "sealed": True}
-    fake.request("saw-req-vaultbad", ds_request(
-        signer, deploymentMode="container", profile="audited-openclaw"))
-
-    assert portal.main(["create", "saw-req-vaultbad"]) == 1
-    assert "Workspace preflight failed: SecretServicesUnavailable" in capsys.readouterr().out
-    assert not fake.logins and not fake.vault and REGISTRY not in fake.objects
-
-@pytest.mark.parametrize("mode,ready", [("registered",True),("pending",False),("wrong-client",False),("foreign",False),("anonymous-chat",False)])
-def test_chat_readiness_requires_registered_owner_callback(portal, monkeypatch, mode, ready):
-    import io
-    from urllib.error import HTTPError
-    from urllib.parse import urlencode
-    origin, issuer = "https://chat.test", "https://id.test"
-    monkeypatch.setenv("KEYCLOAK_URL",issuer)
-    monkeypatch.setenv("KEYCLOAK_REALM","openshell")
-    class Response(io.BytesIO):
-        status = 200
-    class Opener:
-        def open(self, url, timeout):
-            if url==origin:
-                if mode=="anonymous-chat": return Response(b"chat")
-                params=urlencode(dict(client_id=("wrong" if mode=="wrong-client" else "openshell-dashboard"),redirect_uri=origin+"/oauth2/callback"))
-                host="https://other.test" if mode=="foreign" else issuer
-                raise HTTPError(url,302,"",{"Location":host+"/realms/openshell/protocol/openid-connect/auth?"+params},None)
-            assert url.startswith(issuer)
-            if mode=="pending": raise HTTPError(url,400,"Invalid redirect URI",{},None)
-            return Response(b'<form id="kc-form-login">')
-    monkeypatch.setattr(portal.urllib.request,"build_opener",lambda *args:Opener())
-    assert portal.owner_route_available(origin) is ready
-
-
-@pytest.mark.parametrize("confidential", [False, True])
-def test_generator_publishes_only_immutable_owner_bound_data(portal, confidential):
-    reg="a"*16; owner="9aaea20f-245f-407a-a0c3-fbd894615b90"
-    sub="e05c1559-5009-4663-81fb-3c5facb5ced8"
-    ws=dict(name="ada",registration=reg,installationID=owner,ownerSubject=sub)
-    a=dict(image="pinned@sha256:abc",revision="fixed",buildNamespace="trust",profileSHA256="bom",
-           reference={"gateway":{}},relay={"issuer":"https://issuer","revision":"fixed"})
-    site={"automaticEnrollment":a}
-    intent=dict(bindings=dict(ownerID=owner,namespace="saw-ada",ownerSubject=sub),profileRef=dict(sha256="bom"))
-    body=dict(registration=reg,intent=intent,approved={"gateway":{}},gatewayCA="public")
-    if confidential:
-        site["confidential"] = {"registrationID": reg}
-        intent["bindings"]["confidential"] = {"registrationID": reg}
-    meta={"labels":{"saw.redhat.com/runtime-owner":owner}}
-    cm=dict(immutable=True,metadata=meta,data={})
-    relay=dict(immutable=True,metadata=meta,data={"subject":"e5ed3695-4476-4b1f-8e5d-daf5f6ccfae3"})
-    def read(path):
-        assert path.startswith("/api/v1/namespaces/saw-ctl-"+reg+"/configmaps/")
-        cm["data"]={"binding.json":json.dumps(body)}
-        return relay if path.endswith("relay-subject") else cm
-    assert portal.enrolled_site(site,ws,read)["enrollment"]["relay"]["subject"]==relay["data"]["subject"]
-    if confidential:
-        intent["bindings"]["confidential"]["registrationID"] = "f"*16
-        with pytest.raises(portal.PortalError, match="confidential enrollment"):
-            portal.enrolled_site(site,ws,read)
-        intent["bindings"]["confidential"] = {"registrationID": reg}
-        site["confidential"]["registrationID"] = "f"*16
-        with pytest.raises(portal.PortalError, match="confidential approval"):
-            portal.enrolled_site(site,ws,read)
-        site["confidential"]["registrationID"] = reg
-    body["revision"]="caller-controlled"
-    with pytest.raises(portal.PortalError):portal.enrolled_site(site,ws,read)
-    del body["revision"]
-    cm["immutable"]=False
-    with pytest.raises(portal.PortalError):portal.enrolled_site(site,ws,read)
-    cm["immutable"]=True;intent["bindings"]["ownerID"]="foreign"
-    with pytest.raises(portal.PortalError):portal.enrolled_site(site,ws,read)
-
 def test_model_input_cannot_publish_a_submitted_credential(portal):
     profile={"workspaces":[{"name":"research","enabled":True,"sandboxes":[
         {"name":"notebook","enabled":True,"modelInput":"provider.choice"}]}],
@@ -2689,203 +1938,6 @@ def test_custom_inference_model_settings_are_validated(portal, field, value):
         portal.public_model_inputs(profile, inputs)
 
 
-def test_owner_state_change_is_generation_scoped_and_does_not_touch_vault(portal, world, monkeypatch):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9", "modelLifecycle": True,
-        "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a"*64}},
-    })
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.request("saw-req-1", ds_request(signer, deploymentMode="container", profile="audited-openclaw"))
-    assert portal.main(["create", "saw-req-1"]) == 0
-    entry = portal.read_entry(fake.objects[REGISTRY])
-    registration = portal.entry_generation("alice", entry)
-    vault_before = json.dumps(fake.vault, sort_keys=True)
-    def state(name, operation, generation, **extra):
-        fake.request(name, {"action": "create", "token": signer.token(), "runtimeAction": operation,
-                            "registration": registration, "expectedGeneration": "g-" + str(generation), **extra})
-        return portal.main(["create", name])
-    assert state("saw-req-2", "stop", 1, forUser="bob") != 0
-    assert state("saw-req-3", "stop", 1, registration="0"*16) != 0
-    assert state("saw-req-4", "stop", 1) == 0
-    assert portal.read_entry(fake.objects[REGISTRY])["desiredState"] == "Stopped"
-    assert state("saw-req-5", "start", 1) != 0
-    assert state("saw-req-6", "start", 2) == 0
-    assert portal.read_entry(fake.objects[REGISTRY]) == {**entry, "intentGeneration": 3}
-    assert json.dumps(fake.vault, sort_keys=True) == vault_before
-
-
-@pytest.mark.parametrize("receipts", [False, True])
-def test_model_lifecycle_audit_is_checked_before_credentials_are_written(portal, world, monkeypatch, capsys, receipts):
-    fake, signer = world
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9", "modelLifecycle": True,
-        "auditReceipts": receipts,
-        "automaticEnrollment": {"approvedProfiles": {"data-science": "a" * 64}},
-    })
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.request("saw-req-1", ds_request(signer, deploymentMode="container"))
-    assert (portal.main(["create", "saw-req-1"]) == 0) is receipts
-    if not receipts:
-        assert "model selection requires auditReceipts=true" in capsys.readouterr().out
-        assert not fake.vault and REGISTRY not in fake.objects
-    else:
-        assert portal.read_entry(fake.objects[REGISTRY])["lifecycleVersion"] == 1
-
-
-def test_a_generic_model_profile_registers_a_fixed_model_on_a_lifecycle_site(portal, world, monkeypatch):
-    # opencode's generic sandbox takes its model at registration, so even a
-    # site with model lifecycle on records a fixed model (no receipts needed).
-    fake, signer = world
-    url = "https://models.fixture.test/v1"
-    site = synthetic_preflight_site(portal, {
-        "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9", "modelLifecycle": True,
-        "auditReceipts": False,
-        "automaticEnrollment": {"approvedProfiles": {"opencode": "a" * 64}},
-    })
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    request = ds_request(signer, deploymentMode="container", profile="opencode",
-                         **{"inference.url": url, "inference.model": "org/model",
-                            "inference.api_key": "private-test-key"})
-    request.pop("web-search.api_key")
-    fake.request("saw-req-1", request)
-    assert portal.main(["create", "saw-req-1"]) == 0
-    entry = portal.read_entry(fake.objects[REGISTRY])
-    assert "lifecycleVersion" not in entry and "initialModelInputs" not in entry
-    assert entry["modelInputs"] == {"inference.model": "org/model"}
-
-
-def test_custom_endpoint_is_validated_before_writing_vault(portal, world, monkeypatch):
-    fake, signer = world
-    url="https://models.fixture.test/v1"
-    site=synthetic_preflight_site(portal, {
-        "subject":"478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment":{"approvedProfiles":{"custom-inference":"a"*64}},
-    })
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES",'["vm","container"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES",json.dumps({"alice":site}))
-    def submit(name,endpoint):
-        request = ds_request(signer,deploymentMode="container",profile="custom-inference",
-                             **{"inference.url":endpoint,"inference.model":"org/model","inference.api_key":"private-test-key"})
-        request.pop("web-search.api_key")
-        fake.request(name,request)
-        return portal.main(["create",name])
-    # A malformed URL is refused before any key reaches Vault. Which host may
-    # receive the key is the custom-inference governance profile's call, checked
-    # by the runtime controller (tests/kubernetes_runtime/test_provider_endpoints.py).
-    assert submit("saw-req-bad","http://models.fixture.test/v1") != 0
-    assert not fake.vault and REGISTRY not in fake.objects
-    assert submit("saw-req-good",url) == 0
-    entry=portal.read_entry(fake.objects[REGISTRY])
-    assert entry["customInferenceURL"]==url and entry["modelInputs"]=={"inference.model":"org/model"}
-    assert "private-test-key" not in json.dumps(entry)
-    assert entry["webSearch"] == {"enabled":False} and not any("web-search" in k for k in fake.vault)
-
-
-def test_headless_container_requires_current_runtime_and_healthy_argo(portal, monkeypatch):
-    import hashlib
-    reg="0123456789abcdef"
-    subject="478fdd1f-8db9-41e8-97ad-b563215c89e9"
-    monkeypatch.setenv("SAW_CONTAINER_SITES",json.dumps({"alice":{"subject":subject,"automaticEnrollment":{"approvedProfiles":{"headless-test":"a"*64}}}}))
-    entry=portal.registry_entry("alice","headless-test",reg,"container")
-    entry["intentGeneration"]=1
-    install=portal.installation_id("alice",reg)
-    digest=lambda value: hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
-    files={"fixture":"profile"}
-    intent={"generation":1,"desiredState":"Running","profileRef":{"name":"saw-bom-profiles","uid":"bom","sha256":digest(files)},
-            "bindings":{"ownerSubject":subject,"namespace":"saw-alice","mode":"container","ownerID":install}}
-    state={"phase":"GenericReady","observedGeneration":1,"inputRevision":digest({"intent":intent,"files":files})}
-    def cm(key,value):
-        return {"metadata":{"labels":{"saw.redhat.com/runtime-owner":install,"saw.redhat.com/managed-by":"kubernetes-runtime-controller"}},
-                "data":{key:json.dumps(value)}}
-    objects={"saw-alice":{"metadata":{"labels":{"openshell.pattern/owner":"alice"}},
-                          "status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"}}},
-             "saw-runtime-intent":cm("intent.json",intent),"saw-runtime-status":cm("status.json",state),
-             "saw-bom-profiles":{"metadata":{"uid":"bom"},"data":files}}
-    class Reader:
-        def call(self,method,path,ok404):
-            return objects[path.rsplit("/",1)[1]]
-    profile = {"headless-test": {"workspaces": [{
-        "name": "default", "enabled": True,
-        "sandboxes": [{"name": "worker", "enabled": True, "uiRoute": False}],
-    }]}}
-    def status():
-        return portal.container_status(Reader(),"alice",entry,"argo","example.test",
-                                       lambda _: pytest.fail("headless registration has no route"),profile)
-    assert status()["ready"] and not status()["links"]
-    objects["saw-runtime-status"]=cm("status.json",{**state,"observedGeneration":0})
-    assert not status()["ready"]
-
-
-def test_recycled_container_login_cannot_write_or_delete(portal, world, monkeypatch):
-    fake, signer = world
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
-    site = synthetic_preflight_site(portal, {
-        "subject":"478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment":{"approvedProfiles":{"audited-openclaw":"a"*64}},
-    })
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.request("saw-req-owner", ds_request(signer, deploymentMode="container", profile="audited-openclaw"))
-    assert portal.main(["create","saw-req-owner"]) == 0
-    before = json.dumps([fake.vault, fake.objects[REGISTRY]], sort_keys=True)
-    monkeypatch.setattr(portal, "keycloak_user_ids", lambda *a, **kw: {"alice":"different-subject"})
-    for action in ["create","delete"]:
-        data = ds_request(signer, deploymentMode="container", profile="audited-openclaw")
-        fake.request("saw-req-reused", {**data, "action":action})
-        assert portal.main([action,"saw-req-reused"]) == 1
-        assert json.dumps([fake.vault, fake.objects[REGISTRY]], sort_keys=True) == before
-
-
-def test_failed_vault_write_retains_reserved_generation(portal, world, monkeypatch):
-    fake, signer = world
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container"]')
-    site = synthetic_preflight_site(portal, {
-        "subject":"478fdd1f-8db9-41e8-97ad-b563215c89e9",
-        "automaticEnrollment":{"approvedProfiles":{"audited-openclaw":"a"*64}},
-    })
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    real = portal.vault_client
-    def unavailable():
-        raise portal.PortalError("simulated Vault outage")
-    monkeypatch.setattr(portal, "vault_client", unavailable)
-    data = ds_request(signer, deploymentMode="container", profile="audited-openclaw")
-    fake.request("saw-req-reserve", data)
-    assert portal.main(["create","saw-req-reserve"]) == 1
-    entry = portal.read_entry(fake.objects[REGISTRY])
-    assert portal.entry_generation("alice", entry) == GEN[0]
-    assert not fake.vault
-    assert portal.list_workspaces(portal.kube(), "saw-portal") == []
-    assert portal.list_workspaces(portal.kube(), "saw-portal", deleting=True) == [entry]
-    monkeypatch.setattr(portal, "vault_client", real)
-    fake.request("saw-req-resume", data)
-    assert portal.main(["create","saw-req-resume"]) == 0
-    assert portal.entry_generation("alice", portal.read_entry(fake.objects[REGISTRY])) == GEN[0]
-    assert list(fake.vault) == [f"{KEYS}/inference"]
-
-
-def test_incomplete_update_holds_last_committed_projection_and_exposes_retry(portal, world, monkeypatch):
-    fake, signer = world
-    fake.request("saw-req-initial", ds_request(signer))
-    assert portal.main(["create", "saw-req-initial"]) == 0
-    previous = portal.read_entry(fake.objects[REGISTRY])
-    update = {**previous, "profiles": ["different"]}  # only public registration data
-    pending = portal.reserve_credentials(portal.kube(), "saw-portal", "saw-ws-alice", fake.objects[REGISTRY], update, "alice")
-    assert portal.list_workspaces(portal.kube(), "saw-portal") == [previous]
-    assert portal.list_workspaces(portal.kube(), "saw-portal", deleting=True) == [update]
-    holder = pending["metadata"]["annotations"][portal.CREDENTIAL_WRITER]
-    run_path = "/apis/tekton.dev/v1/namespaces/saw-portal/pipelineruns/" + holder
-    for run, phase in [({}, "failed"), ({"metadata":{"name":holder}}, "publishing"),
-                       ({"status":{"conditions":[{"type":"Succeeded","status":"False"}]}}, "failed")]:
-        if run:
-            fake.objects[run_path] = run
-        assert portal.workspace_status(portal.kube(), "alice", {}, "saw-portal", "argo", "")["phase"] == phase
-    retry = portal.reserve_credentials(portal.kube(), "saw-portal", "saw-ws-alice", pending, update, "alice")
-    assert portal.committed_entry(retry) == previous
-
-
 def test_catalog_probe_is_async_bounded_and_scoped_to_registration(portal):
     cache = portal.CatalogRouteCache(workers=2, capacity=4, ttl=30)
     release = threading.Event()
@@ -2934,17 +1986,3 @@ def test_enrollment_budget_only_extends_the_container_intent_wait(portal, world,
     with pytest.raises(portal.PortalError, match=f"not done after {expected // 60} minutes"):
         portal.wait_stage(stage, "alice", 600, sleep=lambda _: now.__setitem__(0, now[0] + 600), clock=lambda: now[0])
     assert now == [expected]
-
-
-@pytest.mark.parametrize("requested, bound", [("kata", "container"), ("container", "kata")])
-def test_portal_rejects_wrong_site_placement_before_registration(portal, world, monkeypatch, requested, bound):
-    fake, signer = world
-    subject = "478fdd1f-8db9-41e8-97ad-b563215c89e9"
-    site = {"subject": subject, "automaticEnrollment": {"approvedProfiles": {"audited-openclaw": "a"*64}}}
-    if bound == "kata":
-        site["kataRuntimeClass"] = {"name": "saw-kata", "uid": subject, "sha256": "b"*64}
-    monkeypatch.setenv("SAW_DEPLOYMENT_MODES", '["vm","container","kata"]')
-    monkeypatch.setenv("SAW_CONTAINER_SITES", json.dumps({"alice": site}))
-    fake.request("saw-req-placement", ds_request(signer, deploymentMode=requested, profile="audited-openclaw"))
-    assert portal.main(["create", "saw-req-placement"]) != 0
-    assert not fake.vault and REGISTRY not in fake.objects

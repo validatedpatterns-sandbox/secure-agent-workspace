@@ -140,13 +140,13 @@ clusterGroup:
       extraValueFiles:
         - /overrides/saw-container.yaml
         - /overrides/saw-users.yaml
-      # Argo owns hook-state finalizers on the VM child Applications.
+      # Argo owns hook-state finalizers on VM and OpenShell child Applications.
       # Preserve those during sync while still managing cascade cleanup.
       ignoreDifferences:
         - group: argoproj.io
           kind: Application
           jqPathExpressions:
-            - '.metadata.finalizers[]? | select(. == "pre-delete-finalizer.argocd.argoproj.io" or . == "pre-delete-finalizer.argocd.argoproj.io/cleanup")'
+            - '.metadata.finalizers[]? | select(. == "pre-delete-finalizer.argocd.argoproj.io" or . == "pre-delete-finalizer.argocd.argoproj.io/cleanup" or . == "post-delete-finalizer.argocd.argoproj.io" or . == "post-delete-finalizer.argocd.argoproj.io/cleanup")'
       overrides:
         - name: ownerResolution.enabled
           value: "true"
@@ -183,13 +183,11 @@ clusterGroup:
       namespace: rhdh
       path: charts/openshell-rhdh
       extraValueFiles:
-        # containerDefaults (the shared site for portal container requests)
-        # and portal.deploymentModes come from the same files as saw-users.
+        # Git and Portal use the same site profile and runtime settings.
         - /overrides/saw-container.yaml
         - /overrides/saw-users.yaml
       overrides:
-        # The portal generator must receive the same operator selection as
-        # static saw-users registrations before projecting workspace values.
+        # The Portal uses the same runtime restrictions as the Git workspace list.
         - name: global.confidential.enabled
           value: '{{ .Values.global.confidential.enabled }}'
           forceString: false

@@ -78,15 +78,13 @@ def test_every_form_field_reaches_the_request(docs, container):
     """The form asks for what the catalog says each profile needs, and the
     request Secret carries each field under <secret>.<field>."""
     catalog = json.loads((CHART / "files" / "profile-catalog.json").read_text())["profiles"]
-    create = yaml.safe_load(one(docs, "ConfigMap", "saw-rhdh-templates")["data"]["create-workspace.yaml"])
-    string_data = create["spec"]["steps"][0]["input"]["body"]["stringData"]
     if container:
-        site = ROOT/"tests/fixtures/container-site.yaml"
-        with_containers = render("-f",str(site))
-        create=yaml.safe_load(one(with_containers,"ConfigMap","saw-rhdh-templates")["data"]["create-workspace.yaml"])
-        string_data=create["spec"]["steps"][0]["input"]["body"]["stringData"]
+        docs = render("-f", str(ROOT / "overrides/saw-container.yaml"))
     else:
-        catalog={k:v for k,v in catalog.items() if k!="audited-openclaw"}
+        catalog = {key: value for key, value in catalog.items() if key != "audited-openclaw"}
+    create = yaml.safe_load(one(docs, "ConfigMap", "saw-rhdh-templates")["data"]["create-workspace.yaml"])
+    request = next(step for step in create["spec"]["steps"] if step["id"] == "request")
+    string_data = request["input"]["body"]["stringData"]
     one_of = create["spec"]["parameters"][0]["dependencies"]["profile"]["oneOf"]
     assert sorted(o["properties"]["profile"]["const"] for o in one_of) == sorted(catalog)
     for profile, spec in catalog.items():
@@ -724,18 +722,8 @@ def _deployment_profiles(form):
 
 
 @pytest.mark.ci_external
-def test_container_choices_are_approved_catalog_profiles_in_both_forms():
-    sites = {
-        "alice": {"subject": "11111111-1111-1111-1111-111111111111",
-                  "automaticEnrollment": {"approvedProfiles": {"custom-inference": "a" * 64,
-                                                               "not-in-catalog": "b" * 64}}},
-        "bob": {"subject": "22222222-2222-2222-2222-222222222222",
-                "automaticEnrollment": {"approvedProfiles": {"data-science": "c" * 64}}},
-        "unregistered": {"automaticEnrollment": {"approvedProfiles": {"ci-nvidia": "d" * 64}}},
-    }
-    docs = render("--set-json", 'portal.deploymentModes=["vm","container"]',
-                  "--set-json", 'portal.admins=["admin"]',
-                  "--set-json", "portal.containerSites=" + json.dumps(sites))
+def test_openshell_modes_use_shared_site_profiles_in_both_forms():
+    docs = render("-f", str(ROOT / "overrides/saw-container.yaml"), "--set-json", 'portal.admins=["admin"]')
     templates = one(docs, "ConfigMap", "saw-rhdh-templates")["data"]
     generated = yaml.safe_load((CHART / "files/create-workspace.yaml").read_text())
     original = generated["spec"]["parameters"][-1]
@@ -743,7 +731,8 @@ def test_container_choices_are_approved_catalog_profiles_in_both_forms():
         step, fields = _deployment_profiles(yaml.safe_load(templates[name]))
         assert fields["container"]["enum"] == ["custom-inference", "data-science"]
         assert fields["container"]["default"] == "custom-inference"
-        assert "your account" in fields["container"]["description"]
+        assert fields["kata"]["enum"] == fields["container"]["enum"]
+        assert step["properties"]["deploymentMode"]["enumNames"] == ["Virtual machine", "Container", "Kata"]
         assert fields["vm"]["enum"] == [p for p in original["properties"]["profile"]["enum"]
                                          if p != "audited-openclaw"]
         assert fields["vm"]["default"] == original["properties"]["profile"]["default"]
@@ -753,111 +742,6 @@ def test_container_choices_are_approved_catalog_profiles_in_both_forms():
             assert len(field["enum"]) == len(field["enumNames"])
             assert all(label.startswith(profile + ":")
                        for profile, label in zip(field["enum"], field["enumNames"]))
-
-
-@pytest.mark.ci_external
-@pytest.mark.parametrize("mode", ["container", "kata"])
-# Pattern parameters can arrive as strings; enrollment accepts both spellings.
-@pytest.mark.parametrize("auto_approve", [True, "true"])
-def test_inline_auto_enrollment_exposes_catalog_profiles(mode, auto_approve):
-    site = {"subject": "11111111-1111-1111-1111-111111111111",
-            "automaticEnrollment": {"autoApprove": auto_approve}}
-    if mode == "kata":
-        site["kataRuntimeClass"] = {"name": "saw-kata", "uid": site["subject"], "sha256": "a" * 64}
-    docs = render("--set-json", "portal.deploymentModes=" + json.dumps(["vm", mode]),
-                  "--set-json", "portal.containerSites=" + json.dumps({"alice": site}))
-    form = yaml.safe_load(one(docs, "ConfigMap", "saw-rhdh-templates")["data"]["create-workspace.yaml"])
-    step, profiles = _deployment_profiles(form)
-    assert step["properties"]["deploymentMode"]["enum"] == ["vm", mode]
-    assert profiles[mode]["enum"] == profiles["vm"]["enum"]
-
-
-@pytest.mark.ci_external
-def test_secret_backed_site_approvals_feed_runtime_and_kata_form():
-    docs = render("--set-string", "portal.containerSitesSecretName=site-approvals",
-                  "--set-json", 'portal.admins=["admin"]')
-    secret_ref = {"secretKeyRef": {"name": "site-approvals", "key": "container-sites.json"}}
-
-    task = one(docs, "Task", "saw-workspace")
-    task_step = next(s for s in task["spec"]["steps"] if s["name"] == "run")
-    generator = one(docs, "Deployment", "saw-workspaces-generator")
-    generator_container = generator["spec"]["template"]["spec"]["containers"][0]
-    for container in (task_step, generator_container):
-        env = {entry["name"]: entry for entry in container["env"]}
-        assert env["SAW_CONTAINER_SITES"]["valueFrom"] == secret_ref
-        assert "value" not in env["SAW_CONTAINER_SITES"]
-    assert any(volume["name"] == "owner-directory" for volume in task["spec"]["volumes"])
-
-    templates = one(docs, "ConfigMap", "saw-rhdh-templates")["data"]
-    for name in ("create-workspace.yaml", "create-workspace-for-user.yaml"):
-        form = yaml.safe_load(templates[name])
-        step, profiles = _deployment_profiles(form)
-        assert step["properties"]["deploymentMode"]["enum"] == ["vm", "kata"]
-        assert "data-science" in profiles["kata"]["enum"]
-        assert profiles["kata"]["default"] in profiles["kata"]["enum"]
-
-
-@pytest.mark.ci_external
-def test_kata_preflight_read_access_includes_the_rhdh_generator():
-    docs = render("--set-json", 'portal.deploymentModes=["vm","kata"]')
-    role = one(docs, "ClusterRole", "saw-portal-kata-preflight")
-    runtime_rule = next(rule for rule in role["rules"]
-                        if rule.get("apiGroups") == ["node.k8s.io"]
-                        and rule.get("resources") == ["runtimeclasses"])
-    assert runtime_rule["verbs"] == ["get"]
-    admission_rule = next(rule for rule in role["rules"]
-                          if rule.get("apiGroups") == ["admissionregistration.k8s.io"]
-                          and set(rule.get("resources", [])) == {
-                              "validatingadmissionpolicies",
-                              "validatingadmissionpolicybindings",
-                          })
-    assert admission_rule["verbs"] == ["get"]
-
-    binding = one(docs, "ClusterRoleBinding", "saw-portal-kata-preflight")
-    subjects = {(subject["kind"], subject["name"], subject["namespace"])
-                for subject in binding["subjects"]}
-    assert subjects == {
-        ("ServiceAccount", "saw-portal-provisioner", "saw-portal"),
-        ("ServiceAccount", "saw-workspaces-generator", "saw-portal"),
-    }
-    olm = one(docs, "Role", "saw-portal-osc-preflight")
-    assert olm["metadata"]["namespace"] == "openshift-sandboxed-containers-operator"
-    assert olm["rules"] == [{"apiGroups": ["operators.coreos.com"],
-                             "resources": ["subscriptions", "clusterserviceversions"], "verbs": ["list"]}]
-    olm_binding = one(docs, "RoleBinding", "saw-portal-osc-preflight")
-    assert olm_binding["subjects"] == binding["subjects"]
-
-
-@pytest.mark.ci_external
-def test_site_approval_values_cannot_mix_inline_data_and_secret_reference():
-    result = run_helm([HELM, "template", "openshell-rhdh", str(CHART), "-n", "rhdh",
-                       "--set-json", 'portal.containerSites={"alice":{"subject":"11111111-1111-1111-1111-111111111111"}}',
-                       "--set-string", "portal.containerSitesSecretName=site-approvals"],
-                      capture_output=True, text=True)
-    assert result.returncode != 0
-    assert "set only one of portal.containerSites and portal.containerSitesSecretName" in result.stderr
-
-
-@pytest.mark.ci_external
-@pytest.mark.parametrize("automatic,expected", [
-    ({"profileSHA256": "a" * 64}, []),
-    ({"profileSHA256": "a" * 64, "approvedProfiles": {}}, []),
-    ({"approvedProfiles": {"custom-inference": ""}}, []),
-    ({"approvedProfiles": {"not-in-catalog": "a" * 64}}, []),
-])
-def test_container_choice_requires_known_reviewed_profile(automatic, expected):
-    sites = {"alice": {"subject": "11111111-1111-1111-1111-111111111111",
-                       "automaticEnrollment": automatic}}
-    docs = render("--set-json", 'portal.deploymentModes=["vm","container"]',
-                  "--set-json", "portal.containerSites=" + json.dumps(sites))
-    form = yaml.safe_load(one(docs, "ConfigMap", "saw-rhdh-templates")["data"]["create-workspace.yaml"])
-    step, fields = _deployment_profiles(form)
-    if expected:
-        assert fields["container"]["enum"] == expected
-        assert "container" in step["properties"]["deploymentMode"]["enum"]
-    else:
-        assert "container" not in fields
-        assert "container" not in step["properties"]["deploymentMode"]["enum"]
 
 
 @pytest.mark.ci_external
@@ -918,23 +802,3 @@ def test_portal_allows_cold_plugin_and_backend_startup(docs):
     assert spec["progressDeadlineSeconds"] == 1800
     backend = next(c for c in spec["template"]["spec"]["containers"] if c["name"] == "backstage-backend")
     assert backend["startupProbe"] == {"failureThreshold": 15}
-
-
-@pytest.mark.ci_external
-def test_kata_forms_offer_only_profiles_approved_for_that_placement():
-    uid = "11111111-1111-1111-1111-111111111111"
-    sites = {
-        "alice": {"subject": uid, "automaticEnrollment": {"approvedProfiles": {"custom-inference": "1"*64}}},
-        "bob": {"subject": "22222222-2222-2222-2222-222222222222",
-                "kataRuntimeClass": {"name": "site-kata", "uid": uid, "sha256": "2"*64},
-                "automaticEnrollment": {"approvedProfiles": {"data-science": "3"*64}}},
-    }
-    docs = render("--set-json", 'portal.deploymentModes=["vm","container","kata"]',
-                  "--set-json", 'portal.admins=["admin"]', "--set-json", "portal.containerSites="+json.dumps(sites))
-    templates = one(docs, "ConfigMap", "saw-rhdh-templates")["data"]
-    for name in ("create-workspace.yaml", "create-workspace-for-user.yaml"):
-        step, fields = _deployment_profiles(yaml.safe_load(templates[name]))
-        assert step["properties"]["deploymentMode"]["enumNames"] == ["Virtual machine", "Container", "Kata"]
-        assert fields["container"]["enum"] == ["custom-inference"]
-        assert fields["kata"]["enum"] == ["data-science"]
-        assert "site-kata" not in templates[name]

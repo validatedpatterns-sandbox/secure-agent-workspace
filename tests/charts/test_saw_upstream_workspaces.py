@@ -1,9 +1,7 @@
 import json
 import os
-from copy import deepcopy
 from pathlib import Path
-import runpy
-from types import SimpleNamespace
+from fnmatch import fnmatchcase
 
 import pytest
 import yaml
@@ -50,13 +48,11 @@ def workspace(name, mode="container"):
     return {"name": name, "profiles": ["data-science"], "values": {"deployment": {"mode": mode}}}
 
 
-def upstream_config(intake="git", mode="container"):
+def upstream_config(mode="container"):
     cfg = site()
     if mode == "kata":
         cfg["kataRuntimeClassDigest"] = "a" * 64
-    return {"global": {"clusterDomain": "pilot.test"},
-            "upstreamWorkspaces": {"enabled": True, "site": cfg, "owners": {"pilot": {
-                "intake": intake, "mode": mode, "profile": "data-science"}}}}
+    return {"global": {"clusterDomain": "pilot.test"}, "openshellWorkspace": cfg}
 
 
 @pytest.mark.parametrize("issuer_ca,relay_ca", [
@@ -65,9 +61,9 @@ def upstream_config(intake="git", mode="container"):
     ("issuer-root\nissuer-intermediate\n", "relay-root\nrelay-intermediate\n"),
     (None, None),
 ])
-def test_provisioning_and_retirement_share_relay_ca(tmp_path, issuer_ca, relay_ca):
+def test_workspace_sources_share_relay_ca(tmp_path, issuer_ca, relay_ca):
     config = upstream_config()
-    site_values = config["upstreamWorkspaces"]["site"]
+    site_values = config["openshellWorkspace"]
     if issuer_ca is not None:
         site_values["oidc"]["caBundle"] = issuer_ca
     if relay_ca is not None:
@@ -80,34 +76,29 @@ def test_provisioning_and_retirement_share_relay_ca(tmp_path, issuer_ca, relay_c
     assert len(relay_sources) == 2
     for source in relay_sources:
         assert source["helm"]["valuesObject"].get("caBundle") == expected
-    retirement_config = one(docs, "ConfigMap", "saw-upstream-retirement")["data"]
-    settings = json.loads(retirement_config["settings.json"])
-    assert settings["keycloakCA"] == ("/config/keycloak-ca.crt" if expected else "")
-    assert retirement_config.get("keycloak-ca.crt") == expected
+
 
 
 @pytest.mark.parametrize("override", [None, "", "ghcr.io/example/runtime@sha256:" + "b" * 64])
 def test_upstream_runtime_image_defaults_and_can_be_overridden(tmp_path, override):
     inputs = upstream_config()
-    config = inputs["upstreamWorkspaces"]
+    config = inputs["openshellWorkspace"]
     chart_values = yaml.safe_load((ROOT / "charts/saw-users/values.yaml").read_text())
-    default = chart_values["upstreamWorkspaces"]["defaultReconcilerImage"]
-    del config["site"]["reconcilerImage"]
+    default = chart_values["openshellWorkspace"]["defaultReconcilerImage"]
+    del config["reconcilerImage"]
     if override is not None:
-        config["site"]["reconcilerImage"] = override
+        config["reconcilerImage"] = override
 
     docs = docs_from(render_file(tmp_path, [workspace("pilot")], inputs))
     companion = next(app for app in by_kind(docs, "Application") if app["metadata"]["name"] == "saw-pilot")
     values = {source["path"]: source["helm"]["valuesObject"] for source in companion["spec"]["sources"]}
     expected = override or default
-    retirement = next(job for job in by_kind(docs, "CronJob")
-                      if job["metadata"]["name"] == "saw-upstream-retirement")
+
 
     assert values["charts/saw-container-workspace"]["reconciler"]["image"] == expected
     assert values["charts/saw-container-workspace"]["bootstrapImage"] == expected
     assert values["charts/saw-runtime-policies"]["preparationImage"] == expected
-    assert values["charts/saw-workspace-relay"]["sdkImage"] == expected
-    assert retirement["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"] == expected
+
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
@@ -132,198 +123,33 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
     assert by_kind(docs, "ApplicationSet") == []
     namespace = by_kind(docs, "Namespace")[0]
     assert "saw.redhat.com/registration" not in namespace["metadata"]["labels"]
-    claim = next(d for d in by_kind(docs, "ConfigMap") if d["metadata"]["name"] == "saw-claim-pilot")
-    assert claim["data"] == {"owner": "pilot", "mode": mode, "backend": "upstream", "intake": "git"}
-    assert "Prune=false" in claim["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
-    assert int(claim["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < int(
-        namespace["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"])
+    assert not any(doc["metadata"]["name"].startswith("saw-claim-") for doc in by_kind(docs, "ConfigMap"))
     desired = next(d for d in by_kind(docs, "ConfigMap") if d["metadata"]["name"] == "saw-workspace-desired")
     assert json.loads(desired["data"]["workspace.json"]) == {
         "schemaVersion": 1, "desiredState": "Running", "profile": "data-science",
     }
-    binding = next(d for d in by_kind(docs, "RoleBinding") if d["metadata"]["name"] == "workspace-retirement")
-    assert binding["metadata"]["namespace"] == "saw-pilot"
-    assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
-                                  "name": "saw-upstream-workspace-retirement"}
-    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "saw-upstream-retirement",
-                                    "namespace": claim["metadata"]["namespace"]}]
-    assert int(binding["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < min(
-        int(app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) for app in applications.values())
-    gate = next(d for d in by_kind(docs, "ValidatingAdmissionPolicy")
-                if d["metadata"]["name"] == "saw-upstream-retirement-gate")
-    rules = gate["spec"]["matchConstraints"]["resourceRules"]
-    assert rules == [
-        {"apiGroups": ["agents.x-k8s.io"], "apiVersions": ["v1alpha1", "v1beta1"], "resources": ["sandboxes", "sandboxes/scale"],
-         "operations": ["CREATE", "UPDATE"]},
-        {"apiGroups": [""], "apiVersions": ["v1"], "resources": ["pods"], "operations": ["CREATE"]},
-    ]
-    assert gate["spec"]["matchConstraints"]["namespaceSelector"]["matchLabels"] == {
-        "saw.redhat.com/workspace-backend": "upstream", "saw.redhat.com/workspace-retiring": "true",
+    deny = one(docs, "NetworkPolicy", "saw-intake-deny")
+    assert deny["spec"] == {
+        "podSelector": {}, "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": [],
     }
-    assert gate["spec"]["matchConstraints"]["matchPolicy"] == "Exact"
-    expression = gate["spec"]["validations"][0]["expression"]
-    assert "object.spec.operatingMode == 'Suspended'" in expression
-    assert "request.subResource == 'scale'" in expression
-    assert "(has(object.spec.replicas) ? object.spec.replicas : 0) <=" in expression
-    assert "request.resource.version == 'v1alpha1'" in expression
+    assert int(deny["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < min(
+        int(app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) for app in applications.values())
 
 
-@pytest.mark.parametrize("created_kinds,app_reconcile_delay", [
-    (set(), 0),
-    ({"Namespace"}, 0),
-    ({"Namespace", "RoleBinding", "Application"}, 0),
-    pytest.param({"Namespace", "RoleBinding", "Application"}, 18 * 60, id="delayed-argo-reconciliation"),
-])
-def test_portal_partial_delete_matches_retirement_worker_contract(tmp_path, monkeypatch, created_kinds, app_reconcile_delay):
-    config = upstream_config(intake="portal")
-    docs = docs_from(render_file(tmp_path, [], config))
-    assert one(docs, "CronJob", "saw-upstream-retirement")["spec"]["schedule"] == "*/1 * * * *"
-    config["keycloak"] = {"host": "sso.apps.pilot.test"}
-    values_file = tmp_path / "portal-values.yaml"
-    values_file.write_text(yaml.safe_dump(config))
-    pipeline = one(render("-f", str(values_file)), "Pipeline", "saw-workspace-delete")
-    wait_task = next(task for task in pipeline["spec"]["tasks"] if task["name"] == "argo-cd-removes")
-    wait_budget = int(next(param["value"] for param in wait_task["params"] if param["name"] == "timeout"))
-    cfgs = {doc["metadata"]["name"]: doc for doc in by_kind(docs, "ConfigMap")}
-    settings = json.loads(cfgs["saw-upstream-retirement"]["data"]["settings.json"])
-    issuer, portal_ns = settings["issuer"], settings["portalNamespace"]
-    monkeypatch.setenv("ARGO_NAMESPACE", settings["argoNamespace"])
-    monkeypatch.setenv("NAMESPACE", portal_ns)
-    monkeypatch.setenv("PIPELINE_RUN", "delete-pilot")
-    portal_files = ROOT / "charts/openshell-rhdh/files"
-    monkeypatch.setenv("CATALOG_PATH", str(portal_files / "profile-catalog.json"))
-    monkeypatch.setenv("RESULT_PATH", str(tmp_path / "result"))
-    portal = runpy.run_path(ROOT / "charts/openshell-rhdh/files/portal.py")
-    worker = runpy.run_path(ROOT / "charts/saw-users/files/upstream-retirement.py")
-    writes, objects = [], {}
-    elapsed = 0
-    app_deletions = {}
-
-    def api(method, path, body=None, **_):
-        if method == "GET":
-            if path.endswith("/sandboxes") or "/pods?" in path:
-                return {"items": []}
-            if path == "/apis/agents.x-k8s.io/v1beta1":
-                return {"resources": [{"name": "sandboxes"}]}
-            return deepcopy(objects.get(path))
-        if method == "POST":
-            path += "/" + body["metadata"]["name"]
-            body["metadata"].update(uid=f"resource-{len(objects)}", resourceVersion="1")
-            objects[path] = deepcopy(body)
-        if method == "PUT":
-            objects[path] = deepcopy(body)
-        if method == "PATCH":
-            current = objects[path]
-            assert {key: body["metadata"][key] for key in ("uid", "resourceVersion")} == {
-                key: current["metadata"][key] for key in ("uid", "resourceVersion")}
-            current["metadata"].setdefault("labels", {}).update(body["metadata"].get("labels", {}))
-            for key in ("data", "spec"):
-                if key in body:
-                    current.setdefault(key, {}).update(body[key])
-            current["metadata"]["resourceVersion"] += "-updated"
-        if method == "DELETE":
-            assert body["propagationPolicy"] == "Foreground"
-            assert body["preconditions"]["uid"] == objects[path]["metadata"]["uid"]
-            if app_reconcile_delay and path.startswith(pending.argo_apps + "/"):
-                objects[path]["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
-                app_deletions[path] = elapsed + app_reconcile_delay
-            else:
-                del objects[path]
-        writes.append((method, path))
-        return deepcopy(objects.get(path))
-
-    k8s = SimpleNamespace(call=api)
-    pending = worker["Workspace"](api, settings, "pilot")
-    entry = portal["registry_entry"]("pilot", "data-science", mode="container")
-    entry.update(backend="upstream", desiredState="Running", ownerIssuer=issuer, ownerSubject="subject-pilot")
-    marker_path = f"/api/v1/namespaces/{portal_ns}/configmaps/saw-ws-pilot"
-    marker = {"metadata": {"name": "saw-ws-pilot", "uid": "registry-uid", "resourceVersion": "1",
-                           "labels": {"openshell.pattern/owner": "pilot", portal["WORKSPACE_LABEL"]: "true"}},
-              "data": {"user.json": json.dumps(entry)}}
-    objects[marker_path] = deepcopy(marker)
-    claim = portal["named_claim"](k8s, "pilot", marker, create=True)
-    status = cfgs["saw-retirement-pilot"]
-    status["metadata"].update(uid="status-uid", resourceVersion="1")
-    objects[pending.status_path] = status
-    resources = json.loads(cfgs["saw-contract-pilot"]["data"]["resources.json"])
-    collections = {"Namespace": "/api/v1/namespaces",
-                   "RoleBinding": "/apis/rbac.authorization.k8s.io/v1/namespaces/saw-pilot/rolebindings",
-                   "Application": pending.argo_apps}
-    for resource in resources:
-        kind = resource["kind"]
-        if kind not in created_kinds or (kind == "Application" and resource["metadata"]["name"] != "saw-pilot-bom"):
-            continue
-        portal["_named_workspace"].named_put(k8s, collections[kind], resource, "pilot", claim["metadata"]["uid"], lambda: True)
-    monkeypatch.setitem(portal["handle_named"].__globals__, "current_named_subject", lambda *_: entry["ownerSubject"])
-    portal["handle_named"](k8s, portal_ns, "pilot", "delete", {"workspaceVersion": "1"}, marker, None, {})
-    monkeypatch.setitem(portal["wait_stage"].__globals__, "kube", lambda: k8s)
-
-    def sleep(seconds):
-        nonlocal elapsed
-        previous_minute = elapsed // 60
-        elapsed += seconds
-        if elapsed // 60 > previous_minute:
-            for path, deadline in list(app_deletions.items()):
-                if elapsed >= deadline:
-                    del objects[path]
-                    del app_deletions[path]
-            pending.run(None)
-
-    portal["wait_stage"]("gone", "pilot", wait_budget, sleep=sleep, clock=lambda: elapsed)
-    assert (tmp_path / "result").read_text() == "pilot"
-    if app_reconcile_delay:
-        assert 1200 < elapsed < wait_budget
-    deleted = [path for method, path in writes if method == "DELETE"]
-    expected = [pending.argo_apps + "/saw-pilot-bom"] if "Application" in created_kinds else []
-    if "Namespace" in created_kinds:
-        expected.append(pending.ns_path)
-    assert deleted == expected
-
-
-def test_cert_manager_operator_uses_the_platform_catalog():
+def test_pattern_uses_gateway_owned_pki_without_cert_manager():
     spec = yaml.safe_load((ROOT / "values-prod.yaml").read_text())["clusterGroup"]
-    subscription = spec["subscriptions"]["cert-manager"]
-    assert subscription["name"] == "openshift-cert-manager-operator"
-    assert subscription["channel"] == "stable-v1"
-    assert subscription["source"] == "redhat-operators"
-    namespace = spec["namespaces"][subscription["namespace"]]
-    assert namespace == {"operatorGroup": True, "targetNamespaces": []}
+    assert "cert-manager" not in spec["subscriptions"]
 
 
-def test_git_collision_barrier_precedes_projection_updates(tmp_path):
-    config = upstream_config()
-    config["projection"] = {"enabled": True}
-    docs = docs_from(render_file(tmp_path, [workspace("pilot")], config))
-    hook = next(d for d in by_kind(docs, "Job") if d["metadata"]["name"] == "saw-upstream-intake-preflight")
-    assert hook["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "PreSync"
-
-
-@pytest.mark.parametrize("source", ["new", "repeated", "projector", "portal", "vm", "collision", "retired"])
-def test_git_presync_holds_existing_owners_without_migrating(source):
-    verify = runpy.run_path(ROOT / "charts/saw-users/files/upstream-preflight.py")["verify"]
-    apps = "/apis/argoproj.io/v1alpha1/namespaces/vp-gitops/applications"
-    labelled = apps + "?labelSelector=openshell.pattern%2Fowner%3Dpilot"
-    paths = {labelled: {"items": []}}
-    labels = {"openshell.pattern/owner": "pilot",
-              "saw.redhat.com/workspace-backend": "upstream",
-              "saw.redhat.com/workspace-intake": "git"}
-    if source == "projector":
-        paths[labelled]["items"] = [{"metadata": {"name": "saw-projector-hash-pilot"}}]
-    if source == "portal":
-        paths["/api/v1/namespaces/saw-portal/configmaps/saw-ws-pilot"] = {"data": {"user.json": "{}"}}
-    if source == "vm":
-        paths["/api/v1/namespaces/saw-pilot"] = {"metadata": {"labels": {"openshell.pattern/owner": "pilot"}}}
-    if source == "collision":
-        paths[apps + "/saw-pilot-gateway"] = {"metadata": {"labels": {"openshell.pattern/owner": "pilot-gateway"}}}
-    if source in {"repeated", "retired"}:
-        paths["/api/v1/namespaces/saw-pilot"] = {"metadata": {"labels": labels}}
-        paths[apps + "/saw-pilot-gateway"] = {"metadata": {"name": "saw-pilot-gateway", "labels": labels}}
-        paths["/api/v1/namespaces/vp-gitops/configmaps/saw-claim-pilot"] = {
-            "immutable": True, "data": {"owner": "pilot", "mode": "container", "backend": "upstream", "intake": "git"},
-        }
-    if source == "retired":
-        paths["/api/v1/namespaces/vp-gitops/configmaps/saw-retirement-pilot"] = {"data": {"phase": "Draining"}}
-    assert verify(paths.get, "pilot", "container", "vp-gitops", "saw-portal") is (source in ("new", "repeated"))
+def test_workspace_owner_intake_and_mode_cannot_change(tmp_path):
+    docs = docs_from(render_file(tmp_path, [workspace("pilot")], upstream_config()))
+    policy = one(docs, "ValidatingAdmissionPolicy", "saw-workspace-intake-identity")["spec"]
+    assert all(rule["operations"] == ["UPDATE"] for rule in policy["matchConstraints"]["resourceRules"])
+    expression = policy["validations"][0]["expression"]
+    for label in ("openshell.pattern/owner", "saw.redhat.com/workspace-backend",
+                  "saw.redhat.com/workspace-intake", "saw.redhat.com/workspace-mode"):
+        assert f"'{label}'" in expression
+    assert "variables.oldLabels[field] == variables.newLabels[field]" in expression
 
 
 def test_generated_app_children_fit_app_project_destinations(tmp_path):
@@ -347,14 +173,30 @@ def test_generated_app_children_fit_app_project_destinations(tmp_path):
             "--api-versions", "agents.x-k8s.io/v1beta1/Sandbox",
         ))
         namespaces.update(d["metadata"]["namespace"] for d in children if d["metadata"].get("namespace"))
-    assert namespaces <= destinations
-    assert {"saw-pilot", "openshell-agents", "saw-keycloak"} <= destinations
+    assert all(any(fnmatchcase(ns, allowed) for allowed in destinations) for ns in namespaces)
+    assert all(any(fnmatchcase(ns, allowed) for allowed in destinations)
+               for ns in ("saw-pilot", "openshell-agents", "saw-keycloak"))
+    assert not any(fnmatchcase("kube-system", allowed) for allowed in destinations)
 
 
 def test_rejects_conflicting_image_values_for_duplicate_sandbox_names(tmp_path):
     inputs = upstream_config()
-    slots = inputs["upstreamWorkspaces"]["site"]["profiles"]["data-science"]["slots"]
+    slots = inputs["openshellWorkspace"]["profiles"]["data-science"]["slots"]
     slots["cuda-dev/notebook"] = slots.pop("cuda-dev/cuda-sandbox")
     result = render_file(tmp_path, [workspace("pilot")], inputs)
     assert result.returncode != 0
     assert "cannot assign different images" in result.stderr
+
+
+def test_the_pattern_installs_the_collector():
+    values = yaml.safe_load((ROOT / "values-prod.yaml").read_text())["clusterGroup"]
+    assert values["subscriptions"]["opentelemetry"]["name"] == "opentelemetry-product"
+    assert values["applications"]["saw-telemetry"]["path"] == "charts/saw-telemetry"
+    collector, = docs_from(helm("template", "saw-telemetry", str(ROOT / "charts/saw-telemetry"), "-n", "openshell-agents"))
+    assert collector["metadata"]["name"] == "saw-ocsf"  # Service saw-ocsf-collector
+    assert collector["spec"]["config"]["exporters"]["debug"] == {
+        "verbosity": "detailed", "sampling_thereafter": 1, "use_internal_logger": False}
+    pipelines = collector["spec"]["config"]["service"]["pipelines"]
+    for signal in ("logs", "traces"):   # OCSF events and relayed agent traces
+        assert pipelines[signal]["receivers"] == ["otlp"] and pipelines[signal]["exporters"] == ["debug"]
+    assert collector["spec"]["config"]["receivers"]["otlp"]["protocols"] == {"grpc": {"endpoint": "0.0.0.0:4317"}}

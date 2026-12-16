@@ -77,7 +77,7 @@ REQUEST_NAME_RE = re.compile(r"^saw-req-[a-z0-9]{1,20}$")
 # The Applications saw-users makes for user <u> are saw-<u>, saw-<u>-bom and
 # saw-<u>-secrets, and the portal's parent is portal-ws-<u>: these suffixes
 # would make one user's app name another user's.
-RESERVED_SUFFIXES = ("-bom", "-secrets", "-gateway", "-apf")
+RESERVED_SUFFIXES = ("-bom", "-secrets")
 
 
 class PortalError(Exception):
@@ -427,7 +427,7 @@ def check_user(user):
             f"most {NAME_LIMIT} characters (it names the VM and the namespace saw-{user})")
     if user.endswith(RESERVED_SUFFIXES):
         raise PortalError(f"user name {user!r} cannot name a workspace: its Argo CD applications "
-                          "would take another user's names (-bom, -secrets, -gateway, -apf)")
+                          "would take another user's names (-bom, -secrets)")
     return user
 
 
@@ -1548,6 +1548,8 @@ def target_user(action, data, caller):
 
 
 def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
+    if user.endswith(("-gateway", "-apf")):
+        raise PortalError("The workspace's name ends in a reserved Application suffix.")
     retained = read_entry(cm)
     if retained and retained.get("workspaceSource") != "portal":
         raise PortalError("This workspace belongs to another provisioning path.")
@@ -1656,6 +1658,8 @@ def reconcile_direct_workspace(k8s, ns, cm):
     if entry.get("workspaceSource") != "portal":
         return
     user = check_user(entry["name"])
+    if user.endswith(("-gateway", "-apf")):
+        raise PortalError("The workspace's name ends in a reserved Application suffix.")
     meta = cm["metadata"]
     name = f"saw-ws-{user}"
     if (meta["name"] != name or meta["labels"].get("openshell.pattern/owner") != user or
@@ -1858,6 +1862,7 @@ def finish_delete(user):
     if entry.get("workspaceSource") == "portal":
         if owner != run:
             raise PortalError("Another request holds this workspace deletion.")
+        check_credential_writer(k8s, ns, cm)
         gone, detail = direct_removal(k8s, user, cm)
         if not gone:
             raise PortalError(detail)

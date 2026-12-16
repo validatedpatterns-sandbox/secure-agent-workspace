@@ -49,7 +49,7 @@ if [ "${1:-}" = --require-class ]; then
   case "$provisioner" in
     "")
       if [ "$required_class" != saw-shared ]; then
-        err "  FAIL  upstream gate StorageClass ${required_class} is missing; provide the ReadWriteMany class configured in upstreamWorkspaces.site.storage.sharedClass"
+        err "  FAIL  upstream gate StorageClass ${required_class} is missing; provide the ReadWriteMany class configured in openshellWorkspace.storage.sharedClass"
         exit 1
       fi
       ;;

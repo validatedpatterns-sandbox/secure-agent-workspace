@@ -6,15 +6,20 @@
 {{- $credentials := include "relay.credentialsSecret" . }}
 {{- $revision := dict "values" $v "namespace" $ui "credentials" $credentials "script" (.Files.Get "files/identity.py") | toJson | sha256sum | trunc 10 }}
 {{- $script := printf "%s-identity-%s" $n $revision }}
-{{- $namedID := include "relay.namedID" . }}
-{{- $publicMap := ternary (printf "saw-relay-subject-%s" $namedID) ($v.publicSubjectMap | default "saw-portal-relay-subject") $v.namedWorkspace }}
-{{- if or (eq $ui $v.keycloakNamespace) (and (not $v.namedWorkspace) (eq $ui $v.gatewayNamespace)) (not (hasPrefix "https://" $v.issuer)) (not $v.clientID) (not $v.workspace) (not $v.installationID) }}{{ fail "relay needs a separate Keycloak namespace, HTTPS issuer and explicit client/workspace scope" }}{{ end }}
-{{- if and $v.namedWorkspace (or (ne $ui $v.gatewayNamespace) (ne $ui $v.trustedNamespace) (ne $v.installationID $ui) (ne $n (printf "ui-%s" $namedID)) (ne $v.clientID (printf "saw-relay-%s" $namedID)) (not (regexMatch "^saw-[a-z0-9][-a-z0-9]*$" $ui)) (not $v.sandbox)) }}{{ fail "named relay requires deterministic namespace and slot identity" }}{{ end }}
+{{- $slotID := include "relay.slotID" . }}
+{{- $publicMap := printf "saw-relay-subject-%s" $slotID }}
+{{- if or (eq $ui $v.keycloakNamespace) (not (hasPrefix "https://" $v.issuer)) (not $v.workspace) }}
+{{- fail "relay needs a separate Keycloak namespace, HTTPS issuer and workspace scope" }}
+{{- end }}
+{{- if or (ne $n (printf "ui-%s" $slotID)) (ne $v.clientID (printf "saw-relay-%s" $slotID))
+    (not (regexMatch "^saw-[a-z0-9][-a-z0-9]*$" $ui)) (not $v.sandbox) }}
+{{- fail "relay requires deterministic namespace and slot identity" }}
+{{- end }}
 apiVersion: v1
 kind: Secret
 metadata:
   name: {{ $credentials }}
-  labels: {saw.redhat.com/runtime-owner: {{ $v.installationID | quote }}}
+  labels: {saw.redhat.com/runtime-owner: {{ $ui | quote }}}
   annotations: {argocd.argoproj.io/sync-options: 'Prune=false,Delete=false'}
 type: Opaque
 ---
@@ -22,18 +27,18 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: {{ $n }}-browser-proof
-  namespace: {{ $v.gatewayNamespace }}
-  labels: {saw.redhat.com/runtime-owner: {{ $v.installationID | quote }}}
+  namespace: {{ $ui }}
+  labels: {saw.redhat.com/runtime-owner: {{ $ui | quote }}}
 type: Opaque
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: {{ $n }}-proof, namespace: {{ $v.gatewayNamespace }}}
+metadata: {name: {{ $n }}-proof, namespace: {{ $ui }}}
 rules: [{apiGroups: [""], resources: [secrets], resourceNames: [{{ $n }}-browser-proof], verbs: [get, patch]}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: {{ $n }}-proof, namespace: {{ $v.gatewayNamespace }}}
+metadata: {name: {{ $n }}-proof, namespace: {{ $ui }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $n }}-proof}
 subjects: [{kind: ServiceAccount, name: {{ $n }}-identity, namespace: {{ $v.keycloakNamespace }}}]
 ---
@@ -42,10 +47,8 @@ kind: Secret
 metadata:
   name: {{ $n }}-registration-state
   namespace: {{ $v.keycloakNamespace }}
-  labels: {saw.redhat.com/runtime-owner: {{ $v.installationID | quote }}}
-  {{- if $v.namedWorkspace }}
+  labels: {saw.redhat.com/runtime-owner: {{ $ui | quote }}}
   annotations: {argocd.argoproj.io/sync-options: 'Prune=false,Delete=false'}
-  {{- end }}
 type: Opaque
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -86,8 +89,6 @@ data:
   {{- end }}
   identity.py: |
 {{ .Files.Get "files/identity.py" | indent 4 }}
-{{- if or $v.publishSubject $v.namedWorkspace }}
-{{- if $v.namedWorkspace }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -106,25 +107,20 @@ kind: ClusterRoleBinding
 metadata: {name: {{ $n }}-workspace-identity}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $n }}-workspace-identity}
 subjects: [{kind: ServiceAccount, name: {{ $n }}-identity, namespace: {{ $v.keycloakNamespace }}}]
-{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: {{ $n }}-public-subject, namespace: {{ $v.trustedNamespace }}}
+metadata: {name: {{ $n }}-public-subject, namespace: {{ $ui }}}
 rules:
   - {apiGroups: [""], resources: [configmaps], resourceNames: [{{ $publicMap }}], verbs: [get, patch]}
-  {{- if $v.namedWorkspace }}
   - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-owner-subject], verbs: [get]}
-  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: {{ $n }}-public-subject, namespace: {{ $v.trustedNamespace }}}
+metadata: {name: {{ $n }}-public-subject, namespace: {{ $ui }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $n }}-public-subject}
 subjects: [{kind: ServiceAccount, name: {{ $n }}-identity, namespace: {{ $v.keycloakNamespace }}}]
-{{- end }}
 {{- $cleanupHook := dict "argocd.argoproj.io/hook" "PostDelete" "argocd.argoproj.io/hook-delete-policy" "HookSucceeded" }}
-{{- if $v.namedWorkspace }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -164,16 +160,8 @@ data:
   {{- end }}
   identity.py: |
 {{ .Files.Get "files/identity.py" | indent 4 }}
-{{- end }}
-{{- $actions := list "create" }}
-{{- if $v.namedWorkspace }}
-{{- $actions = append $actions "delete" }}
-{{- else if $v.cleanupRegistration }}
-{{- if or (not (regexMatch "^[0-9a-f]{16}$" $v.cleanupRegistration)) (ne $v.clientID (printf "saw-portal-%s" $v.cleanupRegistration)) }}{{ fail "cleanup requires a registration-specific client ID" }}{{ end }}
-{{- $actions = append $actions "delete" }}
-{{- end }}
-{{- range $action := $actions }}
-{{- $cleanup := and (eq $action "delete") $v.namedWorkspace }}
+{{- range $action := list "create" "delete" }}
+{{- $cleanup := eq $action "delete" }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -182,8 +170,6 @@ metadata:
   namespace: {{ $v.keycloakNamespace }}
   {{- if $cleanup }}
   annotations: {{ $cleanupHook | toJson }}
-  {{- else if eq $action "delete" }}
-  annotations: {helm.sh/hook: pre-delete, helm.sh/hook-delete-policy: before-hook-creation, helm.sh/hook-weight: '0'}
   {{- else }}
   annotations: {argocd.argoproj.io/sync-wave: '1'}
   {{- end }}
@@ -207,30 +193,18 @@ spec:
         {{- if $v.caBundle }}
         - {name: SSL_CERT_FILE, value: /scripts/issuer-ca.crt}
         {{- end }}
-        {{- if eq $action "delete" }}
+        {{- if $cleanup }}
         - {name: DELETE_BOUND_CLIENT, value: "true"}
-        {{- if not $v.namedWorkspace }}
-        - {name: REGISTRATION, value: {{ $v.cleanupRegistration | quote }}}
-        {{- end }}
-        {{- end }}
-        {{- if and (or $v.publishSubject $v.namedWorkspace) (eq $action "create") }}
+        {{- else }}
         - {name: PUBLIC_SUBJECT_MAP, value: {{ $publicMap }}}
-        - {name: PUBLIC_SUBJECT_NAMESPACE, value: {{ $v.trustedNamespace }}}
-        {{- with $v.workspaceRegistration }}
-        - {name: PUBLIC_REGISTRATION, value: {{ . | quote }}}
         {{- end }}
-        {{- end }}
-        {{- if $v.namedWorkspace }}
-        - {name: NAMED_WORKSPACE, value: "true"}
         - {name: SANDBOX, value: {{ $v.sandbox | quote }}}
-        {{- end }}
-        - {name: RUNTIME_NAMESPACE, value: {{ $v.gatewayNamespace | quote }}}
+        - {name: RUNTIME_NAMESPACE, value: {{ $ui | quote }}}
         - {name: PROOF_NAME, value: {{ $n }}-browser-proof}
         - {name: PROVISIONER_NAMESPACE, value: {{ $v.keycloakNamespace | quote }}}
         - {name: REGISTRATION_STATE, value: {{ $n }}-registration-state}
         - {name: UI_NAMESPACE, value: {{ $ui }}}
         - {name: RELAY_CREDENTIALS_SECRET, value: {{ $credentials }}}
-        - {name: INSTALLATION, value: {{ $v.installationID | quote }}}
         - {name: WORKSPACE, value: {{ $v.workspace | quote }}}
         - {name: ISSUER, value: {{ $v.issuer | quote }}}
         - {name: CLIENT_ID, value: {{ $v.clientID | quote }}}

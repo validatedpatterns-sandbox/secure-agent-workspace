@@ -300,10 +300,10 @@
 {{- $hash := printf "%s/%s" $ns $slot | sha256sum | trunc 16 -}}
 {{- $release := printf "ui-%s" $hash -}}
 {{- $parts := splitList "/" $slot -}}
-{{- $relay := mergeOverwrite $siteRelay (dict "enabled" true "namedWorkspace" true "clientID" (printf "saw-relay-%s" $hash)
-      "trustedNamespace" $ns "gatewayNamespace" $ns "gateway" $gateway "workspace" (first $parts) "sandbox" (last $parts)
-      "installationID" $ns "gatewayEndpoint" (printf "https://%s.%s.svc.cluster.local:8080" $gateway $ns)
-      "ownerLogin" $owner "issuer" $issuer "sdkImage" $reconcilerImage "host" (printf "%s.apps.%s" $release $root.Values.global.clusterDomain)) -}}
+{{- $relay := mergeOverwrite $siteRelay (dict "enabled" true "clientID" (printf "saw-relay-%s" $hash)
+      "gateway" $gateway "workspace" (first $parts) "sandbox" (last $parts)
+      "gatewayEndpoint" (printf "https://%s.%s.svc.cluster.local:8080" $gateway $ns)
+      "issuer" $issuer "host" (printf "%s.apps.%s" $release $root.Values.global.clusterDomain)) -}}
 {{- $companionSources = append $companionSources (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner
       "path" "charts/saw-workspace-relay" "release" $release "values" $relay) | fromJson) -}}
 {{- end -}}

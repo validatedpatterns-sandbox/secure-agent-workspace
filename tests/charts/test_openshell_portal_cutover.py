@@ -24,6 +24,7 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
     pilot = "alice"
     subject = "c7bcaed0-dcd3-4180-8d66-bdf798e32cdb"
     vault_ops = []
+    fail_vault_once = mode == "container"
     files = root / "files/profile-catalog.json"
     catalog = json.loads(files.read_text())["profiles"]
 
@@ -65,8 +66,15 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
     monkeypatch.setitem(module, "current_owner_subject", lambda *_args, **_kw: subject)
     monkeypatch.setitem(module, "parse_request", lambda data, catalog: (data["profile"], {"inference": {"key": "test"}}))
     monkeypatch.setitem(module, "public_model_inputs", lambda profile, inputs: {})
+    def write_secret(path, values, registry_uid):
+        nonlocal fail_vault_once
+        if fail_vault_once:
+            fail_vault_once = False
+            raise module["PortalError"]("Vault unavailable")
+        vault_ops.append(("write", path, registry_uid))
+
     monkeypatch.setitem(module, "vault_client", lambda: SimpleNamespace(
-        write_named=lambda path, data, uid: vault_ops.append(("write", path, uid)),
+        write_named=write_secret,
         destroy_named=lambda path, uid, current: vault_ops.append(("destroy", path, uid)) if current() else None,
     ))
     monkeypatch.setitem(module, "kube", lambda: store)
@@ -82,7 +90,23 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
     registry = "/api/v1/namespaces/saw-portal/configmaps/saw-ws-alice"
     desired = "/api/v1/namespaces/saw-alice/configmaps/saw-workspace-desired"
     data = {"profile": "data-science", "deploymentMode": mode, "repoURL": "https://untrusted.example"}
-    direct(store, "saw-portal", pilot, "create", data, None, catalog, pilot)
+    with monkeypatch.context() as invalid_endpoint:
+        invalid_endpoint.setitem(module, "approved_endpoint", lambda profile, secrets: "https://untrusted.example")
+        with pytest.raises(module["PortalError"], match="inference endpoint"):
+            direct(store, "saw-portal", pilot, "create", data, None, catalog, pilot)
+    assert not vault_ops and store.call("GET", registry) is None
+    if fail_vault_once:
+        with pytest.raises(module["PortalError"], match="Vault unavailable"):
+            direct(store, "saw-portal", pilot, "create", data, None, catalog, pilot)
+        reserved = store.call("GET", registry)
+        assert reserved["metadata"]["annotations"][module["CREDENTIAL_WRITER"]] == "saw-create-alice"
+        methods["reconcile_direct_workspace"](store, "saw-portal", reserved)
+        assert all(obj.get("kind") != "Application" for obj in store.objects.values())
+        data["workspaceVersion"] = reserved["metadata"]["resourceVersion"]
+        direct(store, "saw-portal", pilot, "create", data, reserved, catalog, pilot)
+        assert store.call("GET", registry)["metadata"]["uid"] == reserved["metadata"]["uid"]
+    else:
+        direct(store, "saw-portal", pilot, "create", data, None, catalog, pilot)
     entry = store.call("GET", registry)
     uid = entry["metadata"]["uid"]
     assert all("/namespaces/saw-portal/configmaps" in path for _, path in store.writes)
@@ -121,6 +145,14 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
     observe = methods["workspace_status"]
     status = observe(store, pilot, catalog, "saw-portal", "vp-gitops", "example.com", ping=lambda _: True)
     assert status["ready"] is True
+    with pytest.raises(module["PortalError"], match="current workspace version"):
+        direct(store, "saw-portal", pilot, "create", {"runtimeAction": "stop"}, entry, catalog, pilot)
+    with monkeypatch.context() as directory:
+        directory.setitem(module, "current_owner_subject", lambda *_args, **_kw: str(uuid4()))
+        for action, request in (("create", {"runtimeAction": "stop"}), ("delete", {})):
+            with pytest.raises(module["PortalError"], match="owner binding has changed"):
+                direct(store, "saw-portal", pilot, action,
+                       {**request, "workspaceVersion": entry["metadata"]["resourceVersion"]}, entry, catalog, pilot)
     direct(store, "saw-portal", pilot, "create",
            {"runtimeAction": "stop", "workspaceVersion": entry["metadata"]["resourceVersion"]}, entry, catalog, pilot)
     reconcile(store, "saw-portal", store.call("GET", registry))

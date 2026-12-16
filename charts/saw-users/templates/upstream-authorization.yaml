@@ -1,5 +1,5 @@
 {{- $upstream := .Values.openshellWorkspace -}}
-{{- if $upstream.project }}
+{{- if and $upstream.project (ne (toString (index .Values.namespaceLabels "saw.redhat.com/portal")) "true") }}
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:

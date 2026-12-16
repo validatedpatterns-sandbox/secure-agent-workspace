@@ -71,11 +71,11 @@ def test_the_guard_admin_role_is_the_role_the_saw_gateways_grant():
 
 
 def test_kubernetes_gateway_uses_mtls_operator_authority():
-    config = (ROOT / "charts" / "openshell-saw-kubernetes" / "templates" / "gateway-config.yaml").read_text()
-    sessions = (ROOT / "kubernetes-runtime" / "saw_kubernetes" / "admin_session.py").read_text()
-    assert "operator_enabled = true" in config
-    assert "enabled = false" in config
-    assert 'OPERATOR_SUBJECT = "/O=openshell/OU=operator/CN=saw-installer"' in sessions
+    values = yaml.safe_load((ROOT / "charts/saw-users/files/upstream-openshell-values.yaml").read_text())
+    assert values["server"]["tls"]["enableMtls"] is True
+    gateway = values["gatewayConfig"]["openshell.gateway.mtls_auth"]
+    assert gateway["operator_enabled"] is True
+    assert gateway["enabled"] is False
 
 
 @pytest.mark.ci_external

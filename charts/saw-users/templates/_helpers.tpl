@@ -15,10 +15,12 @@ watches, not in whatever namespace this chart happens to be released into.
 {{- fail "global.targetRevision is required" -}}
 {{- end -}}
 {{- $seen := dict -}}
+{{- $applications := dict -}}
 {{- range .Values.users | default list -}}
 {{- $name := .name | default "" | toString -}}
 {{- include "saw-users.validateDeploymentMode" (dict "root" $ "user" .) -}}
-{{- if and $.Values.ownerResolution.enabled (not (has (dig "deployment" "mode" "vm" (.values | default dict)) (list "container" "kata"))) -}}
+{{- $openshell := has (dig "deployment" "mode" "vm" (.values | default dict)) (list "container" "kata") -}}
+{{- if and $.Values.ownerResolution.enabled (not $openshell) -}}
 {{- $entryValues := .values | default dict -}}
 {{- $entryAccess := index $entryValues "accessControl" | default dict -}}
 {{- if or (hasKey . "ownerSubject") (hasKey $entryAccess "ownerSubject") (hasKey $entryAccess "owner") -}}
@@ -35,13 +37,27 @@ watches, not in whatever namespace this chart happens to be released into.
 {{- if gt (len $route) 63 -}}
 {{- fail (printf "user name %q makes dashboard route label %q %d characters; DNS labels allow 63" $name $route (len $route)) -}}
 {{- end -}}
-{{- if or (hasSuffix "-bom" $name) (hasSuffix "-secrets" $name) (hasSuffix "-gateway" $name) (hasSuffix "-apf" $name) -}}
-{{- fail (printf "user name %q ends in a reserved Application suffix (-bom, -secrets, -gateway, -apf)" $name) -}}
+{{- if or (hasSuffix "-bom" $name) (hasSuffix "-secrets" $name)
+          (and $openshell (or (hasSuffix "-gateway" $name) (hasSuffix "-apf" $name))) -}}
+{{- fail (printf "user name %q ends in a reserved Application suffix" $name) -}}
 {{- end -}}
 {{- if hasKey $seen $name -}}
 {{- fail (printf "duplicate user name %q" $name) -}}
 {{- end -}}
 {{- $_ := set $seen $name "1" -}}
+{{- $children := list $name (printf "%s-bom" $name) -}}
+{{- if $openshell -}}
+{{- $children = append $children (printf "%s-gateway" $name) -}}
+{{- else -}}
+{{- $children = append $children (printf "%s-secrets" $name) -}}
+{{- if or (dig "enabled" false (.apf | default dict)) (eq (include "saw-users.governanceEngine" (dict "root" $ "user" .)) "apf") -}}
+{{- $children = append $children (printf "%s-apf" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- range $app := $children -}}
+{{- if hasKey $applications $app -}}{{ fail (printf "workspace %q collides with another Application name saw-%s" $name $app) }}{{- end -}}
+{{- $_ := set $applications $app true -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -429,10 +445,6 @@ spec:
     # hand (e.g. while cleaning up an older install) are restored.
     automated:
       selfHeal: true
-      {{- if and (eq .path "charts/saw-portal-container") (eq (int ($user.lifecycleVersion | default 0)) 1) }}
-      # Retire superseded publication Jobs. Audit archives opt out of prune and delete.
-      prune: true
-      {{- end }}
     retry:
       limit: {{ $root.Values.argo.retryLimit }}
     # Server-side apply: client-side apply copies every object into its

@@ -82,82 +82,65 @@ def test_configure_without_oidc_does_not_pass_literal_none(tmp_path):
     assert '--oidc-issuer' not in calls and '--oidc-client-id' not in calls
 
 
-def _container_oc(bindir, route_host, registration='0123456789abcdef', published=True,
-                  control_namespace=''):
+def _workspace_oc(bindir, route_host, *, ca_payload='d29ya3NwYWNlLWNh'):
     oc = bindir / 'oc'
-    ca_namespace = control_namespace or f'saw-ctl-{registration}'
-    oc.write_text(f'''#!/bin/sh
+    oc.write_text(f"""#!/bin/sh
 case "$*" in
-  "get virtualmachine"*) exit 1 ;;
-  "get route"*) [ -n "{route_host}" ] && printf "{route_host}" || exit 1 ;;
-  "get namespace saw-test "*"/registration"*) printf '%s' "{registration}" ;;
-  "get namespace saw-test "*"/control-namespace"*) printf '%s' "{control_namespace}" ;;
-  "get configmap -A"*) printf saw-ctl-ffffffffffffffff ;;
-  "get configmap test-gateway-ca -n {ca_namespace} "*)
-    [ "{published}" = True ] && printf container-ca || {{ echo NotFound >&2; exit 1; }} ;;
-  "get configmap test-gateway-ca -n "*) printf planted-ca ;;
+  "get virtualmachine test -n saw-test") exit 1 ;;
+  "get route saw-test-gateway -n saw-test -o jsonpath={{.spec.host}}")
+    printf '%s' "{route_host}" ;;
+  "get secret saw-test-gateway-public-ca -n saw-test -o jsonpath={{.data.ca\\.crt}}")
+    printf '%s' "{ca_payload}" ;;
   *) exit 2 ;;
 esac
-''')
+""")
     oc.chmod(0o755)
 
 
-def _configure_container(tmp_path, **oc):
+def _configure_workspace(tmp_path, *, route_host='saw-test-gateway.apps.cluster.example.com', **oc):
     home, bindir = tmp_path / 'home', tmp_path / 'bin'
     bindir.mkdir()
-    _container_oc(bindir, 'test-gateway-saw-test.apps.cluster.example.com', **oc)
-    (bindir / 'openshell').write_text('#!/bin/sh\nexit 0\n')
-    (bindir / 'openshell').chmod(0o755)
-    env = _configure_env(home, bindir)
-    result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
-                            cwd=ROOT, env=env, capture_output=True, text=True)
-    return result, home / '.config/openshell/gateways/test/mtls/ca.crt'
-
-
-@pytest.mark.parametrize('control_namespace', ['', 'saw-ctl-9f86d081884c7d659a2f'],
-                         ids=['registration-fallback', 'owner-based'])
-def test_configure_takes_the_ca_only_from_the_workspace_control_namespace(tmp_path, control_namespace):
-    result, ca = _configure_container(tmp_path, control_namespace=control_namespace)
-    assert result.returncode == 0, result.stderr
-    assert ca.read_text() == 'container-ca'
-
-
-@pytest.mark.parametrize("oc, message", [
-    ({"registration": ""}, "has no saw.redhat.com/registration label"),
-    ({"registration": "../kube-system"}, "has no saw.redhat.com/registration label"),
-    ({"published": False}, "no test-gateway-ca ConfigMap in saw-ctl-0123456789abcdef"),
-])
-def test_configure_explains_a_missing_registration_or_ca(tmp_path, oc, message):
-    result, ca = _configure_container(tmp_path, **oc)
-    assert result.returncode != 0
-    assert message in result.stderr
-    assert not ca.exists()
-
-
-def test_configure_a_container_workspace_reads_its_published_ca(tmp_path):
-    home, bindir = tmp_path / 'home', tmp_path / 'bin'
-    bindir.mkdir()
-    _container_oc(bindir, 'test-gateway-saw-test.apps.cluster.example.com')
+    _workspace_oc(bindir, route_host, **oc)
     log = tmp_path / 'openshell-args'
     cli = bindir / 'openshell'
-    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CLI_LOG"\n')
+    cli.write_text("""#!/bin/sh
+printf '%s\n' "$*" >> "$CLI_LOG"
+if [ "$1 $2" = "gateway remove" ]; then
+  rm -rf -- "$HOME/.config/openshell/gateways/test"
+elif [ "$1 $2" = "gateway add" ]; then
+  test -s "$HOME/.config/openshell/gateways/test/mtls/ca.crt"
+fi
+""")
     cli.chmod(0o755)
     env = _configure_env(home, bindir, CLI_LOG=str(log))
     result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
                             cwd=ROOT, env=env, capture_output=True, text=True)
+    return result, home / '.config/openshell/gateways/test/mtls/ca.crt', log
+
+
+def test_configure_an_openshell_workspace_uses_its_exact_route_and_public_ca(tmp_path):
+    result, ca, log = _configure_workspace(tmp_path)
     assert result.returncode == 0, result.stderr
-    assert (home / '.config/openshell/gateways/test/mtls/ca.crt').read_text() == 'container-ca'
-    assert 'gateway add https://test-gateway-saw-test.apps.cluster.example.com --name test' in log.read_text()
+    assert ca.read_text() == 'workspace-ca'
+    assert log.read_text().splitlines() == [
+        'gateway remove test',
+        'gateway add https://saw-test-gateway.apps.cluster.example.com --name test',
+        'gateway select test',
+    ]
 
 
-def test_configure_a_container_workspace_without_a_route_says_how_to_enable_it(tmp_path):
-    bindir = tmp_path / 'bin'
-    bindir.mkdir()
-    _container_oc(bindir, '')
-    (bindir / 'openshell').write_text('#!/bin/sh\nexit 0\n')
-    (bindir / 'openshell').chmod(0o755)
-    env = _configure_env(tmp_path / 'home', bindir)
-    result = subprocess.run(['bash', str(ROOT / 'scripts' / 'saw-configure.sh')],
-                            cwd=ROOT, env=env, capture_output=True, text=True)
+@pytest.mark.parametrize("payload", ["", "not valid base64!", "d29ya3NwYWNlLWNh!"])
+def test_configure_rejects_empty_or_invalid_ca_without_removing_login(tmp_path, payload):
+    result, ca, log = _configure_workspace(tmp_path, ca_payload=payload)
     assert result.returncode != 0
-    assert 'stack.gateway.values.route.enabled' in result.stderr
+    assert 'no usable ca.crt in Secret saw-test-gateway-public-ca in saw-test' in result.stderr
+    assert not ca.exists()
+    assert not log.exists()
+
+
+def test_configure_without_a_route_names_the_site_setting(tmp_path):
+    result, _, log = _configure_workspace(tmp_path, route_host='')
+    assert result.returncode != 0
+    assert 'no gateway Route saw-test-gateway in saw-test' in result.stderr
+    assert 'openshellWorkspace.gatewayRoute' in result.stderr
+    assert not log.exists()

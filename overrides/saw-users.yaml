@@ -1,11 +1,10 @@
 # Add real account names here after creating them with keycloak-add-users.
 # Each entry creates saw-<name>. Demo entries are in saw-users-demo.yaml.
 #
-# Upstream Container or Kata with pattern Keycloak: after the site reserves
-# the name, mode and profile for Git intake in overrides/saw-container.yaml,
-# create the Keycloak user, write secret/data/hub/saw-alice/inference in
-# Vault, add this entry under users and push. Keep the reservation during
-# removal so the retirement worker can finish deleting the workspace.
+# For Container or Kata, create the Keycloak user, write the profile's
+# credentials under secret/data/hub/saw-alice in Vault, and add one entry.
+# To remove it, delete the entry and let Argo prune its Applications and
+# namespace. Vault entries configured outside the portal are operator-managed.
 #   - name: alice
 #     profiles: [data-science]
 #     webSearch: {enabled: false}
@@ -13,20 +12,6 @@
 #       deployment: {mode: container}
 #     pruneOnRemove: true
 #
-# Legacy Container workspaces: set the mode, the Keycloak subject
-# (make keycloak-user-info KC_USER=<name>) and the credential base path.
-# Credentials are read from <vaultPrefix>/saw-<name>/inference (every generation).
-# To start over with a fresh workspace, remove the entry, let Argo delete it,
-# then add it back with a higher generation (two pushes).
-#   - name: alice
-#     ownerSubject: <make keycloak-user-info KC_USER=alice>
-#     profiles: [custom-inference]
-#     vaultPrefix: secret/data/hub
-#     customInferenceURL: https://<inference host>/v1   # custom-inference only
-#     modelInputs:
-#       inference.model: <public model name>
-#     values:
-#       deployment: {mode: container}
 users: []
 
 # Opt in only for users of a configured custom-inference endpoint. Match

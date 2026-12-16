@@ -92,7 +92,7 @@ def main():
         raise RuntimeError("a dedicated workspace realm is required")
     deleting = os.environ.get("DELETE_BOUND_CLIENT") == "true"
     named = os.environ.get("NAMED_WORKSPACE") == "true"
-    if deleting and (named or cid != "saw-portal-" + os.environ["REGISTRATION"]):
+    if deleting and not named and cid != "saw-portal-" + os.environ["REGISTRATION"]:
         raise RuntimeError("refusing foreign client deletion")
     if not deleting and (credential/"issuer").read_text().strip().rstrip("/") != issuer:
         raise RuntimeError("provisioning credential belongs to a different issuer")
@@ -112,12 +112,20 @@ def main():
         namespace = os.environ["RUNTIME_NAMESPACE"]
         if namespace != os.environ["UI_NAMESPACE"] or namespace != os.environ["INSTALLATION"]:
             raise RuntimeError("invalid named relay identity")
-        namespace_uid, owner_subject = validate_named_owner(opts, issuer, namespace, os.environ["WORKSPACE"],
-                                                           os.environ["SANDBOX"], os.environ["PUBLIC_SUBJECT_MAP"], cid)
-        marker = f"{namespace_uid}/{os.environ['WORKSPACE']}/{os.environ['SANDBOX']}"
+        if deleting:
+            named_relay_slot(namespace, os.environ["WORKSPACE"], os.environ["SANDBOX"], cid)
+        else:
+            namespace_uid, owner_subject = validate_named_owner(opts, issuer, namespace, os.environ["WORKSPACE"],
+                                                               os.environ["SANDBOX"], os.environ["PUBLIC_SUBJECT_MAP"], cid)
+            marker = f"{namespace_uid}/{os.environ['WORKSPACE']}/{os.environ['SANDBOX']}"
     state_url = ("https://kubernetes.default.svc/api/v1/namespaces/" + os.environ["PROVISIONER_NAMESPACE"]
                  + "/secrets/" + os.environ["REGISTRATION_STATE"])
-    state = api(state_url, **opts)
+    try:
+        state = api(state_url, **opts)
+    except HTTPError as exc:
+        if named and deleting and exc.code == 404:
+            return
+        raise
     if state["metadata"]["labels"].get("saw.redhat.com/runtime-owner") != os.environ["INSTALLATION"]:
         raise RuntimeError("foreign client registration state")
     raw = state.get("data", {}).get("registration-token")
@@ -125,20 +133,53 @@ def main():
     if registration_token and (state["data"].get("issuer") != base64.b64encode(issuer.encode()).decode()
                                or state["data"].get("attempt") != base64.b64encode(cid.encode()).decode()):
         raise RuntimeError("client registration receipt belongs to a different issuer or client")
-    if named and state.get("data", {}).get("attempt") and state["data"].get("namespace-uid") != base64.b64encode(namespace_uid.encode()).decode():
-        raise RuntimeError("named relay client receipt belongs to a different namespace instance")
+    if named and state.get("data", {}).get("attempt"):
+        receipt_uid = base64.b64decode(state["data"].get("namespace-uid", ""), validate=True).decode()
+        if (not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", receipt_uid)
+                or namespace_uid and receipt_uid != namespace_uid):
+            raise RuntimeError("named relay client receipt belongs to a different namespace instance")
     if deleting:
         if not registration_token:
             if state.get("data", {}).get("attempt"):
                 raise RuntimeError("ambiguous client create: restore its registration receipt")
+            if named:
+                delete_named_receipt(state_url, state, opts)
             return
+        endpoint = registration_url + "/" + cid
+        if named:
+            if "deleting" not in state.get("data", {}):
+                state = api(state_url, method="PATCH", patch=True, **opts, body={
+                    "metadata": {"resourceVersion": state["metadata"]["resourceVersion"]},
+                    "stringData": {"deleting": "true"},
+                })
+            try:
+                client = api(endpoint, token=registration_token)
+            except HTTPError as exc:
+                if exc.code != 404:
+                    raise
+                delete_named_receipt(state_url, state, opts)
+                return
+            scope = f"{receipt_uid}/{os.environ['WORKSPACE']}/{os.environ['SANDBOX']}"
+            if client.get("clientId") != cid or client.get("attributes", {}).get("saw.scope") != scope:
+                raise RuntimeError("relay client no longer matches its namespace and slot receipt")
+            refreshed = client.get("registrationAccessToken")
+            if refreshed and refreshed != registration_token:
+                registration_token = refreshed
+                state = api(state_url, method="PATCH", patch=True, **opts, body={
+                    "metadata": {"resourceVersion": state["metadata"]["resourceVersion"]},
+                    "stringData": {"registration-token": registration_token},
+                })
         try:
-            api(registration_url + "/" + cid, method="DELETE", token=registration_token)
+            api(endpoint, method="DELETE", token=registration_token)
         except HTTPError as exc:
             if exc.code != 404:
                 raise
+        if named:
+            delete_named_receipt(state_url, state, opts)
         print("Bound relay client removed.")
         return
+    if "deleting" in state.get("data", {}):
+        raise RuntimeError("relay deletion started")
     obj = secret()
     if obj["metadata"]["labels"].get("saw.redhat.com/runtime-owner") != os.environ["INSTALLATION"]:
         raise RuntimeError("foreign credential Secret")
@@ -231,6 +272,18 @@ def main():
         api(path,method="PATCH",patch=True,body={"metadata":{"resourceVersion":cm["metadata"]["resourceVersion"]},"immutable":True,"data":{"subject":sub}},**opts)
     print(json.dumps({"clientID":cid,"subject":sub,"workspace":os.environ["WORKSPACE"],
                       "audience":aud,"roles":["openshell-user"]}))
+
+
+def delete_named_receipt(address, state, options):
+    metadata = state["metadata"]
+    preconditions = {"uid": metadata["uid"], "resourceVersion": metadata["resourceVersion"]}
+    try:
+        api(address, method="DELETE", **options, body={
+            "apiVersion": "v1", "kind": "DeleteOptions", "preconditions": preconditions,
+        })
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
 
 
 if __name__ == "__main__":

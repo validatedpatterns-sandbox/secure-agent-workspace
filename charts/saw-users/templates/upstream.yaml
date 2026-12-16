@@ -1,55 +1,9 @@
-{{- $inventory := .Values.upstreamWorkspaces -}}
-{{- if and $inventory.owners (not $inventory.enabled) -}}
-{{- fail "retain upstream admissions while their owners still exist" -}}
-{{- end -}}
-{{- $portalApplications := dict -}}
-{{- if $inventory.enabled -}}
-{{- $users := dict -}}
-{{- $apfApplications := dict -}}
-{{- range .Values.users -}}
-{{- $_ := set $users .name . -}}
-{{- if and (or (dig "enabled" false (.apf | default dict)) (eq (include "saw-users.governanceEngine" (dict "root" $ "user" .)) "apf")) (not (hasKey $inventory.owners .name))
-    (eq (dig "deployment" "mode" "vm" (.values | default dict)) "vm") -}}
-{{- $_ := set $apfApplications (printf "%s-apf" .name) true -}}
-{{- end -}}
-{{- end -}}
-{{- range $owner, $approval := $inventory.owners }}
-{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,17}[a-z0-9])?$" $owner))
-    (hasSuffix "-gateway" $owner) (hasSuffix "-bom" $owner) (hasSuffix "-secrets" $owner)
-    (hasKey $users (printf "%s-gateway" $owner)) (hasKey $apfApplications $owner) -}}
-{{- fail (printf "upstream workspace %q collides with another Application name" $owner) -}}
-{{- end -}}
-{{- $user := index $users $owner -}}
-{{- if or $user (eq $approval.intake "portal") -}}
-{{- if not $user -}}
-{{- $user = dict "name" $owner "profiles" (list $approval.profile)
-      "values" (dict "deployment" (dict "mode" $approval.mode)) -}}
-{{- end -}}
-{{- $resources := include "saw-users.upstreamResources" (dict "root" $ "user" $user "approval" $approval) | fromJsonArray -}}
-{{- if eq $approval.intake "portal" }}
-{{- range $resources -}}
-{{- if eq .kind "Application" -}}
-{{- $_ := set $portalApplications .metadata.name .spec -}}
-{{- end -}}
-{{- end }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: saw-contract-{{ $owner }}
-  namespace: {{ include "saw-users.argoNamespace" $ }}
-  labels: {saw.redhat.com/workspace-contract: upstream}
-data:
-  resources.json: {{ $resources | toJson | quote }}
-{{- else }}
-{{- range $resources }}
+{{- include "saw-users.validate" . -}}
+{{- range $user := .Values.users }}
+{{- if has (dig "deployment" "mode" "vm" ($user.values | default dict)) (list "container" "kata") }}
+{{- range (include "saw-users.upstreamResources" (dict "root" $ "user" $user) | fromJsonArray) }}
 ---
 {{ toYaml . }}
 {{- end }}
 {{- end }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- if $inventory.enabled }}
-{{ include "saw-users.upstreamPortalApplications" (dict "root" . "specs" $portalApplications) }}
 {{- end }}

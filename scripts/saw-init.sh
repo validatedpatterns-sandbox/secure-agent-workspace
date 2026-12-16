@@ -10,16 +10,14 @@
 #     enable it (unsupported override), never a failure;
 #   - the AdminNetworkPolicy API (workspace network isolation, all modes);
 #   - for container or Kata users: OVN-Kubernetes,
-#     ValidatingAdmissionPolicy and a pullable runtime image; auditReceipts and
-#     approved upstream profiles with gate slots also require a ReadWriteMany
-#     StorageClass;
+#     ValidatingAdmissionPolicy and a pullable runtime image; profiles with gate
+#     slots also require a ReadWriteMany StorageClass;
 #   - StorageClass saw-shared, a copy of the shared-filesystem class: the fixed
 #     name the container charts use, so no class name goes into Git.
 #
 # Env: SAW_USERS_VALUES_FILE (default overrides/saw-users.yaml),
 #      SAW_CONTAINER_DEFAULTS_FILE (default overrides/saw-container.yaml),
 #      SAW_INIT_NAMESPACE (namespace for the short-lived image check Pod, default),
-#      DEPLOYMENT_MODE=container|kata with OPENSHELL_SAW_NAME (quickstart),
 #      SAW_INIT_SKIP_MIRROR=1, SAW_INIT_SKIP_IMAGE_CHECK=1,
 #      SAW_STORAGE_ASSUME_YES=1 (unattended).
 set -euo pipefail
@@ -46,7 +44,7 @@ fi
 # Users and the runtime image from the same files the pattern reads.
 # SAW_USERS_VALUES_FILE may name either file, so read users and defaults from
 # all of them.
-read -r container_users vm_needed image receipts upstream_image upstream_users legacy_container upstream_shared_class < <(python3 - "${root}/charts/saw-users/values.yaml" "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
+read -r container_users vm_needed reconciler_image shared_class < <(python3 - "${root}/charts/saw-users/values.yaml" "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
 import sys, yaml
 
 def read_values(path):
@@ -63,59 +61,33 @@ def merge_values(base, override):
         result[key] = merge_values(previous, value) if isinstance(previous, dict) and isinstance(value, dict) else value
     return result
 
-names, image, users, vm, receipts = [], "", 0, False, False
-docs = {path: read_values(path) for path in dict.fromkeys(sys.argv[2:])}
-for doc in docs.values():
-    for u in doc.get("users") or []:
-        users += 1
-        mode = ((u.get("values") or {}).get("deployment") or {}).get("mode")
-        if mode in ("container", "kata"):
-            if u.get("name") not in names:
-                names.append(u.get("name", "?"))
-        else:
-            vm = True
-    image = image or ((doc.get("containerDefaults") or {}).get("automaticEnrollment") or {}).get("image", "")
-    sites = [doc.get("containerDefaults") or {}] + list((doc.get("containerSites") or {}).values())
-    receipts = receipts or any(isinstance(s, dict) and s.get("auditReceipts") is True for s in sites)
+chart = read_values(sys.argv[1])
+site = chart.get("openshellWorkspace") or {}
+defaults = chart.get("defaults") or {}
+users = []
+for path in dict.fromkeys(reversed(sys.argv[2:5])):
+    values = read_values(path)
+    if "openshellWorkspace" in values:
+        site = merge_values(site, values["openshellWorkspace"] or {})
+    if "defaults" in values:
+        defaults = merge_values(defaults, values["defaults"] or {})
+    if "users" in values and values["users"]:
+        users = values["users"]
 
-# The pattern overlays the user values on the Container/Kata site defaults.
-upstream = read_values(sys.argv[1]).get("upstreamWorkspaces") or {}
-for path in dict.fromkeys(reversed(sys.argv[2:])):
-    doc = docs[path]
-    if "upstreamWorkspaces" in doc:
-        override = doc["upstreamWorkspaces"]
-        upstream = merge_values(upstream, override) if override is not None else {}
-site = upstream.get("site") or {}
-owners = (upstream.get("owners") or {}) if upstream.get("enabled") else {}
-legacy = [name for name in names if name not in owners]
-selected = {name: approval for name, approval in owners.items()
-            if approval and approval.get("mode") in ("container", "kata")
-            and approval.get("intake") in ("git", "portal")}
+container_users = [u for u in users if ((u.get("values") or {}).get("deployment") or {}).get("mode") in ("container", "kata")]
+profile_names = {p for user in container_users for p in user.get("profiles", defaults.get("profiles", []))}
 profiles = site.get("profiles") or {}
 shared_class = ""
-for approval in selected.values():
-    profile = profiles.get(approval.get("profile")) or {}
-    slots = profile.get("slots") or {}
+for name in profile_names:
+    slots = (profiles.get(name) or {}).get("slots") or {}
     # The companion chart enables a gate unless toString(toolGate) is "false".
     if any(slot.get("toolGate") is not False and slot.get("toolGate") != "false" for slot in slots.values()):
         shared_class = (site.get("storage") or {}).get("sharedClass") or "saw-shared"
         break
-print(",".join(dict.fromkeys(names + list(selected))) or "-", "yes" if vm or not users else "no",
-      image or "-", "yes" if receipts else "no",
-      site.get("reconcilerImage") or upstream.get("defaultReconcilerImage") or "-",
-      ",".join(selected) or "-", "yes" if legacy else "no", shared_class)
+print(",".join(u["name"] for u in container_users) or "-", "yes" if not users or len(container_users) != len(users) else "no",
+      site.get("reconcilerImage") or site.get("defaultReconcilerImage") or "-", shared_class)
 EOF
 )
-
-# Quickstart (make saw-create) names its one user with DEPLOYMENT_MODE.
-case "${DEPLOYMENT_MODE:-}" in
-  container|kata)
-    if [ "$container_users" = "-" ]; then
-      container_users="${OPENSHELL_SAW_NAME:-${DEPLOYMENT_MODE}}"
-      legacy_container=yes
-      vm_needed=no
-    fi ;;
-esac
 
 cd "$root"
 "${script_dir}/generate-keys.sh" >/dev/null && ok "SSH keys and ~/values-secret.yaml" \
@@ -146,7 +118,7 @@ if [ "$vm_needed" != no ]; then
 fi
 
 # Every workspace keeps off other pods with an AdminNetworkPolicy (VM and
-# container alike), and the workspace projector reaches the API through one.
+# container alike).
 oc get crd adminnetworkpolicies.policy.networking.k8s.io >/dev/null 2>&1 \
   && ok "AdminNetworkPolicy API" || fail "AdminNetworkPolicy API is missing (OVN-Kubernetes on OpenShift 4.14+)"
 
@@ -176,22 +148,15 @@ oc api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
   | grep -q '^validatingadmissionpolicies' \
   && ok "ValidatingAdmissionPolicy API" || fail "ValidatingAdmissionPolicy API is missing"
 
-# Gates use the class from the upstream site. Legacy audit receipts still
-# require saw-shared even when an upstream site names a different class.
-if [ -n "$upstream_shared_class" ]; then
-  "${script_dir}/shared-storage.sh" --require-class "$upstream_shared_class" || failed=1
-fi
-if [ "$receipts" = yes ] && [ "$upstream_shared_class" != saw-shared ]; then
-  "${script_dir}/shared-storage.sh" || failed=1
-elif [ -z "$upstream_shared_class" ]; then
+if [ -n "$shared_class" ]; then
+  "${script_dir}/shared-storage.sh" --require-class "$shared_class" || failed=1
+else
   "${script_dir}/shared-storage.sh" --classes-only || true
 fi
 
-if [ "$upstream_users" != - ]; then
-  echo "SAW init: upstream gateway pilot for ${upstream_users//,/, }"
-  oc api-resources --api-group=agents.x-k8s.io -o name 2>/dev/null | grep -q '^sandboxes' \
-    && ok "Agent Sandbox API" || fail "upstream workspaces require the ready Agent Sandbox controller and API"
-fi
+# Pattern install creates the controller on a fresh cluster.
+oc api-resources --api-group=agents.x-k8s.io -o name 2>/dev/null | grep -q '^sandboxes' \
+  && ok "Agent Sandbox API" || warn "Agent Sandbox API unavailable; wait for the pattern's Agent Sandbox controller before creating workspaces"
 
 check_image() {
   local role="$1" image="$2" value_path="$3" probe result
@@ -225,21 +190,10 @@ echo "image-check:$code"'
     200) ok "${role} image pullable from the cluster" ;;
     401|403) fail "${role} image is not anonymously pullable (HTTP ${result}): make the package public or add a pull secret: ${image}" ;;
     404) fail "${role} image not found: ${image}" ;;
-    *) if [ "$role" = 'legacy runtime' ]; then
-         warn "could not check the runtime image from inside the cluster (${result:-no result}); set SAW_INIT_SKIP_IMAGE_CHECK=1 to skip"
-       else
-         fail "could not verify the ${role} image from inside the cluster (${result:-no result})"
-       fi ;;
+    *) fail "could not verify the ${role} image from inside the cluster (${result:-no result})" ;;
   esac
 }
-if [ "$legacy_container" = yes ] && [ "${SAW_INIT_SKIP_IMAGE_CHECK:-0}" != 1 ]; then
-  check_image 'legacy runtime' "$image" containerDefaults.automaticEnrollment.image
-elif [ "$legacy_container" = yes ]; then
-  warn 'legacy runtime image check skipped'
-fi
-if [ "$upstream_users" != - ]; then
-  check_image 'mounted-certificate reconciler' "$upstream_image" upstreamWorkspaces.site.reconcilerImage
-fi
+check_image 'mounted-certificate reconciler' "$reconciler_image" openshellWorkspace.reconcilerImage
 
 echo
 if [ "$failed" != 0 ]; then

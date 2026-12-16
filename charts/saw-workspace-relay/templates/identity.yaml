@@ -123,19 +123,66 @@ metadata: {name: {{ $n }}-public-subject, namespace: {{ $v.trustedNamespace }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $n }}-public-subject}
 subjects: [{kind: ServiceAccount, name: {{ $n }}-identity, namespace: {{ $v.keycloakNamespace }}}]
 {{- end }}
+{{- $cleanupHook := dict "argocd.argoproj.io/hook" "PostDelete" "argocd.argoproj.io/hook-delete-policy" "HookSucceeded" }}
+{{- if $v.namedWorkspace }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $n }}-cleanup
+  namespace: {{ $v.keycloakNamespace }}
+  annotations: {{ $cleanupHook | toJson }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $n }}-cleanup
+  namespace: {{ $v.keycloakNamespace }}
+  annotations: {{ $cleanupHook | toJson }}
+rules: [{apiGroups: [""], resources: [secrets], resourceNames: [{{ $n }}-registration-state], verbs: [get, patch, delete]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $n }}-cleanup
+  namespace: {{ $v.keycloakNamespace }}
+  annotations: {{ $cleanupHook | toJson }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $n }}-cleanup}
+subjects: [{kind: ServiceAccount, name: {{ $n }}-cleanup, namespace: {{ $v.keycloakNamespace }}}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $script }}-cleanup
+  namespace: {{ $v.keycloakNamespace }}
+  annotations: {{ $cleanupHook | toJson }}
+immutable: true
+data:
+  {{- with $v.caBundle }}
+  issuer-ca.crt: |
+{{ . | indent 4 }}
+  {{- end }}
+  identity.py: |
+{{ .Files.Get "files/identity.py" | indent 4 }}
+{{- end }}
 {{- $actions := list "create" }}
-{{- if $v.cleanupRegistration }}
+{{- if $v.namedWorkspace }}
+{{- $actions = append $actions "delete" }}
+{{- else if $v.cleanupRegistration }}
 {{- if or (not (regexMatch "^[0-9a-f]{16}$" $v.cleanupRegistration)) (ne $v.clientID (printf "saw-portal-%s" $v.cleanupRegistration)) }}{{ fail "cleanup requires a registration-specific client ID" }}{{ end }}
 {{- $actions = append $actions "delete" }}
 {{- end }}
 {{- range $action := $actions }}
+{{- $cleanup := and (eq $action "delete") $v.namedWorkspace }}
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ $n }}-{{ $action }}-identity-{{ $revision }}
   namespace: {{ $v.keycloakNamespace }}
-  {{- if eq $action "delete" }}
+  {{- if $cleanup }}
+  annotations: {{ $cleanupHook | toJson }}
+  {{- else if eq $action "delete" }}
   annotations: {helm.sh/hook: pre-delete, helm.sh/hook-delete-policy: before-hook-creation, helm.sh/hook-weight: '0'}
   {{- else }}
   annotations: {argocd.argoproj.io/sync-wave: '1'}
@@ -149,7 +196,7 @@ spec:
   template:
     spec:
       restartPolicy: Never
-      serviceAccountName: {{ $n }}-identity
+      serviceAccountName: {{ $n }}-{{ ternary "cleanup" "identity" $cleanup }}
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: provision
@@ -162,7 +209,9 @@ spec:
         {{- end }}
         {{- if eq $action "delete" }}
         - {name: DELETE_BOUND_CLIENT, value: "true"}
+        {{- if not $v.namedWorkspace }}
         - {name: REGISTRATION, value: {{ $v.cleanupRegistration | quote }}}
+        {{- end }}
         {{- end }}
         {{- if and (or $v.publishSubject $v.namedWorkspace) (eq $action "create") }}
         - {name: PUBLIC_SUBJECT_MAP, value: {{ $publicMap }}}
@@ -192,7 +241,7 @@ spec:
         - {name: kc, mountPath: /kc-provisioner, readOnly: true}
         {{- end }}
       volumes:
-      - {name: script, configMap: {name: {{ $script }}}}
+      - {name: script, configMap: {name: {{ $script }}{{ if $cleanup }}-cleanup{{ end }}}}
       {{- if eq $action "create" }}
       - {name: kc, secret: {secretName: {{ required "realm-scoped Keycloak provisioner Secret required" $v.keycloakProvisionerSecret }}, defaultMode: 0440, items: [{key: issuer, path: issuer}, {key: client-id, path: client-id}, {key: client-secret, path: client-secret}]}}
       {{- end }}

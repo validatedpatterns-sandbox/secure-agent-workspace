@@ -63,10 +63,60 @@ def test_legacy_registration_cleanup_uses_its_own_keycloak_token(monkeypatch, tm
         ("DELETE", f"{issuer}/clients-registrations/default/{client}", "synthetic-client-token"),
     ]
     calls.clear()
-    monkeypatch.setenv("NAMED_WORKSPACE", "true")
+    monkeypatch.setenv("REGISTRATION", "fedcba9876543210")
     with pytest.raises(RuntimeError, match="refusing foreign client deletion"):
         main()
     assert calls == []
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_workspace_removal_verifies_and_retires_the_exact_relay_receipt(monkeypatch, tmp_path, foreign):
+    main = run_path(str(CHART / "files/identity.py"))["main"]
+    workspace = "saw-alice"
+    slot = "default/openclaw"
+    namespace_uid = "12345678-abcd-abcd-abcd-0123456789ab"
+    suffix = sha256(f"{workspace}/{slot}".encode()).hexdigest()[:16]
+    client = f"saw-relay-{suffix}"
+    issuer = "https://kc.example.test/realms/openshell"
+    for key, value in {
+        "ISSUER": issuer, "CLIENT_ID": client, "INSTALLATION": workspace,
+        "WORKSPACE": "default", "SANDBOX": "openclaw", "RUNTIME_NAMESPACE": workspace,
+        "UI_NAMESPACE": workspace, "RELAY_CREDENTIALS_SECRET": "relay-secret",
+        "PROVISIONER_NAMESPACE": "keycloak", "REGISTRATION_STATE": "relay-registration-state",
+        "DELETE_BOUND_CLIENT": "true", "NAMED_WORKSPACE": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "token").write_text("synthetic-kubernetes-token")
+    calls = []
+    receipt = {"metadata": {"labels": {"saw.redhat.com/runtime-owner": workspace},
+                            "resourceVersion": "1", "uid": "receipt-uid"},
+               "data": {name: b64encode(value.encode()).decode() for name, value in {
+                   "registration-token": "synthetic-client-token", "issuer": issuer,
+                   "attempt": client, "namespace-uid": namespace_uid,
+               }.items()}}
+    keycloak = f"{issuer}/clients-registrations/default/{client}"
+
+    def api(url, *, method="GET", token, body=None, **_):
+        calls.append((method, url, token, body))
+        if url == keycloak:
+            return {"clientId": client, "attributes": {"saw.scope": "foreign" if foreign else f"{namespace_uid}/{slot}"}}
+        if method == "PATCH":
+            assert body["metadata"]["resourceVersion"] == "1"
+            assert body["stringData"] == {"deleting": "true"}
+            receipt["metadata"]["resourceVersion"] = "2"
+        return receipt
+
+    monkeypatch.setitem(main.__globals__, "Path", lambda _: tmp_path)
+    monkeypatch.setitem(main.__globals__, "api", api)
+    if foreign:
+        with pytest.raises(RuntimeError, match="no longer matches"):
+            main()
+        assert all(method != "DELETE" for method, *_ in calls)
+    else:
+        main()
+        assert calls[-2] == ("DELETE", keycloak, "synthetic-client-token", None)
+        assert calls[-1][0] == "DELETE"
+        assert calls[-1][3]["preconditions"] == {"uid": "receipt-uid", "resourceVersion": "2"}
 
 
 @pytest.mark.parametrize("ca_bundle", ["", "public-issuer-ca-pem"])
@@ -289,6 +339,11 @@ def test_named_relay_uses_owner_uid_fenced_subject_and_no_admin_binding():
     assert all("-admin-session" not in name and "-bind" not in name for _, name in docs)
     receipt = docs["Secret", f"ui-{suffix}-registration-state"]
     assert receipt["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false"
+    delete = next(doc for (kind, name), doc in docs.items() if kind == "Job" and "-delete-identity-" in name)
+    assert delete["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "PostDelete"
+    assert delete["metadata"]["namespace"] == "kc"
+    volumes = delete["spec"]["template"]["spec"]["volumes"]
+    assert all("secret" not in volume for volume in volumes)
     pod = docs["Deployment", f"ui-{suffix}"]["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert {"name": "gateway-ca", "secret": {

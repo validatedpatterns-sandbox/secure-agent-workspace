@@ -25,7 +25,7 @@ def stub(path, body):
     path.chmod(0o755)
 
 
-def run(tmp_path, users, oidc_exit=0, defaults="containerDefaults: {}\n", storage_exit=0, user_values=None, **extra):
+def run(tmp_path, users, oidc_exit=0, defaults="openshellWorkspace: {}\n", storage_exit=0, user_values=None, **extra):
     repo = tmp_path / "repo"
     scripts = repo / "scripts"
     scripts.mkdir(parents=True)
@@ -79,11 +79,13 @@ def test_an_untrusted_oidc_issuer_stops_init(tmp_path, code, fails):
         assert "oidc.caBundle" in result.stderr
 
 
-def test_a_quickstart_container_install_runs_the_container_checks(tmp_path):
-    result, calls = run(tmp_path, [], DEPLOYMENT_MODE="container", OPENSHELL_SAW_NAME="alice")
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_deployment_mode_environment_does_not_synthesize_a_workspace(tmp_path, mode):
+    result, calls = run(tmp_path, [], DEPLOYMENT_MODE=mode, OPENSHELL_SAW_NAME="alice")
     assert result.returncode == 0, result.stderr
-    assert "images-mirror.sh" not in calls and "shared-storage.sh" in calls
-    assert "alice" in result.stdout
+    assert "images-mirror.sh" in calls
+    assert calls[-2:] == ["shared-storage.sh", "--classes-only"]
+    assert "alice" not in result.stdout
 
 
 
@@ -94,35 +96,24 @@ def test_without_container_users_init_still_prepares_the_storage_classes(tmp_pat
     assert "shared-storage.sh" in calls
 
 
-def test_a_shared_filesystem_is_optional_without_receipts(tmp_path):
+def test_a_shared_filesystem_is_optional_without_gate_slots(tmp_path):
     result, calls = run(tmp_path, [("alice", "container")], storage_exit=1)
     assert result.returncode == 0, result.stderr
     assert "--classes-only" in calls
 
 
-def test_receipts_require_a_shared_filesystem(tmp_path):
-    receipts = "containerDefaults: {auditReceipts: true}\n"
-    result, calls = run(tmp_path, [("alice", "container")], defaults=receipts, storage_exit=1)
-    assert result.returncode != 0
-    assert "shared-storage.sh" in calls and "--classes-only" not in calls
-
-
-@pytest.mark.parametrize(("mode", "intake", "configured_class", "required_class"), [
-    ("container", "git", "", "saw-shared"),
-    ("kata", "portal", "gate-rwx", "gate-rwx"),
+@pytest.mark.parametrize(("mode", "configured_class", "required_class"), [
+    ("container", "", "saw-shared"),
+    ("kata", "gate-rwx", "gate-rwx"),
 ])
-def test_approved_gates_require_shared_storage_without_receipts(tmp_path, mode, intake, configured_class, required_class):
+def test_gate_slots_require_shared_storage(tmp_path, mode, configured_class, required_class):
     defaults = yaml.safe_dump({
-        "containerDefaults": {"auditReceipts": False},
-        "upstreamWorkspaces": {
-            "enabled": True,
-            "owners": {"pilot": {"intake": intake, "mode": mode, "profile": "data-science"}},
-            "site": {"profiles": {"data-science": {"slots": {"default/notebook": {}}}},
-                     "storage": {"sharedClass": configured_class}},
+        "openshellWorkspace": {
+            "profiles": {"data-science": {"slots": {"default/notebook": {}}}},
+            "storage": {"sharedClass": configured_class},
         },
     })
-    users = [("pilot", mode)] if intake == "git" else []
-    result, calls = run(tmp_path, users, defaults=defaults, storage_exit=1)
+    result, calls = run(tmp_path, [("pilot", mode)], defaults=defaults, storage_exit=1)
     assert result.returncode == 1
     assert calls[-3:] == ["shared-storage.sh", "--require-class", required_class]
     assert "SAW init: ready" not in result.stdout
@@ -130,20 +121,16 @@ def test_approved_gates_require_shared_storage_without_receipts(tmp_path, mode, 
 
 @pytest.mark.parametrize("tool_gate", [False, "false", "False"])
 def test_gate_check_uses_effective_profile_and_class_overrides(tmp_path, tool_gate):
-    defaults = yaml.safe_dump({"upstreamWorkspaces": {
-        "enabled": True,
-        "site": {
-            "profiles": {
-                "selected": {"slots": {"default/notebook": {"toolGate": True}}},
-                "unselected": {"slots": {"default/notebook": {}}},
-            },
-            "storage": {"sharedClass": "default-rwx"},
+    defaults = yaml.safe_dump({"openshellWorkspace": {
+        "profiles": {
+            "data-science": {"slots": {"default/notebook": {"toolGate": True}}},
+            "unselected": {"slots": {"default/notebook": {}}},
         },
+        "storage": {"sharedClass": "default-rwx"},
     }})
-    user_values = {"upstreamWorkspaces": {
-        "owners": {"pilot": {"intake": "git", "mode": "container", "profile": "selected"}},
-        "site": {"profiles": {"selected": {"slots": {"default/notebook": {"toolGate": tool_gate}}}},
-                 "storage": {"sharedClass": "override-rwx"}},
+    user_values = {"openshellWorkspace": {
+        "profiles": {"data-science": {"slots": {"default/notebook": {"toolGate": tool_gate}}}},
+        "storage": {"sharedClass": "override-rwx"},
     }}
     result, calls = run(tmp_path, [("pilot", "container")], defaults=defaults, user_values=user_values, storage_exit=1)
     if tool_gate == "False":
@@ -156,12 +143,12 @@ def test_gate_check_uses_effective_profile_and_class_overrides(tmp_path, tool_ga
 
 @pytest.mark.parametrize(("override", "succeeds"), [(None, True), ("", True), ("ghcr.io/example/runtime:latest", False)])
 def test_upstream_runtime_check_uses_chart_pin_unless_site_overrides(tmp_path, override, succeeds):
-    upstream = {"enabled": True, "owners": {"pilot": {"intake": "git", "mode": "kata", "profile": "data-science"}}}
+    upstream = {}
     if override is not None:
-        upstream["site"] = {"reconcilerImage": override}
-    defaults = yaml.safe_dump({"upstreamWorkspaces": upstream})
+        upstream["reconcilerImage"] = override
+    defaults = yaml.safe_dump({"openshellWorkspace": upstream})
     result, _ = run(tmp_path, [("pilot", "kata")], defaults=defaults)
     assert result.returncode == (0 if succeeds else 1), result.stderr
     if not succeeds:
-        assert "upstreamWorkspaces.site.reconcilerImage" in result.stderr
+        assert "openshellWorkspace.reconcilerImage" in result.stderr
     assert "Agent Sandbox API" in result.stdout

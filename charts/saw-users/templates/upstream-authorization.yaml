@@ -1,5 +1,5 @@
-{{- $upstream := .Values.upstreamWorkspaces -}}
-{{- if $upstream.enabled }}
+{{- $upstream := .Values.openshellWorkspace -}}
+{{- if $upstream.project }}
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -11,15 +11,13 @@ spec:
     - {{ .Values.global.repoURL | quote }}
     - oci://quay.io/ai-openshell/charts/openshell
   destinations:
-    {{- range $owner := keys $upstream.owners | sortAlpha }}
     - name: {{ $.Values.argo.destinationName }}
-      namespace: saw-{{ $owner }}
-    {{- end }}
-    {{- with $upstream.site.governanceNamespace }}
+      namespace: 'saw-*'
+    {{- with $upstream.governanceNamespace }}
     - name: {{ $.Values.argo.destinationName }}
       namespace: {{ . }}
     {{- end }}
-    {{- with (dig "relay" "keycloakNamespace" "" ($upstream.site | default dict)) }}
+    {{- with (dig "relay" "keycloakNamespace" "" $upstream) }}
     - name: {{ $.Values.argo.destinationName }}
       namespace: {{ . }}
     {{- end }}
@@ -52,9 +50,9 @@ spec:
         ('saw.redhat.com/workspace-backend' in variables.oldLabels && variables.oldLabels['saw.redhat.com/workspace-backend'] == 'upstream')
   validations:
     - expression: >-
-        !variables.named || ['saw.redhat.com/workspace-backend','saw.redhat.com/workspace-intake','openshell.pattern/owner'].all(
+        !variables.named || ['saw.redhat.com/workspace-backend','saw.redhat.com/workspace-intake','saw.redhat.com/workspace-mode','openshell.pattern/owner'].all(
           field, field in variables.oldLabels && field in variables.newLabels && variables.oldLabels[field] == variables.newLabels[field])
-      message: A workspace namespace or Application cannot be adopted by a different backend, intake, or owner.
+      message: A workspace namespace or Application cannot be adopted by a different backend, intake, mode, or owner.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

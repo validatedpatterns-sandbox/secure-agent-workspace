@@ -1,12 +1,12 @@
 {{- define "saw-users.upstreamSource" -}}
 {{- dict "repoURL" .root.Values.global.repoURL "targetRevision"
-      (index .root.Values.workspaceRevisions .owner | default .root.Values.global.targetRevision)
+      .root.Values.global.targetRevision
       "path" .path "helm" (dict "releaseName" .release "valuesObject" .values) | toJson -}}
 {{- end -}}
 
 {{- define "saw-users.upstreamReconcilerImage" -}}
-{{- $upstream := .Values.upstreamWorkspaces -}}
-{{- $image := default $upstream.defaultReconcilerImage $upstream.site.reconcilerImage -}}
+{{- $upstream := .Values.openshellWorkspace -}}
+{{- $image := default $upstream.defaultReconcilerImage $upstream.reconcilerImage -}}
 {{- if not (and (kindIs "string" $image) (regexMatch "^[^[:space:]@]+@sha256:[a-f0-9]{64}$" $image)) -}}
 {{- fail "the upstream reconciler image must be an immutable digest" -}}
 {{- end -}}
@@ -21,31 +21,30 @@
 {{- $root := .root -}}
 {{- $user := .user -}}
 {{- $owner := $user.name -}}
-{{- $approval := .approval -}}
-{{- $site := required "upstream workspaces require a shared site approval" $root.Values.upstreamWorkspaces.site -}}
-{{- $mode := $approval.mode -}}
-{{- if or (eq (include "saw-users.governanceEngine" (dict "root" $root "user" $user)) "apf") (dig "apf" "enabled" false $user) -}}
+{{- $site := $root.Values.openshellWorkspace -}}
+{{- $scope := dict "root" $root "user" $user -}}
+{{- $mode := dig "deployment" "mode" "vm" ($user.values | default dict) -}}
+{{- if or (eq (include "saw-users.governanceEngine" $scope) "apf") (dig "apf" "enabled" false $user) -}}
 {{- fail "APF is supported only for VM workspaces with the current gateway image. Container and Kata APF require an APF gateway image that authorizes the reconciler's mTLS operator" -}}
 {{- end -}}
-{{- $profile := required "upstream workspace requires an approved profile" $approval.profile -}}
-{{- if or (not (has $mode (list "container" "kata"))) (not (has $approval.intake (list "git" "portal"))) -}}
-{{- fail (printf "workspace %q requires an approved Container or Kata intake" $owner) -}}
+{{- $profiles := include "saw-users.profileNames" $scope | fromJsonArray -}}
+{{- if or (ne (len $profiles) 1) $user.imageOverrides -}}
+{{- fail (printf "workspace %q requires one workspace profile with site-owned images" $owner) -}}
 {{- end -}}
+{{- $profile := first $profiles -}}
 {{- if or $site.confidential $site.auditReceipts (dig "confidential" "enabled" false $root.Values.global) -}}
-{{- fail "upstream workspaces currently qualify ordinary runtimes and local audit only" -}}
+{{- fail "OpenShell workspaces support ordinary Container and Kata runtimes with local audit" -}}
 {{- end -}}
-{{- if or (ne (len ($user.profiles | default list)) 1) (ne (first $user.profiles) $profile) $user.imageOverrides -}}
-{{- fail (printf "workspace %q requires its approved profile and site-owned images" $owner) -}}
-{{- end -}}
-{{- $slots := required "approved profile requires its workspace slots" (dig $profile "slots" dict $site.profiles) | deepCopy -}}
+{{- $profileConfig := required (printf "OpenShell profile %q is undefined" $profile) (index ($site.profiles | default dict) $profile) -}}
+{{- $slots := required "workspace profile requires its slots" $profileConfig.slots | deepCopy -}}
 {{- $storage := $site.storage | default dict -}}
 {{- $trust := dict -}}
-{{- $issuer := required "site OIDC issuer required" $site.oidc.issuer -}}
+{{- $issuer := dig "oidc" "issuer" "" $site | default (printf "https://openshell-keycloak-ingress-saw-keycloak.apps.%s/realms/openshell" $root.Values.global.clusterDomain) -}}
 {{- if not (hasPrefix "https://" $issuer) -}}{{ fail "the OIDC issuer must use HTTPS" }}{{- end -}}
 {{- $ownerResolver := dict "issuer" $issuer "namespace" $root.Values.ownerResolution.resolverNamespace
       "serviceAccount" $root.Values.ownerResolution.resolverServiceAccount -}}
 {{- if $site.oidc.external -}}
-{{- if or (eq $approval.intake "portal") (not (regexMatch "^[A-Za-z0-9._:@/-]{1,255}$" ($user.ownerSubject | default ""))) -}}
+{{- if not (regexMatch "^[A-Za-z0-9._:@/-]{1,255}$" ($user.ownerSubject | default "")) -}}
 {{- fail "an external issuer requires the platform-verified subject for a Git owner" -}}
 {{- end -}}
 {{- $_ := set $ownerResolver "externalSubject" $user.ownerSubject -}}
@@ -58,29 +57,20 @@
 {{- $gateway := printf "%s-gateway" $ns -}}
 {{- $bom := printf "%s-bom" $ns -}}
 {{- $argo := include "saw-users.argoNamespace" $root -}}
-{{- $scope := dict "root" $root "user" $user -}}
 {{- $labels := dict "openshell.pattern/owner" $owner "saw.redhat.com/workspace-backend" "upstream"
-      "saw.redhat.com/workspace-intake" $approval.intake -}}
+      "saw.redhat.com/workspace-intake" (.intake | default "git") "saw.redhat.com/workspace-mode" $mode -}}
+{{- if eq .intake "portal" -}}{{- $_ := set $labels "saw.redhat.com/portal" "true" -}}{{- end -}}
 {{- $prune := ternary $user.pruneOnRemove true (hasKey $user "pruneOnRemove") -}}
-{{- $claimName := printf "saw-claim-%s" $owner -}}
-{{- $result := list -}}
-{{- if eq $approval.intake "git" -}}
-{{- $claim := dict "apiVersion" "v1" "kind" "ConfigMap" "immutable" true "metadata" (dict
-      "namespace" $argo "name" $claimName "labels" $labels "annotations" (dict
-      "argocd.argoproj.io/sync-wave" "-10" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"
-      "saw.redhat.com/prune-on-remove" (toString $prune)))
-      "data" (dict "owner" $owner "mode" $mode "backend" "upstream" "intake" $approval.intake) -}}
-{{- $result = append $result $claim -}}
-{{- end -}}
 {{- $namespaceLabels := merge (dict "pod-security.kubernetes.io/enforce" "restricted"
       "saw.redhat.com/runtime-owner" $ns "argocd.argoproj.io/managed-by" $argo) $labels -}}
-{{- $nsAnnotations := dict "argocd.argoproj.io/sync-wave" "-8" "saw.redhat.com/workspace-claim" $claimName
-      "argocd.argoproj.io/sync-options" "Prune=false,Delete=false" -}}
+{{- $nsAnnotations := dict "argocd.argoproj.io/sync-wave" "-8" "argocd.argoproj.io/sync-options"
+      (ternary "PruneLast=true" "Prune=false,Delete=false" $prune) -}}
 {{- $namespace := dict "apiVersion" "v1" "kind" "Namespace" "metadata" (dict
       "name" $ns "labels" $namespaceLabels "annotations" $nsAnnotations) -}}
+{{- $supportAnnotations := dict "argocd.argoproj.io/sync-wave" "-7"
+      "argocd.argoproj.io/sync-options" (ternary "PruneLast=true" "Prune=false,Delete=false" $prune) -}}
 {{- $deny := dict "apiVersion" "networking.k8s.io/v1" "kind" "NetworkPolicy" "metadata" (dict
-      "name" "saw-intake-deny" "namespace" $ns "annotations" (dict "argocd.argoproj.io/sync-wave" "-7"
-      "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"))
+      "name" "saw-intake-deny" "namespace" $ns "annotations" $supportAnnotations "labels" $labels)
       "spec" (dict "podSelector" dict "policyTypes" (list "Ingress" "Egress") "ingress" list "egress" list) -}}
 {{- $state := $user.desiredState | default "Running" -}}
 {{- if not (has $state (list "Running" "Stopped")) -}}{{ fail "desiredState must be Running or Stopped" }}{{- end -}}
@@ -89,14 +79,7 @@
 {{- with $user.restartGeneration -}}{{ $_ := set $desiredRequest "restartGeneration" . -}}{{- end -}}
 {{- $desired := dict "apiVersion" "v1" "kind" "ConfigMap" "metadata" (dict "name" "saw-workspace-desired"
       "namespace" $ns "labels" (merge (dict "saw.redhat.com/runtime-owner" $ns) $labels)
-      "annotations" (dict "argocd.argoproj.io/sync-wave" "-7" "saw.redhat.com/workspace-claim" $claimName
-      "argocd.argoproj.io/sync-options" "Prune=false,Delete=false")) "data" (dict "workspace.json"
-      ($desiredRequest | toJson)) -}}
-{{- $retirementBinding := dict "apiVersion" "rbac.authorization.k8s.io/v1" "kind" "RoleBinding" "metadata" (dict
-      "name" "workspace-retirement" "namespace" $ns "annotations" (dict
-      "argocd.argoproj.io/sync-wave" "-7" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"))
-      "roleRef" (dict "apiGroup" "rbac.authorization.k8s.io" "kind" "ClusterRole" "name" "saw-upstream-workspace-retirement")
-      "subjects" (list (dict "kind" "ServiceAccount" "name" "saw-upstream-retirement" "namespace" $argo)) -}}
+      "annotations" $supportAnnotations) "data" (dict "workspace.json" ($desiredRequest | toJson)) -}}
 {{- $gatewayValues := $root.Files.Get "files/upstream-openshell-values.yaml" | fromYaml -}}
 {{- $_ := set $gatewayValues "fullnameOverride" $gateway -}}
 {{- $_ := set $gatewayValues.serviceAccount "name" $gateway -}}
@@ -240,7 +223,7 @@
       "credentialBindings" $credentialBindings -}}
 {{- if eq $mode "kata" -}}
 {{- if not (regexMatch "^[0-9a-f]{64}$" (default "" $site.kataRuntimeClassDigest)) -}}
-{{- fail "upstream Kata requires an approved RuntimeClass digest" -}}
+{{- fail "Kata requires a digest matching the site's saw-kata RuntimeClass placement" -}}
 {{- end -}}
 {{- $_ := set $compiler "workloadRuntimeClassDigest" $site.kataRuntimeClassDigest -}}
 {{- end -}}
@@ -248,7 +231,7 @@
       "vaultPrefix" $prefix "secretStore" ($site.secretStore | default "vault-backend") -}}
 {{- with $storage.workspaceClass -}}{{ $_ := set $workspace "storageClass" . -}}{{- end -}}
 {{- with $storage.sharedClass -}}{{ $_ := set $workspace "sharedStorageClass" . -}}{{- end -}}
-{{- with (index $site.profiles $profile).customInferenceURL -}}
+{{- with $profileConfig.customInferenceURL -}}
 {{- $_ := set $workspace "customInferenceURL" . -}}
 {{- $_ := set $compiler "customInferenceURL" . -}}
 {{- end -}}
@@ -333,12 +316,14 @@
       "path" "." "helm" (dict "releaseName" $gateway "valuesObject" $gatewayValues))
       $bom (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-bom"
       "release" $bom "values" $bomValues) | fromJson) -}}
-{{- $result = concat $result (list $namespace $deny $desired $retirementBinding) -}}
+{{- $result := list $namespace $deny $desired -}}
 {{- range $name := list $ns $gateway $bom -}}
 {{- $meta := dict "name" $name "namespace" $argo "labels" $labels "annotations" (dict
-      "argocd.argoproj.io/sync-wave" "0" "argocd.argoproj.io/sync-options" "Prune=false,Delete=false" "saw.redhat.com/workspace-claim" $claimName) -}}
+      "argocd.argoproj.io/sync-wave" "0") -}}
+{{- if $prune -}}
 {{- $_ := set $meta "finalizers" (list "resources-finalizer.argocd.argoproj.io") -}}
-{{- $spec := dict "project" $root.Values.upstreamWorkspaces.project "destination" (dict "name" $root.Values.argo.destinationName "namespace" $ns)
+{{- end -}}
+{{- $spec := dict "project" $site.project "destination" (dict "name" $root.Values.argo.destinationName "namespace" $ns)
       "syncPolicy" (dict "automated" (dict "selfHeal" true "prune" true)
       "syncOptions" (list "ServerSideApply=true") "retry" (dict "limit" $root.Values.argo.retryLimit)) -}}
 {{- if eq $name $ns -}}

@@ -4,12 +4,12 @@
 {{- end -}}
 {{/* A two-relay workspace can take 20 one-minute worker passes before API or reconciliation delays. */}}
 {{- define "openshell-rhdh.workspaceRemovalBudget" -}}
-{{- $minutes := ternary 40 20 (eq (include "openshell-rhdh.namedPortalConfigured" .) "true") -}}
+{{- $minutes := ternary 40 20 (eq (include "openshell-rhdh.directWorkspaces" .) "true") -}}
 {{- dict "waitSeconds" (printf "%d" (mul $minutes 60)) "taskMinutes" (add $minutes 2) | toJson -}}
 {{- end -}}
 {{- define "openshell-rhdh.deleteTemplate" -}}
 {{- $template := .root.Files.Get .path | fromYaml -}}
-{{- include "openshell-rhdh.namedVersionStep" (dict "root" .root "template" $template) -}}
+{{- include "openshell-rhdh.workspaceVersionStep" (dict "root" .root "template" $template) -}}
 {{- $budget := include "openshell-rhdh.workspaceRemovalBudget" .root | fromJson -}}
 {{- range $step := $template.spec.steps -}}
 {{- if eq $step.id "task-argo-cd-removes" -}}

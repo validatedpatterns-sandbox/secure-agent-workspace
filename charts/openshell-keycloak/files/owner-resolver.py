@@ -176,6 +176,7 @@ def named_binding(current, namespace_meta, lookup, issuer):
     previous = current.get("data") or {}
     namespace_uid = namespace_meta["uid"]
     explicit = annotations.get("saw.redhat.com/verified-external-subject")
+    expected_subject = annotations.get("saw.redhat.com/expected-owner-subject")
     data = None
     if not expected_issuer or (previous and (previous.get("issuer") != expected_issuer
                                             or previous.get("namespaceUID") != namespace_uid)):
@@ -193,6 +194,7 @@ def named_binding(current, namespace_meta, lookup, issuer):
             status = "lookup-error"
     if status in {"resolved", "disabled"}:
         if (not isinstance(subject, str) or not SUBJECT_RE.fullmatch(subject)
+                or (expected_subject and subject != expected_subject)
                 or (previous and subject != previous.get("subject"))):
             status = "subject-mismatch"
         elif status == "resolved":

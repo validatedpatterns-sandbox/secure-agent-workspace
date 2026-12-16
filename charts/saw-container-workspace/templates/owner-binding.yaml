@@ -8,6 +8,10 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-8"
     saw.redhat.com/owner-issuer: {{ required "workspace owner issuer required" .issuer | quote }}
+    {{- with .expectedSubject }}
+    {{- if not (regexMatch "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" .) }}{{ fail "invalid expected directory subject" }}{{ end }}
+    saw.redhat.com/expected-owner-subject: {{ . | quote }}
+    {{- end }}
     {{- with .externalSubject }}
     saw.redhat.com/verified-external-subject: {{ . | quote }}
     {{- end }}

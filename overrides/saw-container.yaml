@@ -39,7 +39,12 @@ openshellWorkspace:
       # On a hosted control plane, set explicit API server network peers.
       to:
         - nodes: {matchExpressions: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]}
-    gateway: {egress: []}
+    gateway:
+      egress:
+        # Pattern Keycloak's public issuer terminates on OpenShift ingress.
+        - to:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}
+          ports: [{protocol: TCP, port: 443}]
   network:
     # Shared by supervisor policies for disjoint named workspace namespaces.
     priority: 51
@@ -58,8 +63,15 @@ openshellWorkspace:
   relay:
     keycloakNamespace: saw-keycloak
     keycloakProvisionerSecret: saw-relay-provisioner
-    # Set DNS, gateway, API and OIDC egress appropriate to the site.
-    egress: []
+    # The relay chart adds its namespace-local gateway connection.
+    egress:
+      - to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+            podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+        ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}, {protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}]
+      - to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}
+        ports: [{protocol: TCP, port: 443}]
   profiles:
     data-science:
       slots:
@@ -81,29 +93,3 @@ openshellWorkspace:
           base: notebook
           ui: true
           image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
-
-containerDefaults:
-  # OpenClaw with /sandbox searchable by OpenShift namespace UIDs, published by
-  # .github/workflows/build-openclaw-image.yml. OpenClaw 2026.11.8 on the AIPCC
-  # runtime; the multi-arch digest matches the shared notebook BOM.
-  # Disconnected clusters can build it in-cluster (make container-notebook-image).
-  profileImageOverrides:
-    data-science:
-      notebook: "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686"
-    custom-inference:
-      notebook: "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686"
-  automaticEnrollment:
-    # Production: false and false, to review each workspace before it starts
-    # (see the top of this file).
-    enabled: true
-    autoApprove: true
-    # The saw-kubernetes-runtime image, pinned by digest and pullable
-    # anonymously from inside the cluster (make saw-init checks this).
-    # Multi-arch CI build with private OpenClaw temporary storage and gateway logs
-    # (tag sha-db481d735f6c3cf31abb159b903c14a8271f18f8; includes the
-    # 600s session-CA trust wait, 0c5a6a30).
-    image: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:92d544376246a011b3bc71a13b9f317ccc984484dbfa2f43a59e617ee2276421
-    buildNamespace: saw-component-builds
-    relay:
-      keycloakNamespace: saw-keycloak
-      keycloakProvisionerSecret: saw-relay-provisioner

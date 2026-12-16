@@ -1,0 +1,52 @@
+{{- /* One site-wide render per profile and deployment mode. Only the dedicated
+writer fills in the authenticated owner and checked desired state. */ -}}
+{{- define "openshell-rhdh.workspaceTemplates" -}}
+{{- $chart := .Files.Get "files/workspace-chart-defaults.yaml" | fromYaml -}}
+{{- $site := mergeOverwrite $chart.openshellWorkspace (.Values.openshellWorkspace | default dict | deepCopy) -}}
+{{- if and $site.profiles (not (dig "confidential" "enabled" false .Values.global)) -}}
+{{- $siteOidc := merge $site.oidc (dict "issuer" (include "openshell-rhdh.issuer" .)) -}}
+{{- $_ := set $site "oidc" $siteOidc -}}
+{{- $global := mergeOverwrite (deepCopy .Values.global) (dict "vpArgoNamespace" (include "openshell-rhdh.argoNamespace" .)) -}}
+{{- $config := dict "argo" $chart.argo "defaults" $chart.defaults "global" $global "openshellWorkspace" $site
+      "ownerResolution" $chart.ownerResolution -}}
+{{- $root := dict "Values" $config "Files" .Files -}}
+{{- $owner := "sawprototypeowner" -}}
+{{- $prefix := printf "%s/data/%s" .Values.vault.kvMount .Values.vault.prefixBase -}}
+{{- $catalog := (.Files.Get "files/profile-catalog.json" | fromJson).profiles -}}
+{{- $templates := dict -}}
+  {{- range $mode := .Values.portal.deploymentModes }}
+  {{- if has $mode (list "container" "kata") }}
+  {{- range $profile, $profileConfig := $site.profiles }}
+  {{- $fields := index $catalog $profile }}
+  {{- $user := dict "name" $owner "profiles" (list $profile)
+        "values" (dict "deployment" (dict "mode" $mode))
+        "vaultPrefix" $prefix
+        "webSearch" (dict "enabled" (not (hasKey $fields "dedicatedEndpointSecrets"))) }}
+  {{- $docs := include "saw-users.upstreamResources" (dict "root" $root "user" $user "intake" "portal") | fromJsonArray }}
+  {{- $_ := set $templates (printf "%s-%s.json" $mode $profile) (dict "resources" $docs
+        "slots" (keys $profileConfig.slots | sortAlpha) "issuer" $site.oidc.issuer
+        "customInferenceURL" ($profileConfig.customInferenceURL | default "") | toJson) }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+{{- $templates | toJson -}}
+{{- else -}}
+{}
+{{- end -}}
+{{- end -}}
+
+{{- define "openshell-rhdh.workspaceTemplateName" -}}
+{{- printf "saw-openshell-workspace-templates-%s" (include "openshell-rhdh.workspaceTemplates" . | sha256sum | trunc 12) -}}
+{{- end -}}
+
+{{- if include "openshell-rhdh.directWorkspaces" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "openshell-rhdh.workspaceTemplateName" . }}
+  namespace: {{ .Values.rhdh.namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-2", argocd.argoproj.io/sync-options: PruneLast=true}
+immutable: true
+data:
+{{ include "openshell-rhdh.workspaceTemplates" . | fromJson | toYaml | indent 2 }}
+{{- end }}

@@ -180,6 +180,25 @@ def test_named_owner_binding_never_replaces_existing_subject():
     }}}
 
 
+@pytest.mark.parametrize("replacement", [False, True])
+def test_workspace_first_binding_requires_the_authenticated_directory_subject(replacement):
+    issuer = "https://sso.test/realms/openshell"
+    subject = "12345678-abcd-abcd-abcd-0123456789ab"
+    current = {"metadata": {"resourceVersion": "12", "annotations": {
+        "saw.redhat.com/owner-issuer": issuer,
+        "saw.redhat.com/expected-owner-subject": subject,
+    }}}
+    namespace = {"uid": "namespace-uid", "name": "saw-alice"}
+    live = "b" * 36 if replacement else subject
+    patch = resolver.named_binding(current, namespace, lambda owner: (live, "resolved"), issuer)
+    status = patch["metadata"]["annotations"]["saw.redhat.com/owner-resolution"]
+    if replacement:
+        assert status == "subject-mismatch" and "data" not in patch
+    else:
+        assert status == "resolved"
+        assert patch["data"] == {"issuer": issuer, "subject": subject, "namespaceUID": "namespace-uid"}
+
+
 @pytest.mark.parametrize(("users", "expected"), [
     ([{"username": "alice", "enabled": False, "id": "verified-subject"}], "disabled"),
     ([], "unknown"),

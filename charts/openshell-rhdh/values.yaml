@@ -98,27 +98,21 @@ rhdh:
 portal:
   # Owner-visible catalog links for independently GitOps-managed workspaces.
   linkedWorkspaces: []
-  # Administrator-owned request allowlist. Kata appears only for owners with a
-  # reviewed RuntimeClass and an approved profile. Existing workspace mode is immutable.
-  deploymentModes: [vm, kata]
-  containerSites: {} # Administrator-owned, keyed by login; empty denies all container requests.
-  # Use an existing Secret in portal.namespace for owner approvals that must
-  # stay out of Git. Its container-sites.json key has the same JSON shape as
-  # containerSites. When set, the form shows enabled modes and profiles; the
-  # provisioner still checks the exact owner and profile against the Secret.
-  containerSitesSecretName: ""
+  # The form offers these modes with the shared OpenShell site profiles.
+  # Existing workspace mode is immutable.
+  deploymentModes: [vm, container, kata]
   namespace: saw-portal
   provisionerServiceAccount: saw-portal-provisioner
   # Python 3 with the standard library is all portal.py needs.
   image: registry.access.redhat.com/ubi9/python-311:latest
   # Cold agent images on nested clusters may exceed the default. The portal
   # still requires every expected UI route; this never marks a timeout Ready.
-  # Container registration also uses this budget (at least 10 minutes) to wait for its reviewed intent.
+  # Container and Kata startup also uses this budget (at least 10 minutes).
   # Applies to newly created PipelineRuns, not a run already in progress.
   sandboxReadyTimeoutMinutes: 30
   # A portal workspace is deleted with its VM when it is removed.
   pruneOnRemove: true
-  # Delete removes legacy registrations' keys and claim-owned named workspace versions.
+  # Delete removes VM generations and the OpenShell workspace’s own Vault versions.
   deleteVaultSecrets: true
   # Administrators: they may create or delete a workspace for another user
   # (the "... for a user" templates). Keycloak user names. Everyone else acts
@@ -199,10 +193,5 @@ global:
   clusterDomain: example.com
   pattern: secure-agent-workspace
   vpArgoNamespace: vp-gitops
-upstreamWorkspaces:
-  enabled: false
-  owners: {}
-  project: saw-upstream
-  portalNamespace: saw-portal
-  portalAcceptNew: true
-  site: {}
+# Shared by the Git and Portal workspace paths through overrides/saw-container.yaml.
+openshellWorkspace: {}

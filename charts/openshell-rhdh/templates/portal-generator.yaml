@@ -51,7 +51,6 @@ spec:
               value: {{ $ns }}
             - name: PORT
               value: {{ $port | quote }}
-            {{- include "openshell-rhdh.containerSitesEnv" . | nindent 12 }}
             - name: SAW_PORTAL_ADMIN_SUBJECTS
               value: {{ .Values.portal.adminSubjects | default dict | toJson | quote }}
             - name: SAW_DEPLOYMENT_MODES
@@ -73,7 +72,7 @@ spec:
               value: {{ include "openshell-rhdh.url" . }}
             - name: ARGO_NAMESPACE
               value: {{ include "openshell-rhdh.argoNamespace" . }}
-            {{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.namedPortalConfigured" .) "true") }}
+            {{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.directWorkspaces" .) "true") }}
             # The realm's users (members of usersGroup), for the group of
             # users without a workspace (RBAC: who sees the create action).
             - name: KEYCLOAK_URL
@@ -112,7 +111,7 @@ spec:
             - name: saw-ca
               mountPath: /opt/saw-ca
               readOnly: true
-            {{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.namedPortalConfigured" .) "true") }}
+            {{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.directWorkspaces" .) "true") }}
             - name: keycloak
               mountPath: /etc/saw-keycloak
               readOnly: true
@@ -133,7 +132,7 @@ spec:
           secret:
             secretName: saw-workspaces-generator
         {{- include "openshell-rhdh.caVolumes" . | nindent 8 }}
-        {{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.namedPortalConfigured" .) "true") }}
+        {{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.directWorkspaces" .) "true") }}
         - name: keycloak
           secret:
             secretName: saw-generator-keycloak
@@ -183,7 +182,7 @@ spec:
         - protocol: TCP
           port: {{ $port }}
 {{- end }}
-{{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.namedPortalConfigured" .) "true") }}
+{{- if or .Values.rhdh.rbac.enabled (eq (include "openshell-rhdh.directWorkspaces" .) "true") }}
 ---
 # The rhdh client's secret (from Vault, as rhdh-oidc): the generator reads the
 # realm's users with its service account (view-users, query-groups).

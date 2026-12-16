@@ -778,10 +778,23 @@ Container and Kata workspaces use these defaults.
 | Agent | `500m` | `2` | `1Gi` | `4Gi` |
 | OpenShell bootstrap init container and supervisor | `100m` | `1` | `128Mi` | `1Gi` |
 
-Set `automaticEnrollment.resources.requests` and
-`automaticEnrollment.resources.limits` in the operator's site values before
-enrollment. Enrollment publishes these settings for each agent. If you write
-bindings by hand, set both `resources.limits.cpu` and
+To override the agent defaults, add these settings to the operator's site
+values before enrollment. This example requests `600m` CPU and sets a `3Gi`
+memory limit.
+
+```yaml
+automaticEnrollment:
+  resources:
+    requests:
+      cpu: 600m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 3Gi
+```
+
+Enrollment publishes these settings for each agent. If you write bindings by
+hand, set both `resources.limits.cpu` and
 `resources.limits.memory` in each sandbox binding. You can also set requests
 and `ephemeral-storage` limits. The compiler passes the configured values
 through, and Kubernetes validates requests against limits at Pod admission.

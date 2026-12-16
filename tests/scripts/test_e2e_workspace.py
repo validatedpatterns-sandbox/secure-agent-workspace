@@ -1,6 +1,5 @@
 """Exercise both live workspace transports with fake cluster services."""
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,9 +11,18 @@ from test_host_exec_canary import runtime  # noqa: F401
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("mode,sandbox", [("vm", "openclaw"), ("container", "nemoclaw")])
-@pytest.mark.parametrize("result", ["refuse", "auth"])
-def test_workspace_runs_shared_canary(runtime, monkeypatch, mode, sandbox, result):
+@pytest.mark.parametrize("mode,sandbox,result,collector_state", [
+    ("vm", "openclaw", "refuse", "ready"),
+    ("vm", "openclaw", "auth", "ready"),
+    ("container", "nemoclaw", "refuse", "ready"),
+    ("container", "nemoclaw", "auth", "ready"),
+    ("container", "nemoclaw", "refuse", "unauthorized"),
+    ("container", "nemoclaw", "refuse", "invalid"),
+    ("container", "nemoclaw", "refuse", "unready"),
+])
+def test_workspace_runs_shared_canary(
+    runtime, monkeypatch, mode, sandbox, result, collector_state,  # noqa: F811
+):
     bin_dir = runtime.parent / "bin"
     service = bin_dir / "oc"
     service.write_text(f"#!{sys.executable}\n" + r'''
@@ -49,7 +57,22 @@ elif args[:2] == ["get", "vmi"]:
 elif args[:2] == ["get", "sandboxes.agents.x-k8s.io"]:
     print("test-sandbox")
 elif args[:2] == ["get", "pods"]:
-    print("workload" if any("boundary-role=workload" in s for s in args) else "supervisor")
+    if "--field-selector=status.phase=Running" in args:
+        state = os.environ["TEST_COLLECTOR_STATE"]
+        if state == "unauthorized":
+            print("collector listing unauthorized", file=sys.stderr)
+            sys.exit(13)
+        if state == "invalid":
+            print("invalid collector listing")
+        else:
+            pods = [{"metadata": {"name": "collector-unready"},
+                     "status": {"conditions": [{"type": "Ready", "status": "False"}]}}]
+            if state == "ready":
+                pods.append({"metadata": {"name": "collector-ready"},
+                             "status": {"conditions": [{"type": "Ready", "status": "True"}]}})
+            print(json.dumps({"items": pods}))
+    else:
+        print("workload" if any("boundary-role=workload" in s for s in args) else "supervisor")
 elif args[:2] == ["get", "pod"]:
     print("True")
 else:
@@ -62,6 +85,7 @@ else:
     monkeypatch.setenv("TEST_HOME", str(runtime))
     monkeypatch.setenv("TEST_MODE", result)
     monkeypatch.setenv("TEST_SANDBOX", sandbox)
+    monkeypatch.setenv("TEST_COLLECTOR_STATE", collector_state)
     monkeypatch.setenv("PYTHON", sys.executable)
     # CI does not install uv. The interpreter override must be sufficient.
     uv = bin_dir / "uv"
@@ -71,7 +95,7 @@ else:
         ["bash", str(ROOT / "scripts/e2e-workspace.sh"), "--mode", mode,
          "--user", "alice", "--workspace", "qa", "--sandbox", sandbox],
         cwd=ROOT, capture_output=True, text=True, timeout=40)
-    assert (done.returncode == 0) is (result == "refuse"), done.stdout + done.stderr
+    assert (done.returncode == 0) is (result == "refuse" and collector_state == "ready"), done.stdout + done.stderr
     assert "W7 host-executed automations" in done.stdout
     calls = [json.loads(s) for s in (runtime.parent / "calls").read_text().splitlines()]
     assert len([a for a in calls if a[:2] == ["automations", "create"]]) == 1
@@ -85,3 +109,12 @@ else:
         assert any(a[1:3] == ["get", "sandboxes.agents.x-k8s.io"] and f"qa--{sandbox}" in a
                    for a in transport)
         assert any(a[0] == "oc" and "exec" in a and "agent" in a for a in transport)
+        logs = [a for a in transport if a[1:2] == ["logs"]]
+        if collector_state == "ready":
+            assert len(logs) == 1 and "collector-ready" in logs[0]
+            assert "collector-unready" not in logs[0]
+        else:
+            assert not logs
+            assert {"unauthorized": "could not list OCSF collector Pods",
+                    "invalid": "could not parse OCSF collector Pods",
+                    "unready": "no Ready OCSF collector Pod"}[collector_state] in done.stdout

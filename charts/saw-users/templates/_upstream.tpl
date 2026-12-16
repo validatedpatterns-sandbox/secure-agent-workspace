@@ -24,6 +24,9 @@
 {{- $approval := .approval -}}
 {{- $site := required "upstream workspaces require a shared site approval" $root.Values.upstreamWorkspaces.site -}}
 {{- $mode := $approval.mode -}}
+{{- if or (eq (include "saw-users.governanceEngine" (dict "root" $root "user" $user)) "apf") (dig "apf" "enabled" false $user) -}}
+{{- fail "APF is supported only for VM workspaces with the current gateway image. Container and Kata APF require an APF gateway image that authorizes the reconciler's mTLS operator" -}}
+{{- end -}}
 {{- $profile := required "upstream workspace requires an approved profile" $approval.profile -}}
 {{- if or (not (has $mode (list "container" "kata"))) (not (has $approval.intake (list "git" "portal"))) -}}
 {{- fail (printf "workspace %q requires an approved Container or Kata intake" $owner) -}}

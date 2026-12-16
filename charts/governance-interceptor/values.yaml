@@ -40,7 +40,7 @@ sawNamespaceLabel:
 # This enables network reachability, not policy or driver-config authorization.
 kubernetesGateways: []
 
-# A separate release per VM workspace. These three artifacts are built
+# A separate release per workspace. These three artifacts are built
 # from NVIDIA/agent-policy-fabric at 5bc7544054b2f23c9fce9c477b2f2bef4d61a18f.
 apf:
   chart:
@@ -55,6 +55,7 @@ apf:
       name: vault-backend
       kind: ClusterSecretStore
   workspace: ""
+  runtimeMode: vm
   bundleConfigMap: governance-apf-bundle
   trustConfigMap: governance-apf-trust
   # Bump after replacing externally managed runtime inputs (never use secret
@@ -76,8 +77,7 @@ apf:
           enabled: true
           port: 9099
           tlsSecret: saw-apf-egress
-      extraArgs:
-        - --openshell-compute-driver=podman
+      extraArgs: []
     policyService:
       image:
         registry: ghcr.io

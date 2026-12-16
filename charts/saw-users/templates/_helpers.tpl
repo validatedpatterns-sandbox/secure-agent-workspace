@@ -171,13 +171,13 @@ user's `values` on top. Nested maps merge; the user's keys win.
 {{- $base = mergeOverwrite $base $overlay -}}
 {{- $apf := $user.apf | default dict -}}
 {{- $governance := index $base "governance" | default dict -}}
-{{- if eq ($governance.engine | default "interceptor") "apf" -}}
-{{- fail "select VM APF with the user's apf.enabled and apf.enforce fields" -}}
-{{- end -}}
-{{- if $apf.enforce -}}
+{{- if eq (include "saw-users.governanceEngine" .) "apf" -}}
+{{- $ca := (dig "apf" "caBundle" "" $governance) | default $apf.caBundle -}}
 {{- $_ := set $governance "engine" "apf" -}}
-{{- $_ := set $governance "apf" (dict "caBundle" (required "VM APF requires apf.caBundle" $apf.caBundle)) -}}
+{{- $_ := set $governance "apf" (dict "caBundle" (required "VM APF requires governance.apf.caBundle" $ca)) -}}
 {{- $_ := set $base "governance" $governance -}}
+{{- else if hasKey $governance "engine" -}}
+{{- $_ := set $governance "engine" "interceptor" -}}
 {{- end -}}
 {{- $proxy := index $base "credentialProxy" | default dict -}}
 {{- $_ := set $proxy "enabled" (eq (include "saw-users.credentialProxyEnabled" .) "true") -}}

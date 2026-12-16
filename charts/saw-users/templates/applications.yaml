@@ -2,11 +2,12 @@
 {{- range $user := .Values.users | default list }}
 {{- $container := has (dig "deployment" "mode" "vm" ($user.values | default dict)) (list "container" "kata") }}
 {{- $apf := $user.apf | default dict }}
-{{- if and $container (or $apf.enabled $apf.enforce) }}{{ fail "APF is supported only for VM workspaces" }}{{ end }}
+{{- $engine := include "saw-users.governanceEngine" (dict "root" $ "user" $user) -}}
+{{- if and $container (or $apf.enabled (eq $engine "apf")) }}{{ fail "APF is supported only for VM workspaces with the current gateway image. Container and Kata APF require an APF gateway image that authorizes the reconciler's mTLS operator" }}{{ end }}
 {{- if and $apf.enforce (not $apf.enabled) }}{{ fail "APF enforcement needs apf.enabled first" }}{{ end }}
 {{- if and (not (hasKey $.Values.upstreamWorkspaces.owners $user.name)) (not (include "saw-users.awaitingOwner" (dict "root" $ "user" $user))) (not (and $.Values.projection.enabled $container)) }}
 {{- if $container }}{{- $user = include "saw-users.containerUser" (dict "root" $ "user" $user) | fromJson }}{{- end }}
-{{- if and (not $container) $apf.enabled }}
+{{- if and (not $container) (or $apf.enabled (eq $engine "apf")) }}
 {{- $apfValues := dict "workspace" $user.name "runtimeRevision" ($apf.runtimeRevision | default "1") }}
 {{- $argo := dict "namespace" (include "saw-users.argoNamespace" $) "project" $.Values.argo.project "destinationName" $.Values.argo.destinationName }}
 ---

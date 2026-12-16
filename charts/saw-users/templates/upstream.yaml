@@ -8,7 +8,7 @@
 {{- $apfApplications := dict -}}
 {{- range .Values.users -}}
 {{- $_ := set $users .name . -}}
-{{- if and (dig "enabled" false (.apf | default dict)) (not (hasKey $inventory.owners .name))
+{{- if and (or (dig "enabled" false (.apf | default dict)) (eq (include "saw-users.governanceEngine" (dict "root" $ "user" .)) "apf")) (not (hasKey $inventory.owners .name))
     (eq (dig "deployment" "mode" "vm" (.values | default dict)) "vm") -}}
 {{- $_ := set $apfApplications (printf "%s-apf" .name) true -}}
 {{- end -}}

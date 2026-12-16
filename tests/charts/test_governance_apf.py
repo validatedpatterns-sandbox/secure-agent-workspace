@@ -15,6 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 GOV_CHART = ROOT / "charts" / "governance-interceptor"
 SAW_CHART = ROOT / "charts" / "openshell-saw"
+USERS_CHART = ROOT / "charts" / "saw-users"
 HELM = shutil.which("helm")
 
 pytestmark = pytest.mark.skipif(not HELM, reason="helm is not installed")
@@ -115,6 +116,7 @@ def test_apf_workspace_has_pinned_chart_tls_and_separate_secrets(apf_chart):
     assert gateway["openshell"]["admission"]["tlsSecret"] == "saw-apf-admission"
     assert gateway["openshell"]["egress"]["tlsSecret"] == "saw-apf-egress"
     assert gateway["openshell"]["egress"]["enabled"]
+    assert gateway["extraArgs"] == ["--openshell-compute-driver=podman"]
     assert values["persistence"]["state"]["retain"]
     assert values["persistence"]["audit"]["enabled"]
     assert values["networkPolicy"]["admissionFrom"] == values["networkPolicy"]["egressFrom"]
@@ -127,6 +129,49 @@ def test_apf_workspace_has_pinned_chart_tls_and_separate_secrets(apf_chart):
         "secret/data/hub/saw-alice/apf-runtime"
     }
     assert ("Deployment", "governance-interceptor") not in rendered
+
+
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_apf_workspace_values_fence_kubernetes_gateway_and_supervisor_peers(apf_chart, mode):
+    rendered = render_apf(apf_chart, "--set", f"apf.runtimeMode={mode}")
+    values = rendered[("Application", "saw-alice-apf-runtime")]["spec"]["source"]["helm"]["valuesObject"]
+    assert values["policyGateway"]["extraArgs"] == ["--openshell-compute-driver=kubernetes"]
+    gateway = {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "openshell",
+                                            "app.kubernetes.io/instance": "saw-alice-gateway"}}}
+    supervisor = {"podSelector": {"matchLabels": {"openshell.ai/boundary-role": "supervisor",
+                                               "openshell.ai/gateway-id": "saw-alice-gateway"}}}
+    assert values["networkPolicy"] == {"enabled": True, "admissionFrom": [gateway],
+                                       "egressFrom": [gateway, supervisor]}
+
+
+def test_apf_compute_driver_cannot_override_runtime_mode(apf_chart):
+    result = template(apf_chart, "--set", "engine=apf", "--set", "apf.workspace=alice",
+                      "--set", "apf.runtimeMode=kata", "--set",
+                      "apf.values.policyGateway.extraArgs[0]=--openshell-compute-driver=podman",
+                      namespace="saw-alice")
+    assert result.returncode != 0
+    assert "compute driver comes from the workspace runtime" in result.stderr
+
+
+def test_vm_user_selects_apf_through_governance_engine():
+    result = template(USERS_CHART, "--set", "users[0].name=alice", "--set", "users[1].name=bob",
+                      "--set", "users[0].values.governance.engine=apf", "--set-string",
+                      "users[0].values.governance.apf.caBundle=public-ca")
+    assert result.returncode == 0, result.stderr
+    apps = {doc["metadata"]["name"]: doc for doc in yaml.safe_load_all(result.stdout)
+            if doc and doc["kind"] == "Application"}
+    assert "saw-alice-apf" in apps and "saw-bob-apf" not in apps
+    parameters = yaml.safe_load(apps["saw-alice"]["spec"]["source"]["helm"]["values"])
+    assert parameters["governance"] == {"engine": "apf", "apf": {"caBundle": "public-ca"}}
+
+
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_kubernetes_user_cannot_select_apf_with_the_current_gateway_image(mode):
+    result = template(USERS_CHART, "-f", str(ROOT / "overrides/saw-container.yaml"),
+                      "--set", "users[0].name=alice", "--set", f"users[0].values.deployment.mode={mode}",
+                      "--set", "users[0].values.governance.engine=apf")
+    assert result.returncode != 0
+    assert "APF require an APF gateway image" in result.stderr
 
 
 def test_apf_workspace_rejects_another_namespace_or_vault_path(apf_chart):

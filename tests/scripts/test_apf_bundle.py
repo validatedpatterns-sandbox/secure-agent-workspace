@@ -138,7 +138,7 @@ def test_translation_keeps_what_openshell_needs(work):
 
 
 def test_the_policy_carries_the_agent_driver_config_rules(work):
-    """Only the installer's two exact agent mount combinations are admitted."""
+    """The default policy keeps the two existing VM mount combinations."""
     policy = yaml.safe_load(work.members()["sandbox/default-policy.yaml"])
     rule = policy["spec"]["driver_config"]
     assert rule == {
@@ -160,6 +160,28 @@ def test_the_policy_carries_the_agent_driver_config_rules(work):
                   "target": "/sandbox/.saw/audit", "read_only": False}]},
         ],
     }
+
+
+def test_kubernetes_bundle_adds_the_operator_pvc_rules_without_changing_vm_rules(work):
+    work.cmd_build(Args())
+    original = yaml.safe_load(members(work)["sandbox/default-policy.yaml"])["spec"]["driver_config"]
+    assert work.verify() == []
+    work.cmd_build(Args(include_kubernetes=True))
+    policy = yaml.safe_load(members(work)["sandbox/default-policy.yaml"])["spec"]["driver_config"]
+    assert policy["deny_templates"]
+    *vm, kubernetes = policy["allowed"]
+    assert vm == original["allowed"]
+    assert kubernetes == {
+        "require_role": "saw:gateway-operator", "drivers": ["kubernetes"], "max_mounts": 5,
+        "mounts": [
+            {"type": "volume", "source_prefix": "workspace-", "target": "/sandbox/workspace", "read_only": False},
+            {"type": "volume", "source_prefix": "saw-gate-", "target": "/sandbox/.saw/trusted", "read_only": True},
+            {"type": "volume", "source_prefix": "saw-audit-", "target": "/sandbox/.saw/audit", "read_only": False},
+            {"type": "volume", "source_prefix": "saw-gate-", "target": "/sandbox/harness", "read_only": True},
+            {"type": "volume", "source_prefix": "workspace-", "target": "/sandbox/briefing", "read_only": False},
+        ],
+    }
+    assert work.verify() == []
 
 
 GMAIL = {

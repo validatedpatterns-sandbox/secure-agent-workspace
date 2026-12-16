@@ -2,19 +2,35 @@
 import copy
 import json
 import os
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from test_saw_upstream_workspaces import ROOT, docs_from, upstream_config, workspace
-from test_saw_users_chart import helm
+from test_saw_users_chart import ROOT, docs_from, helm
 
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "kubernetes-runtime"))
 from saw_kubernetes.mounted_reconciler import MountedController
 from saw_kubernetes.compiler import digest
 from saw_kubernetes.core import shared
+from scripts.ci import check_upstream_openshell as pin
+
+pytestmark = pytest.mark.ci_external
+
+
+def workspace(name, mode="container"):
+    return {"name": name, "profiles": ["data-science"], "values": {"deployment": {"mode": mode}}}
+
+
+def workspace_values(*users):
+    site = yaml.safe_load((ROOT / "overrides/saw-container.yaml").read_text())["openshellWorkspace"]
+    site["relay"]["egress"] = [
+        {"to": [{"ipBlock": {"cidr": "192.0.2.11/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
+    ]
+    return {"global": {"clusterDomain": "pilot.test"}, "openshellWorkspace": site, "users": list(users)}
 
 
 @pytest.mark.parametrize("mode", ("container", "kata"))
@@ -23,10 +39,9 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     base = f"/api/v1/namespaces/{namespace}"
     uid = "a6351221-379b-4b5a-8fad-5fa5aef361c1"
     subject = "d4a1464a-b905-4a43-aff8-8440d2d9019c"
-    inputs = upstream_config(mode=mode)
-    site = inputs["upstreamWorkspaces"]["site"]
-    del site["profiles"]
-    site["oidc"].pop("caConfigMapName")
+    user = {**workspace("pilot", mode), "modelInputs": {"inference.model": "nvidia/initial"}}
+    inputs = workspace_values(user)
+    site = inputs["openshellWorkspace"]
     site["oidc"]["caBundle"] = "test issuer CA\n"
     site["proxy"] = {"url": "https://proxy.pilot.test:3128", "caBundle": "test proxy CA\n", "caKey": "proxy-ca.crt"}
     site["storage"] = {"gatewayClass": "gateway-data", "workspaceClass": "workspaces",
@@ -35,9 +50,8 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     if mode == "kata":
         site["kataRuntimeClassDigest"] = digest(placement)
     site["network"]["egress"][0].update(name="synthetic", to=[{"networks": ["192.0.2.10/32"]}])
-    user = {**workspace("pilot", mode), "modelInputs": {"inference.model": "nvidia/initial"}}
     overrides = tmp_path / "site.yaml"
-    overrides.write_text(yaml.safe_dump({**inputs, "users": [user]}))
+    overrides.write_text(yaml.safe_dump(inputs))
     parent = docs_from(helm("template", "saw-users", str(ROOT / "charts/saw-users"),
                             "-f", str(ROOT / "overrides/saw-container.yaml"), "-f", str(overrides)))
     apps = {d["metadata"]["name"]: d["spec"] for d in parent if d["kind"] == "Application"}
@@ -60,9 +74,12 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     assert gateway_values["upstreamProxy"]["caBundle"] == {
         "configMapName": "saw-pilot-gateway-proxy-ca", "key": "proxy-ca.crt"}
     if archive := os.environ.get("SAW_UPSTREAM_OPENSHELL_CHART"):
+        scratch = tmp_path / "upstream-chart"
+        scratch.mkdir()
+        chart = pin.stage_chart(Path(archive), scratch)
         gateway_file = tmp_path / "gateway-values.json"
         gateway_file.write_text(json.dumps(gateway_values))
-        gateway_docs = docs_from(helm("template", "saw-pilot-gateway", archive, "-n", namespace,
+        gateway_docs = docs_from(helm("template", "saw-pilot-gateway", str(chart), "-n", namespace,
                                        "-f", str(gateway_file), "--api-versions", "agents.x-k8s.io/v1beta1/Sandbox"))
         statefulset = next(doc for doc in gateway_docs if doc["kind"] == "StatefulSet")
         assert statefulset["spec"]["volumeClaimTemplates"][0]["spec"]["storageClassName"] == "gateway-data"
@@ -219,8 +236,8 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
 
 @pytest.mark.parametrize("case", ["disabled", "custom", "site-managed", "existing-rule"])
 def test_upstream_telemetry_respects_site_overrides(tmp_path, case):
-    inputs = upstream_config()
-    site = inputs["upstreamWorkspaces"]["site"]
+    inputs = workspace_values(workspace("pilot"))
+    site = inputs["openshellWorkspace"]
     endpoint = "https://collector.site-telemetry.svc:9443" if case != "disabled" else ""
     labels = {"app.kubernetes.io/name": "site-collector", "app.kubernetes.io/component": "telemetry"}
     telemetry = {"ocsfEndpoint": endpoint, "agentTraces": True}
@@ -234,7 +251,7 @@ def test_upstream_telemetry_respects_site_overrides(tmp_path, case):
         site["network"]["egress"].append(explicit)
     site["telemetry"] = telemetry
     overrides = tmp_path / "site.yaml"
-    overrides.write_text(yaml.safe_dump({**inputs, "users": [workspace("pilot")]}))
+    overrides.write_text(yaml.safe_dump(inputs))
     parent = docs_from(helm("template", "saw-users", str(ROOT / "charts/saw-users"),
                             "-f", str(ROOT / "overrides/saw-container.yaml"), "-f", str(overrides)))
     apps = {d["metadata"]["name"]: d["spec"] for d in parent if d["kind"] == "Application"}
@@ -260,24 +277,19 @@ def test_upstream_telemetry_respects_site_overrides(tmp_path, case):
         assert not {4317, 9443} & {port["port"] for rule in companion for port in rule["ports"]}
 
 
-def test_mixed_upstream_owners_share_site_priorities_with_disjoint_subjects(tmp_path):
-    inputs = upstream_config(mode="container")
-    site = inputs["upstreamWorkspaces"]["site"]
-    site["kataRuntimeClassDigest"] = "1" * 64
-    inputs["upstreamWorkspaces"]["owners"]["katapilot"] = {
-        "intake": "portal", "mode": "kata", "profile": "data-science",
-    }
+def test_container_and_kata_share_site_priorities_with_disjoint_subjects(tmp_path):
+    inputs = workspace_values(workspace("pilot"), workspace("katapilot", "kata"))
+    site = inputs["openshellWorkspace"]
     capabilities = ["--api-versions", "policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy",
                     "--api-versions", "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy"]
     source_file = tmp_path / "site.json"
-    source_file.write_text(json.dumps({**inputs, "users": [workspace("pilot")]}))
+    source_file.write_text(json.dumps(inputs))
     parent = docs_from(helm("template", "parent", str(ROOT / "charts/saw-users"), "-f", str(source_file)))
-    git_app = next(doc for doc in parent if doc["kind"] == "Application" and doc["metadata"]["name"] == "saw-pilot")
-    contract = next(doc for doc in parent if doc["metadata"]["name"] == "saw-contract-katapilot")
-    portal_app = next(doc for doc in json.loads(contract["data"]["resources.json"])
-                      if doc["kind"] == "Application" and doc["metadata"]["name"] == "saw-katapilot")
+    workspaces = [doc for doc in parent if doc["kind"] == "Application"
+                  and doc["metadata"]["name"] in {"saw-pilot", "saw-katapilot"}]
+    assert len(workspaces) == 2
     api_priorities, supervisor_priorities = [], []
-    for app in (git_app, portal_app):
+    for app in workspaces:
         namespace = app["metadata"]["name"]
         gateway = f"{namespace}-gateway"
         policies = {}

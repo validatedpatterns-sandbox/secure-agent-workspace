@@ -52,7 +52,7 @@ SCHEMA_LOCATIONS = (
     "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
     "main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
 )
-IMAGE_KEY = re.compile(r"(^image$|image$|^baseImage$|^builderImage$|^runtimeImage$)")
+IMAGE_KEY = re.compile(r"(image$|^(base|builder|runtime|certgen)Image$)")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -104,7 +104,8 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
             return ["--set", "sandboxName=ciowner", "--set", "credentialProxy.enabled=false"]
         return ["--set", "sandboxName=ciowner"]
     if name == "saw-users":
-        return ["-f", str(ROOT / "tests/fixtures/deployment-validation-users.yaml")]
+        return ["-f", str(ROOT / "overrides/saw-container.yaml"),
+                "-f", str(ROOT / "tests/fixtures/deployment-validation-users.yaml")]
     if name == "openshell-keycloak":
         return ["-f", str(ROOT / "tests/fixtures/deployment-validation-keycloak.yaml")]
     if name == "nemoclaw-imagestream":
@@ -254,6 +255,10 @@ def walk_values(value: Any, source: str, prefix: str = "") -> list[Reference]:
                                    f"{prefix}.git.ref".strip(".")))
         for key, item in value.items():
             path = f"{prefix}.{key}".strip(".")
+            if key == "image" and isinstance(item, dict) and item.get("repository") and item.get("digest"):
+                registry = item.get("registry")
+                repository = f"{registry}/{item['repository']}" if registry else item["repository"]
+                found.append(Reference("image", f"{repository}@{item['digest']}", source, path))
             if isinstance(item, str) and item:
                 if IMAGE_KEY.search(key) and not key.lower().endswith("imagestreamtag"):
                     if item not in {"base", "scratch", "debian-runtime"}:
@@ -280,6 +285,8 @@ def is_own_image(image: str) -> bool:
 def collect_references(output_dir: Path | None = None) -> list[Reference]:
     paths = [ROOT / "values-global.yaml", ROOT / "values-prod.yaml",
              ROOT / "charts/openshell-saw/values.yaml",
+             ROOT / "charts/saw-users/files/upstream-openshell-values.yaml",
+             ROOT / "overrides/saw-container.yaml",
              ROOT / "tests/fixtures/deployment-validation-users.yaml"]
     paths.extend(ROOT.glob("charts/*/values.yaml"))
     paths.extend(ROOT.glob("image-builder-charts/helm/*/values.yaml"))

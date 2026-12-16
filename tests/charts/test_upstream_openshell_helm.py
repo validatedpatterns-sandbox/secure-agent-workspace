@@ -30,7 +30,7 @@ def chart(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def gateway_values(chart):
-    app, _ = pin.pilot_applications(chart.parent, release=RELEASE, namespace=NAMESPACE, mode="container")
+    app, _ = pin.workspace_applications(chart.parent, release=RELEASE, namespace=NAMESPACE, mode="container")
     return app["spec"]["source"]["helm"]["valuesObject"]
 
 
@@ -64,7 +64,7 @@ def test_single_gateway_render_is_deterministic(chart, gateway_values):
     assert not any(doc["kind"] == "Secret" for doc in docs)
 
 
-def test_pilot_gateway_configures_ocsf_export(chart, gateway_values):
+def test_workspace_gateway_configures_ocsf_export(chart, gateway_values):
     export = {"enabled": True, "endpoint": "http://saw-ocsf-collector.openshell-agents.svc:4317"}
     assert gateway_values["gatewayConfig"]["openshell.gateway.otlp.ocsf"] == export
     docs = pin.parse_render(template(chart, gateway_values))
@@ -73,13 +73,13 @@ def test_pilot_gateway_configures_ocsf_export(chart, gateway_values):
 
 
 @pytest.mark.parametrize(("invalid", "message"), [
-    ("missing-source", "relay sources must match the approved browser slots"),
+    ("missing-source", "relay sources must match the configured browser slots"),
     ("missing-secret", "Helm template failed"),
     ("empty-egress", "Helm template failed"),
 ])
-def test_pilot_check_validates_generated_relay_sources(chart, monkeypatch, invalid, message):
+def test_workspace_check_validates_generated_relay_sources(chart, monkeypatch, invalid, message):
     context = {"release": RELEASE, "namespace": NAMESPACE, "mode": "container"}
-    gateway, companion = pin.pilot_applications(chart.parent, **context)
+    gateway, companion = pin.workspace_applications(chart.parent, **context)
     sources = companion["spec"]["sources"]
     relay = next(source for source in sources if source["path"] == "charts/saw-workspace-relay")
     if invalid == "missing-source":
@@ -88,10 +88,17 @@ def test_pilot_check_validates_generated_relay_sources(chart, monkeypatch, inval
         relay["helm"]["valuesObject"]["keycloakProvisionerSecret"] = ""
     else:
         relay["helm"]["valuesObject"]["egress"] = []
-    monkeypatch.setattr(pin, "pilot_applications", lambda *args, **kwargs: (gateway, companion))
+    monkeypatch.setattr(pin, "workspace_applications", lambda *args, **kwargs: (gateway, companion))
 
     with pytest.raises(pin.CheckError, match=message):
-        pin.render_pilot(chart, **context)
+        pin.render_workspace(chart, **context)
+
+
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_standard_workspace_matches_pinned_gateway_contract(chart, mode):
+    context = {"release": RELEASE, "namespace": NAMESPACE, "mode": mode}
+    documents = pin.render_workspace(chart, **context)
+    assert pin.check_render(documents, require_companion=True, **context) == []
 
 
 @pytest.mark.parametrize(("overrides", "error"), [

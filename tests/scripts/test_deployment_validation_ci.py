@@ -26,6 +26,10 @@ def test_enabled_chart_graph_renders_every_component(tmp_path):
     controller = dv.yaml.safe_load((tmp_path / "saw-c-a8cb6cbd0eb62f31-gateway-inputs.json").read_text())
     assert controller["kubernetes"]["experimental"] is True
     assert controller["kubernetes"]["identity"]["clientCaSecret"] == "alice-client-ca"
+    users = dv.yaml.safe_load_all((tmp_path / "charts_saw-users.yaml").read_text())
+    modes = {item["metadata"]["name"]: item["metadata"]["labels"]["saw.redhat.com/workspace-mode"] for item in users
+             if item and item["kind"] == "Namespace" and "saw.redhat.com/workspace-mode" in item["metadata"]["labels"]}
+    assert modes == {"saw-cicontainer": "container", "saw-cikata": "kata"}
 
 
 def test_vendored_schemas_have_no_upstream_sample_data():
@@ -68,6 +72,11 @@ def test_dependency_discovery_reports_source_and_value_path():
         and item.kind == "git"
         for item in refs
     )
+    upstream_images = {item.path: item.value for item in refs
+                       if item.kind == "image" and item.source == "charts/saw-users/files/upstream-openshell-values.yaml"}
+    assert upstream_images["gateway.image"].startswith("quay.io/opendatahub/odh-openshell-gateway@sha256:")
+    assert upstream_images["supervisor.image"].startswith("quay.io/opendatahub/odh-openshell-supervisor@sha256:")
+    assert any(item.path == "certgenImage" and item.value == upstream_images["gateway.image"] for item in refs)
     assert dv.is_own_image("ghcr.io/validatedpatterns-sandbox/nemoclaw-sandbox:latest")
     assert dv.is_own_image("ghcr.io/validatedpatterns-sandbox/saw-credential-proxy:latest")
     assert dv.is_own_image("ghcr.io/validatedpatterns-sandbox/saw-opencode:latest")

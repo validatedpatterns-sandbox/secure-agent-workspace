@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the APPENG-7247 OCI pin and check the offline Helm render."""
+"""Verify the OpenShell OCI pin and check the offline workspace Helm render."""
 
 import argparse
 import hashlib
@@ -106,12 +106,12 @@ def parse_render(result):
     return documents
 
 
-def pilot_applications(scratch, *, release, namespace, mode):
+def workspace_applications(scratch, *, release, namespace, mode):
     owner = namespace.removeprefix("saw-")
     if not namespace.startswith("saw-") or len(owner) > 19 or not DNS_LABEL.fullmatch(owner) or release != f"{namespace}-gateway":
         raise CheckError("The default render uses saw-<owner> and saw-<owner>-gateway; use --values for a custom release.")
-    # Only supply the owner admission and test-site inputs. The chart and the
-    # shipped site override supply the gateway, companion, and policy values.
+    # A standard user entry selects the backend. Site overrides exercise
+    # private trust and the optional gateway Route with the shipped profile.
     site = {
         "gatewayRoute": True,
         "oidc": {"issuer": "https://issuer.example.test/realms/openshell", "caConfigMapName": "pilot-oidc-ca"},
@@ -123,16 +123,11 @@ def pilot_applications(scratch, *, release, namespace, mode):
             {"to": [{"ipBlock": {"cidr": "192.0.2.11/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
         ]},
     }
-    if mode == "kata":
-        site["kataRuntimeClassDigest"] = "a" * 64
-    inputs = scratch / "pilot-site.json"
+    inputs = scratch / "workspace-values.json"
     inputs.write_text(json.dumps({
         "global": {"clusterDomain": "example.test"},
         "users": [{"name": owner, "profiles": ["data-science"], "values": {"deployment": {"mode": mode}}}],
-        "upstreamWorkspaces": {
-            "enabled": True, "site": site,
-            "owners": {owner: {"intake": "git", "mode": mode, "profile": "data-science"}},
-        },
+        "openshellWorkspace": site,
     }), encoding="utf-8")
     parent = helm("template", "saw-users", ROOT / "charts/saw-users",
                   "-f", ROOT / "overrides/saw-container.yaml", "-f", inputs)
@@ -142,18 +137,18 @@ def pilot_applications(scratch, *, release, namespace, mode):
     return apps[release], apps[namespace]
 
 
-def render_pilot(chart, *, release, namespace, mode):
+def render_workspace(chart, *, release, namespace, mode):
     try:
-        gateway, companion = pilot_applications(chart.parent, release=release, namespace=namespace, mode=mode)
+        gateway, companion = workspace_applications(chart.parent, release=release, namespace=namespace, mode=mode)
         gateway_source = gateway["spec"]["source"]
         companion_source = next(source for source in companion["spec"]["sources"]
                                 if source["path"] == "charts/saw-container-workspace")
         if any(app["spec"]["destination"]["namespace"] != namespace for app in (gateway, companion)):
-            raise CheckError("The pilot Applications must target the workspace namespace.")
+            raise CheckError("The OpenShell Applications must target the workspace namespace.")
         if (gateway_source["repoURL"], gateway_source["targetRevision"], gateway_source["path"]) != (
                 CHART_OCI, MANIFEST_DIGEST, "."):
-            raise CheckError("The pilot gateway Application must use the pinned native OCI source.")
-        validate_pilot_relays(chart.parent, companion["spec"]["sources"], companion_source, namespace)
+            raise CheckError("The OpenShell gateway Application must use the pinned native OCI source.")
+        validate_workspace_relays(chart.parent, companion["spec"]["sources"], companion_source, namespace)
         documents = []
         for source, package, capabilities in (
             (gateway_source, chart, [SANDBOX_API]),
@@ -171,13 +166,13 @@ def render_pilot(chart, *, release, namespace, mode):
     return documents
 
 
-def validate_pilot_relays(scratch, sources, companion_source, namespace):
+def validate_workspace_relays(scratch, sources, companion_source, namespace):
     slots = companion_source["helm"]["valuesObject"]["workspace"]["slots"]
     expected = sorted(name for name, slot in slots.items() if slot.get("ui"))
     relays = [source["helm"] for source in sources if source["path"] == "charts/saw-workspace-relay"]
     actual = sorted("{workspace}/{sandbox}".format_map(relay["valuesObject"]) for relay in relays)
     if actual != expected:
-        raise CheckError("The pilot relay sources must match the approved browser slots.")
+        raise CheckError("The workspace relay sources must match the configured browser slots.")
     for index, relay in enumerate(relays):
         values = scratch / f"relay-{index}-values.json"
         values.write_text(json.dumps(relay["valuesObject"]), encoding="utf-8")
@@ -190,7 +185,7 @@ def validate_pilot_relays(scratch, sources, companion_source, namespace):
 
 def render(chart, values, *, release, namespace, mode):
     if values is None:
-        return render_pilot(chart, release=release, namespace=namespace, mode=mode)
+        return render_workspace(chart, release=release, namespace=namespace, mode=mode)
     overrides = {
         "fullnameOverride": release,
         "serviceAccount": {"name": release},
@@ -252,7 +247,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chart", type=Path, help="Verify and use the local pinned .tgz offline")
     parser.add_argument("--mode", choices=("container", "kata"), default="container")
-    parser.add_argument("--values", type=Path, help="Use explicit upstream Helm values instead of generated pilot values")
+    parser.add_argument("--values", type=Path, help="Use explicit gateway Helm values instead of generated workspace values")
     parser.add_argument("--release", default="saw-pilot-gateway")
     parser.add_argument("--namespace", default="saw-pilot")
     parser.add_argument("--report", type=Path, help="Write a JSON report with findings and pin metadata")

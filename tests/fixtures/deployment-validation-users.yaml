@@ -4,6 +4,14 @@ users:
     profiles: [data-science]
   - name: cisecond
     profiles: [data-science]
+  - name: cicontainer
+    values:
+      deployment:
+        mode: container
+  - name: cikata
+    values:
+      deployment:
+        mode: kata
 defaults:
   openshellSaw:
     networkPolicy:

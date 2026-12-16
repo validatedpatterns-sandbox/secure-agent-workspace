@@ -1512,3 +1512,33 @@ def test_verify_images_refuses_a_stale_credential_proxy(runner, monkeypatch):
     monkeypatch.setattr(runner, "oc_json", fake_oc_json)
     with pytest.raises(pattern_e2e.E2EError, match="credential proxy does not use the new build digest"):
         runner.verify_images()
+
+
+@pytest.mark.parametrize("status,output,passes", [
+    (0, "verdict: host-exec-refused\n", True),
+    (8, "verdict: host-exec-refused\n", False),
+    (0, "prefix verdict: host-exec-refused\n", False),
+    (0, "", False),
+])
+def test_live_canary_requires_success_and_exact_verdict(
+        runner, monkeypatch, tmp_path, status, output, passes):
+    runner.home = tmp_path
+    monkeypatch.setenv("CI_MODEL", "test-model")
+    monkeypatch.setattr(runner, "configure_cli_gateway", lambda *_: None)
+    monkeypatch.setattr(runner, "oidc_login", lambda *_, **kw: {"access_token": "test"})
+    monkeypatch.setattr(runner, "jwt_subject", lambda _: "test-owner")
+
+    def call(args, **kwargs):
+        if args[-1] == pattern_e2e.HOST_EXEC_CANARY_SCRIPT:
+            return subprocess.CompletedProcess(args, status, output, "")
+        if args == ["scripts/check-second-user-denied.sh"]:
+            return subprocess.CompletedProcess(args, 0,
+                '{"result":"denied","protocol":"grpc","grpc_code":7}', "")
+        return subprocess.CompletedProcess(args, 0, "notebook", "")
+
+    monkeypatch.setattr(runner, "call", call)
+    if passes:
+        runner.live_behavior()
+    else:
+        with pytest.raises(pattern_e2e.E2EError, match="host-executed automations"):
+            runner.live_behavior()

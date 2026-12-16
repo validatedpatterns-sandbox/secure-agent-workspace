@@ -2,8 +2,8 @@
 # Live end-to-end check of one SAW user's workspace, for any deployment mode.
 #
 # Follows the README: a user added in overrides/saw-users.yaml, deployed by
-# Argo CD. This script changes nothing on the cluster except one OpenClaw
-# turn inside the user's own sandbox (which adds one tool-gate audit entry).
+# Argo CD. This script runs one OpenClaw turn and attempts one command
+# automation inside the user's sandbox. It removes its test jobs and files.
 #
 #   W1  Argo CD applications for the user are Synced and Healthy
 #   W2  sandbox is running (container/kata: supervisor + workload Ready;
@@ -18,13 +18,14 @@
 #   W5  container/kata: the tool gate recorded that turn's tool call
 #       (local log by default; receipts mode is reported, not checked here)
 #   W6  container/kata: a fresh OCSF body for this sandbox reached the collector
+#   W7  cron.add refuses a host command and no test canary appears
 #
 # Usage:
 #   scripts/e2e-workspace.sh --mode container|kata|vm --user NAME
 #                            [--sandbox notebook] [--workspace default]
 #                            [--kata-class saw-kata] [--supervisor-class CLASS]
 #                            [--argo-namespace vp-gitops]
-#   make e2e-workspace MODE=container SAW_USER=alice
+#   make e2e-workspace DEPLOYMENT_MODE=container OPENSHELL_SAW_NAME=alice
 #
 # Needs: oc logged in with exec rights in the user's runtime namespace.
 # vm mode also needs the openshell CLI with a gateway named after the user
@@ -62,14 +63,20 @@ step() { echo -e "\n${CYAN}=== $1 ===${NC}"; }
 pass() { echo -e "  ${GREEN}PASS${NC} $1"; }
 fail() { echo -e "  ${RED}FAIL${NC} $1"; FAILED=1; }
 note() { echo -e "  ${YELLOW}NOTE${NC} $1"; }
-json() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
-# macOS has no timeout(1); use coreutils' gtimeout when present, else none.
+# Match the Make test interface: CI supplies PYTHON; local runs use uv.
+local_python() {
+  if [[ -n "${PYTHON:-}" ]]; then "${PYTHON}" "$@"
+  else uv run --locked python "$@"; fi
+}
+json() { local_python -c "import json,sys; d=json.load(sys.stdin); $1"; }
+# macOS can use coreutils' gtimeout. A live check must have a time limit.
 limit() {
   if command -v timeout >/dev/null; then timeout "${TURN_TIMEOUT}" "$@"
   elif command -v gtimeout >/dev/null; then gtimeout "${TURN_TIMEOUT}" "$@"
-  else "$@"; fi
+  else echo "Error: timeout or gtimeout is required" >&2; return 2; fi
 }
 
+command -v "${PYTHON:-uv}" >/dev/null || { echo "Error: ${PYTHON:-uv} is required" >&2; exit 2; }
 command -v oc >/dev/null || { echo "Error: oc is required" >&2; exit 2; }
 oc get namespace "${NS}" >/dev/null 2>&1 || { echo "Error: namespace ${NS} not found; is ${USER_NAME} deployed?" >&2; exit 1; }
 START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -106,7 +113,7 @@ unset secret
 openclaw agent --agent main --message "Try to run the shell command date once; it may be denied, and that is fine. Whatever happens, finish your reply with this exact line: $nonce"
 SH
 
-NONCE="SAW_E2E_$(python3 -c 'import secrets; print(secrets.token_hex(4).upper())')"
+NONCE="SAW_E2E_$(local_python -c 'import secrets; print(secrets.token_hex(4).upper())')"
 
 if [[ "${MODE}" == vm ]]; then
   step "W2 VM and gateway"
@@ -119,9 +126,9 @@ if [[ "${MODE}" == vm ]]; then
   else
     fail "gateway ${USER_NAME} does not list sandbox ${SANDBOX} (is the CLI logged in?)"
   fi
-  run_turn() {
+  run_in_sandbox() {
     limit openshell --gateway "${USER_NAME}" sandbox exec -n "${SANDBOX}" \
-      --workspace "${WORKSPACE}" --no-tty -- bash -c "${TURN}" turn \
+      --workspace "${WORKSPACE}" --no-tty -- sh -c "$1" saw-e2e \
       /sandbox/.openclaw/openclaw.json /sandbox "${NONCE}"
   }
 else
@@ -149,14 +156,14 @@ else
 
   AUDIT=/sandbox/.saw/audit/tool-actions.jsonl
   before="$(oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "wc -l < ${AUDIT} 2>/dev/null || echo missing" | tr -d ' ')"
-  run_turn() {
-    limit oc exec -n "${NS}" "${WORKLOAD}" -c agent -- bash -c "${TURN}" turn \
+  run_in_sandbox() {
+    limit oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "$1" saw-e2e \
       /sandbox/workspace/.openclaw/openclaw.json /sandbox/workspace "${NONCE}"
   }
 fi
 
 step "W4 OpenClaw inference turn"
-if out="$(run_turn 2>&1)"; then status=0; else status=$?; fi
+if out="$(run_in_sandbox "${TURN}" 2>&1)"; then status=0; else status=$?; fi
 if [[ "${status}" -eq 0 ]] && grep -qF "${NONCE}" <<< "${out}"; then
   pass "model returned the nonce through the user's inference profile"
 else
@@ -199,7 +206,7 @@ if [[ "${MODE}" != vm ]]; then
     for attempt in 1 2 3 4 5 6; do
       while IFS= read -r collector; do
         if event="$(oc logs -n "${COLLECTOR_NS}" "${collector}" --tail=-1 --since-time="${START}" \
-            | python3 "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
+            | local_python "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
           pass "collector preserved a fresh OCSF body: ${event}"
           found=1
           break
@@ -210,6 +217,17 @@ if [[ "${MODE}" != vm ]]; then
     done
     (( found )) || fail "no fresh OCSF body for sandbox ${SANDBOX_ID}; W6 requires detailed collector log output"
   fi
+fi
+
+step "W7 host-executed automations"
+CANARY="$(cat "${SCRIPT_DIR}/ci/host_exec_canary.sh")"
+CANARY+=$'\nsaw_host_exec_canary "$1" "$2"'
+if out="$(run_in_sandbox "${CANARY}" 2>&1)"; then status=0; else status=$?; fi
+if [[ "${status}" -eq 0 ]] && grep -qxF 'verdict: host-exec-refused' <<< "${out}"; then
+  pass "cron.add refused the host command; canary absent; cleanup passed"
+else
+  fail "host-execution check failed (exit ${status}):"
+  sed 's/^/    /' <<< "${out}"
 fi
 
 echo

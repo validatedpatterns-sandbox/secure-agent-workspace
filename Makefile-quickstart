@@ -672,7 +672,7 @@ lint-static: ## Lint charts and shell syntax without running pytest
 			helm lint "$$chart" || exit; \
 		fi; \
 		done
-	@for script in scripts/*.sh scripts/lib/*.sh tests/*.sh charts/openshell-saw/files/*.sh \
+	@for script in scripts/*.sh scripts/lib/*.sh scripts/ci/*.sh tests/*.sh charts/openshell-saw/files/*.sh \
 		charts/openshell-saw/files/installer/*.sh charts/openshell-saw/files/guest/*.sh; do \
 		test -f "$$script" || continue; \
 		bash -n "$$script" || exit; \

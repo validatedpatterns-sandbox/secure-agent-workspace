@@ -780,9 +780,11 @@ Container and Kata workspaces use these defaults.
 
 Set `automaticEnrollment.resources.requests` and
 `automaticEnrollment.resources.limits` in the operator's site values before
-enrollment. Enrollment publishes these settings for each agent. The compiler
-fills in omitted CPU and memory fields, keeps explicit values and optional
-`ephemeral-storage` settings, and rejects a request above its effective limit.
+enrollment. Enrollment publishes these settings for each agent. If you write
+bindings by hand, set both `resources.limits.cpu` and
+`resources.limits.memory` in each sandbox binding. You can also set requests
+and `ephemeral-storage` limits. The compiler passes the configured values
+through, and Kubernetes validates requests against limits at Pod admission.
 Quote quantities that YAML could read as numbers, such as CPU `"2"`.
 
 The gateway chart creates `saw-workspace-limits` in the dedicated workspace
@@ -791,18 +793,6 @@ init container in that namespace when a field is absent. Explicit settings
 take precedence. Before rollout, inspect the namespace's LimitRanges and
 resolve any competing Container defaults. Kubernetes can choose either set of
 defaults when more than one LimitRange supplies them.
-
-For an existing workspace with complete agent settings, sync the updated chart
-and then stop and start the workspace through its normal lifecycle during
-maintenance. Check the new workload and supervisor Pods for the effective
-requests and limits. When new agent settings change the stored sandbox spec,
-export the workspace data, enroll a new registration generation, and restore
-the data using the [re-registration procedure](#re-register-a-workspace-with-separate-ui-namespaces).
-
-For a VM workspace, inspect the VMI's vCPUs and guest memory, the virt-launcher
-compute container's CPU and memory requests and limits, and any limits that
-Podman sets inside the guest. The Kubernetes workspace budgets apply to the
-container and Kata backends.
 
 ### Workspace updates
 

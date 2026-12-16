@@ -185,12 +185,14 @@ if [[ "${MODE}" != vm ]]; then
   fi
 
   step "W6 OCSF export"
-  collectors="$(oc get pods -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" --field-selector=status.phase=Running -o json |
-    json "print('\n'.join(
+  if ! collector_pods="$(oc get pods -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" --field-selector=status.phase=Running -o json)"; then
+    fail "could not list OCSF collector Pods in ${COLLECTOR_NS}"
+  elif ! collectors="$(json "print('\n'.join(
       pod['metadata']['name'] for pod in d['items']
       if any(c['type'] == 'Ready' and c['status'] == 'True'
-             for c in pod['status'].get('conditions', []))))")"
-  if [[ -z "${collectors}" ]]; then
+             for c in pod['status'].get('conditions', []))))" <<< "${collector_pods}")"; then
+    fail "could not parse OCSF collector Pods in ${COLLECTOR_NS}"
+  elif [[ -z "${collectors}" ]]; then
     fail "no Ready OCSF collector Pod in ${COLLECTOR_NS}"
   else
     found=0

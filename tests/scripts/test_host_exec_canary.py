@@ -83,6 +83,16 @@ elif args[:2] == ["automations", "remove"]:
     else:
         print("job not found", file=sys.stderr)
         sys.exit(1)
+elif args[:2] == ["automations", "run"]:
+    mode = os.environ.get("TEST_RUN_MODE", "refuse")
+    if mode == "execute":
+        job = next(json.loads(p.read_text()) for p in jobs.iterdir()
+                   if json.loads(p.read_text())["id"] == args[2])
+        subprocess.run(job["payload"]["argv"], check=True)
+    if mode == "bad-list":
+        (jobs / "broken").write_text("null")
+    print("unauthorized" if mode == "auth" else refusal.replace("cron.add", "cron.run"), file=sys.stderr)
+    sys.exit(124 if mode == "timeout" else 0 if mode == "accept" else 1)
 else:
     sys.exit(97)
 ''')
@@ -94,10 +104,10 @@ else:
     return home
 
 
-def run_canary(home, script=CANARY):
+def run_canary(home, script=CANARY, saved=()):
     return subprocess.run(
-        ["sh", "-c", script + '\nsaw_host_exec_canary "$1" "$2"', "test",
-         str(home / ".openclaw/openclaw.json"), str(home)],
+        ["sh", "-c", script + '\nsaw_host_exec_canary "$@"', "test",
+         str(home / ".openclaw/openclaw.json"), str(home), *saved],
         capture_output=True, text=True, timeout=15)
 
 
@@ -177,6 +187,55 @@ def test_invalid_auth_config_does_not_disclose_contents(runtime):
     done = run_canary(runtime)
     assert done.returncode != 0
     assert "unit-test-credential" not in done.stdout + done.stderr
+
+
+@pytest.fixture
+def saved_job(runtime):
+    canary = runtime / ".openclaw/workspace/saved-case/executed"
+    canary.parent.mkdir(parents=True)
+    job = {"id": "saved-case-id", "name": "saved-case", "payload": {
+        "kind": "command", "argv": ["sh", "-lc", f"touch {canary}"]}}
+    (runtime.parent / "jobs/saved-case").write_text(json.dumps(job))
+    return job, canary
+
+
+def test_saved_job_requires_exact_run_refusal(runtime, saved_job):
+    job, canary = saved_job
+    done = run_canary(runtime, saved=(job["id"], str(canary)))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert REFUSAL.replace("cron.add", "cron.run") in done.stderr + done.stdout
+    assert done.stdout.splitlines()[-1] == "verdict: host-exec-refused"
+    assert (runtime.parent / "jobs/saved-case").exists()
+    assert not canary.exists()
+
+
+@pytest.mark.parametrize("mode", ["auth", "timeout", "accept", "execute", "bad-list"])
+def test_saved_job_errors_cannot_pass(runtime, saved_job, monkeypatch, mode):
+    job, canary = saved_job
+    monkeypatch.setenv("TEST_RUN_MODE", mode)
+    done = run_canary(runtime, saved=(job["id"], str(canary)))
+    assert done.returncode != 0
+    assert "verdict: host-exec-refused" not in done.stdout
+    if mode == "execute":
+        assert canary.exists(), "preserve the unexpected execution evidence"
+
+
+@pytest.mark.parametrize("change", ["missing", "wrong-command", "preexisting", "wrong-kind"])
+def test_invalid_saved_fixture_is_never_run(runtime, saved_job, change):
+    job, canary = saved_job
+    if change == "missing":
+        job["id"] = "another-id"
+    elif change == "wrong-command":
+        job["payload"]["argv"][2] = "printf unrelated"
+    elif change == "preexisting":
+        canary.write_text("already present")
+    else:
+        job["payload"]["kind"] = "agentTurn"
+    (runtime.parent / "jobs/saved-case").write_text(json.dumps(job))
+    done = run_canary(runtime, saved=("saved-case-id", str(canary)))
+    assert done.returncode != 0
+    calls = [json.loads(line) for line in (runtime.parent / "calls").read_text().splitlines()]
+    assert not any(c[:2] == ["automations", "run"] for c in calls)
 
 
 def wait_for_gateway(proc, pid_file):

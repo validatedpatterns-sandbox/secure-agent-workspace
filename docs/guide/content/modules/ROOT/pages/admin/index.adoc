@@ -1,43 +1,81 @@
 = Admin guide
 
 // Sources:
-// saw:README.md:1-6
-// saw:README.md:60-73
-// saw:README.md:114-164
-// saw:README.md:166-192
-// saw:README.md:388-395
-// saw:README.md:429-434
-// saw:README.md:456-458
-// saw:README.md:526-540
-// saw:docs/bom-architecture.md:130-140
-// openshift-docs:welcome/ocp-overview.adoc:12-24
-// openshell:docs/about/architecture.mdx:18-24
+// saw:README.md:3-18
+// saw:README.md:60-72
+// saw:README.md:88-115
+// saw:README.md:117-171
+// saw:README.md:173-337
+// saw:README.md:465-478
+// saw:README.md:525-564
+// saw:README.md:566-582
+// saw:docs/credential-isolation.md:3-15
+// saw:docs/deployment-guide.md:330-333
+// saw:docs/deployment-guide.md:513-516
+// saw:docs/governance-interceptor.md:5-7
+// saw:docs/governance-interceptor.md:168-170
+// openshell:README.md:24
+// openshell:docs/about/architecture.mdx:13-21
+// openshell:docs/kubernetes/openshift.mdx:1-6,42-49
+// openshift-docs:welcome/ocp-overview.adoc:12-13,26
+// saw:docs/container-workspaces.md:168-169
+// saw:charts/saw-users/templates/applications.yaml:3-5
+// saw:charts/openshell-saw/templates/adminnetworkpolicy.yaml:54-58
+// saw:docs/apf.md:5
 
-Secure Agent Workspace (SAW) is a Red Hat Validated Pattern that deploys isolated AI agent workspaces on OpenShift.
-It combines the OpenShell sandbox runtime with OpenShift services for identity, secrets, governance, and GitOps-managed deployment.
-Use this guide to prepare a cluster, deploy the platform, provision user workspaces, and operate them.
-The full installation uses Argo CD; the quickstart deploys one VM workspace without GitOps.
+As an Administrator, you use this guide to run Secure Agent Workspace (SAW) on an OpenShift cluster and give each user an isolated AI agent workspace.
+Agents are most useful when they can read files, install packages, call APIs, and use credentials.
+In a SAW workspace, the agent gets that capability, while only the owner can reach the workspace and provider keys stay outside the agent.
+
+== What the parts are
+
+OpenShift is a Kubernetes container platform for developing and running containerized applications.
+
+OpenShell is the runtime that runs each agent in an isolated sandbox.
+It gives agents access to files, packages, APIs, and credentials without unrestricted access to your data, secrets, or network.
+Kernel controls confine which files the agent can access and which system calls it can make, and every network connection passes a policy check before it leaves the sandbox.
+OpenShell supplies credential placeholders to agents and adds real credentials only to requests bound for approved endpoints.
+Its gateway is the control plane: it manages the lifecycle of sandboxes and connects users and operators to them.
+
+SAW implements NVIDIA's Secure Agent Workspace reference design as a Red Hat Validated Pattern.
+It adds the services around OpenShell: Keycloak for OIDC sign-in, Vault and External Secrets for provider keys, and a fail-closed governance service that approves gateway operations.
+SAW runs each workspace on one of three backends: an OpenShift Virtualization VM (the default), pods in per-user namespaces, or pods in OpenShift sandboxed containers (Kata).
+The shared OpenShell governance interceptor governs all workspaces by default, and container and Kata workspaces always use it.
+NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only.
+
+== Why SAW instead of OpenShell alone
+
+OpenShell can also be installed on OpenShift on its own with its Helm chart.
+SAW adds per-user sign-in, provider-key storage, governance, and users from Git around it.
+
+== How you run it
+
+Argo CD deploys the platform from your fork of the repository, so every setting, including the list of users, comes from Git.
+Each entry in `overrides/saw-users.yaml` becomes a workspace.
+The quickstart deploys one VM workspace with Make, without Argo CD.
+
+== Pages in this section
 
 xref:admin/prerequisites.adoc[Prerequisites]::
 Hardware, software, and cluster requirements you need before you start.
 
 xref:admin/installation.adoc[Installation]::
-Fork the repository, prepare the cluster, load secrets, and deploy the full platform with Argo CD.
+Fork the repository, prepare the cluster, add your provider keys, and deploy the full platform with Argo CD.
 
 xref:admin/quickstart.adoc[Quickstart]::
-Deploy a single VM workspace with Make, without Argo CD, to try SAW before committing to the full installation.
+Deploy a single VM workspace with Make, without Argo CD.
 
 xref:admin/user-management.adoc[User management]::
-Add, remove, and manage user workspaces across VM, container, and Kata backends.
+Add, remove, and manage user workspaces across the VM, container, and Kata backends.
 
 xref:admin/governance.adoc[Governance]::
-Configure the fail-closed governance service and, optionally, switch to NVIDIA Agent Policy Fabric (APF) for signed policy bundles and audit trails.
+Configure the fail-closed governance interceptor that every gateway calls by default, and its provider profiles.
 
 xref:admin/credentials.adoc[Credential management]::
-Manage inference provider keys, Vault secrets, and per-user credential isolation.
+Manage how inference provider keys reach workspaces from Vault, and choose between proxy mode, which keeps the keys outside the VM, and direct mode.
 
 xref:admin/network-security.adoc[Network security]::
-Control workspace egress rules and network policies that keep workspaces isolated.
+Manage the egress firewall that allows only listed hosts and the default-deny NetworkPolicy, backed by an AdminNetworkPolicy, that isolates workspaces.
 
 xref:admin/day2.adoc[Day-2 operations]::
-Monitor workspaces, update the platform, and handle ongoing maintenance tasks.
+Monitor workspaces, apply upgrades, run tests, and uninstall the platform.

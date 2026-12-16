@@ -1,41 +1,38 @@
-{{/* interceptor or apf; global.governance.engine (the pattern's switch) wins. */}}
 {{- define "governance.engine" -}}
-{{- $global := .Values.global | default dict -}}
-{{- $engine := (($global.governance | default dict).engine | default .Values.engine) | toString -}}
-{{- if not (has $engine (list "interceptor" "apf")) -}}
-{{- fail (printf "governance engine must be interceptor or apf, not %q" $engine) -}}
+{{- if not (has .Values.engine (list "interceptor" "apf")) -}}
+{{- fail "engine must be interceptor or apf" -}}
 {{- end -}}
-{{- $engine -}}
-{{- end -}}
-
-{{/* Labels the serving pod carries: the APF chart names them after itself. */}}
-{{- define "governance.podSelector" -}}
-{{- if eq (include "governance.engine" .) "apf" -}}
-app.kubernetes.io/name: {{ .Values.apf.chart.name }}
-app.kubernetes.io/instance: {{ .Values.apf.values.fullnameOverride }}
-{{- else -}}
-app.kubernetes.io/name: governance-interceptor
-{{- end -}}
+{{- .Values.engine -}}
 {{- end -}}
 
 {{- define "governance.argoNamespace" -}}
-{{- $global := .Values.global | default dict -}}
-{{- $global.vpArgoNamespace | default .Values.argo.namespace -}}
+{{- (.Values.global | default dict).vpArgoNamespace | default .Values.argo.namespace -}}
 {{- end -}}
 
-{{/* The APF chart's values, pointed at the Secrets and ConfigMaps this chart provides. */}}
+{{- define "governance.apfWorkspace" -}}
+{{- $name := required "apf.workspace is required" .Values.apf.workspace -}}
+{{- if or (not (regexMatch "^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$" $name)) (ne .Release.Namespace (printf "saw-%s" $name)) -}}
+{{- fail "APF must have a valid workspace name and use namespace saw-<workspace>" -}}
+{{- end -}}
+{{- $name -}}
+{{- end -}}
+
 {{- define "governance.apfValues" -}}
+{{- $workspace := include "governance.apfWorkspace" . -}}
 {{- $v := deepCopy .Values.apf.values -}}
-{{- $_ := set $v "image" (dict "pullSecrets" (list (dict "name" .Values.apf.pullSecret))) -}}
-{{- $bundle := deepCopy ($v.bundle | default dict) -}}
-{{- $_ := set $bundle "existingConfigMap" .Values.apf.bundleConfigMap -}}
-{{- $_ := set $v "bundle" $bundle -}}
-{{- $_ := set $v "trustRoot" (dict "existingConfigMap" .Values.apf.trustConfigMap) -}}
-{{- $_ := set $v "signing" (dict "existingSecret" .Values.apf.signingSecret) -}}
-{{- /* The APF chart only restarts its pod for inputs it renders itself. */ -}}
-{{- $sum := printf "%s%s" (.Files.Get "files/apf/bundle.tar.gz") (.Files.Get "files/apf/apf.pub") | sha256sum -}}
-{{- $ann := deepCopy ($v.podAnnotations | default dict) -}}
-{{- $_ := set $ann "governance.openshell.pattern/bundle-checksum" $sum -}}
-{{- $_ := set $v "podAnnotations" $ann -}}
+{{- range $component := list $v.policyGateway $v.policyService -}}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" ($component.image.digest | default "")) -}}
+{{- fail "APF images must be pinned by digest" -}}
+{{- end -}}
+{{- end -}}
+{{- if or (not $v.policyGateway.openshell.egress.enabled) $v.policyGateway.openshell.admission.allowInsecureTransport -}}
+{{- fail "workspace APF requires authenticated admission and egress" -}}
+{{- end -}}
+{{- $_ := set $v.policyService.bundle.local "existingConfigMap" .Values.apf.bundleConfigMap -}}
+{{- $_ := set $v.policyService "trustRoot" (dict "existingConfigMap" .Values.apf.trustConfigMap) -}}
+{{- $sum := printf "%s:%s:%s" (.Files.Get "files/apf/bundle.tar.gz" | sha256sum) (.Files.Get "files/apf/apf.pub" | sha256sum) .Values.apf.runtimeRevision | sha256sum -}}
+{{- $_ := set $v "rollout" (dict "revision" $sum) -}}
+{{- $peer := dict "podSelector" (dict "matchLabels" (dict "kubevirt.io" "virt-launcher" "openshell.pattern/role" "gateway" "app.kubernetes.io/instance" $workspace)) -}}
+{{- $_ := set $v "networkPolicy" (dict "enabled" true "admissionFrom" (list $peer) "egressFrom" (list $peer)) -}}
 {{- toYaml $v -}}
 {{- end -}}

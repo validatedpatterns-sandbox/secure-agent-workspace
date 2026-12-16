@@ -102,7 +102,18 @@ def native_allowance(config, api, registration):
         raise BridgeError("a native confidential RuntimeClass approval is required")
     verify_runtime(runtime, api.request("GET", "/apis/node.k8s.io/v1/runtimeclasses/" + runtime["name"]),
                    config["hardware"])
-    enrollment = api.request("GET", f"/api/v1/namespaces/saw-ctl-{rid}/configmaps/saw-portal-enrollment")
+    legacy = "saw-ctl-" + rid
+    stable = "saw-ctl-" + hashlib.sha256(gateway.encode()).hexdigest()[:20]
+    control = meta.get("labels", {}).get("saw.redhat.com/control-namespace", legacy)
+    if not isinstance(control, str) or control not in {legacy, stable}:
+        raise BridgeError("native control namespace is outside the reviewed workspace")
+    control_meta = api.request("GET", f"/api/v1/namespaces/{control}")["metadata"]
+    if (control_meta.get("deletionTimestamp") or any(
+            control_meta.get("labels", {}).get(key) != value for key, value in {
+                "kubernetes.io/metadata.name": control, "saw.redhat.com/runtime-owner": owner_id,
+                "saw.redhat.com/registration": rid}.items())):
+        raise BridgeError("native control namespace ownership changed")
+    enrollment = api.request("GET", f"/api/v1/namespaces/{control}/configmaps/saw-portal-enrollment")
     binding = json.loads(enrollment.get("data", {}).get("binding.json", "{}"))
     enrolled = binding.get("intent", {}).get("bindings", {})
     confidential = enrolled.get("confidential", {})

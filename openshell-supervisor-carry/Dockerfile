@@ -11,8 +11,8 @@ ARG RUST_VERSION=1.95.0
 RUN dnf install -y --nodocs --setopt=install_weak_deps=0 \
         gcc gcc-c++ make cmake openssl-devel git-core xz binutils \
     && dnf clean all
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-        | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}"
+COPY openshell-confidential-carry/install-rust.sh /tmp/install-rust.sh
+RUN sh /tmp/install-rust.sh "${RUST_VERSION}" && rm /tmp/install-rust.sh
 ENV PATH=/root/.cargo/bin:${PATH} CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
 WORKDIR /build
 RUN git init -q . \
@@ -38,7 +38,9 @@ RUN set -eu; \
         || { echo "openshell-supervisor is missing the confidential supervisor module" >&2; exit 1; }
 
 FROM ${BASE_IMAGE}
+ARG SAW_SOURCE_REVISION=unknown
 COPY --from=builder --chmod=0555 /out/openshell-supervisor /openshell-supervisor
-LABEL io.openshell.saw.carry="supervisor-cdh" \
+LABEL org.opencontainers.image.revision="${SAW_SOURCE_REVISION}" \
+      io.openshell.saw.carry="supervisor-cdh" \
       io.openshell.saw.carry.base="odh-openshell-supervisor v0.1.10-rhaiv.0" \
       io.openshell.saw.carry.source="opendatahub-io/openshell c2775b8df05619cdd57cb354ea8cd829ec79ee40"

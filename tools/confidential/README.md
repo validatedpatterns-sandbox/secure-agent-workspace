@@ -24,3 +24,21 @@ The SNP helper's certificate extensions and KDS interface follow
 Its current four-component TCB URL contract covers Milan/Genoa. Turin's newer
 TCB formats require separate implementation and qualification; an unsupported
 URL fails closed.
+
+`snp-vcek.py collect` runs the sibling `snp-host-inventory.py` through an
+explicit node debug session. The host needs Python 3 and `lscpu`; installing
+`snphost` or writing a binary to the host is unnecessary. The inventory opens
+`/dev/sev` read-only and permits only `GET_ID2` and `SNP_PLATFORM_STATUS`. It
+supports the Milan/Genoa CPU models listed in the script and rejects masked
+identities and unsupported CPUs. It never changes firmware or platform state.
+
+Review the physical socket count separately from the returned endorsement
+identity count. AMD describes `GET_ID` as a system identity in
+[the SNP firmware ABI, section 8.4](https://docs.amd.com/v/u/en-US/56860_PUB_SEV_SNP).
+Do not manufacture an identity for a socket or lower `--expected-chips` merely
+to pass a failed collection. Establish which identities endorse guests on the
+selected platform, then collect that approved count. Public collection output
+does not establish complete coverage or successful offline attestation.
+
+See the [AMD qualification procedure](../../docs/confidential-amd-qualification.md)
+for final project images, independent denial controls and disconnected checks.

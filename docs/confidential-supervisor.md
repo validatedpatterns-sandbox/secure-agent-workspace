@@ -159,14 +159,25 @@ Do not invent PCR claims for an evidence format that does not contain them, or
 automatically approve values observed in an untrusted guest.
 
 For offline SNP, `tools/confidential/snp-vcek.py` provides `collect`, `download`
-and `package` commands. Select nodes explicitly and supply the approved chip
-count, including all relevant sockets. Collection fails if the host tool cannot
-return every required chip; there is no all-node fallback. Download requires
+and `package` commands. Select nodes explicitly and supply the approved
+endorsement identity count, accounting for every eligible host and socket.
+The physical socket count and firmware identity count can differ; establish
+the platform's endorsement model before choosing `--expected-chips`.
+Collection fails if it cannot return every required identity; there is no
+all-node fallback. Download requires
 independently verified AMD ARK/ASK files. Packaging checks chain signatures,
 chip IDs, TCB extensions and certificate hashes. Import its public certificate
 JSON into Vault. The generated `snpVcekSecrets` values use Base64 decoding in
 ESO and mount a separate cache per hardware ID. Trustee independently verifies
 the report, certificate chain, chip ID and TCB at release time.
+
+The configuration SecretStore's Vault identity needs `read` on each exact
+`<KV mount>/data/<snpVcekSecrets[].vaultPath>` for KV v2. An identity restricted
+to the reference bundle cannot also fetch a newly added collateral path.
+Review and grant only the named public-certificate paths; provider paths and
+wildcard access are unnecessary. Confirm ESO is Ready and the decoded
+`vcek.der` hash matches the verified package before enabling offline mode.
+A Vault 403 is a missing prerequisite, not evidence of attestation denial.
 
 Connected TDX uses Intel PCS. Offline TDX also needs the quote-generation
 platform's PCK provisioning; use `tools/confidential/dcap-pck.py --help` for its
@@ -298,6 +309,12 @@ The helper checks the canonical registration resource, measured approval,
 namespace UID/ownership, RuntimeClass UID/placement, immutable enrollment and
 completed KBS rollout. It renders a separate policy allowing only that
 namespace's managed supervisor Pods for the selected gateway on TCP 8080.
+Enrollment discovery follows the runtime namespace's
+`saw.redhat.com/control-namespace` label, restricted to the gateway's owner-based
+control namespace or its legacy `saw-ctl-<registrationID>` namespace. Missing
+labels retain the legacy path. The helper verifies the selected control
+namespace's installation/registration ownership and refuses a retiring or
+unrelated namespace; it never searches other namespaces for an enrollment.
 Ordinary agent Pods do not match. Verify that OVN identifies native traffic as
 the originating Pod before selecting this mode. Review the result and recheck
 the namespace UID immediately before applying it. Remove the policy before
@@ -388,12 +405,18 @@ workload keeps its ordinary class and placeholder-based configuration, including
 OpenCode's retained HOME and fixed-model/no-tool-gate behavior.
 
 Build the gateway and supervisor carries from the pinned downstream source.
-`openshell-gateway-carry/Dockerfile` requires authenticated access to the upstream
-Red Hat Rust builder; use a scoped registry login, never a token in build args.
+Both use public UBI 9 builders; the gateway uses GCC Toolset 15 for vendored Z3.
+The existing confidential image workflow builds and publishes both images from
+the same SAW source revision. Its Kubernetes gateway package is
+`saw-openshell-gateway-confidential`, separate from the VM gateway appliance.
 `openshell-supervisor-carry/Dockerfile` consumes the same canonical resolver
 tested by the isolated and full-source suites. Publish and select immutable
 digests only after image and hardware qualification. The default image values
 are not changed to an unqualified build.
+
+Use the [AMD follow-up procedure](confidential-amd-qualification.md) for a
+bounded final-artifact run on an already enabled SNP cluster. It distinguishes
+new hardware evidence from earlier integration-image results.
 
 The supervisor fetches only from guest-loopback CDH, disables proxies/redirects,
 bounds time and response sizes, checks URI/endpoint/header placement, commits

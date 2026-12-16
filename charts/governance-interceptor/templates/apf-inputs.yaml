@@ -1,4 +1,5 @@
 {{- if eq (include "governance.engine" .) "apf" }}
+{{- $workspace := include "governance.apfWorkspace" . }}
 {{- $bundle := .Files.Get "files/apf/bundle.tar.gz" }}
 {{- $pub := .Files.Get "files/apf/apf.pub" }}
 {{- if or (not $bundle) (not $pub) }}
@@ -11,7 +12,8 @@ kind: ConfigMap
 metadata:
   name: {{ .Values.apf.bundleConfigMap }}
   labels:
-    app.kubernetes.io/name: governance-interceptor
+    app.kubernetes.io/name: saw-apf-inputs
+    openshell.pattern/owner: {{ $workspace | quote }}
     app.kubernetes.io/instance: {{ .Release.Name }}
 binaryData:
   bundle.tar.gz: {{ $bundle | b64enc }}
@@ -22,7 +24,8 @@ kind: ConfigMap
 metadata:
   name: {{ .Values.apf.trustConfigMap }}
   labels:
-    app.kubernetes.io/name: governance-interceptor
+    app.kubernetes.io/name: saw-apf-inputs
+    openshell.pattern/owner: {{ $workspace | quote }}
     app.kubernetes.io/instance: {{ .Release.Name }}
 data:
   apf-dev.pub: |

@@ -1,12 +1,16 @@
 = User management
 
 // Sources:
-// saw:README.md:166-192
-// saw:README.md:198-290
-// saw:README.md:292-305
-// saw:README.md:573-601
+// saw:README.md:173-337
+// saw:README.md:591-618
+// saw:Makefile:5-6
+// saw:Makefile-quickstart:375-387
+// saw:Makefile-quickstart:453-455
+// saw:Makefile-quickstart:612-619
+// saw:scripts/kata_enable.py:136-160
+// saw:scripts/kata_enable.py:189-250
 
-Every workspace belongs to a user defined in `overrides/saw-users.yaml`.
+An operator adds a workspace by adding its user to `overrides/saw-users.yaml`.
 This page covers adding users, managing their Keycloak credentials, removing users, and hardening the Keycloak realm.
 
 == Add a user
@@ -38,26 +42,44 @@ git push
 
 . Wait until the workspace is synced and healthy, then confirm the in-guest installer finishes.
 +
-Check: the application shows `Synced` and `Healthy`, and the installer logs end with `apply: Done`.
+Check: the application shows `Synced` and `Healthy`, and the installer log contains `apply: Done`.
+`FOLLOW=false` prints the log without following it.
 +
 [source,bash]
 ----
 oc -n vp-gitops get application saw-alice
-make saw-logs OPENSHELL_SAW_NAME=alice
+make saw-logs OPENSHELL_SAW_NAME=alice FOLLOW=false
 ----
-// expect: contains "Done"
+// expect: contains "apply: Done"
 
 === Container workspace
+
+[CAUTION]
+====
+Container and Kata workspaces are approved automatically by default.
+`automaticEnrollment.enabled` and `autoApprove` are `true` in `overrides/saw-container.yaml`, which every install loads.
+A new workspace then starts without an operator reviewing its boundary.
+Its charts follow the pattern's Git branch (`global.targetRevision`), so whatever is merged to that branch reaches running workspaces at the next sync.
+Protect and review that branch, since it is the review point.
+
+In production, set both to `false` in `overrides/saw-container.yaml`.
+Each new workspace then waits in `AwaitingApproval` for an operator to review its boundary, and its charts are pinned to reviewed commits.
+====
+
+The steps use the user `bob`.
 
 . Create the Keycloak account and retrieve the user's subject:
 +
 [source,bash]
 ----
-make keycloak-add-users
-make keycloak-user-info KC_USER=alice
+make keycloak-add-user KC_USER=bob
+make keycloak-user-info KC_USER=bob
 ----
++
+`make keycloak-add-user` creates one account with a generated password and keeps the password in a Secret.
+`make keycloak-user-info` shows the user's Keycloak subject (`ownerSubject`).
 
-. Create a secrets file for the user's inference key.
+. Create `~/values-secret-bob.yaml` for the user's inference key.
 Secret names must be unique within a file, even with different `vaultPrefixes`.
 Do not append a second `inference` entry to the installation's secrets file.
 +
@@ -67,28 +89,31 @@ version: "2.0"
 secrets:
   - name: inference
     vaultPrefixes:
-      - hub/saw-alice
+      - hub/saw-bob
     fields:
       - name: api_key
-        path: ~/.alice-inference-key
+        path: ~/.bob-inference-key
 ----
 +
-If web search is enabled, also copy the `web-search` entry from `values-secret.yaml.template` into this file with `vaultPrefixes: [hub/saw-alice]`.
+If web search is enabled, also copy the `web-search` entry from `values-secret.yaml.template` into this file with `vaultPrefixes: [hub/saw-bob]`.
 Then load the user's file:
 +
 [source,bash]
 ----
-VALUES_SECRET="$HOME/values-secret-alice.yaml" ./pattern.sh make load-secrets
+VALUES_SECRET="$HOME/values-secret-bob.yaml" ./pattern.sh make load-secrets
 ----
 +
-To share an existing key instead, add `hub/saw-alice` to that entry's `vaultPrefixes` (for example, `[hub, hub/saw-alice]`) and load the installation's secrets file.
+To share an existing key instead, add `hub/saw-bob` to that entry's `vaultPrefixes` (for example, `[hub, hub/saw-bob]`) and load the installation's secrets file.
+One entry writes the same fields to every listed prefix.
+
+. Add the inference host to the `custom-inference` profile, as described in xref:platform/custom-inference.adoc[Custom inference].
 
 . Add the entry to `overrides/saw-users.yaml`:
 +
 [source,yaml]
 ----
 users:
-  - name: alice
+  - name: bob
     ownerSubject: <subject from step 1>
     profiles: [custom-inference]
     vaultPrefix: secret/data/hub
@@ -100,13 +125,14 @@ users:
 ----
 +
 Replace `<subject from step 1>` with the subject printed by `make keycloak-user-info`, `<inference host>` with your inference endpoint, and `<model name>` with the model to use.
+`vaultPrefix` is the base path: the workspace reads the keys from `secret/data/hub/saw-bob`.
 
-. Commit, push, and verify:
+. Commit and push:
 +
 [source,bash]
 ----
 git add overrides/
-git commit -m "Add alice (container)"
+git commit -m "Add bob (container)"
 git push
 ----
 +
@@ -114,40 +140,63 @@ Check: the user's applications appear in Argo CD.
 +
 [source,bash]
 ----
-oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-alice|saw-c-'
+oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-bob|saw-c-'
 ----
 // expect: exit 0
 
-[NOTE]
-====
-New container workspaces start without an operator review (`automaticEnrollment` in `overrides/saw-container.yaml`).
-In production, set `enabled` and `autoApprove` there to `false`: each new workspace then waits for an operator to review its boundary.
-====
-
 === Kata workspace
 
-Kata workspaces are container workspaces that run in OpenShift sandboxed containers.
-Follow the <<container-workspace,container workspace>> steps, but set `mode: kata` in the entry:
+Kata workspaces are container workspaces where the agent and its supervisor each run in their own Kata VM.
+They need workers with KVM (bare metal or nested virtualization).
+For more on Kata, see xref:platform/kata-confidential.adoc[Kata and confidential workspaces].
 
+[WARNING]
+====
+Turning on Kata reboots each worker once.
+The workers reboot one at a time, which takes about 20 to 40 minutes.
+A Kata user added before `make kata-status` reports ready fails enrollment (`KataConfigNotReady`).
+====
+
+. Turn on Kata once per cluster:
++
+[source,bash]
+----
+make kata-enable
+----
++
+The target lists the workers it changes and asks you to type `yes`.
+Outside a terminal, run it with `YES=1` to confirm.
+
+. Wait until Kata reports ready before you add Kata users.
++
+Check: the status report says Kata is ready.
++
+[source,bash]
+----
+make kata-status
+----
+// expect: contains "Kata is ready"
+
+. Follow the <<container-workspace,container workspace>> steps, but set `mode: kata` in the entry:
++
 [source,yaml]
 ----
     values:
       deployment: {mode: kata}
 ----
 
-The Kata runtime must be enabled on the cluster's workers before you add a Kata workspace.
-The pattern already installs the OpenShift sandboxed containers operator; enabling the `saw-kata` application reboots the workers once.
-
 == Manage passwords
 
 Each Keycloak account gets a random strong password, stored in a Secret in the Keycloak namespace.
 Production has no demo users, and self-registration is off.
 
-Retrieve or reset a password with these targets:
+Accounts come from `overrides/saw-users.yaml`.
+Create missing accounts, and retrieve or reset a password, with these targets:
 
 [source,bash]
 ----
-make keycloak-password KC_USER=carol         # copy a password (never printed)
+make keycloak-add-users                      # create missing accounts
+make keycloak-password KC_USER=carol         # copy a password (SHOW=1 prints it)
 make keycloak-reset-password KC_USER=carol   # set a new one
 make keycloak-passwords                      # list users with stored passwords
 ----
@@ -169,7 +218,7 @@ Removing a user works differently for each workspace type.
 Container and Kata workspaces::
 Delete the entry from `overrides/saw-users.yaml` and push.
 The workspace is removed with it.
-Audit receipts are kept in the history namespace.
+With audit receipts, the workspace's history namespace is kept.
 
 VM workspaces::
 A VM entry only removes its Argo CD applications and leaves the VM running.
@@ -180,6 +229,10 @@ To delete the VM too, first set `pruneOnRemove: true` on the entry and push, the
 To recreate a container or Kata workspace, remove the entry and push.
 Wait until Argo CD has deleted `saw-<name>`, then add the entry back with a higher `generation:` (for example `generation: 2`) and push.
 
+=== Self-service
+
+Users can also create and delete their own workspaces in Red Hat Developer Hub.
+
 == Harden Keycloak
 
 On a realm imported by an older release, apply the current password, lockout, and session settings:
@@ -189,5 +242,3 @@ On a realm imported by an older release, apply the current password, lockout, an
 make keycloak-harden
 make keycloak-session-max
 ----
-
-These targets update the realm configuration to match the current release defaults.

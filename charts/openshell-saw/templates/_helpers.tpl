@@ -224,14 +224,28 @@ Call with (list $ "webui" .Values.route.webuiHost).
 {{/*
 Governance interceptor gRPC endpoint reachable from the VM.
 */}}
-{{/* interceptor or apf; global.governance.engine (the pattern's switch) wins. */}}
+{{/* APF selection is local to a VM workspace. */}}
 {{- define "openshell-sandbox.governanceEngine" -}}
-{{- $global := .Values.global | default dict -}}
-{{- $engine := (($global.governance | default dict).engine | default .Values.governance.engine) | toString -}}
-{{- if not (hasKey .Values.governance.bindings $engine) -}}
+{{- $engine := .Values.governance.engine | toString -}}
+{{- if not (has $engine (list "interceptor" "apf")) -}}
 {{- fail (printf "governance.engine must be one of the keys of governance.bindings, not %q" $engine) -}}
 {{- end -}}
 {{- $engine -}}
+{{- end -}}
+
+{{- define "openshell-sandbox.apfHost" -}}
+{{- if ne .Release.Namespace (printf "saw-%s" .Release.Name) -}}
+{{- fail "VM APF requires namespace saw-<workspace>" -}}
+{{- end -}}
+{{- printf "saw-apf.%s.svc.cluster.local" .Release.Namespace -}}
+{{- end -}}
+
+{{- define "openshell-sandbox.apfCA" -}}
+{{- $ca := required "governance.apf.caBundle must contain the APF serving CA" .Values.governance.apf.caBundle -}}
+{{- if or (contains "PRIVATE KEY-----" $ca) (not (contains "-----BEGIN CERTIFICATE-----" $ca)) -}}
+{{- fail "governance.apf.caBundle must contain only public CA certificates" -}}
+{{- end -}}
+{{- $ca | trim -}}
 {{- end -}}
 
 {{- define "openshell-sandbox.governanceEndpoint" -}}
@@ -330,6 +344,7 @@ one table below, before its sub-tables.
 */}}
 {{- define "openshell-sandbox.gatewayToml" -}}
 {{- $oidcIssuer := include "openshell-sandbox.oidcIssuerUrl" . -}}
+{{- $engine := include "openshell-sandbox.governanceEngine" . -}}
 [openshell]
 version = 2
 
@@ -338,7 +353,7 @@ compute_driver = "podman"
 # Only the governance interceptor vends provider profiles; imported
 # profiles are not used.
 provider_profile_sources = [
-  { type = "interceptor", name = "governance" },
+  { type = "interceptor", name = {{ ternary "apf-policy-adapter" "governance" (eq $engine "apf") | quote }} },
 ]
 {{- if $oidcIssuer }}
 
@@ -357,6 +372,9 @@ allow_unauthenticated_users = false
 signing_key_path = "/home/cloud-user/.local/state/openshell/tls/jwt/signing.pem"
 public_key_path = "/home/cloud-user/.local/state/openshell/tls/jwt/public.pem"
 kid_path = "/home/cloud-user/.local/state/openshell/tls/jwt/kid"
+{{- if eq $engine "apf" }}
+gateway_id = {{ .Release.Name | quote }}
+{{- end }}
 
 [openshell.drivers.podman]
 supervisor_image = {{ .Values.bom.spec.openshell.supervisor.image | quote }}
@@ -374,7 +392,25 @@ proxy_ca_bundle = "/home/cloud-user/.config/openshell/credential-proxy-ca.pem"
 proxy_connect_by_hostname = true
 {{- end }}
 
-{{- $engine := include "openshell-sandbox.governanceEngine" . }}
+{{- if eq $engine "apf" }}
+{{- if not .Values.networkPolicy.enabled }}{{ fail "VM APF requires networkPolicy.enabled" }}{{ end }}
+
+[[openshell.gateway.interceptors]]
+name = "apf-policy-adapter"
+grpc_endpoint = {{ printf "https://%s:18081" (include "openshell-sandbox.apfHost" .) | quote }}
+audience = {{ printf "urn:openshell:extension:interceptor:%s" .Release.Name | quote }}
+tls_ca_cert_path = "/etc/openshell/saw-apf-ca.pem"
+order = 10
+failure_policy = "fail_closed"
+binding_policy = "dynamic"
+
+[[openshell.supervisor.middleware]]
+name = "apf-content-policy"
+grpc_endpoint = {{ printf "https://%s:9099" (include "openshell-sandbox.apfHost" .) | quote }}
+audience = {{ printf "urn:openshell:extension:middleware:%s" .Release.Name | quote }}
+tls_ca_cert_path = "/etc/openshell/saw-apf-ca.pem"
+max_payload_bytes = 4194304
+{{- else }}
 
 [[openshell.gateway.interceptors]]
 name           = "governance"
@@ -389,6 +425,7 @@ timeout        = {{ .Values.governance.timeout | quote }}
 [[openshell.gateway.interceptors.bindings]]
 rpc = {{ printf "openshell.v1.OpenShell/%s" .rpc | quote }}
 phases = [{{ range $i, $p := .phases }}{{ if $i }}, {{ end }}{{ $p | quote }}{{ end }}]
+{{- end }}
 {{- end }}
 {{- end }}
 

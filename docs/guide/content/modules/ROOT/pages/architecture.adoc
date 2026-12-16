@@ -5,23 +5,28 @@
 // openshell:docs/about/architecture.mdx:28-37
 // openshell:docs/about/architecture.mdx:39-51
 // openshell:docs/about/architecture.mdx:57-63
-// openshell:docs/about/architecture.mdx:105-125
-// openshell:docs/security/best-practices.mdx:28-34
-// saw:README.md:9-15
-// saw:README.md:60-73
-// saw:README.md:76-82
-// saw:docs/container-workspaces.md:4-6
+// openshell:docs/about/architecture.mdx:105-121
+// openshell:docs/security/best-practices.mdx:29-34
+// saw:README.md:3-6
+// saw:README.md:8-14
+// saw:README.md:60-72
+// saw:README.md:74-81
+// saw:README.md:465-470
+// saw:README.md:465-470
+// saw:docs/container-workspaces.md:168-169
+// saw:docs/container-workspaces.md:3-6
 // saw:docs/container-workspaces.md:38-53
-// saw:docs/container-workspaces.md:62-70
+// saw:docs/container-workspaces.md:63-76
+// saw:charts/saw-users/templates/applications.yaml:3-5
 
-SAW builds on three OpenShell components and wires them into an OpenShift cluster with identity, secrets, governance, and GitOps.
-This page describes those components, the workspace backends that run them, and the namespace layout on the cluster.
+SAW runs NVIDIA OpenShell in every workspace and wires it into an OpenShift cluster with identity, secrets, governance, and GitOps.
+This page describes three OpenShell components (the gateway, the supervisor, and the sandbox), the workspace backends that run them, and the namespace layout on the cluster.
 
 == OpenShell components
 
 image::saw-architecture.svg["SAW architecture showing the OpenShell gateway, supervisor, and sandbox inside an OpenShift cluster",role=expand]
 
-OpenShell separates agent control from agent execution using three components: the gateway, the supervisor, and the sandbox.
+This section describes what each of the three components does.
 
 Gateway::
 The gateway is the control plane.
@@ -113,11 +118,19 @@ Each runtime follows the same contract but uses the tools it already has to plac
 | Private Service with server-authenticated TLS and a sandbox JWT
 | NetworkPolicy allows only the supervisor Service
 
-| VM
+| VM (OpenShell MicroVM runtime)
 | A process on the host
 | Authenticated vsock
 | Guest has no network device
 |===
+
+== Governance
+
+The governance service approves gateway operations and fails closed.
+The shared OpenShell governance interceptor governs all workspaces by default.
+Container and Kata workspaces always use it.
+NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only.
+For setup, see xref:admin/governance.adoc[Governance].
 
 == Namespace layout
 
@@ -130,8 +143,8 @@ SAW organizes cluster resources into several namespaces.
 | `saw-<name>`
 | The user's workspace: the gateway VM, or the container sandbox and gateway
 
-| `saw-ctl-<id>`, `saw-ui-<id>`
-| Container workspaces only: controller and browser relay
+| `saw-ctl-<id>`
+| Container and Kata workspaces only: control components and browser relays
 
 | `saw-history-<id>`
 | Container workspaces with audit receipts only: signed audit history, kept after deletion
@@ -146,5 +159,9 @@ SAW organizes cluster resources into several namespaces.
 | Argo CD applications, one set per user
 |===
 
-Each container registration also has a separate control namespace (`saw-ctl-<registration>`) for gateway administrator keys and provider Secrets, keeping those credentials out of the application namespace.
-Gateway and supervisor have different service accounts and network permissions from the application.
+Each container or Kata registration has a runtime namespace (`saw-<owner>`, the `saw-<name>` namespace in the table) and a control namespace that also hosts its browser relays.
+New registrations use a control namespace name derived from the owner, and the runtime Namespace label `saw.redhat.com/control-namespace` records that name.
+Existing registrations keep their original `saw-ctl-<registration>` name until they are re-registered.
+Controller state and provider Secrets live in the control namespace.
+Gateway administrator keys exist only in the memory-backed volume of the controller or the membership Job.
+Default-deny network policies apply in both the control and the runtime namespace.

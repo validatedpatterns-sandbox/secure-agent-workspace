@@ -1,19 +1,30 @@
 = Quickstart
 
 // Sources:
-// saw:README.md:135-143
-// saw:README.md:456-505
-// saw:README.md:507-524
-// saw:docs/deployment-guide.md:667-690
-// saw:docs/deployment-guide.md:486-495
-// saw:docs/deployment-guide.md:886-888
+// saw:README.md:60-63
+// saw:README.md:142-150
+// saw:README.md:474-523
+// saw:README.md:525-542
+// saw:docs/deployment-guide.md:653-676
+// saw:docs/deployment-guide.md:473-482
+// saw:docs/deployment-guide.md:332-337
+// saw:docs/deployment-guide.md:838-849
+// saw:Makefile-quickstart:22
+// saw:Makefile-quickstart:412-413
+// saw:Makefile-quickstart:457-459
+// saw:Makefile-quickstart:700-702
+// saw:Makefile-quickstart:713-719
+// saw:scripts/keycloak-check.sh:93-109
+// saw:scripts/keycloak-delete.sh:5-23
 
-The quickstart deploys a single VM workspace with Make targets, without Argo CD or Vault.
+The quickstart deploys a single VM workspace with Make targets, without Argo CD or External Secrets.
 Use it to evaluate SAW on a cluster before committing to the full xref:admin/installation.adoc[Installation].
-The full installation adds Argo CD, Vault, External Secrets, and the self-service portal for multi-user environments.
+In the full installation, Argo CD deploys the platform, including Vault, External Secrets, and the self-service portal, and each entry in `overrides/saw-users.yaml` becomes a workspace.
 
 Complete the xref:admin/prerequisites.adoc[Prerequisites] before you begin.
-The quickstart requires the same operators and CLI tools as the full installation, with one addition: install the OpenShift Virtualization and Red Hat Build of Keycloak operators from OperatorHub, then create a `HyperConverged` resource so the virtualization components are available.
+Install the OpenShift Virtualization and Red Hat Build of Keycloak operators from OperatorHub.
+After the OpenShift Virtualization operator is running, create a `HyperConverged` resource so the operator deploys the virtualization components.
+Install `uv` before the prerequisite check; the quickstart uses it for Keycloak user management, redirect registration, and sandbox UI values.
 
 [source,yaml]
 ----
@@ -59,15 +70,17 @@ make saw-init
 ----
 +
 `quickstart-prereqs-check` verifies that the required operators and CLI versions match the gateway BOM.
-`saw-init` creates SSH keys, mirrors the golden VM image, and checks storage and certificates.
+`saw-init` creates SSH keys, mirrors the VM image, and checks storage and certificates.
+It also checks that the cluster supports AdminNetworkPolicy (OVN-Kubernetes), which the standalone `openshell-saw` chart uses to keep the workspace's pods off every other pod in the cluster.
+`saw-init` is safe to run again.
 +
-Check: both targets complete without errors.
+Check: the prerequisite check completes without errors.
 +
 [source,bash]
 ----
-echo $?
+make quickstart-prereqs-check
 ----
-// expect: contains "0"
+// expect: exit 0
 
 . **Deploy Keycloak and governance.**
 +
@@ -79,13 +92,13 @@ make governance-deploy
 make login
 ----
 +
-Check: `keycloak-check` reports that the Keycloak instance is ready.
+Check: `keycloak-check` reports that Keycloak is configured for OpenShell: the realm, the CLI client, and, where it can read them, the realm roles.
 +
 [source,bash]
 ----
 make keycloak-check
 ----
-// expect: exit 0
+// expect: exit 0 and contains "Keycloak is configured for OpenShell"
 
 . **Create the workspace.**
 +
@@ -124,7 +137,7 @@ make saw-configure
 openshell sandbox list
 ----
 +
-Check: the sandbox list includes the default sandbox.
+Check: the CLI lists the workspace's sandboxes without an error.
 +
 [source,bash]
 ----
@@ -143,6 +156,7 @@ make saw-create DEPLOYMENT_MODE=container PROVIDER=build MODEL=nvidia/nemotron-3
 ----
 
 Replace `container` with `kata` for a Kata workspace.
+`DEPLOYMENT_MODE` defaults to `vm`, so pass the same value to `saw-status` and `saw-delete` for a container or Kata workspace.
 
 == Remove a quickstart workspace
 
@@ -161,6 +175,9 @@ make saw-delete
 ----
 make keycloak-delete
 ----
++
+`keycloak-delete` uninstalls the `openshell-keycloak` Helm release and, for a Keycloak it deployed itself, deletes the database volume and Secret.
+The `saw-keycloak` Namespace stays.
 
 . **Remove remaining quickstart resources.**
 +
@@ -169,10 +186,13 @@ make keycloak-delete
 make quickstart-delete
 ----
 +
-Check: the quickstart namespaces are removed.
+`quickstart-delete` removes Keycloak and the image releases in `openshell-agents`.
+Workspace releases stay; delete each workspace with `make saw-delete`.
++
+Check: the Keycloak release is gone.
 +
 [source,bash]
 ----
-oc get ns saw-keycloak
+make keycloak-delete
 ----
-// expect: contains "not found"
+// expect: contains "already absent"

@@ -59,7 +59,7 @@ jobs:
           sed -i -e "s|^FROM rust:1.88-bookworm AS build$|FROM $APF_RUST_BUILDER AS build|" \
             -e 's/cargo build --release/cargo build --locked --release/' "$DOCKERFILE"
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build APF runtime
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -153,7 +153,7 @@ jobs:
           ref: ${{ env.APF_SHA }}
           persist-credentials: false
 
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.19.0
 
@@ -207,8 +207,8 @@ jobs:
           path: artifacts
           pattern: apf-*
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.19.0
       - *setup_oras
@@ -259,7 +259,7 @@ jobs:
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.verify_only
     runs-on: ubuntu-latest
     steps:
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.19.0
       - *setup_oras

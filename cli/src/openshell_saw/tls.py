@@ -5,6 +5,7 @@ Can run directly with only the Python standard library installed.
 import functools
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -36,11 +37,43 @@ def require_https(url):
     return parsed
 
 
+_PEM = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
+
+
+def _system_ca_pems(context):
+    """The roots the default context trusts, as PEM text.
+
+    get_ca_certs() leaves out certificates from a CA directory (capath) until
+    a connection has used them, so on a system whose roots live in a directory
+    it can return nothing. Read the default CA file and directory as well:
+    otherwise a bundle built from it drops every public CA, and a tool given
+    that bundle can't verify public registries (x509: unknown authority).
+    """
+    pems = [ssl.DER_cert_to_PEM_cert(c) for c in context.get_ca_certs(binary_form=True)]
+    paths = ssl.get_default_verify_paths()
+    files = [f for f in (paths.cafile, paths.openssl_cafile) if f and os.path.isfile(f)]
+    for directory in (paths.capath, paths.openssl_capath):
+        if directory and os.path.isdir(directory):
+            files += sorted(os.path.join(directory, name) for name in os.listdir(directory))
+    for path in dict.fromkeys(files):
+        try:
+            pems += _PEM.findall(Path(path).read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+    seen, out = set(), []
+    for pem in pems:
+        key = "".join(pem.split())
+        if key not in seen:
+            seen.add(key)
+            out.append(pem.strip() + "\n")
+    return "".join(out)
+
+
 def _write_with_public_cas(destination, pem):
     """Tools that take a CA file replace their roots with it, so keep the
     public and locally installed corporate CAs alongside the extra one."""
     context = ssl.create_default_context()
-    public = "".join(ssl.DER_cert_to_PEM_cert(cert) for cert in context.get_ca_certs(binary_form=True))
+    public = _system_ca_pems(context)
     context.load_verify_locations(cadata=pem)
     Path(destination).write_text(public + pem, encoding="utf-8")
     return str(destination)

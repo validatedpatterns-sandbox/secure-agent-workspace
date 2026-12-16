@@ -157,7 +157,7 @@ fi
 
 step "W4 OpenClaw inference turn"
 if out="$(run_turn 2>&1)"; then status=0; else status=$?; fi
-if grep -qF "${NONCE}" <<< "${out}"; then
+if [[ "${status}" -eq 0 ]] && grep -qF "${NONCE}" <<< "${out}"; then
   pass "model returned the nonce through the user's inference profile"
 else
   fail "no nonce in the reply (exit ${status}):"; sed 's/^/    /' <<< "${out}" | tail -n 12

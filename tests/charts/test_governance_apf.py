@@ -1,8 +1,6 @@
 """governance engine switch: the OpenShell governance interceptor or APF.
 
-The APF chart itself is private (ghcr.io/mkhaas/apf), so these tests check
-what this repo renders around it: the inputs, the Argo CD Application, the
-NetworkPolicy and the gateway bindings of each SAW.
+Check workspace APF inputs, the pinned upstream chart, and gateway registration.
 """
 import shutil
 import subprocess
@@ -70,17 +68,18 @@ def test_interceptor_is_the_default():
     assert pod == {"matchLabels": {"app.kubernetes.io/name": "governance-interceptor"}}
 
 
-@pytest.mark.ci_external
-def test_the_pattern_sets_the_engine():
-    values = yaml.safe_load((ROOT / "values-global.yaml").read_text())
-    assert values["global"]["governance"]["engine"] in ("interceptor", "apf")
+def render_apf(chart, *flags):
+    result = template(chart, "--set", "engine=apf", "--set", "apf.workspace=alice",
+                      *flags, namespace="saw-alice")
+    assert result.returncode == 0, result.stderr
+    return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(result.stdout) if d}
 
 
 @pytest.mark.ci_external
 def test_apf_needs_a_signed_bundle(tmp_path):
     chart = tmp_path / "governance-interceptor"
     shutil.copytree(GOV_CHART, chart, ignore=shutil.ignore_patterns("files"))
-    result = template(chart, "--set", "engine=apf")
+    result = template(chart, "--set", "engine=apf", "--set", "apf.workspace=alice", namespace="saw-alice")
     assert result.returncode != 0
     assert "make apf-keys apf-bundle" in result.stderr
 
@@ -92,101 +91,58 @@ def test_unknown_engine_fails():
     assert "interceptor or apf" in result.stderr
 
 
-def test_global_engine_wins(apf_chart):
-    rendered = docs(apf_chart, "--set", "engine=interceptor", "--set", "global.governance.engine=apf")
+def test_legacy_global_switch_keeps_shared_interceptor(apf_chart):
+    rendered = docs(apf_chart, "--set", "global.governance.engine=apf")
+    assert ("Deployment", "governance-interceptor") in rendered
+    assert not [kind for kind, _ in rendered if kind == "Application"]
+
+
+def test_apf_workspace_has_pinned_chart_tls_and_separate_secrets(apf_chart):
+    rendered = render_apf(apf_chart)
+    app = rendered[("Application", "saw-alice-apf-runtime")]["spec"]
+    assert app["destination"]["namespace"] == "saw-alice"
+    source = app["source"]
+    assert source["repoURL"] == "oci://ghcr.io/validatedpatterns-sandbox/charts/apf"
+    assert source["path"] == "." and source["targetRevision"].startswith("sha256:")
+    values = source["helm"]["valuesObject"]
+    service = values["policyService"]
+    gateway = values["policyGateway"]
+    for component in (gateway, service):
+        assert component["image"]["repository"].startswith("validatedpatterns-sandbox/apf-policy-")
+        assert component["image"]["digest"].startswith("sha256:")
+    assert service["bundle"]["local"]["manifest"] == "bundle/manifest.yaml"
+    assert service["signing"]["existingSecret"] == service["http"]["tokenSecret"] == "saw-apf-runtime"
+    assert gateway["openshell"]["admission"]["tlsSecret"] == "saw-apf-admission"
+    assert gateway["openshell"]["egress"]["tlsSecret"] == "saw-apf-egress"
+    assert gateway["openshell"]["egress"]["enabled"]
+    assert values["persistence"]["state"]["retain"]
+    assert values["persistence"]["audit"]["enabled"]
+    assert values["networkPolicy"]["admissionFrom"] == values["networkPolicy"]["egressFrom"]
+    assert values["networkPolicy"]["egressFrom"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/instance"] == "alice"
+    assert ("ConfigMap", "governance-apf-bundle") in rendered
+    assert "apf-dev.pub" in rendered[("ConfigMap", "governance-apf-trust")]["data"]
+    secrets = {name: value for (kind, name), value in rendered.items() if kind == "ExternalSecret"}
+    assert set(secrets) == {"saw-apf-runtime", "saw-apf-egress", "saw-apf-admission"}
+    assert {entry["remoteRef"]["key"] for eso in secrets.values() for entry in eso["spec"]["data"]} == {
+        "secret/data/hub/saw-alice/apf-runtime"
+    }
     assert ("Deployment", "governance-interceptor") not in rendered
-    assert ("Application", "governance-apf") in rendered
 
 
-def test_apf_replaces_the_interceptor(apf_chart):
-    rendered = docs(apf_chart, "--set", "engine=apf", "--set", "global.vpArgoNamespace=vp-gitops")
-    assert ("Deployment", "governance-interceptor") not in rendered
-    assert ("Service", "governance-interceptor") not in rendered
-
-    app = rendered[("Application", "governance-apf")]
-    assert app["metadata"]["namespace"] == "vp-gitops"
-    # Pruned when the engine switches back: APF's objects must go with it.
-    assert app["metadata"]["finalizers"] == ["resources-finalizer.argocd.argoproj.io"]
-    source = app["spec"]["source"]
-    assert (source["repoURL"], source["chart"], source["targetRevision"]) == \
-        ("ghcr.io/mkhaas/apf/charts", "apf", "0.2.2-driverconfig")
-    helm = source["helm"]
-    # The Service keeps the name every SAW gateway calls.
-    assert helm["releaseName"] == "governance-interceptor"
-    values = helm["valuesObject"]
-    assert values["fullnameOverride"] == "governance-interceptor"
-    assert values["openshift"] is True
-    assert values["interceptor"]["port"] == 18081
-    assert values["interceptor"]["failurePolicy"] == "fail_closed"
-    assert values["image"]["pullSecrets"] == [{"name": "ghcr-pull"}]
-    assert values["bundle"] == {"existingConfigMap": "governance-apf-bundle", "manifest": "bundle.yaml"}
-    assert values["trustRoot"] == {"existingConfigMap": "governance-apf-trust"}
-    # Never the dev key baked into the APF chart.
-    assert values["signing"] == {"existingSecret": "governance-apf-signing"}
-    # Images that speak OpenShell 0.1.x's extension protocol (a 0.1.x gateway
-    # refuses older ones at startup, seen live) and enforce the driver_config
-    # allowlist. Same pull secret. SAW signs its own bundle, so no apf-compile.
-    assert values["gateway"]["image"] == "ghcr.io/mkhaas/apf/apf-policy-gateway:0.1.0-driverconfig.3"
-    assert values["policyService"]["image"] == "ghcr.io/mkhaas/apf/apf-policy-service:0.1.0-driverconfig.3"
-    assert "compile" not in values
-    # APF admits driver config only for the gateway's own compute driver.
-    assert values["interceptor"]["computeDriver"] == "podman"
-    # A new bundle restarts the APF pod (its chart only watches inputs it renders).
-    import hashlib
-    files = apf_chart / "files" / "apf"
-    assert values["podAnnotations"] == {"governance.openshell.pattern/bundle-checksum": hashlib.sha256(
-        (files / "bundle.tar.gz").read_bytes() + (files / "apf.pub").read_bytes()).hexdigest()}
-    assert app["spec"]["destination"]["namespace"] == "openshell-agents"
-    assert app["spec"]["ignoreDifferences"][0]["name"] == "governance-interceptor-httptoken"
-    assert "RespectIgnoreDifferences=true" in app["spec"]["syncPolicy"]["syncOptions"]
-
-
-def test_apf_inputs_come_from_the_chart_files(apf_chart):
-    import base64
-    rendered = docs(apf_chart, "--set", "engine=apf")
-    bundle = rendered[("ConfigMap", "governance-apf-bundle")]["binaryData"]["bundle.tar.gz"]
-    assert base64.b64decode(bundle) == (apf_chart / "files/apf/bundle.tar.gz").read_bytes()
-    trust = rendered[("ConfigMap", "governance-apf-trust")]["data"]["apf-dev.pub"]
-    assert trust.strip() == (apf_chart / "files/apf/apf.pub").read_text().strip()
-    assert "seed" not in str(rendered[("ConfigMap", "governance-apf-trust")])
-
-
-def test_apf_secrets_come_from_vault(apf_chart):
-    rendered = docs(apf_chart, "--set", "engine=apf")
-    pull = rendered[("ExternalSecret", "ghcr-pull")]["spec"]
-    assert pull["dataFrom"] == [{"extract": {"key": "secret/data/hub/ghcr"}}]
-    assert pull["target"]["template"]["type"] == "kubernetes.io/dockerconfigjson"
-    dockerconfig = pull["target"]["template"]["data"][".dockerconfigjson"]
-    # ESO renders valid JSON even when the token file ends in a newline.
-    assert '| toJson' in dockerconfig and '.token | trim' in dockerconfig and '"ghcr.io"' in dockerconfig
-    seed = rendered[("ExternalSecret", "governance-apf-signing")]["spec"]
-    assert seed["dataFrom"] == [{"extract": {"key": "secret/data/hub/apf-signing"}}]
-    assert seed["target"]["template"]["data"] == {"apf-dev.seed": "{{ .seed }}"}
-    repo = rendered[("ExternalSecret", "governance-apf-chart-repo")]
-    assert repo["metadata"]["namespace"] == "vp-gitops"
-    tmpl = repo["spec"]["target"]["template"]
-    assert tmpl["metadata"]["labels"] == {"argocd.argoproj.io/secret-type": "repository"}
-    assert tmpl["data"]["enableOCI"] == "true"
-    assert tmpl["data"]["url"] == "ghcr.io/mkhaas/apf/charts"
+def test_apf_workspace_rejects_another_namespace_or_vault_path(apf_chart):
+    result = template(apf_chart, "--set", "engine=apf", "--set", "apf.workspace=alice")
+    assert result.returncode != 0 and "namespace saw-" in result.stderr
+    result = template(apf_chart, "--set", "engine=apf", "--set", "apf.workspace=alice",
+                      "--set", "apf.externalSecrets.vaultPrefix=secret/data/hub/saw-bob",
+                      namespace="saw-alice")
+    assert result.returncode != 0 and "exact workspace Vault prefix" in result.stderr
 
 
 def test_quickstart_leaves_out_argo_and_vault(apf_chart):
-    rendered = docs(apf_chart, "--set", "engine=apf", "--set", "apf.application.enabled=false",
-                    "--set", "apf.externalSecrets.enabled=false")
+    rendered = render_apf(apf_chart, "--set", "apf.application.enabled=false",
+                          "--set", "apf.externalSecrets.enabled=false")
     assert not [k for k in rendered if k[0] in ("Application", "ExternalSecret")]
     assert ("ConfigMap", "governance-apf-bundle") in rendered
-
-
-def test_networkpolicy_selects_the_apf_pod(apf_chart):
-    rendered = docs(apf_chart, "--set", "engine=apf")
-    policy = rendered[("NetworkPolicy", "governance-interceptor")]["spec"]
-    # The APF chart's selectorLabels: its chart name and the release name.
-    assert policy["podSelector"] == {"matchLabels": {
-        "app.kubernetes.io/name": "apf", "app.kubernetes.io/instance": "governance-interceptor"}}
-    sources = policy["ingress"][0]["from"]
-    assert {"namespaceSelector": {"matchLabels": {"openshell.pattern/saw": "true"}},
-            "podSelector": {"matchLabels": {"kubevirt.io": "virt-launcher"}}} in sources
-    assert policy["ingress"][0]["ports"] == [{"port": 18081, "protocol": "TCP"}]
 
 
 # -- the gateway side (openshell-saw) -----------------------------------------------
@@ -234,41 +190,31 @@ def test_interceptor_engine_keeps_its_four_bindings():
                              "SubmitPolicyAnalysis": ["validate"]}
 
 
-@pytest.mark.ci_external
-@pytest.mark.parametrize("flag", ["governance.engine=apf", "global.governance.engine=apf"])
-def test_apf_engine_uses_the_bindings_apf_declares(flag):
-    """APF declares one binding per phase (three each for CreateSandbox and
-    UpdateConfig). OpenShell's allowlist and exact modes reject that
-    ("declared multiple bindings", seen live), so APF runs with dynamic:
-    its own RPCs, phases and per-binding failure policy (fail_open for
-    post_commit), limited to OpenShell's interceptable RPCs."""
-    gateway = gateway_toml("--set", flag)["openshell"]["gateway"]
-    [gov] = gateway["interceptors"]
-    assert gateway["provider_profile_sources"] == [{"type": "interceptor", "name": "governance"}]
-    assert gov["name"] == "governance"
-    assert gov["grpc_endpoint"] == "http://governance-interceptor.openshell-agents.svc.cluster.local:18081"
-    assert gov["failure_policy"] == "fail_closed"
-    assert gov["binding_policy"] == "dynamic"
-    assert "bindings" not in gov
+APF_FLAGS = (
+    "--namespace", "saw-saw-test",
+    "--set", "governance.engine=apf", "--set", "networkPolicy.enabled=true",
+    "--set-string", "governance.apf.caBundle=-----BEGIN CERTIFICATE-----fixture",
+)
 
 
 @pytest.mark.ci_external
-def test_apf_bindings_can_still_be_narrowed(tmp_path):
-    values = tmp_path / "narrow.yaml"
-    values.write_text("governance:\n  engine: apf\n  bindings:\n    apf:\n"
-                      "      - { rpc: CreateSandbox, phases: [validate] }\n")
-    gov = gateway_toml("-f", str(values))["openshell"]["gateway"]["interceptors"][0]
-    assert gov["binding_policy"] == "dynamic"
-    assert bindings(gov) == {"CreateSandbox": ["validate"]}
-    assert set(bindings(gov)) <= INTERCEPTABLE
-
-
-@pytest.mark.ci_external
-@pytest.mark.parametrize("flag", ["governance.engine=apf", "global.governance.engine=apf"])
-def test_apf_engine_allows_agent_driver_config(flag):
-    """Every agent sandbox has gate and audit mounts, with or without a harness."""
-    gateway = gateway_toml("--set", flag)
-    assert gateway["openshell"]["drivers"]["podman"]["allow_driver_config"] is True
+def test_apf_registers_both_authenticated_extensions():
+    conf = gateway_toml(*APF_FLAGS)["openshell"]
+    gateway = conf["gateway"]
+    [admission] = gateway["interceptors"]
+    [egress] = conf["supervisor"]["middleware"]
+    assert admission["binding_policy"] == "dynamic"
+    assert admission["failure_policy"] == "fail_closed"
+    assert gateway["provider_profile_sources"] == [{"type": "interceptor", "name": admission["name"]}]
+    assert admission["grpc_endpoint"] == "https://saw-apf.saw-saw-test.svc.cluster.local:18081"
+    assert egress["grpc_endpoint"] == "https://saw-apf.saw-saw-test.svc.cluster.local:9099"
+    assert egress["name"] == "apf-content-policy"
+    assert admission["audience"] == "urn:openshell:extension:interceptor:saw-test"
+    assert egress["audience"] == "urn:openshell:extension:middleware:saw-test"
+    for listener in (admission, egress):
+        assert not listener.get("allow_insecure_transport")
+        assert listener["tls_ca_cert_path"] == "/etc/openshell/saw-apf-ca.pem"
+    assert conf["drivers"]["podman"]["allow_driver_config"]
 
 
 def test_the_apf_bundle_admits_the_mounts_the_installer_makes():
@@ -334,7 +280,6 @@ def test_committed_bundle_is_signed_and_current():
     bundle = GOV_CHART / "files" / "apf" / "bundle.tar.gz"
     if not bundle.exists():
         pytest.skip("no APF bundle committed yet (make apf-keys apf-bundle)")
-    engine = yaml.safe_load((ROOT / "values-global.yaml").read_text())["global"]["governance"]["engine"]
     mod = load_script()
-    assert mod.verify(check_current=engine == "apf") == []
+    assert mod.verify() == []
     assert mod.history_problems() == []      # no revert to an older signed revision

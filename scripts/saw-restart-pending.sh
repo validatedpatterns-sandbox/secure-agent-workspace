@@ -2,7 +2,7 @@
 # Restart the SAW VMs whose spec changed while they were running.
 #
 # KubeVirt does not restart a running VM when its template changes (a new
-# gateway.toml after switching global.governance.engine, a BOM change without
+# gateway.toml after switching a VM's governance engine, a BOM change without
 # vm.liveInputs): the guest keeps its old config until the next boot. KubeVirt
 # sets RestartRequired for some changes but not for the chart's
 # openshell.pattern/*-checksum annotations, so a VM is also pending when its

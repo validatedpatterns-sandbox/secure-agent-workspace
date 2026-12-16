@@ -18,6 +18,12 @@
 ** xref:user/inference-providers.adoc[Inference providers]
 ** xref:user/self-service.adoc[Self-service portal]
 ** xref:user/workspace-backends.adoc[Workspace backends]
+* Platform/AI engineer guide
+** xref:platform/index.adoc[Overview]
+** xref:platform/custom-inference.adoc[Custom inference]
+** xref:platform/gpu-and-arm64.adoc[GPU and arm64]
+** xref:platform/kata-confidential.adoc[Kata and confidential workspaces]
+** xref:platform/images-and-bundles.adoc[Images and harness bundles]
 * Reference
 ** xref:reference/index.adoc[Overview]
 ** xref:reference/configuration.adoc[Configuration]

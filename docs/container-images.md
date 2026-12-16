@@ -121,10 +121,18 @@ Registry tooling verifies TLS. Route-based mirroring and publishing discover the
 ingress CA through the authenticated `oc` session. In-cluster mirror Jobs and the
 golden-image import use the OpenShift service CA for the internal registry.
 
-Local Linux mirroring uses `oc registry login`, which needs a bearer token. On a
-bastion, check `oc whoami --show-token >/dev/null` first. A certificate-based
-kubeconfig can access the Kubernetes API but cannot supply that token. Use the
-documented `oc login` step for the target cluster before `make images-mirror`.
+On Linux, mirroring uses `oc registry login` when the current kubeconfig supplies
+a bearer token. With a certificate-based kubeconfig, including VP CI's cluster
+credentials, mirroring automatically runs in-cluster Jobs instead. The caller's
+kubeconfig creates the Jobs; their `image-mirror` ServiceAccount authenticates to
+the internal registry with namespace-scoped `system:image-builder` access. No
+interactive `oc login` is needed. This also applies to `make saw-init` and
+`./pattern.sh make install`. To explicitly select Jobs, run
+`./pattern.sh make install SAW_MIRROR_IN_CLUSTER=1` (or
+`make images-mirror SAW_MIRROR_IN_CLUSTER=1`). The caller needs permission to
+create the mirror Jobs, apply their ServiceAccount and RoleBinding, and grant
+that account the `nonroot` SCC.
+
 Local registry commands also accept `REGISTRY_CA_BUNDLE=/path/to/ca.pem` for private
 registries; the bundle supplements system trust. CA lookup or certificate failures
 never enable an insecure retry.

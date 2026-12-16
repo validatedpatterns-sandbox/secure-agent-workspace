@@ -1,15 +1,27 @@
 = Configuration
 
 // Sources:
-// saw:README.md:627-647
-// saw:README.md:114-164
-// saw:values-global.yaml:1-28
-// saw:values-secret.yaml.template:1-134
-// saw:values-prod.yaml:131-193
+// saw:README.md:125-177
+// saw:README.md:251-267
+// saw:README.md:278-294
+// saw:README.md:316-320
+// saw:README.md:401-436
+// saw:README.md:644-665
+// saw:values-global.yaml:1-27
+// saw:.claude/skills/pattern-author/reference.md:91-96
+// saw:Makefile-common:36-37
+// saw:docs/confidential-supervisor.md:19-31
+// saw:values-secret.yaml.template:12-130
+// saw:Makefile-quickstart:195-196
+// saw:Makefile-quickstart:554-556
+// saw:values-prod.yaml:131-228
 // saw:overrides/saw-users.yaml:1-26
-// saw:overrides/governance-profiles/kustomization.yaml:1-25
-// saw:overrides/governance-profiles/custom-inference.yaml:1-34
-// saw:overrides/saw-container.yaml:1-45
+// saw:charts/saw-users/templates/applications.yaml:48
+// saw:charts/saw-users/values.yaml:36-41
+// saw:docs/custom-inference.md:14-15
+// saw:overrides/saw-container.yaml:1-46
+// saw:overrides/governance-profiles.yaml:1-110
+// saw:charts/governance-policy/values.yaml:1-43
 
 Secure Agent Workspace stores its settings in YAML files at the repository root and in the `overrides/` directory.
 Argo CD deploys from your fork, so every configuration change is a file edit followed by a commit and push.
@@ -26,31 +38,39 @@ For task-oriented instructions, see the pages linked from each section.
 | Key | Description | Default
 
 | `global.pattern`
-| Pattern name. Do not change.
+| Pattern name, used as a label on Argo CD applications and in the Argo CD namespace name.
 | `secure-agent-workspace`
 
 | `global.singleArgoCD`
-| Run a single Argo CD instance for all cluster groups.
+| Use one Argo CD instance per cluster for the app-of-apps and all child applications.
 | `true`
 
 | `global.secretLoader.disabled`
-| When `true`, skip loading secrets from `values-secret.yaml` into Vault.
+| When `true`, `make load-secrets` does not load secrets onto the cluster.
 | `false`
 
 | `global.confidential.enabled`
 | Install the Red Hat build of Trustee for confidential computing. This does not activate a confidential runtime or approve workspaces on its own.
 | `false`
 
+| `global.confidential.hardware`
+| Confidential hardware profile: `amd-snp`, `intel-tdx`, or `azure-peerpods`. Empty keeps the installation-only Trustee foundation.
+| `""`
+
+| `global.confidential.airgap`
+| Set to `true` for disconnected verification (`CONFIDENTIAL_AIRGAP=true` at install time).
+| `false`
+
+| `global.kata.enabled`
+| Install the Kata runtime for Kata workspaces (the `saw-kata` application). Turning it on reboots the plain workers once and needs KVM (bare metal or nested virtualization). On a running install, use `make kata-enable`.
+| `false`
+
 | `global.webSearch.enabled`
 | Enable web search for all users. When `false`, the Brave API key is not required. Per-user `webSearch.enabled` in `overrides/saw-users.yaml` overrides this value. You can also set it at install time with `WEB_SEARCH_ENABLED=false`.
 | `true`
 
-| `global.governance.engine`
-| The service that governs every SAW gateway. Valid values: `interceptor` (the OpenShell governance interceptor) and `apf` (NVIDIA Agent Policy Fabric). You can override this at install time with `GOVERNANCE_ENGINE=apf` instead of editing the file.
-| `interceptor`
-
-| `main.clusterGroupName`
-| Name of the cluster group that `values-prod.yaml` defines.
+| `main.variant`
+| Name of the cluster group (variant) that `values-prod.yaml` defines. Replaces the deprecated `main.clusterGroupName`; set only one of them.
 | `prod`
 |===
 
@@ -59,17 +79,20 @@ For governance configuration details, see xref:admin/governance.adoc[Governance]
 == Cluster group: `values-prod.yaml`
 
 `values-prod.yaml` defines the `prod` cluster group: namespaces, operator subscriptions, and application deployments.
-Administrators rarely edit this file directly.
 The key sections relevant to configuration are the application entries that consume override files.
 
 `saw-users`::
-Deploys one namespace and three applications (secrets, bill of materials, VM or container workspace) per user.
+Deploys one namespace and the workspace applications for each user in `overrides/saw-users.yaml`.
 Reads `overrides/saw-container.yaml` and `overrides/saw-users.yaml` as extra value files.
 Argo CD prunes applications when their user entry is removed.
 
-`governance-extra-profiles`::
-Deploys custom governance profiles from `overrides/governance-profiles/` as a Kustomize-generated ConfigMap.
-The interceptor serves shipped and extra profiles together.
+`governance-policy`::
+Deploys the provider profiles: the chart's shipped catalog plus this deployment's own `deploymentProfiles`.
+Reads `overrides/governance-profiles.yaml` as an extra value file.
+
+`saw-kata`::
+Deploys the Kata runtime for Kata workspaces.
+`global.kata.enabled` switches it on.
 
 `openshell-rhdh`::
 Deploys the self-service portal (Red Hat Developer Hub).
@@ -94,7 +117,7 @@ SSH key pair for sandbox provisioning.
 | Field | Description
 
 | `private_key`
-| Path to the private key (default: `~/.generated-ssh-keys/sandbox-ssh`). Generated by `make generate-keys`.
+| Path to the private key (default: `~/.generated-ssh-keys/sandbox-ssh`). Generated by `make ssh-key-generate`.
 
 | `public_key`
 | Path to the public key (default: `~/.generated-ssh-keys/sandbox-ssh.pub`).
@@ -109,7 +132,7 @@ Inference provider API key.
 | Field | Description
 
 | `provider`
-| Provider name. Default: `build` (NVIDIA Build at build.nvidia.com).
+| Provider name. Default: `build` (NVIDIA, build.nvidia.com).
 
 | `api_key`
 | Path to the API key file (default: `~/.nvidia-api-key`).
@@ -119,9 +142,22 @@ Inference provider API key.
 
 | `url`
 | (Optional, custom-inference only) OpenAI-compatible endpoint URL. HTTPS port 443 only for keyed endpoints.
+
+| `thinking`
+| (Optional, custom-inference only) `off`, `minimal`, `low`, `medium`, or `high`. When omitted, OpenClaw's default applies.
+
+| `reasoning`
+| (Optional, custom-inference only) `"false"` for a model that is not a reasoning model; then no `reasoning_effort` is sent.
+
+| `max_tokens`
+| (Optional, custom-inference only) Maximum output tokens.
+
+| `context_window`
+| (Optional, custom-inference only) Context window in tokens.
 |===
 
-For custom inference endpoints, select the `custom-inference` profile and set `provider` to `custom-inference`.
+For a custom OpenAI-compatible endpoint, select the `custom-inference` profile, name the host in `deploymentProfiles.custom-inference`, and use the commented custom-inference fields of the template.
+In that case `provider` (value `custom-inference`) is optional; leave it out of a Secret that also serves data-science workspaces.
 See xref:admin/credentials.adoc[Credential management] for details on how secrets reach workspaces.
 
 === web-search
@@ -160,11 +196,10 @@ Both fields are generated automatically on first load.
 
 Additional inference providers (OpenAI, Anthropic)::
 Commented out by default.
-Enable each provider by uncommenting its block and adding the provider name to the SAW-BOM profile's `openclaw.providers` list.
+Enable each provider by uncommenting its block and adding the provider name to the `openclaw.providers` list in `charts/saw-bom/profiles/data-science/default`.
 
-APF governance (`ghcr`, `apf-signing`)::
-Required only when `global.governance.engine` is set to `apf`.
-Provides the GitHub Container Registry credentials and the APF signing key.
+APF runtime credentials::
+`make apf-workspace-inputs` generates a separate loader file for them, or you merge its entry into your secrets file.
 
 Per-user credentials (`slack`, `gmail`)::
 Commented out by default.
@@ -198,7 +233,7 @@ Each entry creates a namespace named `saw-<name>`.
 | Container/Kata only
 
 | `customInferenceURL`
-| URL of the custom inference endpoint. Required when using the `custom-inference` profile.
+| URL of the custom inference endpoint. Container users of the `custom-inference` profile set it.
 | No
 
 | `modelInputs`
@@ -215,7 +250,8 @@ Each entry creates a namespace named `saw-<name>`.
 |===
 
 The `defaults` section applies settings to all users.
-For example, `defaults.openshellSaw.egress.extraAllow` adds hostnames to the egress allowlist for every workspace.
+For example, `defaults.openshellSaw.egress.extraAllow` adds hostnames to the egress allowlist.
+The file's comment limits it to users of a configured custom-inference endpoint, with the host of `deploymentProfiles.custom-inference`.
 
 For step-by-step instructions, see xref:admin/user-management.adoc[User management].
 
@@ -223,6 +259,7 @@ For step-by-step instructions, see xref:admin/user-management.adoc[User manageme
 
 `overrides/saw-container.yaml` holds cluster-wide settings for container and Kata workspaces.
 Both the `saw-users` and `openshell-rhdh` applications read this file.
+Per-user changes go under `containerSites.<name>`.
 
 [cols="1,2,1",options="header"]
 |===
@@ -233,7 +270,7 @@ Both the `saw-users` and `openshell-rhdh` applications read this file.
 | Set to the shared OpenClaw image
 
 | `containerDefaults.automaticEnrollment.enabled`
-| Enable automatic enrollment of container workspaces. When `false`, an operator must review each workspace before it starts.
+| Turn on automatic enrollment of container workspaces. For an operator review, set it and `autoApprove` to `false` (see the caution below).
 | `true`
 
 | `containerDefaults.automaticEnrollment.autoApprove`
@@ -245,55 +282,77 @@ Both the `saw-users` and `openshell-rhdh` applications read this file.
 | Pinned digest in the file
 |===
 
-[WARNING]
+[CAUTION]
 ====
 In production, set `automaticEnrollment.enabled` and `autoApprove` to `false`.
 Each new container workspace then waits for an operator to review its boundary.
 ====
 
-== Custom governance profiles: `overrides/governance-profiles/`
+== Deployment governance profiles: `overrides/governance-profiles.yaml`
 
-The `overrides/governance-profiles/` directory holds custom governance profiles that extend the shipped catalog in `charts/governance-policy/profiles`.
-Each profile is a YAML file listed in `kustomization.yaml`.
-The `governance-extra-profiles` application builds a ConfigMap from these files, and the interceptor serves them alongside the shipped profiles.
+`overrides/governance-profiles.yaml` holds this deployment's own provider profiles under `deploymentProfiles`.
+They are values for the `governance-policy` chart, merged over `charts/governance-policy/values.yaml`.
+The interceptor serves them next to the shipped profiles, from one ConfigMap.
 
 A governance profile names the hosts a provider's credential may reach.
 One profile covers one credential; several hosts in one profile share the key.
 
-The default custom profile is `custom-inference.yaml`, which defines an OpenAI-compatible inference endpoint.
-Its key fields are:
+The key under `deploymentProfiles` is the profile id: a DNS label of at most 19 characters that is not a shipped id.
+Helm merges maps, so a profile that the chart already defines (`custom-inference`) needs only the fields you change.
+A list such as `endpoints` replaces the chart's list.
+
+The chart defines `custom-inference`, an OpenAI-compatible inference server that the SAW-BOM `custom-inference` profile uses.
+The file in the repository adds `github-demo`, a GitHub profile for the agentic SDLC demo, limited to one repository with the placeholder owner `REPLACE-ME`.
+`demo/demo-sources.sh` writes the demo repository name into it.
+
+Key fields of a profile:
 
 [cols="1,2",options="header"]
 |===
 | Field | Description
 
 | `id`
-| Profile identifier, referenced by `type` in a SAW-BOM provider. Must not duplicate a shipped profile ID.
-
-| `host`
-| Hostname of the inference endpoint (must match the `url` in the inference Secret).
-
-| `port`
-| Port of the endpoint (443 for HTTPS, 8000 for a vLLM Service).
+| Profile identifier. Repeats the key.
 
 | `credentials[].auth_style`
-| How the credential is sent (`bearer` for an Authorization header).
+| How the credential is sent (`bearer`, with `header_name: authorization`).
+
+| `endpoints[].host`
+| Hostname the credential may reach. Required. For `custom-inference`, the host of the `url` in the inference Secret.
+
+| `endpoints[].port`
+| Port of the endpoint (443 for HTTPS without a port, 8000 for a vLLM Service). Required.
+
+| `endpoints[].protocol`
+| Endpoint protocol (`rest`). Required.
 
 | `endpoints[].enforcement`
-| Governance enforcement mode (`enforce`).
+| Governance enforcement mode (`enforce`). Required.
+
+| `endpoints[].access`
+| Access level (`read-write` in the `custom-inference` profile).
+
+| `endpoints[].rules`
+| Optional allow rules by `method` and `path` (used by `github-demo`).
 
 | `binaries`
-| List of binary paths allowed to make outbound connections.
+| Sandbox binaries that the profile permits to reach its hosts.
 |===
 
-A workspace needs both an approved hostname in a profile and a matching `egress.extraAllow` entry in `overrides/saw-users.yaml` to reach the endpoint.
+[IMPORTANT]
+====
+A change to this file changes the reviewed boundary of container workspaces.
+Approve the workspaces again after the change.
+====
+
+For VM users of a custom inference endpoint, also add the same host to `defaults.openshellSaw.egress.extraAllow` in `overrides/saw-users.yaml`.
 
 For governance concepts and configuration, see xref:admin/governance.adoc[Governance].
 For network egress rules, see xref:admin/network-security.adoc[Network security].
 
 == Repository layout
 
-The full repository layout, for reference:
+The main parts of the repository:
 
 [source,text]
 ----
@@ -305,8 +364,8 @@ The full repository layout, for reference:
 ├── values-secret.yaml.template # secrets template
 ├── overrides/
 │   ├── saw-users.yaml          # one entry per user
-│   ├── saw-container.yaml
-│   └── governance-profiles/    # extra governance profiles
+│   ├── saw-container.yaml      # container and Kata settings
+│   └── governance-profiles.yaml # this deployment's governance profiles
 ├── charts/                     # Argo CD-managed Helm charts
 ├── kubernetes-runtime/         # container workspace controller
 ├── credential-proxy/           # VM credential proxy

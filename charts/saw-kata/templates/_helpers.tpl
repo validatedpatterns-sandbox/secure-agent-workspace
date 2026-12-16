@@ -9,5 +9,7 @@
 {{- and $c.enabled (ne $c.hardware "") -}}
 {{- end -}}
 {{- define "saw-kata.enabled" -}}
-{{- or .Values.enabled (eq (include "saw-kata.confidential" .) "true") -}}
+{{- /* The pattern forwards global.kata.enabled as a string ("true"/"false"),
+and a non-empty string is truthy in a template, so compare explicitly. */ -}}
+{{- or (eq (toString .Values.enabled) "true") (eq (include "saw-kata.confidential" .) "true") -}}
 {{- end -}}

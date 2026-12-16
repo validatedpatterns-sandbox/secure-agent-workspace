@@ -2,22 +2,39 @@
 
 // Sources:
 // saw:charts/saw-bom/Chart.yaml:1-5
-// saw:charts/saw-bom/values.yaml:1-27
+// saw:charts/saw-bom/values.yaml:1-3
 // saw:charts/saw-bom/profiles/data-science/default/workspace.yaml:1-7
 // saw:charts/saw-bom/profiles/data-science/default/providers.yaml:1-25
 // saw:charts/saw-bom/profiles/data-science/default/sandbox.yaml:1-71
 // saw:charts/saw-bom/profiles/data-science/cuda-dev/workspace.yaml:1-7
 // saw:charts/saw-bom/profiles/data-science/cuda-dev/providers.yaml:1-9
 // saw:charts/saw-bom/profiles/data-science/cuda-dev/sandbox.yaml:1-46
-// saw:charts/saw-bom/profiles/custom-inference/default/workspace.yaml:1-6
+// saw:charts/saw-bom/profiles/custom-inference/default/workspace.yaml:1-7
 // saw:charts/saw-bom/profiles/custom-inference/default/providers.yaml:1-19
-// saw:charts/saw-bom/profiles/custom-inference/default/sandbox.yaml:1-35
-// saw:charts/saw-bom/profiles/personal-assistant/personal-assistant/workspace.yaml:1-6
+// saw:charts/saw-bom/profiles/custom-inference/default/sandbox.yaml:1-59
+// saw:charts/saw-bom/profiles/personal-assistant/personal-assistant/workspace.yaml:1-7
 // saw:charts/saw-bom/profiles/personal-assistant/personal-assistant/providers.yaml:1-25
 // saw:charts/saw-bom/profiles/personal-assistant/personal-assistant/sandbox.yaml:1-33
 // saw:charts/saw-bom/profiles/ci-nvidia/default/workspace.yaml:1-7
 // saw:charts/saw-bom/profiles/ci-nvidia/default/providers.yaml:1-12
 // saw:charts/saw-bom/profiles/ci-nvidia/default/sandbox.yaml:1-41
+// saw:charts/saw-bom/profiles/opencode/default/workspace.yaml:1-7
+// saw:charts/saw-bom/profiles/opencode/default/providers.yaml:1-20
+// saw:charts/saw-bom/profiles/opencode/default/sandbox.yaml:1-39
+// saw:charts/saw-bom/profiles/opencode/default/scripts/configure-opencode.sh:1-14
+// saw:charts/saw-bom/profiles/demo-assistant/default/workspace.yaml:1-7
+// saw:charts/saw-bom/profiles/demo-assistant/default/providers.yaml:1-28
+// saw:charts/saw-bom/profiles/demo-assistant/default/sandbox.yaml:1-40
+// saw:charts/saw-bom/profiles/demo-developer/default/workspace.yaml:1-7
+// saw:charts/saw-bom/profiles/demo-developer/default/providers.yaml:1-22
+// saw:charts/saw-bom/profiles/demo-developer/default/sandbox.yaml:1-40
+// saw:charts/saw-bom/profiles/demo-developer/default/scripts/configure-opencode.sh:50-63
+// saw:charts/governance-policy/values.yaml:4-38
+// saw:charts/governance-policy/profiles/opencode.yaml:1-20
+// saw:overrides/governance-profiles.yaml:4-44
+// saw:overrides/saw-users.yaml:9-11
+// saw:docs/bom-architecture.md:117-130,140-179
+// saw:demo/README.md:6-9
 
 A SAW-BOM profile defines the workspaces, sandboxes, and providers that the installer deploys for each user assigned to that profile.
 Profiles live under `charts/saw-bom/profiles/`, each in its own directory.
@@ -27,17 +44,45 @@ Each profile directory contains one or more workspace subdirectories.
 Every workspace subdirectory holds three files:
 
 `workspace.yaml`::
-The workspace name and description.
+The workspace name and description, and in most profiles an `enabled` flag.
 A workspace named `default` uses the gateway's default workspace; any other name creates an additional workspace.
 
 `providers.yaml`::
 The inference and tool providers available to that workspace's sandboxes, with their credential Secrets and types.
 
 `sandbox.yaml`::
-The sandbox images, enabled state, provider attachments, inference settings, harness bundle references, and UI route configuration.
+The sandbox images, enabled state, provider attachments, inference settings, harness bundle references, UI route configuration, and for `generic` sandboxes optional setup files and scripts.
 
 For task-oriented instructions on selecting a profile, see xref:admin/user-management.adoc[User management].
 For configuration of the secrets each profile needs, see xref:reference/configuration.adoc[Configuration].
+
+The repository ships these profiles:
+
+[cols="1,3",options="header"]
+|===
+| Profile | Workspace description
+
+| `data-science`
+| Data science workspace with NVIDIA inference and web search (`default`), and a CUDA development workspace (`cuda-dev`)
+
+| `custom-inference`
+| Agent workspace backed by a custom OpenAI-compatible endpoint (vLLM, Ollama, ...)
+
+| `personal-assistant`
+| Personal assistant: NemoClaw agent with NVIDIA inference and a daily Slack and Gmail briefing
+
+| `ci-nvidia`
+| CI workspace with NVIDIA inference
+
+| `opencode`
+| Coding agent (opencode) on the OpenShell community base image, backed by a custom OpenAI-compatible endpoint
+
+| `demo-assistant`
+| Personal assistant over on-cluster email, chat and calendar (Mailpit, Mattermost, Radicale)
+
+| `demo-developer`
+| Coding agent (opencode) for the agentic SDLC demo, limited to one GitHub repository
+|===
 
 == `data-science` (default)
 
@@ -90,7 +135,7 @@ Providers in the default workspace:
 |===
 
 The `openclaw` sandbox uses the `nvidia` provider for inference by default.
-Its default model is `nvidia/nemotron-3.5-lightning-30b-a3b`, read from the `inference` Secret's `model` key (or falling back to the default).
+Its default model is `nvidia/nemotron-3.5-lightning-30b-a3b`, unless the `inference` Secret's `model` key sets another.
 When the optional `openai` or `anthropic` providers are enabled and listed in the sandbox's `providers`, additional model choices become available, each read from their own Secret and key.
 
 === Workspace: `cuda-dev`
@@ -112,7 +157,7 @@ When the optional `openai` or `anthropic` providers are enabled and listed in th
 The `cuda-dev` workspace has a single provider (`nvidia`) with the `inference` credential Secret.
 
 The `nemoclaw` reads its model from the `inference` Secret's `cuda_model` key, falling back to `nvidia/nemotron-3.5-lightning-30b-a3b`.
-GPU passthrough is disabled by default (`gpu.enabled: false`, `gpu.count: 1`).
+The container-level GPU request is off by default (`gpu.enabled: false`, `gpu.count: 1`); it is independent of VM GPU passthrough.
 
 == `custom-inference`
 
@@ -148,8 +193,33 @@ The `openclaw` sandbox reads the endpoint URL from the `inference` Secret's `url
 The inference protocol is explicitly set to `openai`.
 A `timeoutSeconds` of `"300"` is configured to allow for slower self-hosted models.
 
-The `custom-inference` provider type requires a matching governance profile in `overrides/governance-profiles/` that names the endpoint's hostname.
-See xref:admin/governance.adoc[Governance] for details on custom provider profiles.
+The sandbox also reads optional model settings from the same `inference` Secret.
+A key that is absent or empty is not applied, and OpenClaw keeps its own default for that setting.
+
+[cols="1,1,3",options="header"]
+|===
+| Setting | Secret key | Meaning
+
+| `thinking`
+| `thinking`
+| The model's default thinking level: `off`, `minimal`, `low`, `medium`, or `high`.
+
+| `reasoning`
+| `reasoning`
+| `true` or `false`; `false` marks a model that is not a reasoning model.
+
+| `maxTokens`
+| `max_tokens`
+| Maximum output tokens.
+
+| `contextWindow`
+| `context_window`
+| Context window in tokens.
+|===
+
+The `custom-inference` provider type uses the deployment's own provider profile, `deploymentProfiles.custom-inference` in the `governance-policy` chart, which names the host the key may reach.
+A deployment sets that host in `overrides/governance-profiles.yaml`; the chart's default host is a placeholder, `api.inference.example.com`.
+See xref:platform/custom-inference.adoc[Custom inference] for the walkthrough and xref:admin/governance.adoc[Governance] for the profile format.
 
 == `personal-assistant`
 
@@ -193,7 +263,7 @@ The `assistant` sandbox requires the `daily-briefing` harness bundle (`harnessRe
 
 == `ci-nvidia`
 
-The `ci-nvidia` profile mirrors the `data-science` sandbox layout in a single `default` workspace, intended for CI pipelines.
+The `ci-nvidia` profile mirrors the `data-science` sandbox layout in a single `default` workspace described as a CI workspace.
 
 [cols="1,3",options="header"]
 |===
@@ -214,6 +284,96 @@ The `ci-nvidia` profile mirrors the `data-science` sandbox layout in a single `d
 
 The single provider is `nvidia`, with `nemoclawProvider: build` and `model: nvidia/nemotron-3.5-lightning-30b-a3b` set directly in the provider definition.
 
+== `opencode`
+
+The `opencode` profile runs the opencode coding agent in a `generic` sandbox on the OpenShell community base image, pinned by digest.
+A `generic` sandbox has no OpenClaw gateway UI.
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| Coding agent (opencode) on the OpenShell community base image, backed by a custom OpenAI-compatible endpoint
+
+| Sandbox: `coder`
+| Type `generic`, enabled. Providers: `custom-inference`, `opencode`. Setup: `scripts/configure-opencode.sh` before each start.
+|===
+
+Providers:
+
+[cols="1,1,2",options="header"]
+|===
+| Name | Type | Credential
+
+| `custom-inference`
+| `custom-inference`
+| Secret `inference`, key `api_key`
+
+| `opencode`
+| `opencode`
+| None (`credentialFree: true`)
+|===
+
+The `opencode` provider type is a shipped, read-only profile for the hosts opencode itself needs: `registry.npmjs.org` and `opencode.ai`.
+The sandbox's `inference` settings read the endpoint URL and model from the `inference` Secret's `url` and `model` keys, with protocol `openai`.
+The setup script points opencode at that endpoint and model.
+The key itself is never written; opencode reads it from a placeholder variable.
+
+== `demo-assistant`
+
+The `demo-assistant` profile is the VM side of the two-profile demo: an OpenClaw personal assistant over on-cluster mail, chat, and calendar services.
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| Personal assistant over on-cluster email, chat and calendar (Mailpit, Mattermost, Radicale)
+
+| Sandbox: `openclaw`
+| Type `openclaw`, enabled. Providers: `custom-inference`, `mailpit`, `mattermost`, `calendar`. Harness bundle: `demo-assistant`. Harness required: yes. UI route: enabled.
+|===
+
+Each provider has the same name and type, and reads key `api_key` from a credential Secret of the same name, except `custom-inference`, which uses the `inference` Secret.
+The `openclaw` sandbox's inference settings match the `custom-inference` profile: endpoint and model from the `inference` Secret, protocol `openai`, and `timeoutSeconds: "300"`.
+The `mailpit`, `mattermost`, and `calendar` provider profiles are deployment profiles that `demo/demo-sources.sh profiles` writes into `overrides/governance-profiles.yaml`.
+
+== `demo-developer`
+
+The `demo-developer` profile is the container side of the two-profile demo: opencode with GitHub access to one repository.
+
+[cols="1,3",options="header"]
+|===
+| Setting | Value
+
+| Description
+| Coding agent (opencode) for the agentic SDLC demo, limited to one GitHub repository
+
+| Sandbox: `coder`
+| Type `generic`, enabled. Image: `ghcr.io/validatedpatterns-sandbox/saw-opencode:latest`. Providers: `custom-inference`, `github-demo`. Setup: `scripts/configure-opencode.sh` before each start.
+|===
+
+Providers:
+
+[cols="1,1,1",options="header"]
+|===
+| Name | Type | Credential Secret
+
+| `custom-inference`
+| `custom-inference`
+| `inference`
+
+| `github-demo`
+| `github-demo`
+| `github`
+|===
+
+The `github-demo` provider uses `deploymentProfiles.github-demo` in `overrides/governance-profiles.yaml`, which limits access to one repository and ships with the placeholder owner `REPLACE-ME`.
+The profile has no package registry provider.
+This profile's copy of `configure-opencode.sh` also configures git for the demo repository.
+Container workspaces need the image by digest, set in `containerDefaults.profileImageOverrides.demo-developer.coder`.
+
 == Profile structure
 
 Each profile directory follows this layout:
@@ -224,7 +384,9 @@ charts/saw-bom/profiles/<profile-name>/
 ├── <workspace-name>/
 │   ├── workspace.yaml     # workspace metadata
 │   ├── providers.yaml     # inference and tool providers
-│   └── sandbox.yaml       # sandbox images, settings, harness
+│   ├── sandbox.yaml       # sandbox images, settings, harness
+│   ├── scripts/           # setup scripts (optional, generic sandboxes)
+│   └── files/             # setup files (optional, generic sandboxes)
 └── <workspace-name>/      # additional workspaces (optional)
     ├── workspace.yaml
     ├── providers.yaml
@@ -234,57 +396,18 @@ charts/saw-bom/profiles/<profile-name>/
 The `data-science` profile, for example, has two workspace directories (`default` and `cuda-dev`).
 Other profiles have one workspace directory each.
 
+A `generic` sandbox lists its setup under `setup` in `sandbox.yaml`: `files` written under `$HOME`, `before` scripts that run at each start in order, and `after` scripts that run in the background.
+A `source:` entry is a path inside the workspace directory; the saw-bom chart inlines it, and a missing file or a path outside the directory fails the render.
+Each list holds at most 16 entries, with 64 KiB in total.
+
 == Creating a custom profile
 
-To create a custom profile:
+A custom profile is a new directory under `charts/saw-bom/profiles/` with the same layout.
+For a profile backed by your own inference endpoint, follow xref:platform/custom-inference.adoc[Custom inference].
 
-. Create a directory under `charts/saw-bom/profiles/` named after the profile.
+. Create `charts/saw-bom/profiles/<profile-name>/<workspace-name>/`, where `<workspace-name>` is `default` for the gateway's default workspace or another name for an additional workspace.
 
-. Inside it, create a workspace subdirectory (use `default` for the gateway's default workspace, or a custom name for an additional workspace).
-
-. Add `workspace.yaml` with the workspace metadata:
-+
-[source,yaml]
-----
-apiVersion: saw.redhat.com/v1alpha1
-kind: Workspace
-metadata:
-  name: default
-  description: "Description of the workspace"
-----
-
-. Add `providers.yaml` listing the providers and their credential Secrets:
-+
-[source,yaml]
-----
-apiVersion: saw.redhat.com/v1alpha1
-kind: Providers
-metadata:
-  profile: <profile-name>
-spec:
-  providers:
-    - name: nvidia
-      type: nvidia
-      credentialSecret: inference
-      credentialSecretKey: api_key
-----
-
-. Add `sandbox.yaml` with at least one enabled sandbox:
-+
-[source,yaml]
-----
-apiVersion: saw.redhat.com/v1alpha1
-kind: Sandboxes
-metadata: {}
-spec:
-  sandboxes:
-    - name: openclaw
-      type: openclaw
-      enabled: true
-      image: <sandbox image by digest>
-      providers:
-        - nvidia
-----
+. Add `workspace.yaml`, `providers.yaml`, and `sandbox.yaml`, using an existing profile such as `data-science/default` as the model.
 
 . Add the profile name to the `profiles` list in `charts/saw-bom/values.yaml`:
 +
@@ -295,8 +418,8 @@ profiles:
   - <profile-name>
 ----
 
-. If the profile uses a custom provider type, add a matching governance profile under `overrides/governance-profiles/`.
-See xref:admin/governance.adoc[Governance] for the governance profile format.
+. If a provider uses a type that is not in the shipped catalog, add its profile under `deploymentProfiles` in `overrides/governance-profiles.yaml`.
+See xref:admin/governance.adoc[Governance] for the profile format.
 
 . Assign users to the profile by setting `profiles: [<profile-name>]` in their entry in `overrides/saw-users.yaml`.
 See xref:admin/user-management.adoc[User management] for details.

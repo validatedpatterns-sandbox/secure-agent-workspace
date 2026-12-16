@@ -140,6 +140,13 @@ clusterGroup:
       extraValueFiles:
         - /overrides/saw-container.yaml
         - /overrides/saw-users.yaml
+      # Argo owns hook-state finalizers on the VM child Applications.
+      # Preserve those during sync while still managing cascade cleanup.
+      ignoreDifferences:
+        - group: argoproj.io
+          kind: Application
+          jqPathExpressions:
+            - '.metadata.finalizers[]? | select(. == "pre-delete-finalizer.argocd.argoproj.io" or . == "pre-delete-finalizer.argocd.argoproj.io/cleanup")'
       overrides:
         - name: ownerResolution.enabled
           value: "true"
@@ -161,6 +168,8 @@ clusterGroup:
           value: '{{ .Values.global.confidential.airgap }}'
           forceString: false
       syncPolicy:
+        syncOptions:
+          - RespectIgnoreDifferences=true
         automated:
           prune: true
           selfHeal: true
@@ -191,11 +200,16 @@ clusterGroup:
           value: '{{ .Values.global.confidential.airgap }}'
           forceString: false
     # Kata runtime for Kata workspaces. Reboots the selected workers when
-    # enabled (charts/saw-kata); off by default.
+    # enabled (charts/saw-kata); off by default. Switched by global.kata.enabled
+    # (values-global.yaml, or make kata-enable on a running install).
     saw-kata:
       name: saw-kata
       namespace: openshift-sandboxed-containers-operator
       path: charts/saw-kata
+      overrides:
+        - name: enabled
+          value: '{{ .Values.global.kata.enabled }}'
+          forceString: true
     # Collector for the OCSF events container gateways and their supervisors
     # export (best-effort audit). Point its exporters at your SIEM or log store.
     saw-telemetry:
@@ -210,8 +224,7 @@ clusterGroup:
       path: charts/governance-policy
       extraValueFiles:
         - /overrides/governance-profiles.yaml
-    # prune: switching global.governance.engine removes the interceptor's
-    # Deployment and Service (APF takes over the Service name) and back.
+    # Shared OpenShell interceptor. APF is a separate VM workspace release.
     governance-interceptor:
       name: governance-interceptor
       namespace: openshell-agents

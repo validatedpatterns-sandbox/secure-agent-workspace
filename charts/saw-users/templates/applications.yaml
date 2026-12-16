@@ -1,8 +1,25 @@
 {{- include "saw-users.validate" . -}}
 {{- range $user := .Values.users | default list }}
-{{- if and (not (include "saw-users.awaitingOwner" (dict "root" $ "user" $user))) (not (and $.Values.projection.enabled (has (dig "deployment" "mode" "vm" ($user.values | default dict)) (list "container" "kata")))) }}
 {{- $container := has (dig "deployment" "mode" "vm" ($user.values | default dict)) (list "container" "kata") }}
+{{- $apf := $user.apf | default dict }}
+{{- if and $container (or $apf.enabled $apf.enforce) }}{{ fail "APF is supported only for VM workspaces" }}{{ end }}
+{{- if and $apf.enforce (not $apf.enabled) }}{{ fail "APF enforcement needs apf.enabled first" }}{{ end }}
+{{- if and (not (include "saw-users.awaitingOwner" (dict "root" $ "user" $user))) (not (and $.Values.projection.enabled $container)) }}
 {{- if $container }}{{- $user = include "saw-users.containerUser" (dict "root" $ "user" $user) | fromJson }}{{- end }}
+{{- if and (not $container) $apf.enabled }}
+{{- $apfValues := dict "workspace" $user.name "runtimeRevision" ($apf.runtimeRevision | default "1") }}
+{{- $argo := dict "namespace" (include "saw-users.argoNamespace" $) "project" $.Values.argo.project "destinationName" $.Values.argo.destinationName }}
+---
+{{ include "saw-users.application" (dict
+  "root" $
+  "user" $user
+  "appName" (printf "saw-%s-apf" $user.name)
+  "wave" $.Values.syncWave.secrets
+  "path" "charts/governance-interceptor"
+  "release" "saw-apf-inputs"
+  "values" (toYaml (dict "engine" "apf" "apf" $apfValues "argo" $argo))
+) }}
+{{- end }}
 {{- if not $container }}
 ---
 {{ include "saw-users.application" (dict

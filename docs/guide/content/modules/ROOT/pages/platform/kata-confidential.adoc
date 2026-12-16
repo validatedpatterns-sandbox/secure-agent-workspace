@@ -1,0 +1,521 @@
+= Kata and confidential workspaces
+
+// Sources:
+// saw:README.md:8-14
+// saw:README.md:105-115
+// saw:README.md:296-323
+// saw:Makefile-quickstart:110-141
+// saw:Makefile-quickstart:611-625
+// saw:scripts/kata_enable.py:1-7
+// saw:scripts/kata_enable.py:136-160
+// saw:scripts/kata_enable.py:172-196
+// saw:scripts/kata_enable.py:209-256
+// saw:scripts/kata_worker_check.py:44-80
+// saw:scripts/check-sandboxed-operator.py:28-35
+// saw:scripts/confidential-preflight.py:25-40
+// saw:overrides/kata-single-node.example.yaml:1-24
+// saw:overrides/confidential-single-node.example.yaml:1-24
+// saw:overrides/trustee-registrations.yaml:1-8
+// saw:docs/kata-workspaces.md:1-10
+// saw:docs/kata-workspaces.md:28-31
+// saw:docs/kata-workspaces.md:33-53
+// saw:docs/kata-workspaces.md:56-120
+// saw:docs/kata-workspaces.md:122-149
+// saw:docs/kata-workspaces.md:168-183
+// saw:docs/kata-workspaces.md:234-242
+// saw:docs/confidential-supervisor.md:1-54
+// saw:docs/confidential-supervisor.md:75-105
+// saw:docs/confidential-supervisor.md:107-124
+// saw:docs/confidential-supervisor.md:139-150
+// saw:docs/confidential-supervisor.md:190-264
+// saw:docs/confidential-supervisor.md:266-288
+// saw:docs/confidential-supervisor.md:326-348
+// saw:docs/confidential-supervisor.md:427-456
+// saw:docs/confidential-supervisor.md:530-535
+// saw:docs/trustee-validation-2026-12-01.md:36-39
+// saw:docs/trustee.md:1-20
+// saw:docs/trustee.md:22-53
+// saw:docs/trustee.md:55-73
+// saw:docs/trustee.md:84-116
+// saw:docs/trustee.md:118-155
+// saw:docs/trustee.md:170-178
+// saw:docs/trustee-credential-bridge.md:1-21
+// saw:docs/trustee-credential-bridge.md:47-70
+// saw:docs/trustee-credential-bridge.md:89-105
+// saw:docs/trustee-credential-bridge.md:116-191
+// saw:docs/trustee-credential-bridge.md:254-286
+
+Kata workspaces are container workspaces where the agent and its supervisor each run in their own Kata VM.
+This page covers turning on the Kata runtime for a cluster, and the optional confidential layers on top of it: the Red Hat build of Trustee, the registration credential bridge, and the confidential supervisor.
+For how the Kata backend compares with VM and Container workspaces, see xref:user/workspace-backends.adoc[Workspace backends].
+For adding Kata users once the runtime is ready, see xref:admin/user-management.adoc[User management].
+
+[IMPORTANT]
+====
+Kata is under private qualification.
+The upstream qualification record lists what is not yet covered, including network denial and secret isolation tests, persistence across a Pod restart, two simultaneous Kata owners on one worker, and the self-service portal's Kata path.
+The confidential supervisor's hardware implementation is also under qualification.
+====
+
+== What each layer adds
+
+The Trustee foundation does not need the Kata runtime and turns on no KataConfig.
+The credential bridge needs `global.confidential.enabled`.
+The confidential supervisor needs the Trustee foundation and the bridge, and turns the Kata runtime on by itself.
+None of the layers is on by default.
+
+[cols="1,3,2",options="header"]
+|===
+| Layer | What it adds | Switch
+
+| Kata runtime
+| Runs the workload Pod and the supervisor Pod in the `saw-kata` RuntimeClass, so every sandbox is two Kata VMs and the supervisor never shares the workload's guest kernel.
+The gateway runs as an ordinary Pod.
+| `global.kata.enabled`, set by `make kata-enable`
+
+| Trustee foundation
+| Installs the Red Hat build of Trustee operator and a `TrusteeConfig` with the `Restricted` profile and HTTPS, behind a bootstrap NetworkPolicy that denies all ingress to the KBS Pods.
+It does not turn existing Kata, Container, or VM workspaces into confidential workspaces.
+| `global.confidential.enabled`
+
+| Credential bridge
+| Stages one Vault KV v2 field into one Trustee resource per installation, owner, registration, guest role, and purpose, and requests a KBS rollout when that Secret changes.
+It does not approve guests or release credentials to them.
+| `trustee.credentialBridge.enabled` in `overrides/trustee-registrations.yaml`
+
+| Confidential supervisor
+| Runs the OpenShell supervisor in a confidential runtime (`kata-cc` on AMD SEV-SNP or Intel TDX, `kata-remote` on Azure).
+Provider values travel from Vault through ESO, a staging Secret, KBS, and the attested CDH in the guest into supervisor memory, and never into the gateway, workspace Secrets, or the agent environment.
+Agent workloads continue to use `saw-kata`.
+| `global.confidential.hardware`, set by `CONFIDENTIAL_HARDWARE`
+|===
+
+The confidential supervisor path does not configure GPU attestation, GPU passthrough, or confidential inference.
+
+== Check the workers and the operator
+
+Kata needs KVM on every worker that runs it, on bare metal or with nested virtualization.
+The pattern installs the OpenShift sandboxed containers (OSC) operator in `openshift-sandboxed-containers-operator`, but the operator alone changes no node.
+Run these read-only checks before you turn Kata on.
+
+. Check that the selected workers expose KVM.
+Set `KATA_API_SERVER` to the API address you expect, supplied independently of your current login, and `KATA_NODE_SELECTOR` to a label selector for the intended worker pool.
+The check reads host sysfs through the machine-config daemon on each selected worker and creates no Pods, operators, or machine configs.
++
+Check: each selected node prints `UEFI KVM` or `legacy-BIOS KVM`.
++
+[source,bash]
+----
+KATA_API_SERVER=https://api.example.com:6443 \
+KATA_NODE_SELECTOR='saw.example.com/kata-pool=true' make kata-worker-check
+----
+// expect: matches /(UEFI|legacy-BIOS) KVM/
++
+An empty selector, a control-plane node, a missing host probe, or missing KVM prevents a pass.
+The firmware value is context only.
+This check does not replace the OSC node eligibility checks in the {saw-blob}/docs/kata-workspaces.md#check-worker-kvm-access-before-installing-osc[SAW Kata guide].
+
+. Check that the operator's Subscription has an installed CSV in the `Succeeded` phase.
++
+Check: the operator reports `Succeeded`.
++
+[source,bash]
+----
+make kata-operator-check
+----
+// expect: contains "OpenShift sandboxed containers Operator: Succeeded"
+
+== Turn on the Kata runtime
+
+You turn Kata on once per cluster.
+`make kata-enable` sets `global.kata.enabled=true` in the Pattern's `extraParameters` and keeps the other parameters.
+The `saw-kata` application then creates the `saw-kata-pool` KataConfig, which selects plain workers only (worker role, never control-plane nodes).
+The target needs cluster-admin.
+
+Before it changes anything, the target checks the operator, refuses to start while the Machine Config Operator is degraded, and probes every plain worker for `/dev/kvm`.
+If one worker lacks KVM, it stops and changes nothing.
+
+[WARNING]
+====
+Turning on Kata reboots each plain worker once, one at a time, and drains its workloads first.
+The installation takes about 20 to 40 minutes.
+A Kata user added before `make kata-status` reports ready fails enrollment with `KataConfigNotReady`.
+====
+
+. Turn on the runtime.
+The target shows the cluster and the workers that will reboot, and asks you to type `yes`.
+Outside a terminal, run it with `YES=1` to confirm.
+After setting the switch, it waits up to 5 minutes for the installation to start, and warns if Argo CD has not created the KataConfig or the Machine Config Operator has not started on it.
++
+Check: the target reports that Kata is turning on.
++
+[source,bash]
+----
+make kata-enable
+----
+// expect: contains "Kata is turning on"
+
+. Wait until the runtime is ready.
+Repeat the command until it reports ready.
+For more detail during the installation, watch `oc get kataconfig saw-kata-pool -w` and `oc get mcp`.
++
+Check: the report says Kata is ready.
++
+[source,bash]
+----
+make kata-status
+----
+// expect: contains "Kata is ready"
+
+[WARNING]
+====
+A later `./pattern.sh make install` re-applies `extraParameters` and drops the switch.
+Run `make kata-enable` again after a re-install, or set the switch in Git instead:
+
+[source,yaml]
+----
+# values-global.yaml
+global:
+  kata:
+    enabled: true
+----
+
+Set the switch in Git also when you override the chart's `poolSelector` for a custom worker pool, and check that pool with `make kata-worker-check`.
+====
+
+`make kata-disable` removes the runtime again, which reboots the workers once more.
+It refuses while confidential containers are on (`global.confidential.enabled` with `amd-snp`, `intel-tdx`, or `azure-peerpods` hardware), because they need the Kata runtime and keep it on whatever `global.kata.enabled` says.
+
+=== Runtime class binding
+
+Kata users run in the `saw-kata` RuntimeClass unless their site names another class (`kata.runtimeClassName` in `overrides/saw-users.yaml`).
+The `saw-kata` application creates `saw-kata` as a copy of the operator's `kata` class, with the `openshell.ai/sandbox-attachable=true` label that OpenShell requires.
+On an `autoApprove` site, the workspace projector binds the user to the class's live UID and placement digest when it first projects the workspace.
+Enrollment then fails closed if the class is later replaced or its placement changes.
+A reviewed site binds the class explicitly; the {saw-blob}/docs/kata-workspaces.md#standalone-workspace-on-an-existing-kata-pool[SAW Kata guide] shows how to compute the UID and digest.
+
+To check a Kata workspace before you create it, run the read-only preflight with `DEPLOYMENT_MODE=kata`:
+
+[source,bash]
+----
+DEPLOYMENT_MODE=kata OPENSHELL_SAW_NAME=alice \
+  SAW_USERS_VALUES_FILE="$PWD/container-users.yaml" \
+  make -f Makefile-quickstart saw-preflight
+----
+
+Among other checks, the preflight passes a KataConfig only when its ready node count matches its nonzero node count, the installation is not in progress, and an installed node matches the approved worker selector.
+
+[#single-node]
+== Single-node clusters
+
+On a cluster with one schedulable control-plane node, the operator installs the Kata runtime on the master pool.
+The `saw-kata` RuntimeClass selects the `kata-oc` worker pool by default, which such a cluster does not have.
+Two settings let Kata workspaces use the single node, and you name the node explicitly so that the preflight never falls back to a control-plane node by itself.
+
+[CAUTION]
+====
+Installing the runtime reboots the only node.
+The API, Argo CD, and Vault are unavailable for a while (about 20 minutes on one test cluster).
+Changing only the RuntimeClass selector does not reboot.
+====
+
+. Point the `saw-kata` RuntimeClass at the master node.
+Load `overrides/kata-single-node.example.yaml` for the `saw-kata` application, for example in `values-prod.yaml`:
++
+[source,yaml]
+----
+saw-kata:
+  extraValueFiles:
+    - /overrides/kata-single-node.example.yaml
+----
++
+For confidential containers, use `overrides/confidential-single-node.example.yaml` instead; it also needs the Node Feature Discovery `runtime.kata` label.
+
+. Turn on the runtime and name the node.
+Replace `<node>` with the node's name.
++
+Check: the target reports that Kata is turning on.
++
+[source,bash]
+----
+KATA_SINGLE_NODE=<node> make kata-enable
+----
+// expect: contains "Kata is turning on"
+
+. Name the node in each Kata user's site in `overrides/saw-users.yaml`.
+Without it, enrollment fails with `KataWorkersNotReady`.
++
+[source,yaml]
+----
+containerSites:
+  alice:
+    singleNodeKata: {nodeName: <node>}
+----
+
+. Wait until the runtime is ready.
+Without the RuntimeClass override, the report says that no Ready node matches the `saw-kata` selector.
++
+Check: the report says Kata is ready.
++
+[source,bash]
+----
+make kata-status
+----
+// expect: contains "Kata is ready"
+
+== Install the Trustee foundation
+
+Trustee runs the KBS from which an attested confidential guest's CDH fetches its credentials.
+Install it when you plan confidential supervisors; it is the foundation the credential bridge and the confidential supervisor build on.
+The OSC operator is installed whether or not Trustee is on.
+
+Decide these points first:
+
+* *Versions:* Use an OpenShift and operator combination the vendor supports.
+The vendor documents OSC 1.13 with Trustee 1.2; check the vendor's compatibility guidance before you approve an upgrade.
+* *Trust:* The same-cluster installation trusts this cluster's administrators with Trustee and its private material.
+A separately operated Trustee service needs an explicit external-service integration.
+* *Existing objects:* On an existing installation, inspect Subscriptions and `TrusteeConfig` or `KbsConfig` objects first.
+Do not create a second operator or KBS instance in the same namespace.
+
+. Create the two TLS Secrets in `trustee-operator-system` from certificate and key files kept outside the repository: the KBS HTTPS certificate (its SANs must match the endpoint guests will use) and a separate attestation-token signing certificate.
+The chart neither reads nor generates private keys, and these commands do not overwrite existing Secrets.
+With a confidential hardware profile, the TLS setup differs; see <<confidential-tls,TLS for confidential supervisors>>.
++
+Check: both Secrets exist.
++
+[source,bash]
+----
+oc create namespace trustee-operator-system --dry-run=client -o yaml | oc apply -f -
+oc -n trustee-operator-system create secret tls saw-trustee-https \
+  --cert=/secure/path/kbs.crt --key=/secure/path/kbs.key
+oc -n trustee-operator-system create secret tls saw-trustee-token \
+  --cert=/secure/path/token.crt --key=/secure/path/token.key
+oc -n trustee-operator-system get secret saw-trustee-https saw-trustee-token
+----
+// expect: exit 0
+
+. Set the switch in `values-global.yaml`, then commit and push to the branch the pattern uses.
+Use a YAML boolean, not a quoted string.
++
+[source,yaml]
+----
+global:
+  confidential:
+    enabled: true
+----
++
+`values-prod.yaml` then selects `overrides/values-confidential.yaml`.
+The switch alone enables no KataConfig and no worker change.
+
+. Install or sync the pattern with the normal process, then review the OSC and Trustee InstallPlans and their target CSVs.
+Approval is manual for the initial install and for upgrades.
+Approve those exact plans through the console or `oc`, and do not approve unrelated plans in bulk.
++
+Check: the Trustee and OSC InstallPlans are listed for review.
++
+[source,bash]
+----
+oc -n trustee-operator-system get installplans
+oc -n openshift-sandboxed-containers-operator get installplans
+----
+// expect: exit 0
+
+. Check the Trustee operator.
+Its installed CSV must be `Succeeded`.
++
+Check: the `trustee-operator` CSV shows the phase `Succeeded`.
++
+[source,bash]
+----
+oc -n trustee-operator-system get csv
+----
+// expect: matches /trustee-operator\.v\S+.*Succeeded/
+
+. Check the OSC operator and the Trustee configuration.
+The KBS deployment must be ready, and the bootstrap NetworkPolicy must select the live KBS Pods with no ingress rules.
++
+Check: the OSC operator reports `Succeeded` and the `TrusteeConfig` exists.
++
+[source,bash]
+----
+make kata-operator-check
+oc -n trustee-operator-system get trusteeconfig saw-trustee
+oc -n trustee-operator-system get networkpolicy saw-trustee-bootstrap-deny -o yaml
+----
+// expect: contains "OpenShift sandboxed containers Operator: Succeeded" and contains "saw-trustee"
+
+The {saw-blob}/docs/trustee.md[SAW Trustee guide] describes the network and HTTPS verification in full.
+
+[CAUTION]
+====
+Setting `global.confidential.enabled` back to `false` is not an uninstall or revocation procedure.
+The namespace, subscription, bootstrap NetworkPolicy, and `TrusteeConfig` are protected from pruning and deletion.
+Retire active registrations, revoke credentials, and remove the resources explicitly.
+Never turn a confidential workspace into an ordinary workspace as a fallback.
+====
+
+== Stage credentials with the bridge
+
+The credential bridge stages registration-specific Vault values into Trustee resources without opening guest access.
+The bootstrap KBS NetworkPolicy stays closed throughout.
+
+Requirements:
+
+* The Trustee foundation, Vault, and External Secrets, installed with the normal pattern.
+Vault must be initialized, unsealed, and reachable over verified HTTPS, with its Kubernetes authentication mount configured.
+* `global.confidential.enabled: true`.
+An enabled bridge without it fails Helm validation.
+* At most three resources in total per installation, across at most three registrations.
+
+Each resource name is `saw-cc-` plus 56 hexadecimal characters derived from the installation, owner issuer and subject, registration, guest role, and purpose.
+
+. Find the Kubernetes API Service and backend addresses.
+Each Service IP and port, and each EndpointSlice address and target port, goes into `egress.apiServerEndpoints` as an individual `/32` (IPv4) or `/128` (IPv6) entry.
++
+Check: the commands print the Service addresses and the EndpointSlices.
++
+[source,bash]
+----
+oc -n default get service kubernetes -o jsonpath='{.spec.clusterIPs}{"\n"}{.spec.ports}{"\n"}'
+oc -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o yaml
+----
+// expect: exit 0
+
+. Edit `overrides/trustee-registrations.yaml`.
+Set `trustee.credentialBridge.enabled: true`, the `installationID`, the API endpoints, and one entry per registration with the identity provider's immutable `issuer` and `subject` and its resources.
+The reserved `inference` purpose requires the `supervisor` guest role.
+The {saw-blob}/docs/trustee-credential-bridge.md#configuration-and-identity[SAW credential bridge guide] shows the full format.
+Commit the change and sync the Trustee application.
+
+. Export the bridge configuration and run the bootstrap helper with an authorized Vault token file and the CA of the Vault endpoint you use.
+The helper creates an exact-path read policy and a Kubernetes auth role per resource.
+The token stays in your local file.
++
+Check: the SecretStores and ExternalSecrets are listed.
++
+[source,bash]
+----
+oc -n trustee-operator-system get configmap saw-trustee-bridge \
+  -o jsonpath='{.data.config\.json}' > /tmp/trustee-bridge-config.json
+python3 charts/saw-trustee/files/bridge.py bootstrap \
+  --config /tmp/trustee-bridge-config.json \
+  --token-file /secure/path/vault-admin-token \
+  --ca-file /secure/path/vault-route-ca.crt \
+  --vault-server https://vault-vault.apps.cluster.example.test
+oc -n trustee-operator-system get secretstore,externalsecret
+----
+// expect: exit 0
+
+. Put a generated synthetic value under each mapping's exact Vault path and field, using your normal Vault secret-management process.
+Use synthetic values for every mapping at first.
++
+Check: the bridge CronJob and its Jobs are listed, and the `KbsConfig` lists the staged resources.
++
+[source,bash]
+----
+oc -n trustee-operator-system get cronjob saw-trustee-bridge
+oc -n trustee-operator-system get jobs
+oc -n trustee-operator-system get kbsconfig saw-trustee-kbs-config \
+  -o jsonpath='{.spec.kbsSecretResources}'
+----
+// expect: exit 0
+
+[WARNING]
+====
+To stop the bridge, set `credentialBridge.enabled: false` while `global.confidential.enabled` is still `true`, and sync.
+Switching the top-level confidential flag off first removes the child application before it can apply the suspended controls.
+Stopping the bridge does not detach credentials already staged in KBS; retire the mappings first, as described in the {saw-blob}/docs/trustee-credential-bridge.md#failure-removal-and-trust-boundaries[SAW credential bridge guide].
+====
+
+== Prepare the confidential supervisor
+
+The confidential supervisor receives its provider credential only after the guest attests to Trustee.
+SAW does not create an ordinary runtime with a confidential-looking name: the operator must create `kata-cc` with a genuine SNP or TDX handler on native hardware, or `kata-remote` on Azure.
+
+[IMPORTANT]
+====
+A running confidential canary and passing source tests do not establish attestation-gated SAW operation.
+Do not enable provider release until the positive and negative qualification tests pass on the exact deployed artifacts.
+====
+
+Decide and confirm these points before you start:
+
+* *Hardware profile:* Choose `amd-snp`, `intel-tdx`, or `azure-peerpods`.
+Selecting confidential hardware turns the Kata runtime on, whatever `global.kata.enabled` says.
+* *Platform:* Start with OpenShift 4.22 or later, OSC 1.13, and Trustee 1.2, and verify the vendor's compatibility guidance for the actual patch releases.
+* *Native nodes:* They must be physical AMD SEV-SNP or Intel TDX systems with the required BIOS, firmware, and virtualization settings.
+AMD requires SEV, SEV-ES, SEV-SNP, `/dev/kvm`, `/dev/sev`, and vsock.
+TDX requires its firmware and module support, SGX provisioning, and QGS.
+* *Memory:* Native confidential supervisors use 2048 MiB of guest RAM and reserve 3 GiB of Pod memory, with RuntimeClass overhead on top.
+Review the total against node capacity.
+* *Maintenance:* MachineConfig changes can reboot nodes and interrupt the API and workloads.
+Get the cluster owner's maintenance approval first.
+
+[#confidential-tls]
+*TLS for confidential supervisors.*
+The hardware overlays request OpenShift service-ca TLS.
+The KBS origin is `https://saw-trustee-kbs.trustee-operator-system.svc`, and measured initdata uses the injected `saw-trustee-service-ca` bundle.
+The token broker needs a separate ECDSA P-256 key pair, because service-ca RSA keys cannot be used for this signer.
+Create the key pair through your certificate process or with `scripts/trustee-token-key.py`, which never writes private material to Git or argv and never replaces an existing key.
+External Trustee sites may use existing approved TLS Secrets instead.
+Do not disable certificate verification, and do not use an arbitrary edge Route in place of the measured KBS origin.
+
+[WARNING]
+====
+Selecting confidential hardware turns the Kata runtime on, whatever `global.kata.enabled` says, and installing the runtime reboots the plain workers once.
+The MachineConfig changes can also reboot nodes and interrupt the API and workloads.
+Get the cluster owner's maintenance approval before this step.
+====
+
+. Select the installation with the hardware profile.
+Use the same parameters for `make install`.
+For disconnected verification, add `CONFIDENTIAL_AIRGAP=true`.
++
+Check: the command finishes without a parameter error.
++
+[source,bash]
+----
+make saw-init INSTALL_WITH_TRUSTEE=true CONFIDENTIAL_HARDWARE=amd-snp
+----
+// expect: exit 0
++
+The equivalent values are `global.confidential.enabled: true`, `hardware: amd-snp`, and `airgap: false`.
+`INSTALL_WITH_TRUSTEE=true` without a valid `CONFIDENTIAL_HARDWARE` fails.
+
+. Run the confidential preflight, then run it again with `--ready` after the operator has reconciled the nodes.
+These checks establish prerequisites, not attestation.
++
+Check: the preflight passes, and a confidential RuntimeClass exists.
++
+[source,bash]
+----
+INSTALL_WITH_TRUSTEE=true CONFIDENTIAL_HARDWARE=amd-snp \
+  python3 scripts/confidential-preflight.py
+INSTALL_WITH_TRUSTEE=true CONFIDENTIAL_HARDWARE=amd-snp \
+  python3 scripts/confidential-preflight.py --ready
+oc get kataconfig,runtimeclass
+----
+// expect: exit 0 and matches /kata-(cc|remote)/
+
+On a single-node master pool, load `overrides/confidential-single-node.example.yaml`, set `bareMetal.nfd.createInstance=false` when you reuse an existing Node Feature Discovery instance, and set `singleNodeKata: {nodeName: <exact-node-name>}` under `containerSites.<owner>` or `containerDefaults`.
+
+=== Approve and qualify a registration
+
+The remaining work is a review procedure per registration and per hardware target.
+The {saw-blob}/docs/confidential-supervisor.md[SAW confidential supervisor guide] gives the full commands; in outline, it covers:
+
+* Collecting firmware reference values and, for offline sites, endorsement collateral with the pinned tools in `tools/confidential`.
+* Generating and reviewing a guest policy for the admitted supervisor Pod (`tools/confidential/native-policy.py`), then measured initdata with `scripts/confidential-initdata.py`.
+* Approving each supervisor's KBS resource (`saw-cc-<56 hex>`) in a reference bundle assembled with `scripts/confidential-reference-bundle.py` and stored in Vault, then setting `trustee.configuration.enabled=true` with the bundle's reviewed digest and an enabled bridge.
+* Opening a narrow workload allowance to KBS with `scripts/trustee-workload-access.py`; the bootstrap NetworkPolicy itself stays deny-all.
+* Adding a reviewed `trustee-kbs` egress rule to the registration's `stack.policy.values.network.egress` list, and supplying the site's `confidential` approval and `confidentialSupervisors` entries.
+* Qualifying on each hardware target: a credential-free canary, attested delivery of synthetic resources, negative tests with wrong measurements and identities, a real provider request, rotation, and revocation.
+
+[CAUTION]
+====
+Before you disable confidential mode, retire confidential registrations, close workload allowances, detach resources, and revoke permissions.
+Setup does not uninstall shared operators or delete node MachineConfigs; reversing them may need maintenance and reboots.
+====
+
+For every Kata-related Make target, see xref:reference/make-targets.adoc[Make targets].

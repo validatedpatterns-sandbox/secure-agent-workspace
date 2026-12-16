@@ -3,3 +3,4 @@
 !openshell-confidential-carry/kubernetes-driver.patch
 !openshell-gateway-carry
 !openshell-gateway-carry/Dockerfile
+!openshell-confidential-carry/install-rust.sh

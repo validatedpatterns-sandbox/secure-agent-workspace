@@ -24,3 +24,6 @@ __pycache__/
 /deployment-validation.json
 /pattern-e2e-results/
 /test-results/
+tests/ci/.results
+# Cluster certs
+ingress-ca.pem

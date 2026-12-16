@@ -50,13 +50,30 @@ def test_vm_specific_commands_fail_before_acting_on_container_workspace(target):
     assert "This command operates on VMs" in result.stderr
 
 
+def test_pattern_install_stays_the_plain_framework_install():
+    """install runs SAW's prerequisites; pattern-install is the framework
+    install with none of them, for when the install recipe is overridden."""
+    plain = run_make("-n", "pattern-install")
+    assert plain.returncode == 0, plain.stderr
+    assert "rhvp.cluster_utils.install" in plain.stdout
+    assert "saw-init.sh" not in plain.stdout and "saw-gitops-bootstrap" not in plain.stdout
+
+
 def test_help_lists_public_targets_once_without_make_warnings():
     result = run_make("help")
     assert result.returncode == 0, result.stderr
-    assert not result.stderr
+    # The framework's Makefile-common defines uninstall; SAW replaces that
+    # recipe with its drain-and-cleanup lifecycle. That is the only expected
+    # override.
+    warnings = result.stderr.splitlines()
+    assert len(warnings) == 2, result.stderr
+    assert re.search(r"^Makefile-quickstart:\d+: warning: overriding recipe for target 'uninstall'$", warnings[0])
+    assert re.search(r"^Makefile-common:\d+: warning: ignoring old recipe for target 'uninstall'$", warnings[1])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    assert re.search(r"^  uninstall +Uninstall the pattern, then clean operator state$",
+                     plain, re.MULTILINE)
     targets = (
-        "pattern-install uninstall pre-uninstall lint test test-deployment "
+        "pre-uninstall lint test test-deployment "
         "prereqs-check quickstart-prereqs-check ssh-key-generate sandbox-build cli-build "
         "gateway-build-podman images-mirror keycloak-deploy "
         "keycloak-delete keycloak-check keycloak-password keycloak-session-max login logout whoami "
@@ -66,7 +83,7 @@ def test_help_lists_public_targets_once_without_make_warnings():
         "governance-deploy governance-delete governance-profile-list "
         "governance-profile-add governance-profile-remove governance-profile-create "
         "status check-oidc-ca catalog catalog-check git-hooks "
-        "test-credential-proxy credential-proxy-build kata-worker-check "
+        "test-credential-proxy credential-proxy-build kata-worker-check kata-enable kata-disable kata-status "
         "credential-proxy-pin credential-proxy-pin-check test-credential-isolation"
     ).split()
     for target in targets:
@@ -504,6 +521,7 @@ def test_image_mirror_uses_selected_ghcr_tag_without_fallback(tmp_path, tag):
     log = tmp_path / "mirror.log"
     executable(bindir / "uname", 'printf "Linux\\n"\n')
     executable(bindir / "oc", r'''case "$*" in
+  "whoami --show-token") echo test-session-token ;;
   "get routes -n openshift-image-registry -o json")
     echo '{"items":[{"metadata":{"name":"default-route"},"spec":{"host":"registry.example"}}]}' ;;
   "image mirror "*)
@@ -519,6 +537,7 @@ esac
     env.pop("XDG_RUNTIME_DIR", None)   # the utility container has none
     result = run_make("images-mirror", f"IMAGE_TAG={tag}", env=env)
     assert result.returncode == 0, result.stderr
+    assert "test-session-token" not in result.stdout + result.stderr
     # Login and mirror share a private auth file, never the default location.
     login, = logins.read_text().splitlines()
     auth = login.split("--registry-config=", 1)[1]
@@ -541,6 +560,60 @@ esac
     assert len(log.read_text().splitlines()) == 1
     assert ":latest" not in log.read_text()
     assert "image mirror failed for ghcr.io/validatedpatterns-sandbox/openshell-gateway:sha-missing" in result.stderr
+
+
+@pytest.mark.parametrize("tag", ["latest", "sha-review"])
+@pytest.mark.parametrize("job_fails", [False, True])
+def test_image_mirror_without_a_session_token_uses_job_credentials(tmp_path, tag, job_fails):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "oc.log"
+    job = tmp_path / "job.yaml"
+    executable(bindir / "uname", 'echo Linux\n')
+    executable(bindir / "oc", r'''echo "$*" >> "$OC_LOG"
+case "$*" in
+  "whoami --show-token")
+    echo "error: no token is currently in use for this session" >&2; exit 1 ;;
+  "registry login "*|"image mirror "*|"get routes "*) exit 99 ;;
+  "apply -n ci-build -f -") cat > "$JOB_SPEC" ;;
+  "get job mirror-openshell-gateway "*succeeded*)
+    if [[ "$JOB_FAILS" == 0 ]]; then echo 1; fi ;;
+  "get job mirror-openshell-gateway "*Failed*)
+    if [[ "$JOB_FAILS" == 1 ]]; then echo True; fi ;;
+  "logs "*)
+    if [[ "$JOB_FAILS" == 1 ]]; then echo "manifest unknown"; fi ;;
+esac
+exit 0
+''')
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OC_LOG=str(log),
+               JOB_SPEC=str(job), JOB_FAILS=str(int(job_fails)), SAW_MIRROR_IN_CLUSTER="0")
+    result = run_make("images-mirror", f"IMAGE_TAG={tag}", "BUILD_NS=ci-build",
+                      "IMAGE_REPO=ghcr.io/example", env=env)
+    assert (result.returncode != 0) is job_fails, result.stderr
+    assert "No bearer token in the current session; using in-cluster image mirror jobs." in result.stdout
+    assert "no token is currently in use" not in result.stderr
+    calls = log.read_text().splitlines()
+    assert "whoami --show-token" in calls
+    assert not any(call.startswith(("registry login ", "image mirror ", "get routes ", "login "))
+                   for call in calls)
+    assert any("mirror-images-rbac.yaml" in call and "-n ci-build" in call for call in calls)
+    rendered = yaml.safe_load(job.read_text())
+    pod = rendered["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "image-mirror"
+    container = pod["containers"][0]
+    settings = {item["name"]: item["value"] for item in container["env"]}
+    assert settings["MIRROR_REPO"] == "ghcr.io/example"
+    assert settings["MIRROR_TAG"] == tag
+    assert settings["MIRROR_NAMESPACE"] == "ci-build"
+    assert "/var/run/secrets/kubernetes.io/serviceaccount/token" in container["command"][2]
+    tags = [call for call in calls if call.startswith("tag ")]
+    if job_fails:
+        assert "image mirror failed for ghcr.io/example/openshell-gateway:" + tag in result.stderr
+        assert not tags
+    elif tag != "latest":
+        assert tags == [f"tag ci-build/openshell-gateway:{tag} ci-build/openshell-gateway:latest"]
+    else:
+        assert not tags
 
 
 def test_in_cluster_mirror_copies_the_entire_manifest_list():
@@ -912,14 +985,10 @@ def install_opts(*args, env=None):
                     "probe-install-opts", *args, env=env)
 
 
-def test_governance_engine_selects_the_engine_at_install():
-    """`./pattern.sh make install GOVERNANCE_ENGINE=apf`: a Pattern
-    extraParameter, which the operator passes to every application."""
-    result = install_opts("GOVERNANCE_ENGINE=apf")
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == [
-        "--set", "main.extraParameters[0].name=global.governance.engine",
-        "--set-string", "main.extraParameters[0].value=apf"]
+def test_pattern_rejects_a_global_apf_install():
+    result = run_make("-n", "install", "GOVERNANCE_ENGINE=apf")
+    assert result.returncode != 0
+    assert "Pattern APF is selected per VM" in result.stderr
 
 
 def test_values_global_decides_without_an_explicit_engine():
@@ -934,7 +1003,7 @@ def test_the_engine_switch_keeps_other_helm_options():
     env = {**os.environ, "EXTRA_HELM_OPTS": "--set main.foo=bar"}
     result = install_opts("GOVERNANCE_ENGINE=interceptor", env=env)
     assert result.stdout.split()[:2] == ["--set", "main.foo=bar"]
-    assert result.stdout.endswith("main.extraParameters[0].value=interceptor")
+    assert "global.governance.engine" not in result.stdout
 
 
 def test_an_unknown_engine_stops_the_install():
@@ -951,22 +1020,12 @@ def test_web_search_can_be_disabled_at_install():
         "--set-string", "main.extraParameters[0].value=false"]
 
 
-def test_both_install_knobs_get_contiguous_parameter_indices():
-    result = install_opts("GOVERNANCE_ENGINE=apf", "WEB_SEARCH_ENABLED=false")
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == [
-        "--set", "main.extraParameters[0].name=global.governance.engine",
-        "--set-string", "main.extraParameters[0].value=apf",
-        "--set", "main.extraParameters[1].name=global.webSearch.enabled",
-        "--set-string", "main.extraParameters[1].value=false"]
-
-
-def test_confidential_install_propagates_all_five_parameters():
+def test_confidential_install_propagates_all_four_parameters():
     result = install_opts("GOVERNANCE_ENGINE=interceptor", "WEB_SEARCH_ENABLED=false",
                           "INSTALL_WITH_TRUSTEE=true", "CONFIDENTIAL_HARDWARE=amd-snp",
                           "CONFIDENTIAL_AIRGAP=true")
     assert result.returncode == 0, result.stderr
-    fields = [("global.governance.engine", "interceptor"), ("global.webSearch.enabled", "false"),
+    fields = [("global.webSearch.enabled", "false"),
               ("global.confidential.enabled", "true"), ("global.confidential.hardware", "amd-snp"),
               ("global.confidential.airgap", "true")]
     expected = []
@@ -1070,3 +1129,64 @@ def test_retired_target_was_removed(target):
     result = run_make("-n", target, env=dict(os.environ, LC_ALL="C"))
     assert result.returncode != 0
     assert "No rule to make target" in result.stderr
+
+
+@pytest.mark.parametrize("failure,falls_back", [
+    pytest.param("x509: certificate signed by unknown authority", True, id="tls"),
+    pytest.param("read: connection reset by peer", True, id="network"),
+    pytest.param("manifest unknown", False, id="missing-tag"),
+])
+def test_image_mirror_falls_back_to_in_cluster_jobs_on_tls_errors(tmp_path, failure, falls_back):
+    # A machine that can't verify ghcr.io (intercepting proxy, directory-only
+    # trust store) hands the copy to the cluster; a missing tag still fails.
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "oc.log"
+    executable(bindir / "uname", 'printf "Linux\\n"\n')
+    executable(bindir / "oc", r'''echo "$*" >> "$OC_LOG"
+case "$*" in
+  "get routes -n openshift-image-registry -o json")
+    echo '{"items":[{"metadata":{"name":"default-route"},"spec":{"host":"registry.example"}}]}' ;;
+  "image mirror "*) echo "error: $FAILURE" >&2; exit 1 ;;
+  "apply -n openshell-agents -f -") cat > "$JOB_SPEC" ;;
+  "get job mirror-openshell-gateway "*succeeded*) echo 1 ;;
+  *) : ;;
+esac
+''')
+    job = tmp_path / "job.yaml"
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OC_LOG=str(log), FAILURE=failure,
+               JOB_SPEC=str(job), OIDC_CA_BUNDLE="", REGISTRY_CA_BUNDLE="")
+    env.pop("XDG_RUNTIME_DIR", None)
+    result = subprocess.run(["bash", str(ROOT / "scripts/images-mirror.sh")], env=env,
+                            capture_output=True, text=True, timeout=30)
+    calls = log.read_text()
+    assert failure in result.stderr, "the local error is shown first"
+    if falls_back:
+        assert result.returncode == 0, result.stderr
+        assert "mirroring openshell-gateway with an in-cluster job instead" in result.stderr
+        assert "ghcr.io/validatedpatterns-sandbox" in job.read_text()
+        assert "Mirrored openshell-gateway:latest" in result.stdout
+    else:
+        assert result.returncode != 0
+        assert "image mirror failed for ghcr.io/validatedpatterns-sandbox/openshell-gateway:latest" in result.stderr
+        assert "mirror-images-rbac" not in calls and not job.exists()
+
+
+def test_image_mirror_can_be_forced_in_cluster(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "oc.log"
+    executable(bindir / "uname", 'printf "Linux\\n"\n')
+    executable(bindir / "oc", r'''echo "$*" >> "$OC_LOG"
+case "$*" in
+  "image mirror "*) exit 9 ;;
+  "get job mirror-openshell-gateway "*succeeded*) echo 1 ;;
+  *) cat >/dev/null 2>&1 || true ;;
+esac
+''')
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", OC_LOG=str(log), SAW_MIRROR_IN_CLUSTER="1")
+    result = subprocess.run(["bash", str(ROOT / "scripts/images-mirror.sh")], env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert "Using in-cluster image mirror jobs." in result.stdout
+    assert "image mirror" not in log.read_text()

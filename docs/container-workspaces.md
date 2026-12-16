@@ -4,12 +4,22 @@ Container mode adds a Kubernetes backend to SAW's existing workspace lifecycle.
 VM remains the default. Both backends consume the same SAW-BOM language, profile
 catalog, provider profiles and tool-action policy. Container mode uses the stock
 OpenShell Kubernetes driver; it does not add a workspace CRD or modify that driver.
-See [installation and enablement](container-installation.md) for the pattern,
-standalone Make and RHDH entry points, inputs and operational boundaries.
+See [installation and enablement](container-installation.md) for the
+Validated Pattern and Developer Hub entry points.
 
-The optional upstream gateway path gives each new named workspace one namespace and exactly three Argo CD Applications. The platform parent owns the namespace and desired state. The workspace Application owns PKI, network and admission controls, ESO, relay and the mounted-certificate reconciler. The gateway Application uses a pinned OCI chart, and the BOM Application supplies the approved profile. The reconciler fences mutations using the verified issuer, subject, namespace UID and live object identities. The sections below describe the default legacy deployment. [Upstream pilot setup](container-installation.md#opt-in-to-the-upstream-gateway-pilot)
+Container and ordinary Kata workspaces each use one namespace and three Argo
+CD Applications. The Git parent or Developer Hub owns the namespace and
+desired state. The workspace Application manages PKI, network and admission
+controls, External Secrets, browser relays and the reconciler. The gateway
+Application uses a pinned OCI chart, and the BOM Application supplies the
+configured profile. The reconciler checks the verified issuer, subject,
+namespace UID and live resource identities before writing to the gateway.
+[Container and Kata installation](container-installation.md#install-container-or-kata-workspaces)
 
-## Architecture and ownership
+## Architecture and ownership in earlier releases
+
+The diagram and registration details below apply to workspaces pinned to the
+earlier projector and enrollment charts.
 
 ```mermaid
 flowchart TD

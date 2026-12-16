@@ -48,6 +48,31 @@ destination identity for `saw-users` changes. These checks cover Kubernetes
 authorization and admission.
 Verify Argo repository access, manifest generation, and sync separately.
 
+The gateway source is `oci://quay.io/ai-openshell/charts/openshell` version
+`0.1.12`. Its native OCI Application uses `path: .` and the manifest digest
+`sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94`
+as `targetRevision`. The Helm content layer has a separate digest,
+`sha256:fd73cb6ddf84e15ac0be05831f9f405408b0d8c92d9ce2f96cf34197b633e7fb`.
+The chart suite verifies the content layer and the effective gateway,
+companion and relay manifests for both modes.
+[Argo CD native OCI format](https://argo-cd.readthedocs.io/en/release-3.1/user-guide/oci/) ·
+[Pinned chart checks](../tests/charts/test_upstream_openshell_helm.py)
+
+Use Helm 3 and an installed project Python environment. The following commands
+use an already verified OpenShell archive and require no cluster access:
+
+```sh
+uv run --locked python scripts/ci/check_upstream_openshell.py --chart /tmp/openshell-0.1.12.tgz --mode container
+uv run --locked python scripts/ci/check_upstream_openshell.py --chart /tmp/openshell-0.1.12.tgz --mode kata
+uv run --locked python scripts/ci/check_upstream_openshell_argo.py
+```
+
+Confirm that the target repo-server can render the native OCI source and
+discover the destination's Agent Sandbox API. The optional read-only server
+probe accepts an existing synthetic Application and an approved Argo CD
+context through `--argocd-app` and `--argocd-context`.
+[Synthetic Application](../tests/fixtures/upstream-openshell-application.yaml)
+
 Before admitting a disposable owner, render the Kubernetes manifests from the
 pinned parent and workspace Application sources using the site's actual values.
 Use the resulting namespace, kind, name, and verb for each check. Include
@@ -99,9 +124,13 @@ Certgen runs in memory without a Kubernetes token. The workspace signer saves
 the same stock credentials across interrupted syncs and deletes its temporary
 seed after issuance. It signs a separate 90-day mTLS client certificate with
 `OU=operator` for the reconciler. The signature uses the workspace CA. The
-gateway and supervisor receive only their configured leaves or public CA
-projections. The next sync wave publishes the CA-only trust bundle used by the
-gateway and relay and initializes the workspace KEK.
+gateway mounts its own server and peer credentials. The supervisor projects
+only `ca.crt` from the peer Secret. The signer can read only the exact
+workspace issuance Secrets, and admission restricts its writes. The next
+sync wave publishes the CA-only trust bundle used by the gateway and relay
+and initializes the workspace KEK.
+[PKI Job](../charts/saw-container-workspace/templates/pki.yaml) ·
+[Admission policies](../charts/saw-container-workspace/templates/admission.yaml)
 
 Renew the operator certificate before its `NotAfter` date. During a workspace
 maintenance window, delete only Secret `saw-<name>-gateway-reconciler-tls` in
@@ -163,6 +192,22 @@ to the governance-approved endpoint and supply the model name on intake.
 Changing an existing workspace's profile or slot image requires a separately
 qualified sandbox replacement path.
 
+### Qualify workspace isolation
+
+Before admitting real credentials, use an approved disposable workspace to
+confirm restricted SCC admission, workload and supervisor policy enforcement,
+CA-only supervisor projection, and denial of cross-owner access and indirect
+Secret mounts. Verify issuer, proxy, DNS, API, governance and telemetry
+connectivity. Exercise a governance outage and check that gateway requests
+fail closed.
+
+The reconciler checks the live namespace, attachment identities, named
+network policies and fail-closed admission before it starts or modifies a
+workspace. These checks protect the independently synced Applications.
+Verify placement for both Kata guests, workload restart and PVC retention.
+Repeated syncs and operator renewal should preserve the public CA fingerprint,
+JWT and KEK. [Runtime boundary checks](../kubernetes-runtime/saw_kubernetes/mounted_reconciler.py)
+
 ```sh
 make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container
 ```
@@ -178,7 +223,9 @@ workspace name.
 
 Keep Argo CD, Keycloak, and the portal running during retirement. Export any
 required local audit evidence before deleting the workspace. Git-managed Vault
-values remain under operator control. Confidential deployments from an
+values remain under operator control. Check relay cleanup in Keycloak and the
+retained receipt Secrets. A failed cleanup hook can leave those resources
+after the workspace Applications disappear. Confidential deployments from an
 earlier release also need their attestation approvals, credentials and Trustee
 mappings revoked. [Confidential revocation](confidential-supervisor.md#qualification-and-lifecycle) · [Trustee bridge retirement](trustee-credential-bridge.md#failure-removal-and-trust-boundaries)
 

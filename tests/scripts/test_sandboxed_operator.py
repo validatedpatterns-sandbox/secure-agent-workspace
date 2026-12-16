@@ -6,21 +6,21 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("preflight", ROOT / "charts/saw-users/files/preflight.py")
-preflight = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(preflight)
+spec = importlib.util.spec_from_file_location("osc", ROOT / "scripts/check-sandboxed-operator.py")
+osc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(osc)
 
 
 def facts():
-    metadata = {"name": "sandboxed-containers-operator.v1.13.1", "namespace": preflight.OSC_NAMESPACE}
-    return ([{"metadata": {"name": "sandboxed-containers", "namespace": preflight.OSC_NAMESPACE},
+    metadata = {"name": "sandboxed-containers-operator.v1.13.1", "namespace": osc.OSC_NAMESPACE}
+    return ([{"metadata": {"name": "sandboxed-containers", "namespace": osc.OSC_NAMESPACE},
               "spec": {"name": "sandboxed-containers-operator"},
               "status": {"installedCSV": metadata["name"]}}],
             [{"metadata": metadata, "status": {"phase": "Succeeded"}}])
 
 
 def test_subscription_must_resolve_to_its_succeeded_csv():
-    assert preflight.sandboxed_operator_ready(*facts())
+    assert osc.sandboxed_operator_ready(*facts())
 
 
 @pytest.mark.parametrize("change", ["absent-subscription", "absent-csv", "failed", "wrong-csv",
@@ -46,4 +46,4 @@ def test_missing_failed_or_unrelated_operator_is_not_ready(change):
         subscriptions[0]["status"]["conditions"] = [{"type": "ResolutionFailed", "status": "True"}]
     else:
         subscriptions = None
-    assert not preflight.sandboxed_operator_ready(subscriptions, csvs)
+    assert not osc.sandboxed_operator_ready(subscriptions, csvs)

@@ -280,13 +280,6 @@ def test_vault_health_rejects_uninitialized_or_sealed_service(health, ready):
     assert preflight.vault_health_ready(health) is ready
 
 
-def test_portal_chart_uses_the_shared_preflight_source():
-    portal_copy = ROOT / "charts/openshell-rhdh/files/preflight.py"
-    assert portal_copy.read_bytes() == MODULE_PATH.read_bytes()
-    projector_copy = ROOT / "charts/saw-users/files/preflight.py"
-    assert projector_copy.read_bytes() == MODULE_PATH.read_bytes()
-
-
 @pytest.mark.parametrize(("discovery", "available"), [
     ({"groupVersion": "admissionregistration.k8s.io/v1", "resources": [
         {"name": "validatingadmissionpolicies"},

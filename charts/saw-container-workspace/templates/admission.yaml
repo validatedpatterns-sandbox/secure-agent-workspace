@@ -1,13 +1,14 @@
 {{- $gateway := include "saw-container-workspace.gateway" . -}}
 {{- $ns := .Release.Namespace -}}
 {{- $gatewayUser := printf "system:serviceaccount:%s:%s" $ns $gateway -}}
-{{- range $suffix := list "sandbox-pods" "sandbox-templates" "driver-secrets" "bootstrap-writes" "driver-pod-deletes" "driver-services" "driver-network-policies" }}
+{{- range $suffix := list "sandbox-pods" "sandbox-templates" "driver-secrets" "bootstrap-writes" "pki-writes" "driver-pod-deletes" "driver-services" "driver-network-policies" }}
 {{- $pods := eq $suffix "sandbox-pods" }}
 {{- $sandbox := eq $suffix "sandbox-templates" }}
 {{- $driver := eq $suffix "driver-secrets" }}
 {{- $deletes := eq $suffix "driver-pod-deletes" }}
 {{- $service := eq $suffix "driver-services" }}
 {{- $network := eq $suffix "driver-network-policies" }}
+{{- $pki := eq $suffix "pki-writes" }}
 {{- $name := printf "%s-%s" $gateway $suffix }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -67,6 +68,16 @@ spec:
         {{- else }}
         false
         {{- end }}
+    - name: pki
+      expression: >-
+        {{- if $pods }}
+        variables.pod.serviceAccountName == '{{ $gateway }}-pki' &&
+        variables.owners.size() == 1 && variables.owners[0].kind == 'Job' &&
+        variables.owners[0].apiVersion == 'batch/v1' && variables.owners[0].name == '{{ $gateway }}-pki' &&
+        has(variables.owners[0].controller) && variables.owners[0].controller
+        {{- else }}
+        false
+        {{- end }}
     - name: preparation
       expression: >-
         {{- if and $pods $.Values.workspace.enabled }}
@@ -107,7 +118,7 @@ spec:
         {{- end }}
   validations:
     - expression: >-
-        variables.gateway || variables.bootstrap || variables.preparation || variables.reconciler || variables.relay ||
+        variables.gateway || variables.bootstrap || variables.pki || variables.preparation || variables.reconciler || variables.relay ||
         (variables.pod.serviceAccountName == '{{ $gateway }}-sandbox' &&
         variables.role in ['workload','supervisor'] && variables.pair.matches('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') &&
         has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
@@ -139,7 +150,7 @@ spec:
         request.operation != 'CREATE' ||
         (variables.gateway && request.userInfo.username in
           ['system:serviceaccount:kube-system:statefulset-controller', 'system:kube-controller-manager']) ||
-        (variables.bootstrap && request.userInfo.username in
+        ((variables.bootstrap || variables.pki) && request.userInfo.username in
           ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
         (variables.preparation && request.userInfo.username in
           ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
@@ -164,11 +175,41 @@ spec:
          oldObject.spec.?ephemeralContainers == object.spec.?ephemeralContainers)
       message: Pod owners, labels, identities, containers and mounts are immutable in the pilot.
     - expression: >-
-        (!('saw.redhat.com/kubernetes-api' in variables.labels) || variables.gateway || variables.bootstrap || variables.reconciler) &&
+        (!('saw.redhat.com/kubernetes-api' in variables.labels) || variables.gateway || variables.bootstrap || variables.pki || variables.reconciler) &&
         (!('app.kubernetes.io/instance' in variables.labels) || variables.labels['app.kubernetes.io/instance'] != '{{ $gateway }}' || variables.gateway) &&
         (!('role' in variables.labels) || variables.labels['role'] != 'relay' || variables.relay) &&
         (!('app.kubernetes.io/component' in variables.labels) || variables.labels['app.kubernetes.io/component'] != 'workspace-reconciler' || variables.reconciler)
       message: Platform and private ingress identities are reserved for their owning controllers.
+    - expression: >-
+        !variables.pki ||
+        (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+         (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0) &&
+         variables.pod.initContainers.size() == 1 && variables.pod.initContainers.all(c,
+           c.name == 'certgen' && c.image == {{ $.Values.certgenImage | toJson }} &&
+           c.command == ['/usr/local/bin/openshell-gateway'] && c.args == {{ include "saw-container-workspace.certgenArgs" $ }} &&
+           !has(c.envFrom) && c.env.size() == 2 && c.env.all(e, !has(e.valueFrom) &&
+             (e.name == 'HOME' && e.value == '/pki' || e.name == 'XDG_CONFIG_HOME' && e.value == '/pki/config')) &&
+           c.volumeMounts.size() == 1 && c.volumeMounts.all(m, m.name == 'pki' && m.mountPath == '/pki' &&
+             !has(m.subPath) && !has(m.subPathExpr))) &&
+         variables.pod.containers.size() == 1 && variables.pod.containers.all(c,
+           c.name == 'signer' && c.image == {{ $.Values.bootstrapImage | toJson }} &&
+           c.command == ['python3', '/scripts/pki.py'] && c.args == {{ include "saw-container-workspace.pkiArgs" $ }} &&
+           !has(c.envFrom) && c.env.size() == 1 && c.env.all(e, !has(e.valueFrom) &&
+             e.name == 'PYTHONDONTWRITEBYTECODE' && e.value == '1') &&
+           c.volumeMounts.size() == 3 && c.volumeMounts.all(m, !has(m.subPath) && !has(m.subPathExpr) &&
+             (m.name == 'pki' && m.mountPath == '/pki' ||
+              m.name == 'scripts' && m.mountPath == '/scripts' && m.readOnly ||
+              m.name == 'api' && m.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount' && m.readOnly))) &&
+         variables.pod.volumes.size() == 3 && variables.pod.volumes.all(v,
+           (v.name == 'pki' && has(v.emptyDir) && v.emptyDir.medium == 'Memory') ||
+           (v.name == 'scripts' && has(v.configMap) && v.configMap.name == '{{ include "saw-container-workspace.pkiScript" $ }}') ||
+           (v.name == 'api' && has(v.projected) && v.projected.sources.size() == 2 && v.projected.sources.all(source,
+             !has(source.secret) && (has(source.serviceAccountToken) && source.serviceAccountToken.path == 'token' &&
+               source.serviceAccountToken.expirationSeconds == 600 ||
+               has(source.configMap) && source.configMap.name == 'kube-root-ca.crt' &&
+               source.configMap.items.size() == 1 && source.configMap.items[0].key == 'ca.crt' &&
+               source.configMap.items[0].path == 'ca.crt')))))
+      message: Workspace PKI requires stock certgen, its isolated signer and exact input mounts.
     - expression: >-
         !variables.preparation ||
         (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
@@ -221,7 +262,7 @@ spec:
   {{- else }}
   matchConditions:
     - name: identity
-      expression: {{ printf "request.userInfo.username == %s" (ternary (printf "%s-bootstrap" $gatewayUser | toJson) ($gatewayUser | toJson) (eq $suffix "bootstrap-writes")) | quote }}
+      expression: {{ printf "request.userInfo.username == %s" (ternary (printf "%s-pki" $gatewayUser | toJson) (ternary (printf "%s-bootstrap" $gatewayUser | toJson) ($gatewayUser | toJson) (eq $suffix "bootstrap-writes")) $pki) | quote }}
   {{- if $driver }}
   variables:
     - {name: secretObject, expression: "request.operation == 'DELETE' ? oldObject : object"}
@@ -287,6 +328,27 @@ spec:
         has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.size() == 1 &&
         oldObject.metadata.ownerReferences[0].kind == 'Sandbox'
       message: The gateway may delete only its Sandbox-owned runtime Pods.
+  {{- else if $pki }}
+  validations:
+    - expression: >-
+        (request.operation == 'DELETE' && oldObject.metadata.name == '{{ $gateway }}-pki-seed' &&
+          has(oldObject.metadata.labels) && oldObject.metadata.labels['saw.redhat.com/gateway-pki'] == '{{ $gateway }}' &&
+          has(oldObject.immutable) && oldObject.immutable) ||
+        (request.operation == 'CREATE' && has(object.immutable) && object.immutable &&
+        has(object.metadata.labels) && object.metadata.labels['saw.redhat.com/gateway-pki'] == '{{ $gateway }}' &&
+        (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences.size() == 0) &&
+        !has(object.stringData) && has(object.data) &&
+        ((object.metadata.name == '{{ $gateway }}-pki-seed' && object.type == 'Opaque' &&
+          object.data.size() == 9 && ['ca.crt','ca.key','server.crt','server.key','peer.crt','peer.key',
+            'signing.pem','public.pem','kid'].all(key, key in object.data)) ||
+         (object.metadata.name == '{{ $gateway }}-ca-signing' && object.type == 'Opaque' &&
+          object.data.size() == 2 && 'ca.crt' in object.data && 'ca.key' in object.data) ||
+         (object.metadata.name == '{{ $gateway }}-jwt' && object.type == 'Opaque' &&
+          object.data.size() == 3 && 'kid' in object.data && 'signing.pem' in object.data && 'public.pem' in object.data) ||
+         (object.metadata.name in ['{{ $gateway }}-server-tls', '{{ $gateway }}-peer-tls', '{{ $gateway }}-reconciler-tls'] &&
+          object.type == 'kubernetes.io/tls' && object.data.size() == 3 &&
+          'ca.crt' in object.data && 'tls.crt' in object.data && 'tls.key' in object.data)))
+      message: Workspace PKI may only create its immutable issuance Secrets and delete its temporary seed.
   {{- else }}
   validations:
     - expression: >-
@@ -295,10 +357,8 @@ spec:
         (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences.size() == 0) &&
         !has(object.stringData) && has(object.data) &&
         ((object.metadata.name == '{{ $gateway }}-public-ca' && object.data.size() == 1 && 'ca.crt' in object.data) ||
-         (object.metadata.name == '{{ $gateway }}-jwt' && object.data.size() == 3 &&
-           'kid' in object.data && 'signing.pem' in object.data && 'public.pem' in object.data) ||
          (object.metadata.name == '{{ $gateway }}-kek' && object.data.size() == 1 && 'key-encryption-key' in object.data))
-      message: Workspace bootstrap may only create its immutable public CA, sandbox JWT and credential KEK Secrets.
+      message: Workspace bootstrap may only create its immutable public CA and credential KEK Secrets.
   {{- end }}
   {{- end }}
 ---

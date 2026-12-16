@@ -26,7 +26,7 @@ the [Kata installation and Developer Hub guide](kata-workspaces.md).
 
 The existing deployment remains the default for Container and Kata. The upstream pilot is for newly reserved names and uses one namespace, `saw-<name>`, with the `saw-<name>`, `saw-<name>-gateway` and `saw-<name>-bom` Applications. Choose one intake for each owner. The Git intake uses `overrides/saw-users.yaml`. The Developer Hub intake uses the authenticated portal. [Compatibility and qualification](upstream-openshell-compatibility.md)
 
-1. Qualify the platform cert-manager, Agent Sandbox, GitOps OCI manifest generation, OVN-Kubernetes policies and governance before admitting a workspace. The `saw-users` chart pins the published `saw-kubernetes-runtime` image. For a registry mirror or a candidate build, set `upstreamWorkspaces.site.reconcilerImage` to the pullable image reference with its digest.
+1. Qualify Agent Sandbox, GitOps OCI manifest generation, OVN-Kubernetes policies and governance before admitting a workspace. The `saw-users` chart pins the published `saw-kubernetes-runtime` image. For a registry mirror or a candidate build, set `upstreamWorkspaces.site.reconcilerImage` to the pullable image reference with its digest.
 2. Set `upstreamWorkspaces.enabled: true` in `overrides/saw-container.yaml`. Supply the reviewed `site` settings for Keycloak, network peers and policy priorities, provider Secret references, and the exact workload slots and images per profile. Kata also requires `site.kataRuntimeClassDigest`. Reserve a new name under `owners.<name>` using `intake: git` or `portal`, `mode: container` or `kata`, and the approved `profile`. Keep the reservation until the workspace has been removed through its owning intake.
 3. Set up the owner's Keycloak account and the normal per-owner Vault values. For Git, add the matching name, profile and `values.deployment.mode` to `overrides/saw-users.yaml` and sync the pattern. For portal intake, use the corresponding Developer Hub action with that reserved name. An external issuer requires the verified subject from the platform operator for Git intake.
 4. Start on a disposable user with synthetic credentials. Check the three exact Applications and `saw-runtime-status` in `saw-<name>`. Then run the live E2E command with the appropriate mode and sandbox. Keep receipt-enabled and confidential Kata users on their qualified legacy path during the pilot.
@@ -84,6 +84,34 @@ A controller with only workspace access can sync the BOM while the gateway
 waits for governance and the relay identity Jobs never start. Keep the
 required permissions through retirement. Verify the three Applications and
 namespace disappear without clearing finalizers by hand.
+
+### Workspace TLS and operator renewal
+
+The workspace sync runs the pinned OpenShell gateway's certgen command to
+generate the workspace CA, gateway certificates and sandbox JWT signing keys.
+Certgen runs in memory without a Kubernetes token. The workspace signer saves
+the same stock credentials across interrupted syncs and deletes its temporary
+seed after issuance. It signs a separate 90-day mTLS client certificate with
+`OU=operator` for the reconciler. The signature uses the workspace CA. The
+gateway and supervisor receive only their configured leaves or public CA
+projections. The next sync wave publishes the CA-only trust bundle used by the
+gateway and relay and initializes the workspace KEK.
+
+Renew the operator certificate before its `NotAfter` date. During a workspace
+maintenance window, delete only Secret `saw-<name>-gateway-reconciler-tls` in
+`saw-<name>`, then run a full sync of the `saw-<name>` Application to execute
+the PKI hook. After the Secret is recreated, restart Deployment
+`saw-<name>-gateway-reconciler` in that namespace and verify that the
+workspace status advances after the restart. The renewed leaf has a new key
+and the original workspace CA. Existing gateway, peer and JWT credentials
+are retained. The earlier operator leaf remains valid until its own expiry.
+
+Keep a secured backup of the retained workspace credentials. The gateway
+server and peer certificates use the stock certgen validity. Recover any
+missing stock certgen credentials from backup, or provision a replacement
+workspace with a new CA and migrate its consumers together. A workspace
+previously provisioned with a different issuer requires a coordinated
+replacement of its PKI.
 
 ### Configure workspace networking and storage
 

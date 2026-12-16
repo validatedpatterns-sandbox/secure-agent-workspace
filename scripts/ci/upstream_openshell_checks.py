@@ -38,7 +38,8 @@ def _pod_spec(workload):
     return _table(workload, "spec", "template", "spec")
 
 
-def _check_rbac(documents, namespace, sandbox_account, gateway_account, jwt_secret, trust_secret, bootstrap_account=None):
+def _check_rbac(documents, namespace, sandbox_account, gateway_account, jwt_secret, trust_secret,
+                bootstrap_account=None, pki_account=None):
     roles = {}
     for doc in documents:
         kind = doc.get("kind")
@@ -79,12 +80,15 @@ def _check_rbac(documents, namespace, sandbox_account, gateway_account, jwt_secr
             if subject.get("kind") == "Group" and name in {
                 "system:authenticated", "system:serviceaccounts", f"system:serviceaccounts:{namespace}",
             }:
-                bound_accounts.update(hook_accounts | {sandbox_account, gateway_account, bootstrap_account})
+                bound_accounts.update(hook_accounts | {sandbox_account, gateway_account, bootstrap_account, pki_account})
         if role.get("rules") and sandbox_account and sandbox_account in bound_accounts:
             findings.add("Chart RBAC grants API permissions to the sandbox ServiceAccount.")
         if bootstrap_account and bootstrap_account in bound_accounts:
             if not workspace_scope or reference != {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": bootstrap_account}:
                 findings.add("Chart RBAC grants bootstrap permissions outside its approved namespace Role.")
+        if pki_account and pki_account in bound_accounts:
+            if not workspace_scope or reference != {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": pki_account}:
+                findings.add("Chart RBAC grants PKI permissions outside its approved namespace Role.")
         for rule in role.get("rules", []):
             if not (set(rule.get("apiGroups", [])) & {"", "*"} and set(rule.get("resources", [])) & {"secrets", "*"}):
                 continue
@@ -110,31 +114,46 @@ def _check_rbac(documents, namespace, sandbox_account, gateway_account, jwt_secr
 def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, kek, gateway):
     gaps = []
     signing = f"{release}-ca-signing"
-    owner_ref = {"group": "cert-manager.io", "kind": "Issuer", "name": f"{release}-ca-issuer"}
-    ca = _table(objects.get(("Certificate", f"{release}-ca"), {}), "spec")
-    issuer = _table(objects.get(("Issuer", f"{release}-ca-issuer"), {}), "spec", "ca")
-    server_certificate = _table(objects.get(("Certificate", f"{release}-server"), {}), "spec")
-    peer_certificate = _table(objects.get(("Certificate", f"{release}-peer"), {}), "spec")
-    operator = _table(objects.get(("Certificate", f"{release}-reconciler"), {}), "spec")
+    operator = f"{release}-reconciler-tls"
+    pki_name = f"{release}-pki"
+    pki_job = objects.get(("Job", pki_name), {})
+    pki_pod = _pod_spec(pki_job)
+    pki_volumes = {volume.get("name"): volume for volume in pki_pod.get("volumes", [])}
+    pki_script_name = _table(pki_volumes, "scripts", "configMap").get("name")
+    pki_scripts = objects.get(("ConfigMap", pki_script_name), {})
+    certgen = next((c for c in pki_pod.get("initContainers", []) if c.get("name") == "certgen"), {})
+    signer = next((c for c in pki_pod.get("containers", []) if c.get("name") == "signer"), {})
     route = _table(objects.get(("Route", release), {}), "spec")
     fqdn = f"{release}.{namespace}.svc"
-    expected_sans = {fqdn, f"{fqdn}.cluster.local"}
+    expected_args = [namespace, release, release, f"{release}.{namespace}", fqdn, f"{fqdn}.cluster.local"]
     if route:
-        expected_sans.add(route.get("host"))
-    if (ca.get("isCA") is not True or ca.get("secretName") != signing or issuer.get("secretName") != signing
-            or _table(ca, "privateKey").get("rotationPolicy") != "Never"
-            or server_certificate.get("secretName") != server or peer_certificate.get("secretName") != peer
-            or operator.get("secretName") != f"{release}-reconciler-tls"
-            or len({server, peer, operator.get("secretName"), signing}) != 4
-            or any(spec.get("issuerRef") != owner_ref for spec in (server_certificate, peer_certificate, operator))
-            or not expected_sans <= set(server_certificate.get("dnsNames", []))
+        expected_args.append(route.get("host"))
+    seed = f"{release}-pki-seed"
+    pki_reads = [seed, signing, f"{release}-server-tls", f"{release}-peer-tls", operator, jwt, f"{release}-public-ca"]
+    certgen_args = ["generate-certs", "--output-dir=/pki/certgen", *(
+        f"--server-san={name}" for name in expected_args[2:]
+    )]
+    if ([server, peer, trust] != [pki_reads[2], pki_reads[3], pki_reads[-1]]
+            or any(kind in {"Issuer", "ClusterIssuer", "Certificate"} for kind, _ in objects)
             or (route and _table(route, "tls").get("termination") != "passthrough")
-            or "server auth" not in server_certificate.get("usages", [])
-            or "client auth" not in peer_certificate.get("usages", [])
-            or "client auth" not in operator.get("usages", [])
-            or _table(peer_certificate, "subject").get("organizationalUnits")
-            or _table(operator, "subject").get("organizationalUnits") != ["operator"]):
-        gaps.append("Companion certificates must use a stable workspace issuer, valid server SANs and distinct peer and operator leaves.")
+            or pki_pod.get("serviceAccountName") != pki_name or pki_pod.get("automountServiceAccountToken") is not False
+            or certgen.get("image") != gateway.get("image")
+            or certgen.get("command") != ["/usr/local/bin/openshell-gateway"]
+            or certgen.get("args") != certgen_args
+            or certgen.get("volumeMounts") != [{"name": "pki", "mountPath": "/pki"}]
+            or _table(pki_volumes, "pki", "emptyDir").get("medium") != "Memory"
+            or not _pinned(signer.get("image")) or signer.get("command") != ["python3", "/scripts/pki.py"]
+            or signer.get("args") != expected_args or pki_scripts.get("immutable") is not True
+            or not _table(pki_scripts, "data").get("pki.py")):
+        gaps.append("Companion PKI must use isolated stock certgen and a workspace signer with the required server SANs.")
+    pki_binding = objects.get(("RoleBinding", pki_name), {})
+    if (objects.get(("Role", pki_name), {}).get("rules") != [
+        {"apiGroups": [""], "resources": ["secrets"], "verbs": ["create"]},
+        {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": pki_reads},
+        {"apiGroups": [""], "resources": ["secrets"], "verbs": ["delete"], "resourceNames": [seed]},
+    ] or pki_binding.get("subjects") != [{"kind": "ServiceAccount", "name": pki_name, "namespace": namespace}]
+            or _table(pki_binding, "roleRef") != {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": pki_name}):
+        gaps.append("Companion PKI RBAC must use exact Secret reads, guarded creation and seed-only deletion.")
 
     bootstrap_name = f"{release}-bootstrap"
     bootstrap = objects.get(("Job", bootstrap_name), {})
@@ -143,8 +162,8 @@ def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, k
     config_name = _table(volumes, "script", "configMap").get("name")
     config_map = objects.get(("ConfigMap", config_name), {})
     container = next((c for c in pod.get("containers", []) if c.get("name") == "bootstrap"), {})
-    guarded_secrets = [f"{release}-{suffix}" for suffix in ("public-ca", "jwt", "kek")]
-    if ([trust, jwt, kek] != guarded_secrets or pod.get("serviceAccountName") != bootstrap_name
+    guarded_secrets = [f"{release}-{suffix}" for suffix in ("public-ca", "kek")]
+    if ([trust, kek] != guarded_secrets or jwt != f"{release}-jwt" or pod.get("serviceAccountName") != bootstrap_name
             or pod.get("automountServiceAccountToken") is not False
             or not _pinned(container.get("image")) or container.get("command") != ["python3", "/bootstrap/bootstrap.py"]
             or container.get("args") != [namespace, release]
@@ -152,7 +171,7 @@ def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, k
             or config_map.get("immutable") is not True or not _table(config_map, "data").get("bootstrap.py")
             or not any(entry.get("name") == "OPENSHELL_PEER_TLS_CA_FILE" and entry.get("value") == "/etc/openshell-tls/client-ca/ca.crt"
                        for entry in gateway.get("env", []))):
-        gaps.append("Companion bootstrap must produce the referenced trust, JWT and KEK Secrets from a CA-only source projection.")
+        gaps.append("Companion bootstrap must produce the referenced trust and KEK Secrets from a CA-only source projection.")
     role = objects.get(("Role", bootstrap_name), {}).get("rules", [])
     binding = objects.get(("RoleBinding", bootstrap_name), {})
     if (role != [
@@ -160,12 +179,14 @@ def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, k
         {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": guarded_secrets},
     ] or binding.get("subjects") != [{"kind": "ServiceAccount", "name": bootstrap_name, "namespace": namespace}]
             or _table(binding, "roleRef").get("kind") != "Role" or _table(binding, "roleRef").get("name") != bootstrap_name):
-        gaps.append("Companion bootstrap RBAC must limit reads to its three exact Secret names and allow only guarded creation.")
+        gaps.append("Companion bootstrap RBAC must limit reads to its two exact Secret names and allow only guarded creation.")
 
     policies = {
         "sandbox-pods": (["pods", "pods/ephemeralcontainers"], [f"'{peer}'", "items.size() == 1", "key == 'ca.crt'", "path == 'ca.crt'", "!has(source.secret)", "!has(c.envFrom)"]),
         "sandbox-templates": (["sandboxes"], [f"'{peer}'", "items.size() == 1", "key == 'ca.crt'", "path == 'ca.crt'", "!has(source.secret)", "!has(c.envFrom)"]),
         "bootstrap-writes": (["secrets"], ["request.operation == 'CREATE'", "object.immutable", "!has(object.stringData)", *guarded_secrets]),
+        "pki-writes": (["secrets"], ["request.operation == 'CREATE'", "object.immutable", "!has(object.stringData)",
+                                     f"oldObject.metadata.name == '{seed}'", *pki_reads[:-1]]),
         "driver-secrets": (["secrets"], ["metadata.ownerReferences", "secretObject.immutable"]),
         "driver-pod-deletes": (["pods"], ["oldObject.spec.serviceAccountName", "== 'Sandbox'"]),
     }
@@ -301,7 +322,7 @@ def check_render(documents, *, release, namespace, mode, require_companion=False
         if kind == "Certificate" and _table(doc, "spec").get("isCA") is True
     } | {
         _table(doc, "spec", "ca").get("secretName") for (kind, _), doc in objects.items() if kind == "Issuer"
-    }
+    } | {f"{release}-ca-signing"}
     if (signing_secrets - {None}) & {server, peer, trust_name, jwt}:
         gaps.append("The CA signing Secret must be separate from the gateway TLS, trust and JWT mounts.")
     if (gateway_config.get("disable_tls") is not False or not all((server, peer, trust_name, jwt))
@@ -347,5 +368,7 @@ def check_render(documents, *, release, namespace, mode, require_companion=False
         gaps.append("The driver trust source must use an enforced CA-only projection from an approved source.")
     allowed_read = None if require_companion else trust_name
     bootstrap_account = f"{release}-bootstrap" if require_companion else None
-    gaps.extend(_check_rbac(documents, namespace, sandbox_account, pod.get("serviceAccountName"), jwt, allowed_read, bootstrap_account))
+    pki_account = f"{release}-pki" if require_companion else None
+    gaps.extend(_check_rbac(documents, namespace, sandbox_account, pod.get("serviceAccountName"), jwt, allowed_read,
+                            bootstrap_account, pki_account))
     return gaps

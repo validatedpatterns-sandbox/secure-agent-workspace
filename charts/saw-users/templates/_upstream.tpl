@@ -266,7 +266,8 @@
 {{- end -}}
 {{- $companion := dict "gatewayRelease" $gateway "routeHost" $routeHost "workspace" $workspace
       "network" $companionNetwork "reconciler" $reconciler "ownerResolver" $ownerResolver "trustConfigMaps" $trust
-      "bootstrapImage" $reconcilerImage -}}
+      "bootstrapImage" $reconcilerImage "certgenImage"
+      (printf "%s/%s@%s" $gatewayValues.gateway.image.registry $gatewayValues.gateway.image.repository $gatewayValues.gateway.image.digest) -}}
 {{- $policyNetwork := required "shared supervisor network contract required" $site.network | deepCopy -}}
 {{- $localPeer := dict "matchLabels" (dict "kubernetes.io/metadata.name" $ns) -}}
 {{- $local := list (dict "name" "gateway" "to" (list (dict "pods" (dict "namespaceSelector" $localPeer

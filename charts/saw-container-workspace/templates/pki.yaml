@@ -1,58 +1,83 @@
 {{- $gateway := include "saw-container-workspace.gateway" . -}}
-{{- $dns := printf "%s.%s.svc" $gateway .Release.Namespace -}}
-{{- $sans := list $gateway (printf "%s.%s" $gateway .Release.Namespace) $dns (printf "%s.cluster.local" $dns) -}}
-{{- if .Values.routeHost }}{{ $sans = append $sans .Values.routeHost }}{{ end -}}
-apiVersion: cert-manager.io/v1
-kind: Issuer
+{{- $scriptName := include "saw-container-workspace.pkiScript" . -}}
+{{- if not (regexMatch "^[^[:space:]@]+@sha256:[0-9a-f]{64}$" .Values.certgenImage) }}{{ fail "certgen image must be digest-pinned" }}{{ end -}}
+apiVersion: v1
+kind: ConfigMap
 metadata:
-  name: {{ $gateway }}-self-signed
+  name: {{ $scriptName }}
   namespace: {{ .Release.Namespace }}
-  annotations: {argocd.argoproj.io/sync-wave: "-12"}
-spec:
-  selfSigned: {}
+  annotations: {argocd.argoproj.io/sync-wave: "-4"}
+immutable: true
+data:
+  pki.py: |
+{{ .Files.Get "files/pki.py" | indent 4 }}
+  bootstrap.py: |
+{{ .Files.Get "files/bootstrap.py" | indent 4 }}
 ---
-apiVersion: cert-manager.io/v1
-kind: Certificate
+apiVersion: batch/v1
+kind: Job
 metadata:
-  name: {{ $gateway }}-ca
+  name: {{ $gateway }}-pki
   namespace: {{ .Release.Namespace }}
-  annotations: {argocd.argoproj.io/sync-wave: "-11"}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
-  isCA: true
-  commonName: {{ $gateway }}-ca
-  secretName: {{ $gateway }}-ca-signing
-  duration: 43800h
-  renewBefore: 2160h
-  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Never}
-  issuerRef: {group: cert-manager.io, kind: Issuer, name: {{ $gateway }}-self-signed}
----
-apiVersion: cert-manager.io/v1
-kind: Issuer
-metadata:
-  name: {{ $gateway }}-ca-issuer
-  namespace: {{ .Release.Namespace }}
-  annotations: {argocd.argoproj.io/sync-wave: "-10"}
-spec:
-  ca: {secretName: {{ $gateway }}-ca-signing}
-{{- range $role := list "server" "peer" "reconciler" }}
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: {{ $gateway }}-{{ $role }}
-  namespace: {{ $.Release.Namespace }}
-  annotations: {argocd.argoproj.io/sync-wave: "-9"}
-spec:
-  secretName: {{ $gateway }}-{{ $role }}-tls
-  issuerRef: {group: cert-manager.io, kind: Issuer, name: {{ $gateway }}-ca-issuer}
-  duration: {{ ternary "24h" "2160h" (eq $role "reconciler") }}
-  renewBefore: {{ ternary "8h" "360h" (eq $role "reconciler") }}
-  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
-  commonName: {{ $gateway }}-{{ $role }}
-  usages: [{{ ternary "server auth" "client auth" (eq $role "server") }}, digital signature]
-  {{- if eq $role "server" }}
-  dnsNames: {{ $sans | toJson }}
-  {{- else if eq $role "reconciler" }}
-  subject: {organizationalUnits: [operator]}
-  {{- end }}
-{{- end }}
+  activeDeadlineSeconds: 300
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        saw.redhat.com/kubernetes-api: allow
+        app.kubernetes.io/component: workspace-pki
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $gateway }}-pki
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: certgen
+          image: {{ .Values.certgenImage | quote }}
+          command: [/usr/local/bin/openshell-gateway]
+          args: {{ include "saw-container-workspace.certgenArgs" . }}
+          env:
+            - {name: HOME, value: /pki}
+            - {name: XDG_CONFIG_HOME, value: /pki/config}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 30m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: pki, mountPath: /pki}
+      containers:
+        - name: signer
+          image: {{ .Values.bootstrapImage | quote }}
+          command: [python3, /scripts/pki.py]
+          args: {{ include "saw-container-workspace.pkiArgs" . }}
+          env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 30m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: pki, mountPath: /pki}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+        - name: pki
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}
+        - name: scripts
+          configMap: {name: {{ $scriptName }}}
+        - name: api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}

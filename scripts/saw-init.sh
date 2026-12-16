@@ -189,9 +189,6 @@ fi
 
 if [ "$upstream_users" != - ]; then
   echo "SAW init: upstream gateway pilot for ${upstream_users//,/, }"
-  oc get crd certificates.cert-manager.io issuers.cert-manager.io >/dev/null 2>&1 \
-    && ok "cert-manager Certificate and Issuer APIs" \
-    || fail "upstream workspaces require the ready platform cert-manager installation"
   oc api-resources --api-group=agents.x-k8s.io -o name 2>/dev/null | grep -q '^sandboxes' \
     && ok "Agent Sandbox API" || fail "upstream workspaces require the ready Agent Sandbox controller and API"
 fi

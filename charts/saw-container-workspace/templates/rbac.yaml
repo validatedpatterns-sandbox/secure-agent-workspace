@@ -1,6 +1,6 @@
 {{- $gateway := include "saw-container-workspace.gateway" . -}}
 {{- $ns := .Release.Namespace -}}
-{{- range $suffix := list "" "-sandbox" "-reconciler" "-bootstrap" }}
+{{- range $suffix := list "-sandbox" "-reconciler" "-bootstrap" "-pki" }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -8,25 +8,22 @@ metadata:
   name: {{ $gateway }}{{ $suffix }}
   namespace: {{ $ns }}
   annotations: {argocd.argoproj.io/sync-wave: "-4"}
-{{- if ne $suffix "" }}
 automountServiceAccountToken: false
-{{- end }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $gateway }}
+  name: {{ $gateway }}-pki
   namespace: {{ $ns }}
   annotations: {argocd.argoproj.io/sync-wave: "-3"}
 rules:
-  - {apiGroups: [agents.x-k8s.io], resources: [sandboxes, sandboxes/status], verbs: [create, delete, get, list, patch, update, watch]}
-  - {apiGroups: [""], resources: [pods], verbs: [create, delete, get, list, patch, watch]}
-  - {apiGroups: [""], resources: [events], verbs: [get, list, watch]}
-  - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get]}
-  - {apiGroups: [""], resources: [services], verbs: [create, get]}
-  - {apiGroups: [""], resources: [secrets], verbs: [create, delete]}
-  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, create]}
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames: [{{ $gateway }}-pki-seed, {{ $gateway }}-ca-signing, {{ $gateway }}-server-tls, {{ $gateway }}-peer-tls, {{ $gateway }}-reconciler-tls, {{ $gateway }}-jwt, {{ $gateway }}-public-ca]
+  - {apiGroups: [""], resources: [secrets], verbs: [delete], resourceNames: [{{ $gateway }}-pki-seed]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -39,8 +36,8 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get]
-    resourceNames: [{{ $gateway }}-public-ca, {{ $gateway }}-jwt, {{ $gateway }}-kek]
-{{- range $name := list $gateway (printf "%s-bootstrap" $gateway) }}
+    resourceNames: [{{ $gateway }}-public-ca, {{ $gateway }}-kek]
+{{- range $name := list (printf "%s-bootstrap" $gateway) (printf "%s-pki" $gateway) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -1,6 +1,5 @@
-"""Publish the CA-only trust bundle and initialize immutable workspace secrets."""
+"""Publish the CA-only trust bundle and initialize the workspace KEK."""
 import base64
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -43,7 +42,7 @@ def api_client():
                 raw = response.read(MAX_RESPONSE + 1)
         except HTTPError as error:
             error.close()
-            if (method, error.code) in {("GET", 404), ("POST", 409)}:
+            if (method, error.code) in {("GET", 404), ("POST", 409), ("DELETE", 404)}:
                 return None
             raise Failure("Kubernetes rejected a bootstrap request.") from None
         if len(raw) > MAX_RESPONSE:
@@ -61,19 +60,6 @@ def public_key(signing):
     return openssl("pkey", "-pubout", stdin=signing)
 
 
-def jwt_keys():
-    signing = openssl("genpkey", "-algorithm", "ED25519")
-    public = public_key(signing)
-    kid = hashlib.sha256(public).hexdigest().encode()
-    return {"signing.pem": signing, "public.pem": public, "kid": kid}
-
-
-def validate_jwt(data):
-    public = public_key(data["signing.pem"])
-    if public != data["public.pem"] or hashlib.sha256(public).hexdigest().encode() != data["kid"]:
-        raise Failure("Retained sandbox JWT key material is inconsistent.")
-
-
 def read_issued_ca(path):
     pem = path.read_text().strip() + "\n"
     if not re.fullmatch(r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n", pem):
@@ -82,28 +68,31 @@ def read_issued_ca(path):
     return pem.encode()
 
 
-def retain(call, namespace, gateway, suffix, keys, generate, validate):
+def retain(call, namespace, gateway, suffix, keys, generate, validate, *, secret_type="Opaque", label=LABEL):
     path = f"/api/v1/namespaces/{namespace}/secrets"
     name = f"{gateway}-{suffix}"
     existing = call("GET", f"{path}/{name}")
     if existing is None:
         generated = generate()
+        validate(generated)
         call("POST", path, {
-            "apiVersion": "v1", "kind": "Secret", "type": "Opaque", "immutable": True,
-            "metadata": {"name": name, "namespace": namespace, "labels": {LABEL: gateway}},
+            "apiVersion": "v1", "kind": "Secret", "type": secret_type, "immutable": True,
+            "metadata": {"name": name, "namespace": namespace, "labels": {label: gateway}},
             "data": {key: base64.b64encode(value).decode() for key, value in generated.items()},
         })
         existing = call("GET", f"{path}/{name}")
     meta = (existing or {}).get("metadata", {})
-    if (not existing or existing.get("type") != "Opaque" or existing.get("immutable") is not True
+    if (not existing or existing.get("type") != secret_type or existing.get("immutable") is not True
             or meta.get("deletionTimestamp") or meta.get("ownerReferences")
-            or meta.get("labels", {}).get(LABEL) != gateway
+            or meta.get("labels", {}).get(label) != gateway
             or meta.get("name") != name or meta.get("namespace") != namespace):
         raise Failure("The existing workspace bootstrap Secret is unmanaged, mutable or absent.")
     data = existing.get("data", {})
     if set(data) != set(keys):
         raise Failure("The retained workspace bootstrap Secret has unexpected keys.")
-    validate({key: base64.b64decode(value, validate=True) for key, value in data.items()})
+    decoded = {key: base64.b64decode(value, validate=True) for key, value in data.items()}
+    validate(decoded)
+    return decoded, meta
 
 
 def bootstrap(call, namespace, gateway, ca):
@@ -116,7 +105,6 @@ def bootstrap(call, namespace, gateway, ca):
             raise Failure("Retained credential-storage key has the wrong length.")
 
     retain(call, namespace, gateway, "public-ca", {"ca.crt"}, lambda: {"ca.crt": ca}, validate_ca)
-    retain(call, namespace, gateway, "jwt", {"signing.pem", "public.pem", "kid"}, jwt_keys, validate_jwt)
     retain(call, namespace, gateway, "kek", {"key-encryption-key"},
            lambda: {"key-encryption-key": base64.b64encode(secrets.token_bytes(32))}, validate_kek)
 

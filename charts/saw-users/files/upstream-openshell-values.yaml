@@ -25,12 +25,14 @@ sandbox:
     pullPolicy: IfNotPresent
 
 serviceAccount:
-  create: false
+  create: true
 sandboxServiceAccount:
+  # The SAW boundary supplies the tokenless sandbox account.
   create: false
 rbac:
-  create: false
+  create: true
   clusterScoped:
+    # SAW scopes namespace and RuntimeClass reads to exact resource names.
     create: false
 podLabels:
   saw.redhat.com/kubernetes-api: allow
@@ -48,6 +50,7 @@ resources:
 certManager:
   enabled: false
 pkiInitJob:
+  # Run the same stock binary through the workspace boundary's fenced Job.
   enabled: false
 networkPolicy:
   enabled: true

@@ -2,6 +2,7 @@
 gatewayRelease: ""
 routeHost: ""
 bootstrapImage: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:92d544376246a011b3bc71a13b9f317ccc984484dbfa2f43a59e617ee2276421
+certgenImage: quay.io/opendatahub/odh-openshell-gateway@sha256:e4b89770ef55238cc45d9880614eda64b8ab9a76be5e6c81c63a350889eb0717
 sandboxControllerUsername: system:serviceaccount:agent-sandbox-system:agent-sandbox-controller
 
 # The Phase 1 checker renders only security/PKI. A workspace rollout supplies these.

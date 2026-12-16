@@ -172,17 +172,17 @@ func TestCatalogHealthAndAtomicBindings(t *testing.T) {
 	fixture.store.SetCatalog("working", map[string]config.Profile{"nvidia": {Hosts: []string{"api.example.test"}}})
 	fixture.store.CatalogFailed()
 	for _, test := range []struct {
-		probe func(http.ResponseWriter, *http.Request)
-		code  int
+		path  string
+		probe http.HandlerFunc
 	}{
-		{fixture.server.Health, http.StatusServiceUnavailable}, {fixture.server.Ready, http.StatusOK},
+		{"/healthz", fixture.server.Health}, {"/readyz", fixture.server.Ready},
 	} {
 		writer := httptest.NewRecorder()
-		test.probe(writer, httptest.NewRequest(http.MethodGet, "/", nil))
+		test.probe(writer, httptest.NewRequest(http.MethodGet, test.path, nil))
 		var actual config.CatalogStatus
-		if err := json.Unmarshal(writer.Body.Bytes(), &actual); err != nil || writer.Code != test.code ||
+		if err := json.Unmarshal(writer.Body.Bytes(), &actual); err != nil || writer.Code != http.StatusServiceUnavailable ||
 			actual.Revision != "working" || !actual.Stale {
-			t.Fatalf("unexpected health response: %d %s", writer.Code, writer.Body)
+			t.Fatalf("unexpected %s response: %d %s", test.path, writer.Code, writer.Body)
 		}
 	}
 	writer := httptest.NewRecorder()
@@ -190,6 +190,31 @@ func TestCatalogHealthAndAtomicBindings(t *testing.T) {
 	if writer.Code != http.StatusBadGateway || !strings.Contains(writer.Body.String(), "credential binding unavailable") {
 		t.Fatalf("partial binding snapshot was accepted: %d %s", writer.Code, writer.Body)
 	}
+}
+
+func TestReadyTracksBindingAvailability(t *testing.T) {
+	fixture := newFixture(t, "api.example.test", http.NotFound)
+	checkReady := func(want int) {
+		t.Helper()
+		writer := httptest.NewRecorder()
+		fixture.server.Ready(writer, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if writer.Code != want {
+			t.Fatalf("readiness returned %d, want %d: %s", writer.Code, want, writer.Body)
+		}
+	}
+	checkReady(http.StatusOK)
+	if err := os.Remove(fixture.secretPath); err != nil {
+		t.Fatal(err)
+	}
+	checkReady(http.StatusServiceUnavailable)
+	if err := os.WriteFile(fixture.secretPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkReady(http.StatusServiceUnavailable)
+	if err := os.WriteFile(fixture.secretPath, []byte("restored-test-key"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkReady(http.StatusOK)
 }
 
 func TestInterceptRewritesAndRefusesUnbound(t *testing.T) {

@@ -33,15 +33,7 @@ type Server struct {
 }
 
 func (s *Server) Ready(w http.ResponseWriter, _ *http.Request) {
-	s.writeStatus(w, nil)
-}
-
-func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
-	_, _, err := s.Store.Snapshot()
-	s.writeStatus(w, err)
-}
-
-func (s *Server) writeStatus(w http.ResponseWriter, bindingErr error) {
+	_, _, bindingErr := s.Store.Snapshot()
 	status := s.Store.CatalogStatus()
 	healthy := status.Available() && s.CA.Ready() == nil && bindingErr == nil
 	w.Header().Set("Content-Type", "application/json")
@@ -52,6 +44,10 @@ func (s *Server) writeStatus(w http.ResponseWriter, bindingErr error) {
 		config.CatalogStatus
 		Healthy bool `json:"healthy"`
 	}{status, healthy})
+}
+
+func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
+	s.Ready(w, r)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

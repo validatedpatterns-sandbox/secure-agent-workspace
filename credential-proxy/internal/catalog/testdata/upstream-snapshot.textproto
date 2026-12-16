@@ -1,0 +1,28 @@
+revision: "upstream-v0.1.10"
+profiles {
+  id: "gmail"
+  description: "unused upstream field"
+  endpoints { host: "gmail.googleapis.com" port: 443 }
+  endpoints { host: "www.googleapis.com" ports: [443, 8443] }
+  endpoints { host: "ineligible.example.test" port: 443 ports: [8443] }
+  credentials {
+    name: "access_token"
+    env_vars: "GMAIL_ACCESS_TOKEN"
+    refresh {
+      strategy: PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_REFRESH_TOKEN
+      token_url: "https://oauth2.googleapis.com/token"
+      material { name: "client_id" required: true }
+      material { name: "client_secret" required: true }
+      material { name: "refresh_token" required: true }
+      refresh_before { seconds: 300 }
+      max_lifetime { seconds: 3600 }
+    }
+  }
+  credentials {
+    name: "unsupported"
+    refresh {
+      strategy: PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_REFRESH_TOKEN
+      additional_outputs { output: "disallowed" }
+    }
+  }
+}

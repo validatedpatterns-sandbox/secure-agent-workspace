@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,17 +32,26 @@ type Server struct {
 	Roots        *x509.CertPool
 }
 
+func (s *Server) Ready(w http.ResponseWriter, _ *http.Request) {
+	s.writeStatus(w, nil)
+}
+
 func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
-	if err := s.CA.Ready(); err != nil {
-		http.Error(w, "proxy CA unavailable", http.StatusServiceUnavailable)
-		return
+	_, _, err := s.Store.Snapshot()
+	s.writeStatus(w, err)
+}
+
+func (s *Server) writeStatus(w http.ResponseWriter, bindingErr error) {
+	status := s.Store.CatalogStatus()
+	healthy := status.Available() && s.CA.Ready() == nil && bindingErr == nil
+	w.Header().Set("Content-Type", "application/json")
+	if !healthy {
+		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	if _, _, err := s.Store.Snapshot(); err != nil {
-		http.Error(w, "credential binding unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, "ok\n")
+	_ = json.NewEncoder(w).Encode(struct {
+		config.CatalogStatus
+		Healthy bool `json:"healthy"`
+	}{status, healthy})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

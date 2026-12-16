@@ -1,10 +1,10 @@
-{{- define "saw-users.upstreamSource" -}}
+{{- define "saw-users.workspaceSource" -}}
 {{- dict "repoURL" .root.Values.global.repoURL "targetRevision"
       .root.Values.global.targetRevision
       "path" .path "helm" (dict "releaseName" .release "valuesObject" .values) | toJson -}}
 {{- end -}}
 
-{{- define "saw-users.upstreamReconcilerImage" -}}
+{{- define "saw-users.workspaceReconcilerImage" -}}
 {{- $upstream := .Values.openshellWorkspace -}}
 {{- $image := default $upstream.defaultReconcilerImage $upstream.reconcilerImage -}}
 {{- if not (and (kindIs "string" $image) (regexMatch "^[^[:space:]@]+@sha256:[a-f0-9]{64}$" $image)) -}}
@@ -13,11 +13,11 @@
 {{- $image -}}
 {{- end -}}
 
-{{- define "saw-users.upstreamRelayCA" -}}
+{{- define "saw-users.workspaceRelayCA" -}}
 {{- default (dig "oidc" "caBundle" "" .) (dig "relay" "caBundle" "" .) -}}
 {{- end -}}
 
-{{- define "saw-users.upstreamResources" -}}
+{{- define "saw-users.workspaceResources" -}}
 {{- $root := .root -}}
 {{- $user := .user -}}
 {{- $owner := $user.name -}}
@@ -104,7 +104,7 @@
 {{- $desired := dict "apiVersion" "v1" "kind" "ConfigMap" "metadata" (dict "name" "saw-workspace-desired"
       "namespace" $ns "labels" (merge (dict "saw.redhat.com/runtime-owner" $ns) $labels)
       "annotations" $supportAnnotations) "data" (dict "workspace.json" ($desiredRequest | toJson)) -}}
-{{- $gatewayValues := $root.Files.Get "files/upstream-openshell-values.yaml" | fromYaml -}}
+{{- $gatewayValues := $root.Files.Get "files/openshell-gateway-values.yaml" | fromYaml -}}
 {{- $_ := set $gatewayValues "fullnameOverride" $gateway -}}
 {{- $_ := set $gatewayValues.serviceAccount "name" $gateway -}}
 {{- $_ := set $gatewayValues.sandboxServiceAccount "name" (printf "%s-sandbox" $gateway) -}}
@@ -277,7 +277,7 @@
 {{- $_ := set $workspace "customInferenceURL" . -}}
 {{- $_ := set $compiler "customInferenceURL" . -}}
 {{- end -}}
-{{- $reconcilerImage := include "saw-users.upstreamReconcilerImage" $root -}}
+{{- $reconcilerImage := include "saw-users.workspaceReconcilerImage" $root -}}
 {{- $reconciler := dict "enabled" true "image" $reconcilerImage
       "ownerIssuer" $issuer "approvedProfiles" (list $profile) "compiler" $compiler "allowedImages" $images "relaySlots" $relaySlots
       "modelInputKeys" (keys $modelInputs | sortAlpha) -}}
@@ -348,19 +348,19 @@
       "--auth-bundle-file" "/.openshell/supervisor/auth.json" "--workdir" "/sandbox" "--health-socket-path" "/run/openshell/health.sock"
       "--health-port" "5501") -}}
 {{- $companionSources := list
-      (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-container-workspace" "release" $ns "values" $companion) | fromJson)
-      (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-runtime-policies" "release" $gateway "values" $policy) | fromJson) -}}
+      (include "saw-users.workspaceSource" (dict "root" $root "owner" $owner "path" "charts/saw-container-workspace" "release" $ns "values" $companion) | fromJson)
+      (include "saw-users.workspaceSource" (dict "root" $root "owner" $owner "path" "charts/saw-runtime-policies" "release" $gateway "values" $policy) | fromJson) -}}
 {{- if $apf -}}
 {{- $apfInputs := dict "application" (dict "enabled" false) "workspace" $owner
       "expectedBundleSHA256" $apfConfig.expectedBundleSHA256 "externalSecrets" (dict "vaultPrefix" $prefix) -}}
-{{- $companionSources = append $companionSources (include "saw-users.upstreamSource" (dict "root" $root
+{{- $companionSources = append $companionSources (include "saw-users.workspaceSource" (dict "root" $root
       "path" "charts/governance-interceptor" "release" "saw-apf-inputs" "values" (dict "engine" "apf" "apf" $apfInputs)) | fromJson) -}}
 {{- $companionSources = append $companionSources (dict "repoURL" $apfConfig.chart.repoURL "targetRevision" $apfConfig.chart.digest
       "path" "." "helm" (dict "releaseName" "saw-apf" "valuesObject" $apfRuntime)) -}}
 {{- end -}}
 {{- range $slot := $relaySlots -}}
 {{- $siteRelay := required "browser slots require a shared relay configuration" $site.relay | deepCopy -}}
-{{- with include "saw-users.upstreamRelayCA" $site -}}
+{{- with include "saw-users.workspaceRelayCA" $site -}}
 {{- $_ := set $siteRelay "caBundle" . -}}
 {{- end -}}
 {{- $hash := printf "%s/%s" $ns $slot | sha256sum | trunc 16 -}}
@@ -370,7 +370,7 @@
       "gateway" $gateway "workspace" (first $parts) "sandbox" (last $parts)
       "gatewayEndpoint" (printf "https://%s.%s.svc.cluster.local:8080" $gateway $ns)
       "issuer" $issuer "host" (printf "%s.apps.%s" $release $root.Values.global.clusterDomain)) -}}
-{{- $companionSources = append $companionSources (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner
+{{- $companionSources = append $companionSources (include "saw-users.workspaceSource" (dict "root" $root "owner" $owner
       "path" "charts/saw-workspace-relay" "release" $release "values" $relay) | fromJson) -}}
 {{- end -}}
 {{- $bomValues := include "saw-users.profiles" $scope | fromYaml -}}
@@ -380,7 +380,7 @@
       $gateway (dict "repoURL" "oci://quay.io/ai-openshell/charts/openshell"
       "targetRevision" "sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94"
       "path" "." "helm" (dict "releaseName" $gateway "valuesObject" $gatewayValues))
-      $bom (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-bom"
+      $bom (include "saw-users.workspaceSource" (dict "root" $root "owner" $owner "path" "charts/saw-bom"
       "release" $bom "values" $bomValues) | fromJson) -}}
 {{- $result := list $namespace $deny $desired -}}
 {{- range $name := list $ns $gateway $bom -}}

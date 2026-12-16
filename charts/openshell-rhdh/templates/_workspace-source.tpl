@@ -1,1 +1,1 @@
-../../saw-users/templates/_upstream.tpl
+../../saw-users/templates/_openshell-workspace.tpl

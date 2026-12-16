@@ -71,7 +71,7 @@ def test_the_guard_admin_role_is_the_role_the_saw_gateways_grant():
 
 
 def test_kubernetes_gateway_uses_mtls_operator_authority():
-    values = yaml.safe_load((ROOT / "charts/saw-users/files/upstream-openshell-values.yaml").read_text())
+    values = yaml.safe_load((ROOT / "charts/saw-users/files/openshell-gateway-values.yaml").read_text())
     assert values["server"]["tls"]["enableMtls"] is True
     gateway = values["gatewayConfig"]["openshell.gateway.mtls_auth"]
     assert gateway["operator_enabled"] is True

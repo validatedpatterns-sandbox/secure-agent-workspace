@@ -84,7 +84,7 @@ def test_dependency_discovery_reports_source_and_value_path():
         for item in refs
     )
     upstream_images = {item.path: item.value for item in refs
-                       if item.kind == "image" and item.source == "charts/saw-users/files/upstream-openshell-values.yaml"}
+                       if item.kind == "image" and item.source == "charts/saw-users/files/openshell-gateway-values.yaml"}
     assert upstream_images["gateway.image"].startswith("quay.io/opendatahub/odh-openshell-gateway@sha256:")
     assert upstream_images["supervisor.image"].startswith("quay.io/opendatahub/odh-openshell-supervisor@sha256:")
     assert any(item.path == "certgenImage" and item.value == upstream_images["gateway.image"] for item in refs)

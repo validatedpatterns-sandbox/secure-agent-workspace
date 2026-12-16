@@ -53,8 +53,10 @@ The gateway source is `oci://quay.io/ai-openshell/charts/openshell` version
 `sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94`
 as `targetRevision`. The Helm content layer has a separate digest,
 `sha256:fd73cb6ddf84e15ac0be05831f9f405408b0d8c92d9ce2f96cf34197b633e7fb`.
-The chart suite verifies the content layer and the effective gateway,
-companion and relay manifests for both modes.
+The OCI pin fixes the upstream templates. The Open Data Hub gateway and
+supervisor images and the SAW sandbox images each have their own digest pin.
+The chart suite verifies the content layer and the effective gateway, companion
+and relay manifests for both modes.
 [Argo CD native OCI format](https://argo-cd.readthedocs.io/en/release-3.1/user-guide/oci/) ·
 [Pinned chart checks](../tests/charts/test_upstream_openshell_helm.py)
 
@@ -169,10 +171,16 @@ RWO class settings use the cluster default. The relay identity runs before
 slot PVCs, and the PVCs and first consumers share an Argo sync wave so that
 `WaitForFirstConsumer` can bind them.
 
-The shipped upstream values send OCSF to the pattern collector on TCP 4317.
+Anonymous OpenShell product telemetry is disabled. The workspace configuration
+exports OCSF events to the pattern collector on TCP 4317.
 `openshellWorkspace.telemetry.collector` scopes gateway and supervisor egress to the collector
 Pods. Set it to `null` when the site supplies its own egress rules. An empty
 `openshellWorkspace.telemetry.ocsfEndpoint` disables OCSF export.
+
+The gateway uses plaintext gRPC for the existing in-cluster governance
+interceptor. NetworkPolicies limit the path to the workspace gateway and the
+configured interceptor pods on TCP 18081. The gateway fails closed when the
+interceptor is unavailable.
 
 Set `openshellWorkspace.oidc.caBundle` for a private issuer CA. The gateway mounts a workspace
 ConfigMap and the relay uses the same verified PEM trust unless its own

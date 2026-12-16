@@ -270,7 +270,7 @@ def is_own_image(image: str) -> bool:
 def collect_references(output_dir: Path | None = None) -> list[Reference]:
     paths = [ROOT / "values-global.yaml", ROOT / "values-prod.yaml",
              ROOT / "charts/openshell-saw/values.yaml",
-             ROOT / "charts/saw-users/files/upstream-openshell-values.yaml",
+             ROOT / "charts/saw-users/files/openshell-gateway-values.yaml",
              ROOT / "overrides/saw-container.yaml",
              ROOT / "tests/fixtures/deployment-validation-users.yaml"]
     paths.extend(ROOT.glob("charts/*/values.yaml"))

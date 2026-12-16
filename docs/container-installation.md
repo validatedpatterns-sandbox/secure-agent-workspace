@@ -776,6 +776,7 @@ Container and Kata workspaces use these defaults.
 | Container | CPU request | CPU limit | Memory request | Memory limit |
 | --- | ---: | ---: | ---: | ---: |
 | Agent | `500m` | `2` | `1Gi` | `4Gi` |
+| OpenShell gateway | `100m` | `1` | `256Mi` | `1Gi` |
 | OpenShell bootstrap init container and supervisor | `100m` | `1` | `128Mi` | `1Gi` |
 
 To override the agent defaults, add these settings to the operator's site
@@ -799,6 +800,12 @@ hand, set both `resources.limits.cpu` and
 and `ephemeral-storage` limits. The compiler passes the configured values
 through, and Kubernetes validates requests against limits at Pod admission.
 Quote quantities that YAML could read as numbers, such as CPU `"2"`.
+
+To override the gateway budget, set
+`stack.gateway.values.kubernetes.gateway.resources` in the site values.
+If you raise the CPU request above `1`, set a CPU limit at least as high as
+the request. Use a server-side dry run of the rendered gateway StatefulSet
+to check the merged values before rollout.
 
 The gateway chart creates `saw-workspace-limits` in the dedicated workspace
 namespace. Kubernetes applies its defaults to any newly admitted container or

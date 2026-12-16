@@ -63,7 +63,19 @@
               "type": "string"
             },
             "resources": {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "limits": {
+                  "type": "object",
+                  "properties": {
+                    "cpu": {
+                      "type": ["string", "number"]
+                    }
+                  },
+                  "required": ["cpu"]
+                }
+              },
+              "required": ["limits"]
             }
           },
           "required": [

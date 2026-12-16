@@ -937,6 +937,36 @@ def test_workspace_limit_range_sets_companion_defaults_before_gateway(mode):
         "defaultRequest": {"cpu": "100m", "memory": "128Mi"},
         "default": {"cpu": "1", "memory": "1Gi"},
     }]
+    gateway_container, = statefulset["spec"]["template"]["spec"]["containers"]
+    assert gateway_container["resources"] == {
+        "requests": {"cpu": "100m", "memory": "256Mi"},
+        "limits": {"cpu": "1", "memory": "1Gi"},
+    }
+
+
+def test_gateway_site_override_preserves_explicit_cpu_budget():
+    site = copy.deepcopy(SITE)
+    gateway_chart = site["stack"]["gateway"]["values"].setdefault("kubernetes", {})
+    gateway_chart.setdefault("gateway", {})["resources"] = {
+        "requests": {"cpu": "1500m"},
+        "limits": {"cpu": "2"},
+    }
+    gateway, _ = _portal_apps(site)
+    rendered = render("openshell-saw-kubernetes", U, "saw-" + U, gateway)
+    statefulset, = [obj for obj in rendered if obj["kind"] == "StatefulSet"]
+    gateway_container, = statefulset["spec"]["template"]["spec"]["containers"]
+    assert gateway_container["resources"] == {
+        "requests": {"cpu": "1500m", "memory": "256Mi"},
+        "limits": {"cpu": "2", "memory": "1Gi"},
+    }
+
+
+def test_gateway_cannot_remove_the_cpu_limit():
+    gateway, _ = _portal_apps(copy.deepcopy(SITE))
+    resources = gateway["kubernetes"].setdefault("gateway", {}).setdefault("resources", {})
+    resources.setdefault("limits", {})["cpu"] = None
+    with pytest.raises(AssertionError, match=r"cpu is required|missing property 'cpu'"):
+        render("openshell-saw-kubernetes", U, "saw-" + U, gateway)
 
 
 @pytest.mark.parametrize("host, expected", [

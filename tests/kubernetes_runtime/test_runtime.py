@@ -31,8 +31,13 @@ def source(tmp_path):
     config = {"ownerID": "b032b2e4-2cd5-47a7-8ef8-ac73e15700b1", "namespace": "saw-alice",
               "namespaceUID": "namespace-uid", "ownerSubject": "alice-sub", "mode": "container",
               "gatewayVersion": "0.1.2-rhaiv.6",
-              "bindings": {"default/toolbox": {"workspace": {
-                  "claimName": "workspace-toolbox", "uid": "pvc-uid", "readOnly": False}}}}
+              "bindings": {"default/toolbox": {
+                  "workspace": {"claimName": "workspace-toolbox", "uid": "pvc-uid", "readOnly": False},
+                  "resources": {
+                      "requests": {"cpu": "500m", "memory": "1Gi"},
+                      "limits": {"cpu": "2", "memory": "4Gi"},
+                  },
+              }}}
     return root, config
 
 
@@ -64,7 +69,48 @@ def test_compiler_is_deterministic_and_uses_stock_driver_envelope(source):
         "claim_name": "workspace-toolbox", "read_only": False}
     assert driver["containers"]["agent"]["volume_mounts"] == [
         {"name": "saw-workspace", "mount_path": "/sandbox/workspace", "read_only": False}]
+    assert driver["containers"]["agent"]["resources"] == {
+        "requests": {"cpu": "500m", "memory": "1Gi"},
+        "limits": {"cpu": "2", "memory": "4Gi"},
+    }
     assert first["claims"] == [{"name": "workspace-toolbox", "uid": "pvc-uid", "workspace": "default"}]
+
+
+@pytest.mark.parametrize("configured", [
+    {"limits": {"cpu": "250m", "memory": "256Mi"}},
+    {"requests": {"cpu": "750m", "memory": "1536Mi", "ephemeral-storage": "1Gi"},
+     "limits": {"cpu": "1", "memory": "2Gi", "ephemeral-storage": "1024Mi"}},
+])
+def test_compiler_preserves_configured_resources(source, configured):
+    binding = source[1]["bindings"]["default/toolbox"]
+    binding["resources"] = copy.deepcopy(configured)
+    plan = compile_profile(*source)
+    template = plan["workspaces"][0]["sandboxes"][0]["spec"]["template"]
+    assert template["driver_config"]["kubernetes"]["containers"]["agent"]["resources"] == configured
+    assert binding["resources"] == configured
+
+
+@pytest.mark.parametrize("resources, message", [
+    (None, "sandbox binding has unknown or missing fields"),
+    ({"requests": {"cpu": "500m"}}, "resources has unknown or missing fields"),
+    ({"limits": {"memory": "1Gi"}}, "resource limits has unknown or missing fields"),
+    ({"limits": {"cpu": "1"}}, "resource limits has unknown or missing fields"),
+    ({"limits": {"cpu": 1, "memory": "1Gi"}}, "positive supported quantity strings"),
+    ({"limits": {"cpu": "1", "memory": "0"}}, "positive supported quantity strings"),
+    ({"limits": {"cpu": "1", "memory": "1GB"}}, "positive supported quantity strings"),
+    ({"limits": {"cpu": "1", "memory": "1Gi"}, "requests": {"ephemeral-storage": "0"}},
+     "positive supported quantity strings"),
+    ({"limits": {"cpu": "1", "memory": "1Gi", "storage": "1Gi"}},
+     "resource limits has unknown or missing fields"),
+])
+def test_compiler_rejects_missing_limits_or_invalid_resources(source, resources, message):
+    binding = source[1]["bindings"]["default/toolbox"]
+    if resources is None:
+        del binding["resources"]
+    else:
+        binding["resources"] = resources
+    with pytest.raises(ContractError, match=message):
+        compile_profile(*source)
 
 
 def test_mount_count_respects_governance_envelope(source):

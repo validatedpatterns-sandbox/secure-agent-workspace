@@ -28,8 +28,10 @@ def _opencode_driver():
     config = dict(config, customInferenceURL="https://models.example.test/v1",
                   modelInputs={"inference.model": "org/model"},
                   credentialBindings=[{"type": "custom-inference", "secret": "inference", "key": "api_key"}],
-                  bindings={"default/coder": {"workspace": {
-                      "claimName": "workspace-coder", "uid": "pvc-uid", "readOnly": False}}})
+                  bindings={"default/coder": {
+                      "workspace": {"claimName": "workspace-coder", "uid": "pvc-uid", "readOnly": False},
+                      "resources": {"limits": {"cpu": "2", "memory": "4Gi"}},
+                  }})
     return compile_profile_files(files, config)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"]
 
 

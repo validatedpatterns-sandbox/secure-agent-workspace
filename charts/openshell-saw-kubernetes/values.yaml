@@ -16,7 +16,7 @@ kubernetes:
     image: quay.io/opendatahub/odh-openshell-gateway@sha256:e4b89770ef55238cc45d9880614eda64b8ab9a76be5e6c81c63a350889eb0717
     resources:
       requests: {cpu: 100m, memory: 256Mi}
-      limits: {memory: 1Gi}
+      limits: {cpu: "1", memory: 1Gi}
   supervisor:
     image: quay.io/opendatahub/odh-openshell-supervisor@sha256:c2c8e9d3d19a1612074df0f637078064cff45b92d35c74b116a72fb503b3c1bc
     # Kata only. Empty runs the supervisor in the workload's RuntimeClass.

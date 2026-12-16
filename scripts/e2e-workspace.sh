@@ -185,18 +185,27 @@ if [[ "${MODE}" != vm ]]; then
   fi
 
   step "W6 OCSF export"
-  collector="$(oc get pods -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  if [[ -z "${collector}" ]]; then
-    fail "no OCSF collector Pod in ${COLLECTOR_NS}"
+  if ! collector_pods="$(oc get pods -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" --field-selector=status.phase=Running -o json)"; then
+    fail "could not list OCSF collector Pods in ${COLLECTOR_NS}"
+  elif ! collectors="$(json "print('\n'.join(
+      pod['metadata']['name'] for pod in d['items']
+      if any(c['type'] == 'Ready' and c['status'] == 'True'
+             for c in pod['status'].get('conditions', []))))" <<< "${collector_pods}")"; then
+    fail "could not parse OCSF collector Pods in ${COLLECTOR_NS}"
+  elif [[ -z "${collectors}" ]]; then
+    fail "no Ready OCSF collector Pod in ${COLLECTOR_NS}"
   else
     found=0
     for attempt in 1 2 3 4 5 6; do
-      if event="$(oc logs -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" --tail=-1 --since-time="${START}" 2>/dev/null \
-          | python3 "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
-        pass "collector preserved a fresh OCSF body: ${event}"
-        found=1
-        break
-      fi
+      while IFS= read -r collector; do
+        if event="$(oc logs -n "${COLLECTOR_NS}" "${collector}" --tail=-1 --since-time="${START}" \
+            | python3 "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
+          pass "collector preserved a fresh OCSF body: ${event}"
+          found=1
+          break
+        fi
+      done <<< "${collectors}"
+      (( found )) && break
       (( attempt == 6 )) || sleep 5
     done
     (( found )) || fail "no fresh OCSF body for sandbox ${SANDBOX_ID}; W6 requires detailed collector log output"

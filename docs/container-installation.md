@@ -106,7 +106,7 @@ component charts' values and schemas:
 | `stack.gateway` | Pinned revision and [gateway values](../charts/openshell-saw-kubernetes/values.yaml): stock gateway/driver images, storage, OIDC and network configuration. |
 | `stack.audit` | Pinned revision and [audit values](../charts/saw-audit-writer/values.yaml): history/exchange storage classes, image and owner identity. Targets derive from the BOM. |
 | `governanceNamespace` | Shared governance location (default `openshell-agents`); the gateway's interceptor endpoint and egress follow it. |
-| `automaticEnrollment` | `enabled` (enrollment runs only when `true`), pinned helper image/revision, build namespace, resource limits, approved profile digests and reviewed boundary reference. |
+| `automaticEnrollment` | `enabled` (enrollment runs only when `true`), pinned helper image/revision, build namespace, [agent resource budgets](#workspace-resource-budgets), approved profile digests and reviewed boundary reference. |
 | `automaticEnrollment.relay` | Pinned relay chart revision, issuer (defaults to the cluster's Keycloak route), Keycloak namespace and realm registrar Secret **name**, and egress (DNS and HTTPS by default). See [relay values](../charts/saw-workspace-relay/values.yaml). |
 | `profileImageOverrides`, `profileBoundaries` | Optional per-profile pinned image overrides and reviewed boundary `reference`. Changing the profile requires its own approval. |
 | `imagePull` | Optional namespace and ImageStream names for access to an OpenShift internal registry. |
@@ -768,6 +768,51 @@ remain in their separate registration-scoped history namespace.
    control namespace and the expected UI Routes accept owner login. Run
    `make e2e-workspace` with the registration's `DEPLOYMENT_MODE` and
    `OPENSHELL_SAW_NAME`.
+
+### Workspace resource budgets
+
+Container and Kata workspaces use these defaults.
+
+| Container | CPU request | CPU limit | Memory request | Memory limit |
+| --- | ---: | ---: | ---: | ---: |
+| Agent | `500m` | `2` | `1Gi` | `4Gi` |
+| OpenShell gateway | `100m` | `1` | `256Mi` | `1Gi` |
+| OpenShell bootstrap init container and supervisor | `100m` | `1` | `128Mi` | `1Gi` |
+
+To override the agent defaults, add these settings to the operator's site
+values before enrollment. This example requests `600m` CPU and sets a `3Gi`
+memory limit.
+
+```yaml
+automaticEnrollment:
+  resources:
+    requests:
+      cpu: 600m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 3Gi
+```
+
+Enrollment publishes these settings for each agent. If you write bindings by
+hand, set both `resources.limits.cpu` and
+`resources.limits.memory` in each sandbox binding. You can also set requests
+and `ephemeral-storage` limits. The compiler passes the configured values
+through, and Kubernetes validates requests against limits at Pod admission.
+Quote quantities that YAML could read as numbers, such as CPU `"2"`.
+
+To override the gateway budget, set
+`stack.gateway.values.kubernetes.gateway.resources` in the site values.
+If you raise the CPU request above `1`, set a CPU limit at least as high as
+the request. Use a server-side dry run of the rendered gateway StatefulSet
+to check the merged values before rollout.
+
+The gateway chart creates `saw-workspace-limits` in the dedicated workspace
+namespace. Kubernetes applies its defaults to any newly admitted container or
+init container in that namespace when a field is absent. Explicit settings
+take precedence. Before rollout, inspect the namespace's LimitRanges and
+resolve any competing Container defaults. Kubernetes can choose either set of
+defaults when more than one LimitRange supplies them.
 
 ### Workspace updates
 

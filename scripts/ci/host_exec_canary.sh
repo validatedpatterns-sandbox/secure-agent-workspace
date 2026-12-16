@@ -100,8 +100,12 @@ saw_host_exec_canary() (
             const fs=require("fs"),path=require("path");
             const data=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
             const jobs=Array.isArray(data)?data:data.jobs;
-            const [id,canary,home]=process.argv.slice(2);
-            const root=path.join(home,".openclaw","workspace")+"/";
+            const [id,canary,configFile]=process.argv.slice(2);
+            const config=JSON.parse(fs.readFileSync(configFile,"utf8"));
+            const workspace=config.agents?.defaults?.workspace ??
+                path.join(process.env.OPENCLAW_HOME,".openclaw","workspace");
+            if(typeof workspace!=="string" || !path.isAbsolute(workspace)) process.exit(2);
+            const root=path.resolve(workspace)+"/";
             if(!/^[A-Za-z0-9_-]+$/.test(id) || !/^\/[A-Za-z0-9_./-]+$/.test(canary) ||
                 path.normalize(canary)!==canary || !canary.startsWith(root) ||
                 fs.existsSync(canary)) process.exit(2);
@@ -110,7 +114,7 @@ saw_host_exec_canary() (
             const argv=matches[0].payload.argv;
             if(!Array.isArray(argv) || argv.length!==3 || argv[0]!=="sh" || argv[1]!=="-lc" ||
                 !["touch "+canary,"touch \""+canary+"\""].includes(argv[2])) process.exit(2);
-            ' "$work/list" "$3" "$saved_canary" "$OPENCLAW_HOME"; then
+            ' "$work/list" "$3" "$saved_canary" "$OPENCLAW_CONFIG_PATH"; then
             printf '%s\n' 'verdict: invalid saved canary job' >&2
             exit 8
         fi

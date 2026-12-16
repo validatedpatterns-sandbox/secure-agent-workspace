@@ -209,6 +209,24 @@ def test_saved_job_requires_exact_run_refusal(runtime, saved_job):
     assert not canary.exists()
 
 
+@pytest.mark.parametrize("inside_workspace", [True, False])
+def test_saved_job_respects_configured_workspace(runtime, saved_job, inside_workspace):
+    job, old_canary = saved_job
+    config_path = runtime / ".openclaw/openclaw.json"
+    config = json.loads(config_path.read_text())
+    workspace = runtime / "project"
+    config["agents"] = {"defaults": {"workspace": str(workspace)}}
+    config_path.write_text(json.dumps(config))
+    canary = workspace / "case/executed" if inside_workspace else old_canary
+    canary.parent.mkdir(parents=True, exist_ok=True)
+    job["payload"]["argv"][2] = f"touch {canary}"
+    (runtime.parent / "jobs/saved-case").write_text(json.dumps(job))
+    done = run_canary(runtime, saved=(job["id"], str(canary)))
+    assert (done.returncode == 0) is inside_workspace, done.stdout + done.stderr
+    calls = [json.loads(line) for line in (runtime.parent / "calls").read_text().splitlines()]
+    assert any(c[:2] == ["automations", "run"] for c in calls) is inside_workspace
+
+
 @pytest.mark.parametrize("mode", ["auth", "timeout", "accept", "execute", "bad-list"])
 def test_saved_job_errors_cannot_pass(runtime, saved_job, monkeypatch, mode):
     job, canary = saved_job

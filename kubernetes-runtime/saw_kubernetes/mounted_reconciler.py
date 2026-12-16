@@ -1,4 +1,4 @@
-"""Reconcile the site-selected OpenShell BOM with a cert-manager client leaf."""
+"""Reconcile the site-selected OpenShell BOM using a mounted operator certificate."""
 
 import base64
 from contextlib import contextmanager
@@ -13,11 +13,10 @@ import threading
 import time
 import uuid
 
-from .adapters import GrpcGateway, KubernetesResourceVerifier
+from .adapters import (ApiError, DNS_SUBDOMAIN, GrpcGateway, InputError, KubernetesClient,
+                       KubernetesResourceVerifier, load_unique_json)
 from .compiler import ContractError, OWNER, compile_profile_files, digest
-from .controller import ApiError, InputError, KubernetesClient, NAME
 from .core import shared
-from .intent import _json
 from .prepare_gate import publish_model
 from .reconcile import Busy, Reconciler, RpcError, StateStore
 
@@ -45,7 +44,7 @@ def identifier(value):
 
 
 def resource_name(value):
-    if not isinstance(value, str) or not NAME.fullmatch(value):
+    if not isinstance(value, str) or not DNS_SUBDOMAIN.fullmatch(value):
         fail("InvalidInputs")
     return value
 
@@ -223,7 +222,7 @@ class MountedController:
         if any(obj["metadata"].get("labels", {}).get(OWNER) != self.namespace for obj in (namespace, desired)):
             fail("IdentityConflict")
         resolution = owner["metadata"].get("annotations", {}).get("saw.redhat.com/owner-resolution")
-        request = _json(desired["data"]["workspace.json"])
+        request = load_unique_json(desired["data"]["workspace.json"])
         # The resolver keeps the verified binding when the account is disabled or absent.
         if resolution != "resolved" and (
                 resolution not in {"disabled", "unknown"} or not owner_data
@@ -318,7 +317,7 @@ class MountedController:
             if (target.is_symlink() or marker.is_symlink() or not marker.is_file()
                     or ("browser" in binding and not (target / "relay-proof").is_file())):
                 fail("GatePending")
-            if _json(marker.read_text()) != expected:
+            if load_unique_json(marker.read_text()) != expected:
                 fail("IdentityConflict")
             publish_model(root, target, choice["model"], restart + 1, choice["settings"], before_write=before_write)
 
@@ -489,7 +488,7 @@ class MountedController:
 
 def main():
     os.umask(0o077)
-    config = _json(Path("/config/controller.json").read_text())
+    config = load_unique_json(Path("/config/controller.json").read_text())
     projected = Path("/var/run/secrets/kubernetes.io/serviceaccount")
     api = KubernetesClient("https://kubernetes.default.svc", projected / "ca.crt", projected / "token")
     controller = MountedController(config, api, Path("/state"), Path("/identity"))

@@ -11,6 +11,7 @@ import uuid
 
 import yaml
 
+from .adapters import load_unique_json
 from .compiler import OWNER, canonical, compile_profile_files, digest
 from .controller import KEY, MAX_BODY, MAX_DATA, NAME, valid_lifecycle_intent
 
@@ -67,7 +68,7 @@ def _previous(value, namespace, name, owner):
     if value.get("binaryData") or not isinstance(data, dict) or set(data) != {"intent.json"}:
         raise IntentError("previous intent has an invalid data envelope")
     try:
-        intent = _json(data["intent.json"])
+        intent = load_unique_json(data["intent.json"])
     except (ValueError, TypeError):
         raise IntentError("previous intent contains invalid JSON") from None
     if (not valid_lifecycle_intent(intent)
@@ -140,17 +141,6 @@ def build_intent(profile, bindings, *, name, generation, desired_state="Running"
         "data": {"intent.json": encoded}}
 
 
-def _json(raw):
-    def unique(pairs):
-        value = {}
-        for key, item in pairs:
-            if key in value:
-                raise ValueError()
-            value[key] = item
-        return value
-    return json.loads(raw, object_pairs_hook=unique)
-
-
 def _read(path, *, json_only=False):
     try:
         with Path(path).open("rb") as stream:
@@ -158,7 +148,7 @@ def _read(path, *, json_only=False):
         if len(raw) > MAX_BODY:
             raise IntentError("local input exceeds the size bound")
         text = raw.decode("utf-8")
-        return _json(text) if json_only else yaml.load(text, Loader=_UniqueSafeLoader)
+        return load_unique_json(text) if json_only else yaml.load(text, Loader=_UniqueSafeLoader)
     except IntentError:
         raise
     except (OSError, ValueError, yaml.YAMLError, RecursionError):

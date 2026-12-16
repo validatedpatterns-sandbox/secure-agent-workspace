@@ -7,10 +7,10 @@ from urllib.error import HTTPError
 
 import pytest
 
+from saw_kubernetes.adapters import ApiError, MAX_BODY, _NoRedirect
 from saw_kubernetes.compiler import ContractError, OWNER, canonical, digest
 from saw_kubernetes.controller import (
-    ApiError, CONTROLLER, Controller, ConfigMapClient, MANAGED, MAX_BODY,
-    Scope, _NoRedirect,
+    CONTROLLER, Controller, ConfigMapClient, MANAGED, Scope,
 )
 from saw_kubernetes.reconcile import Busy, RpcError
 from .test_runtime import FakeGateway, flat_profile, source
@@ -404,7 +404,7 @@ def https_client(setup, tmp_path, monkeypatch):
     token = tmp_path / "token"
     token.write_text("token-one")
     requests = []
-    monkeypatch.setattr("saw_kubernetes.controller.ssl.create_default_context", lambda **_: "verified-context")
+    monkeypatch.setattr("saw_kubernetes.adapters.ssl.create_default_context", lambda **_: "verified-context")
     def opener(request, **kwargs):
         requests.append((request, kwargs))
         return io.BytesIO(b'{"kind":"ConfigMap"}')

@@ -12,39 +12,20 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
-import ssl
 import time
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+from urllib.parse import urlencode
 import uuid
 
+from .adapters import ApiError, InputError, KubernetesClient, MAX_BODY
+from .adapters import DNS_SUBDOMAIN as NAME
 from .compiler import ContractError, OWNER, canonical, digest
 from .reconcile import MissingSandboxReceipt, RpcError, StateStore
 
-MAX_BODY = 2 * 1024 * 1024
 MAX_DATA = 900 * 1024
 MANAGED = "saw.redhat.com/managed-by"
 CONTROLLER = "kubernetes-runtime-controller"
-# Kubernetes DNS subdomains require every dot-separated label, not only the
-# entire name, to start and end with an alphanumeric character.
-NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*\Z")
 KEY = re.compile(r"[A-Za-z0-9_.-]+\Z")
 CORE_PHASES = {"Pending", "Retry", "GenericReady", "Stopped"}
-
-
-class ApiError(Exception):
-    """Only the numeric HTTP code crosses the client boundary."""
-
-    def __init__(self, code=0):
-        self.code = code if type(code) is int and 0 <= code <= 599 else 0
-        super().__init__(f"Kubernetes API failure ({self.code})")
-
-
-class InputError(Exception):
-    def __init__(self, reason):
-        self.reason = reason
-        super().__init__(reason)
 
 
 def valid_lifecycle_intent(intent):
@@ -57,11 +38,6 @@ def valid_lifecycle_intent(intent):
     return (type(intent["schemaVersion"]) is int and intent["schemaVersion"] == 1
             and type(generation) is int and generation >= 1 and type(restart) is int
             and 0 <= restart <= generation and intent["desiredState"] in ("Running", "Stopped"))
-
-
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None  # Never forward the projected bearer token to another URL.
 
 
 @dataclass(frozen=True)
@@ -85,77 +61,6 @@ class Scope:
                 raise ValueError()
         except (ValueError, TypeError, AttributeError):
             raise ContractError("controller owner must be a canonical nonzero UUID") from None
-
-
-class KubernetesClient:
-    """Verified HTTPS with a rotating projected token and no redirects.
-
-    Callers constrain resource paths; Kubernetes RBAC constrains authorization.
-    API responses/error bodies and bearer tokens are never included in errors.
-    """
-
-    def __init__(self, server, ca_file, token_file, *, timeout=20, opener=None):
-        try:
-            url = urlsplit(server)
-            port = url.port
-        except (TypeError, ValueError):
-            raise ContractError("Kubernetes API server must be an HTTPS authority") from None
-        if (url.scheme != "https" or not url.hostname or url.username or url.password
-                or url.path not in {"", "/"} or url.query or url.fragment or port == 0
-                or any(c.isspace() for c in server)):
-            raise ContractError("Kubernetes API server must be an HTTPS authority")
-        if type(timeout) not in {int, float} or not 0 < timeout <= 45:
-            raise ContractError("API timeout must be between zero and 45 seconds")
-        try:
-            self.context = ssl.create_default_context(cafile=str(ca_file))
-        except (OSError, ssl.SSLError):
-            raise ContractError("a valid Kubernetes CA file is required") from None
-        self.server = server.rstrip("/")
-        self.token_file, self.timeout = Path(token_file), timeout
-        if opener is None:
-            verified = build_opener(HTTPSHandler(context=self.context), _NoRedirect())
-            opener = lambda request, **kwargs: verified.open(request, timeout=kwargs["timeout"])
-        self.opener = opener
-
-    def _open(self, method, path, body=None, *, timeout=None):
-        try:
-            token = self.token_file.read_text().strip()
-            if not token or any(c.isspace() for c in token):
-                raise ValueError()
-        except (OSError, ValueError):
-            raise ApiError() from None
-        headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
-        raw = None if body is None else canonical(body).encode()
-        if raw is not None:
-            if len(raw) > MAX_BODY:
-                raise ApiError()
-            headers["Content-Type"] = "application/json"
-        request = Request(self.server + path, data=raw, headers=headers, method=method)
-        try:
-            return self.opener(request, context=self.context, timeout=timeout or self.timeout)
-        except HTTPError as exc:
-            code = exc.code
-            exc.close()
-            raise ApiError(code) from None
-        except (OSError, URLError, ValueError):
-            raise ApiError() from None
-
-    @staticmethod
-    def _json(response):
-        try:
-            raw = response.read(MAX_BODY + 1)
-            if len(raw) > MAX_BODY:
-                raise ValueError()
-            value = json.loads(raw)
-            if not isinstance(value, dict):
-                raise ValueError()
-            return value
-        except (OSError, ValueError, UnicodeError, RecursionError):
-            raise ApiError() from None
-
-    def request(self, method, path, body=None):
-        with self._open(method, path, body) as response:
-            return self._json(response)
 
 
 class ConfigMapClient(KubernetesClient):

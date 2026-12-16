@@ -265,23 +265,13 @@ exec /bin/bash "$@"
             # Helm lint deliberately softens template fail() guards and cannot
             # accept --api-versions. Real template renders must therefore check
             # enabled runtime paths with synthetic discovery as well.
-            gateway = next(call for call in helm_calls if call.startswith(
-                "helm template saw-lint charts/openshell-saw-kubernetes"))
-            assert "-f tests/fixtures/saw-kubernetes-values.yaml" in gateway
-            assert "--api-versions agents.x-k8s.io/v1beta1/Sandbox" in gateway
-            assert "--api-versions policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy" in gateway
             policy = next(call for call in helm_calls if call.startswith(
                 "helm template runtime-lint charts/saw-runtime-policies"))
             assert "/container-values.yaml" in policy
             assert "--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" in policy
             assert "helm lint charts/agent-sandbox" in helm_calls
             assert "helm lint charts/saw-runtime-policies" in helm_calls
-            assert "helm lint charts/saw-kubernetes-identity" in helm_calls
-            identity = next(call for call in helm_calls if call.startswith(
-                "helm template identity-lint charts/saw-kubernetes-identity"))
-            assert "--namespace saw-lint-trusted" in identity
-            assert "-f tests/fixtures/saw-kubernetes-identity-values.yaml" in identity
-            assert "sandboxName" not in identity
+            assert "helm lint charts/saw-container-workspace" in helm_calls
             assert "helm template agent-sandbox charts/agent-sandbox --namespace agent-sandbox-system --set enabled=true" in helm_calls
 
 

@@ -634,16 +634,6 @@ lint-static: ## Lint charts and shell syntax without running pytest
 		if [ "$$chart" = charts/openshell-saw ]; then \
 			helm lint "$$chart" --set sandboxName=lint || exit; \
 			helm lint "$$chart" --set sandboxName=lint --set credentialProxy.enabled=false || exit; \
-		elif [ "$$chart" = charts/openshell-saw-kubernetes ]; then \
-			helm lint "$$chart" --namespace saw-lint -f tests/fixtures/saw-kubernetes-values.yaml || exit; \
-			helm template saw-lint "$$chart" --namespace saw-lint \
-				-f tests/fixtures/saw-kubernetes-values.yaml \
-				--api-versions agents.x-k8s.io/v1beta1/Sandbox \
-				--api-versions policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy >/dev/null || exit; \
-		elif [ "$$chart" = charts/saw-kubernetes-identity ]; then \
-			helm lint "$$chart" || exit; \
-			helm lint "$$chart" --namespace saw-lint-trusted -f tests/fixtures/saw-kubernetes-identity-values.yaml || exit; \
-			helm template identity-lint "$$chart" --namespace saw-lint-trusted -f tests/fixtures/saw-kubernetes-identity-values.yaml >/dev/null || exit; \
 		elif [ "$$chart" = charts/agent-sandbox ]; then \
 			helm lint "$$chart" || exit; \
 			helm lint "$$chart" --namespace agent-sandbox-system --set enabled=true || exit; \

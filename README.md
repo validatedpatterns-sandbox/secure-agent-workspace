@@ -538,9 +538,10 @@ make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container   # or kat
 `vm` also needs the OpenShell CLI connected to the user's gateway (see
 [Use your workspace](#use-your-workspace)).
 
-Container and Kata checks wait for the workspace Applications and require a
-fresh denied tool action correlated to the model turn and a fresh OCSF event
-for the sandbox.
+Container and Kata checks require the three ready workspace Applications,
+a fresh denied tool action correlated to the model turn, and a fresh
+OCSF event for the sandbox. The VM check requires the VM workspace and BOM
+Applications to be ready.
 
 See [Testing](docs/testing.md), and the
 [live deployment test](docs/deployment-guide.md#live-deployment-test) for a

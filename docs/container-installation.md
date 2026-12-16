@@ -739,8 +739,8 @@ remain in their separate registration-scoped history namespace.
    enrollment procedure.
 4. Restore the exported data. Check that all relay Applications target the new
    control namespace and the expected UI Routes accept owner login. Run
-   `make e2e-workspace` with the registration's `DEPLOYMENT_MODE` and
-   `OPENSHELL_SAW_NAME`.
+   the readiness and end-to-end checks from the workspace's installed chart
+   revision.
 
 ### Workspace updates
 

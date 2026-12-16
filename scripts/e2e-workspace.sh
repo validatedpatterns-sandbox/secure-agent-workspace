@@ -10,13 +10,11 @@
 #       vm: VirtualMachineInstance Running and the gateway answers)
 #   W3  kata only: workload and supervisor Pods both run in the Kata
 #       RuntimeClass; each Kata Pod is its own VM, so that is two VMs.
-#       --supervisor-class names a different supervisor class (for example
-#       kata-remote, a confidential peer pod) when the site sets one
+#       --supervisor-class can set the expected supervisor class explicitly
 #   W4  OpenClaw answers a real turn through the user's inference profile
 #       (a random nonce must come back, so a cached or canned reply fails;
 #       the turn also asks for one tool call, which the gate may deny)
 #   W5  container/kata: a fresh, nonce-correlated denial in local audit
-#       (legacy receipt mode is reported separately)
 #   W6  container/kata: a fresh OCSF body for this sandbox reached the collector
 #
 # Usage:
@@ -24,7 +22,7 @@
 #                            [--sandbox notebook] [--workspace default]
 #                            [--kata-class saw-kata] [--supervisor-class CLASS]
 #                            [--argo-namespace vp-gitops]
-#                            [--backend auto|legacy|upstream]
+#                            [--backend auto|upstream]
 #   make e2e-workspace DEPLOYMENT_MODE=container OPENSHELL_SAW_NAME=alice
 #
 # Needs: oc logged in with exec rights in the user's runtime namespace.
@@ -60,16 +58,17 @@ case "${MODE}" in container|kata|vm) ;; *) echo "Error: --mode container|kata|vm
 for id in "${SANDBOX}" "${WORKSPACE}"; do
   [[ "$id" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || { echo "Error: workspace and sandbox must be DNS labels" >&2; exit 2; }
 done
-case "${EXPECTED_BACKEND}" in auto|legacy|upstream) ;; *) echo "Error: --backend auto|legacy|upstream" >&2; exit 2 ;; esac
+case "${EXPECTED_BACKEND}:${MODE}" in
+  auto:*|upstream:container|upstream:kata|legacy:vm) ;;
+  *) echo "Error: use --backend auto for any deployment mode or --backend upstream for Container and Kata" >&2; exit 2 ;;
+esac
 
 NS="saw-${USER_NAME}"
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
+RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
 FAILED=0
 step() { echo -e "\n${CYAN}=== $1 ===${NC}"; }
 pass() { echo -e "  ${GREEN}PASS${NC} $1"; }
 fail() { echo -e "  ${RED}FAIL${NC} $1"; FAILED=1; }
-note() { echo -e "  ${YELLOW}NOTE${NC} $1"; }
-json() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
 # macOS has no timeout(1); use coreutils' gtimeout when present, else none.
 limit() {
   if command -v timeout >/dev/null; then timeout "${TURN_TIMEOUT}" "$@"
@@ -81,40 +80,20 @@ for tool in oc python3; do
   command -v "$tool" >/dev/null || { echo "Error: $tool is required" >&2; exit 2; }
 done
 ns_json="$(oc get namespace "${NS}" -o json 2>/dev/null)" || { fail "namespace ${NS} is unavailable"; exit 1; }
-BACKEND="$(json "print(d.get('metadata',{}).get('labels',{}).get('saw.redhat.com/workspace-backend','legacy'))" <<< "${ns_json}")"
-REG="$(json "print(d.get('metadata',{}).get('labels',{}).get('saw.redhat.com/registration',''))" <<< "${ns_json}")"
-case "${BACKEND}" in legacy|upstream) ;; *) fail "${NS} has an unknown workspace backend"; exit 1 ;; esac
-if [[ "${EXPECTED_BACKEND}" != auto && "${EXPECTED_BACKEND}" != "${BACKEND}" ]]; then
-  fail "${NS} is not a ${EXPECTED_BACKEND} workspace"; exit 1
-fi
 START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 step "W1 Argo CD applications"
-if [[ "${BACKEND}" == upstream ]]; then
-  [[ "${MODE}" != vm && -z "${REG}" ]] || { fail "unexpected enrollment identity on ${NS}"; exit 1; }
-  owner="$(json "print(d['metadata']['labels'].get('saw.redhat.com/runtime-owner',''))" <<< "${ns_json}")"
-  [[ "${owner}" == "${NS}" ]] || { fail "named workspace namespace has no owner fence"; exit 1; }
-  if ! oc get applications.argoproj.io -n "${ARGO_NS}" -o json \
-      | python3 "${SCRIPT_DIR}/check-workspace-e2e.py" apps "${NS}"; then
-    fail "upstream workspace requires exactly three ready Applications in ${ARGO_NS}"; exit 1
-  fi
-  pass "${NS}, ${NS}-gateway and ${NS}-bom"
+if ! python3 "${SCRIPT_DIR}/check-workspace-e2e.py" namespace "${NS}" --mode "${MODE}" <<< "${ns_json}"; then
+  fail "${NS} does not match the requested ${MODE} workspace"; exit 1
+fi
+if ! oc get applications.argoproj.io -n "${ARGO_NS}" -o json \
+    | python3 "${SCRIPT_DIR}/check-workspace-e2e.py" apps "${NS}" --mode "${MODE}"; then
+  fail "${MODE} workspace Applications in ${ARGO_NS} are not ready"; exit 1
+fi
+if [[ "${MODE}" == vm ]]; then
+  pass "${NS} and ${NS}-bom"
 else
-  apps="$(oc get applications.argoproj.io -n "${ARGO_NS}" -o json | USER_NAME="${USER_NAME}" REG="${REG}" json "
-import os
-user, reg = os.environ['USER_NAME'], os.environ['REG']
-for a in d['items']:
-    n = a['metadata']['name']
-    if n in ('saw-'+user, 'saw-'+user+'-bom') or (reg and n.startswith('saw-c-'+reg+'-')) or n.endswith('-'+user) and n.startswith('saw-projector-'):
-        s = a.get('status', {})
-        print(n, s.get('sync', {}).get('status'), s.get('health', {}).get('status'))")"
-  if [[ -z "${apps}" ]]; then
-    fail "no Argo CD applications found for ${USER_NAME} in ${ARGO_NS}"
-  else
-    while read -r name sync health; do
-      if [[ "${sync}" == Synced && "${health}" == Healthy ]]; then pass "${name}"; else fail "${name}: ${sync}/${health}"; fi
-    done <<< "${apps}"
-  fi
+  pass "${NS}, ${NS}-gateway and ${NS}-bom"
 fi
 
 # In-sandbox turn. Arguments: config path, OpenClaw home, reply nonce, tool marker.
@@ -192,9 +171,7 @@ fi
 
 if [[ "${MODE}" != vm ]]; then
   step "W5 tool-gate audit"
-  if [[ "${BACKEND}" == legacy && "${REG}" =~ ^[a-f0-9]{16}$ ]] && oc get namespace "saw-history-${REG}" >/dev/null 2>&1; then
-    note "Receipts go to saw-history-${REG} and need separate verification"
-  elif [[ ! "${before}" =~ ^[0-9]+$ ]]; then
+  if [[ ! "${before}" =~ ^[0-9]+$ ]]; then
     fail "local tool-gate audit log ${AUDIT} is unavailable"
   else
     if oc exec -n "${NS}" "${WORKLOAD}" -c agent -- tail -n "+$((before + 1))" "${AUDIT}" 2>/dev/null \

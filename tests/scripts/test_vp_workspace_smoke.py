@@ -139,6 +139,8 @@ def test_workspace_marker_on_failed_turn_is_not_success(tmp_path, exit_code, exp
     cli.write_text("#!/usr/bin/env python3\nimport sys\n"
                    "if '--workspace' in sys.argv and sys.argv[sys.argv.index('--workspace')+1] != 'default': sys.exit(8)\n"
                    "if 'exec' in sys.argv:\n"
+                   " if 'saw_host_exec_canary' in sys.argv[sys.argv.index('-c')+1]:\n"
+                   "  print('verdict: host-exec-refused'); sys.exit(0)\n"
                    f" print(sys.argv[-1]); sys.exit({exit_code})\n"
                    "print('notebook')\n")
     cli.chmod(0o755)

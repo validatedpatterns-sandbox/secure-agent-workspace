@@ -128,12 +128,19 @@ def test_guest_rereads_stale_failed_status_after_service_recovers(tmp_path):
 @pytest.mark.parametrize("exit_code,expected", [(0, 0), (9, 1)])
 def test_workspace_marker_on_failed_turn_is_not_success(tmp_path, exit_code, expected):
     oc = tmp_path / "oc"
-    apps = {"items": [{"metadata": {"name": "saw-alice"},
+    namespace = {"metadata": {"name": "saw-alice", "labels": {
+        "openshell.pattern/saw": "true",
+        "openshell.pattern/owner": "alice",
+        "argocd.argoproj.io/managed-by": "vp-gitops",
+    }}}
+    apps = {"items": [{"metadata": {"name": name},
+                       "spec": {"destination": {"namespace": "saw-alice"}},
                        "status": {"sync": {"status": "Synced"},
-                                  "health": {"status": "Healthy"}}}]}
+                                  "health": {"status": "Healthy"}}}
+                      for name in ("saw-alice", "saw-alice-bom", "saw-alice-secrets")]}
     oc.write_text("#!/usr/bin/env python3\nimport sys\na=sys.argv[1:]\n"
                   f"if 'applications.argoproj.io' in a: print({json.dumps(apps)!r})\n"
-                  "elif 'namespace' in a: print('{}')\n"
+                  f"elif 'namespace' in a: print({json.dumps(namespace)!r})\n"
                   "elif 'vmi' in a: print('Running')\n")
     oc.chmod(0o755)
     cli = tmp_path / "openshell"

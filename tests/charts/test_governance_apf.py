@@ -2,6 +2,7 @@
 
 Check workspace APF inputs, the pinned upstream chart, and gateway registration.
 """
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -172,6 +173,103 @@ def test_kubernetes_user_cannot_select_apf_with_the_current_gateway_image(mode):
                       "--set", "users[0].values.governance.engine=apf")
     assert result.returncode != 0
     assert "APF require an APF gateway image" in result.stderr
+
+
+def test_workspace_with_shared_interceptor_publishes_the_public_identity(tmp_path):
+    rendered = docs(USERS_CHART, "-f", str(ROOT / "overrides/saw-container.yaml"),
+                    "--set", "users[0].name=alice", "--set", "users[0].values.deployment.mode=container")
+    sources = rendered[("Application", "saw-alice")]["spec"]["sources"]
+    companion = next(source["helm"]["valuesObject"] for source in sources
+                     if source["path"] == "charts/saw-container-workspace")
+    assert "apfImages" not in companion
+    values = tmp_path / "companion.yaml"
+    values.write_text(yaml.safe_dump(companion))
+    result = template(ROOT / "charts/saw-container-workspace", "-f", str(values),
+                      "--api-versions", "policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy", namespace="saw-alice")
+    assert result.returncode == 0, result.stderr
+    role = next(item for item in yaml.safe_load_all(result.stdout) if item and item["kind"] == "Role"
+                and item["metadata"]["name"] == "saw-alice-gateway-pki")
+    [read_public] = [rule for rule in role["rules"] if rule["resources"] == ["configmaps"] and rule["verbs"] == ["get"]]
+    assert read_public["resourceNames"] == ["saw-alice-gateway-apf-jwt-public"]
+    gateway = rendered[("Application", "saw-alice-gateway")]["spec"]["source"]["helm"]["valuesObject"]
+    [interceptor] = gateway["gatewayConfig"]["openshell.gateway.interceptors"]
+    assert interceptor["name"] == "governance"
+    assert all(source["path"] != "charts/governance-interceptor" for source in sources)
+    assert not any(source.startswith("oci://ghcr.io") for source in rendered[("AppProject", "saw-upstream")]["spec"]["sourceRepos"])
+
+
+@pytest.fixture(scope="module")
+def kubernetes_apf_chart(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("kubernetes-apf")
+    chart = tmp / "governance-interceptor"
+    shutil.copytree(GOV_CHART, chart, ignore=shutil.ignore_patterns("files"))
+    bundle = load_script(tmp / "policy", chart / "files" / "apf", tmp / "keys" / "apf.seed")
+    bundle.cmd_keygen(type("A", (), {"force": False})())
+    bundle.cmd_build(type("A", (), {"bump": False, "include_kubernetes": True})())
+    return chart
+
+
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_upstream_apf_uses_the_existing_companion_application(tmp_path, kubernetes_apf_chart, mode):
+    bundle = kubernetes_apf_chart / "files/apf/bundle.tar.gz"
+    bundle_hash = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    ca = "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+    values = tmp_path / "values.yaml"
+    values.write_text(yaml.safe_dump({
+        "users": [{"name": "alice", "values": {"deployment": {"mode": mode}, "governance": {
+            "engine": "apf", "apf": {"caBundle": ca}}}}],
+        "openshellWorkspace": {"apf": {"gatewayImageDigest": "sha256:" + "1" * 64,
+                                       "policyBundleSHA256": bundle_hash}},
+    }))
+    rendered = docs(USERS_CHART, "-f", str(ROOT / "overrides/saw-container.yaml"), "-f", str(values))
+    applications = {name: item["spec"] for (kind, name), item in rendered.items() if kind == "Application"}
+    assert set(applications) == {"saw-alice", "saw-alice-gateway", "saw-alice-bom"}
+    gateway = applications["saw-alice-gateway"]["source"]["helm"]["valuesObject"]
+    config = gateway["gatewayConfig"]
+    assert gateway["server"]["extraVolumes"] == [{"name": "saw-apf-ca", "configMap": {"name": "saw-apf-listener-ca"}}]
+    [admission] = config["openshell.gateway.interceptors"]
+    [middleware] = config["openshell.supervisor.middleware"]
+    assert admission["grpc_endpoint"] == "https://saw-apf.saw-alice.svc.cluster.local:18081"
+    assert admission["failure_policy"] == "fail_closed" and admission["binding_policy"] == "dynamic"
+    assert admission["audience"] == "urn:openshell:extension:interceptor:saw-alice-gateway"
+    assert middleware["grpc_endpoint"] == "https://saw-apf.saw-alice.svc.cluster.local:9099"
+    assert middleware["audience"] == "urn:openshell:extension:middleware:saw-alice-gateway"
+    assert {admission["tls_ca_cert_path"], middleware["tls_ca_cert_path"]} == {"/etc/apf-ca/ca.crt"}
+    sources = {item["helm"]["releaseName"]: item for item in applications["saw-alice"]["sources"]}
+    apf_runtime = sources["saw-apf"]
+    assert apf_runtime["repoURL"] == "oci://ghcr.io/validatedpatterns-sandbox/charts/apf"
+    assert apf_runtime["targetRevision"].startswith("sha256:") and apf_runtime["path"] == "."
+    assert apf_runtime["repoURL"] in rendered[("AppProject", "saw-upstream")]["spec"]["sourceRepos"]
+    assert apf_runtime["helm"]["valuesObject"]["policyGateway"]["extraArgs"] == ["--openshell-compute-driver=kubernetes"]
+    values.write_text(yaml.safe_dump(sources["saw-apf-inputs"]["helm"]["valuesObject"]))
+    inputs = render_apf(kubernetes_apf_chart, "-f", str(values))
+    assert not any(kind == "Application" for kind, _ in inputs)
+    assert {name for kind, name in inputs if kind == "ExternalSecret"} == {
+        "saw-apf-runtime", "saw-apf-admission", "saw-apf-egress"}
+    invalid = template(kubernetes_apf_chart, "-f", str(values), "--set-string",
+                       "apf.expectedBundleSHA256=" + "0" * 64, namespace="saw-alice")
+    assert invalid.returncode and "pinned bundle hash" in invalid.stderr
+    companion = sources["saw-alice"]["helm"]["valuesObject"]
+    assert "governanceNamespace" not in companion["network"]
+    assert companion["trustConfigMaps"]["saw-apf-listener-ca"] == {"ca.crt": ca}
+    apf_peer = {"matchLabels": {"app.kubernetes.io/name": "apf", "app.kubernetes.io/instance": "saw-apf"}}
+    assert companion["network"]["gateway"]["egress"][0] == {
+        "to": [{"podSelector": apf_peer}], "ports": [{"protocol": "TCP", "port": 18081}]}
+    [middleware_peer] = [rule for rule in sources["saw-alice-gateway"]["helm"]["valuesObject"]["network"]["egress"]
+                         if rule["name"] == "apf-middleware"]
+    assert middleware_peer["ports"] == [{"portNumber": {"protocol": "TCP", "port": 9099}}]
+    assert middleware_peer["to"] == [{"pods": {"namespaceSelector": {"matchLabels": {
+        "kubernetes.io/metadata.name": "saw-alice"}}, "podSelector": apf_peer}}]
+    values.write_text(yaml.safe_dump(companion))
+    companion_chart = ROOT / "charts/saw-container-workspace"
+    output = template(companion_chart, "-f", str(values), "--api-versions",
+                      "policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy", namespace="saw-alice")
+    assert output.returncode == 0, output.stderr
+    projection = next(item for item in yaml.safe_load_all(output.stdout) if item and
+                      item["kind"] == "ValidatingAdmissionPolicy" and item["metadata"]["name"].endswith("-apf-jwt-public"))
+    rule, = projection["spec"]["validations"]
+    assert "object.data.size() == 2" in rule["expression"]
+    assert "signing.pem" not in rule["expression"]
 
 
 def test_apf_workspace_rejects_another_namespace_or_vault_path(apf_chart):

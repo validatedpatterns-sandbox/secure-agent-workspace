@@ -225,6 +225,19 @@ def test_pki_recovers_first_stock_seed_and_renews_only_operator(tmp_path, monkey
     provision(candidate)
     assert len(writes) == write_count
     assert objects == restored
+    public_identity = f"{GW}-apf-jwt-public"
+    assert public_identity not in objects
+    pki["provision"](call, NS, GW, candidate, sans, work, project_public_jwt=True)
+    assert writes[write_count:] == [("POST", public_identity)]
+    projected = objects[public_identity]
+    assert projected["kind"] == "ConfigMap" and projected["immutable"]
+    assert projected["data"] == {key: data("jwt")[key].decode() for key in ("kid", "public.pem")}
+    pki["provision"](call, NS, GW, candidate, sans, work, project_public_jwt=True)
+    assert writes[write_count:] == [("POST", public_identity)]
+    projected["data"]["kid"] = "0" * 32
+    with pytest.raises(pki["Failure"], match="APF public identity differs"):
+        pki["provision"](call, NS, GW, candidate, sans, work, project_public_jwt=True)
+    write_count = len(writes)
     del objects[f"{GW}-reconciler-tls"]
     provision(candidate)
     assert writes[write_count:] == [("POST", f"{GW}-reconciler-tls")]

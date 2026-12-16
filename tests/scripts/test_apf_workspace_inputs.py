@@ -1,7 +1,9 @@
 """Verify the per-workspace APF credentials with a stubbed gateway SSH command."""
 
 import base64
+import hashlib
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -119,3 +121,50 @@ def test_existing_inputs_reject_a_changed_gateway(monkeypatch, workspace_inputs,
     assert "APF inputs trust a different gateway identity" in capsys.readouterr().err
     preserved_identity = (output / "admission_key").read_bytes() == original_key
     assert preserved_identity
+
+
+@pytest.fixture
+def projected_gateway(monkeypatch):
+    key = ed25519.Ed25519PrivateKey.generate()
+    der = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    obj = {
+        "kind": "ConfigMap", "immutable": True,
+        "metadata": {"namespace": "saw-alice", "name": "saw-alice-gateway-apf-jwt-public",
+                     "labels": {"saw.redhat.com/gateway-pki": "saw-alice-gateway"}},
+        "data": {"kid": hashlib.sha256(der).hexdigest()[:32], "public.pem": public_pem(key)},
+    }
+
+    def run(command, *, capture_output, text, check, timeout):
+        assert command == ["oc", "get", "configmap", "saw-alice-gateway-apf-jwt-public", "-n", "saw-alice", "-o", "json"]
+        return subprocess.CompletedProcess(command, 0, json.dumps(obj), "")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    return obj
+
+
+def test_kubernetes_inputs_bind_listener_trust_to_exact_gateway(monkeypatch, tmp_path, projected_gateway):
+    output = tmp_path / "inputs"
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "alice", str(output), "--runtime", "kubernetes"])
+    previous_mask = os.umask(0o077)
+    try:
+        inputs.main()
+    finally:
+        os.umask(previous_mask)
+    for listener, kind in inputs.LISTENERS.items():
+        trust = tomllib.loads((output / f"{listener}_trust").read_text())
+        assert trust["issuer"] == "openshell-gateway:saw-alice-gateway"
+        assert trust["audience"] == f"urn:openshell:extension:{kind}:saw-alice-gateway"
+        assert trust["kid"] == projected_gateway["data"]["kid"]
+        assert trust["public_key_pem"] == projected_gateway["data"]["public.pem"]
+
+
+@pytest.mark.parametrize("change", [
+    lambda obj: obj.update(immutable=False),
+    lambda obj: obj["metadata"].update(namespace="saw-other"),
+    lambda obj: obj["data"].update({"signing.pem": "unexpected"}),
+    lambda obj: obj["data"].update(kid="0" * 32),
+])
+def test_kubernetes_identity_rejects_invalid_projection(projected_gateway, change):
+    change(projected_gateway)
+    with pytest.raises(SystemExit):
+        inputs.kubernetes_gateway_identity("alice")

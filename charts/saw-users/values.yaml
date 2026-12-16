@@ -15,6 +15,10 @@ openshellWorkspace:
   defaultReconcilerImage: "ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:d8dd62bfe6d345b5c6653c6d6feba381ba31731df586eca4f76f1954143b3989"
   oidc: {}
   governanceNamespace: openshell-agents
+  apf:
+    # Set both after qualifying an operator-compatible APF gateway and signing a Kubernetes bundle.
+    gatewayImageDigest: ""
+    policyBundleSHA256: ""
   relay:
     keycloakNamespace: saw-keycloak
 

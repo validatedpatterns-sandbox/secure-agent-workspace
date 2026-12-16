@@ -1,0 +1,43 @@
+{{- if .Values.workspace.enabled }}
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $name := printf "%s-apf-jwt-public" $gateway -}}
+{{- $signer := printf "system:serviceaccount:%s:%s-pki" $ns $gateway -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: "-15"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], resources: [configmaps], operations: [CREATE]}
+  matchConditions:
+    - name: signer-or-public-identity
+      expression: "request.userInfo.username == '{{ $signer }}' || object.metadata.name == '{{ $name }}'"
+  validations:
+    - expression: >-
+        request.userInfo.username == '{{ $signer }}' && object.metadata.name == '{{ $name }}' &&
+        has(object.immutable) && object.immutable &&
+        has(object.metadata.labels) && object.metadata.labels['saw.redhat.com/gateway-pki'] == '{{ $gateway }}' &&
+        (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences.size() == 0) &&
+        !has(object.binaryData) && has(object.data) && object.data.size() == 2 &&
+        object.data['kid'].size() == 32 && object.data['kid'].matches('^[a-f0-9]{32}$') &&
+        object.data['public.pem'].size() == 113 &&
+        object.data['public.pem'].matches('^-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=\\n-----END PUBLIC KEY-----\\n$')
+      message: Only the workspace signer may publish its immutable Ed25519 public APF identity.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: "-14"}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+{{- end }}

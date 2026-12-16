@@ -10,6 +10,9 @@ spec:
   sourceRepos:
     - {{ .Values.global.repoURL | quote }}
     - oci://quay.io/ai-openshell/charts/openshell
+    {{- if and $upstream.apf.gatewayImageDigest $upstream.apf.policyBundleSHA256 }}
+    - oci://ghcr.io/validatedpatterns-sandbox/charts/apf
+    {{- end }}
   destinations:
     - name: {{ $.Values.argo.destinationName }}
       namespace: 'saw-*'

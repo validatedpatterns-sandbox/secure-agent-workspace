@@ -24,8 +24,10 @@
 {{- $site := $root.Values.openshellWorkspace -}}
 {{- $scope := dict "root" $root "user" $user -}}
 {{- $mode := dig "deployment" "mode" "vm" ($user.values | default dict) -}}
-{{- if or (eq (include "saw-users.governanceEngine" $scope) "apf") (dig "apf" "enabled" false $user) -}}
-{{- fail "APF is supported only for VM workspaces with the current gateway image. Container and Kata APF require an APF gateway image that authorizes the reconciler's mTLS operator" -}}
+{{- $apf := eq (include "saw-users.governanceEngine" $scope) "apf" -}}
+{{- $apfUser := dig "governance" "apf" dict ($user.values | default dict) -}}
+{{- if dig "apf" "enabled" false $user -}}
+{{- fail "upstream workspaces select APF with values.governance.engine" -}}
 {{- end -}}
 {{- $profiles := include "saw-users.profileNames" $scope | fromJsonArray -}}
 {{- if or (ne (len $profiles) 1) $user.imageOverrides -}}
@@ -55,6 +57,28 @@
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $governance) -}}{{ fail "invalid governance namespace" }}{{- end -}}
 {{- $ns := printf "saw-%s" $owner -}}
 {{- $gateway := printf "%s-gateway" $ns -}}
+{{- $apfConfig := dict -}}
+{{- $apfRuntime := dict -}}
+{{- $apfPeer := dict "matchLabels" (dict "app.kubernetes.io/name" "apf" "app.kubernetes.io/instance" "saw-apf") -}}
+{{- if $apf -}}
+{{- $apfConfig = ($root.Files.Get "files/apf-defaults.yaml" | fromYaml).apf -}}
+{{- $digest := dig "apf" "gatewayImageDigest" "" $site -}}
+{{- $bundle := dig "apf" "policyBundleSHA256" "" $site -}}
+{{- if or (not (regexMatch "^sha256:[a-f0-9]{64}$" $digest)) (eq $digest $apfConfig.values.policyGateway.image.digest) -}}
+{{- fail "Container and Kata APF require an APF gateway image that authorizes the reconciler's mTLS operator" -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-f0-9]{64}$" $bundle) -}}
+{{- fail "Container and Kata APF require the hash of a signed Kubernetes policy bundle" -}}
+{{- end -}}
+{{- if not (regexMatch "^-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----$" (trim ($apfUser.caBundle | default ""))) -}}
+{{- fail "Container and Kata APF require values.governance.apf.caBundle containing the public listener CA" -}}
+{{- end -}}
+{{- $_ := set $apfConfig.values.policyGateway.image "digest" $digest -}}
+{{- $_ := set $apfConfig "runtimeMode" $mode -}}
+{{- $_ := set $apfConfig "expectedBundleSHA256" $bundle -}}
+{{- $revision := printf "%s:%s:%s" $bundle ($apfUser.caBundle | sha256sum) ($apfUser.runtimeRevision | default "1") | sha256sum -}}
+{{- $apfRuntime = include "governance.apfValuesFor" (dict "workspace" $owner "config" $apfConfig "revision" $revision) | fromYaml -}}
+{{- end -}}
 {{- $bom := printf "%s-bom" $ns -}}
 {{- $argo := include "saw-users.argoNamespace" $root -}}
 {{- $labels := dict "openshell.pattern/owner" $owner "saw.redhat.com/workspace-backend" "upstream"
@@ -100,6 +124,24 @@
 {{- with $site.oidc.audience -}}{{ $_ := set $gatewayValues.server.oidc "audience" . -}}{{- end -}}
 {{- $_ := set (first (get $gatewayValues.gatewayConfig "openshell.gateway.interceptors")) "grpc_endpoint"
       (printf "http://governance-interceptor.%s.svc:18081" $governance) -}}
+{{- if $apf -}}
+{{- $apfHost := printf "saw-apf.%s.svc.cluster.local" $ns -}}
+{{- $caPath := "/etc/apf-ca/ca.crt" -}}
+{{- $_ := set $trust "saw-apf-listener-ca" (dict "ca.crt" $apfUser.caBundle) -}}
+{{- $_ := set $gatewayValues "podAnnotations" (dict "saw.redhat.com/apf-ca-sha256" (sha256sum $apfUser.caBundle)) -}}
+{{- $_ := set $gatewayValues.server "extraVolumes" (list (dict "name" "saw-apf-ca" "configMap" (dict "name" "saw-apf-listener-ca"))) -}}
+{{- $_ := set $gatewayValues.server "extraVolumeMounts" (list (dict "name" "saw-apf-ca" "mountPath" "/etc/apf-ca" "readOnly" true)) -}}
+{{- $_ := set (get $gatewayValues.gatewayConfig "openshell.gateway") "provider_profile_sources"
+      (list (dict "type" "interceptor" "name" "apf-policy-adapter")) -}}
+{{- $_ := set $gatewayValues.gatewayConfig "openshell.gateway.interceptors"
+      (list (dict "name" "apf-policy-adapter" "grpc_endpoint" (printf "https://%s:18081" $apfHost)
+      "audience" (printf "urn:openshell:extension:interceptor:%s" $gateway) "tls_ca_cert_path" $caPath
+      "binding_policy" "dynamic" "failure_policy" "fail_closed" "order" 10)) -}}
+{{- $_ := set $gatewayValues.gatewayConfig "openshell.supervisor.middleware"
+      (list (dict "name" "apf-content-policy" "grpc_endpoint" (printf "https://%s:9099" $apfHost)
+      "audience" (printf "urn:openshell:extension:middleware:%s" $gateway) "tls_ca_cert_path" $caPath
+      "max_payload_bytes" 4194304)) -}}
+{{- end -}}
 {{- $routeHost := "" -}}
 {{- if $site.gatewayRoute -}}
 {{- $routeHost = printf "%s.apps.%s" $gateway $root.Values.global.clusterDomain -}}
@@ -241,9 +283,14 @@
       "modelInputKeys" (keys $modelInputs | sortAlpha) -}}
 {{- with $storage.reconcilerClass -}}{{ $_ := set $reconciler "storageClass" . -}}{{- end -}}
 {{- $companionNetwork := required "shared companion network contract required" $site.companionNetwork | deepCopy -}}
+{{- if $apf -}}
+{{- $_ := unset $companionNetwork "governanceNamespace" -}}
+{{- else -}}
 {{- $_ := set $companionNetwork "governanceNamespace" $governance -}}
+{{- end -}}
 {{- $govPeer := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $governance))
       "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "governance-interceptor")) -}}
+{{- if $apf -}}{{- $govPeer = dict "podSelector" $apfPeer -}}{{- end -}}
 {{- $_ := set $companionNetwork.gateway "egress" (prepend ($companionNetwork.gateway.egress | default list)
       (dict "to" (list $govPeer) "ports" (list (dict "protocol" "TCP" "port" 18081)))) -}}
 {{- if $collectorPeer -}}
@@ -254,6 +301,12 @@
       "network" $companionNetwork "reconciler" $reconciler "ownerResolver" $ownerResolver "trustConfigMaps" $trust
       "bootstrapImage" $reconcilerImage "certgenImage"
       (printf "%s/%s@%s" $gatewayValues.gateway.image.registry $gatewayValues.gateway.image.repository $gatewayValues.gateway.image.digest) -}}
+{{- if $apf -}}
+{{- $apfGateway := $apfRuntime.policyGateway.image -}}
+{{- $apfService := $apfRuntime.policyService.image -}}
+{{- $_ := set $companion "apfImages" (dict "gateway" (printf "%s/%s@%s" $apfGateway.registry $apfGateway.repository $apfGateway.digest)
+      "service" (printf "%s/%s@%s" $apfService.registry $apfService.repository $apfService.digest)) -}}
+{{- end -}}
 {{- $policyNetwork := required "shared supervisor network contract required" $site.network | deepCopy -}}
 {{- $localPeer := dict "matchLabels" (dict "kubernetes.io/metadata.name" $ns) -}}
 {{- $local := list (dict "name" "gateway" "to" (list (dict "pods" (dict "namespaceSelector" $localPeer
@@ -263,6 +316,11 @@
        "podSelector" (dict "matchLabels" (dict "openshell.ai/boundary-role" "workload" "openshell.ai/gateway-id" $gateway)))))
        "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 5500)))) -}}
 {{- $_ := set $policyNetwork "egress" (concat ($policyNetwork.egress | default list) $local) -}}
+{{- if $apf -}}
+{{- $_ := set $policyNetwork "egress" (append $policyNetwork.egress
+      (dict "name" "apf-middleware" "to" (list (dict "pods" (dict "namespaceSelector" $localPeer "podSelector" $apfPeer)))
+      "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 9099))))) -}}
+{{- end -}}
 {{- if $collectorPeer -}}
 {{- /* Keep the supervisor rule a site already supplied under this name. */ -}}
 {{- $siteCollectorRule := false -}}
@@ -292,6 +350,14 @@
 {{- $companionSources := list
       (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-container-workspace" "release" $ns "values" $companion) | fromJson)
       (include "saw-users.upstreamSource" (dict "root" $root "owner" $owner "path" "charts/saw-runtime-policies" "release" $gateway "values" $policy) | fromJson) -}}
+{{- if $apf -}}
+{{- $apfInputs := dict "application" (dict "enabled" false) "workspace" $owner
+      "expectedBundleSHA256" $apfConfig.expectedBundleSHA256 "externalSecrets" (dict "vaultPrefix" $prefix) -}}
+{{- $companionSources = append $companionSources (include "saw-users.upstreamSource" (dict "root" $root
+      "path" "charts/governance-interceptor" "release" "saw-apf-inputs" "values" (dict "engine" "apf" "apf" $apfInputs)) | fromJson) -}}
+{{- $companionSources = append $companionSources (dict "repoURL" $apfConfig.chart.repoURL "targetRevision" $apfConfig.chart.digest
+      "path" "." "helm" (dict "releaseName" "saw-apf" "valuesObject" $apfRuntime)) -}}
+{{- end -}}
 {{- range $slot := $relaySlots -}}
 {{- $siteRelay := required "browser slots require a shared relay configuration" $site.relay | deepCopy -}}
 {{- with include "saw-users.upstreamRelayCA" $site -}}

@@ -129,6 +129,7 @@ def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, k
     if route:
         expected_args.append(route.get("host"))
     seed = f"{release}-pki-seed"
+    public_jwt = f"{release}-apf-jwt-public"
     pki_reads = [seed, signing, f"{release}-server-tls", f"{release}-peer-tls", operator, jwt, f"{release}-public-ca"]
     certgen_args = ["generate-certs", "--output-dir=/pki/certgen", *(
         f"--server-san={name}" for name in expected_args[2:]
@@ -144,6 +145,7 @@ def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, k
             or _table(pki_volumes, "pki", "emptyDir").get("medium") != "Memory"
             or not _pinned(signer.get("image")) or signer.get("command") != ["python3", "/scripts/pki.py"]
             or signer.get("args") != expected_args or pki_scripts.get("immutable") is not True
+            or {"name": "SAW_PROJECT_APF_PUBLIC_JWT", "value": "true"} not in signer.get("env", [])
             or not _table(pki_scripts, "data").get("pki.py")):
         gaps.append("Companion PKI must use isolated stock certgen and a workspace signer with the required server SANs.")
     pki_binding = objects.get(("RoleBinding", pki_name), {})
@@ -151,9 +153,20 @@ def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, k
         {"apiGroups": [""], "resources": ["secrets"], "verbs": ["create"]},
         {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": pki_reads},
         {"apiGroups": [""], "resources": ["secrets"], "verbs": ["delete"], "resourceNames": [seed]},
+        {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]},
+        {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get"], "resourceNames": [public_jwt]},
     ] or pki_binding.get("subjects") != [{"kind": "ServiceAccount", "name": pki_name, "namespace": namespace}]
             or _table(pki_binding, "roleRef") != {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": pki_name}):
-        gaps.append("Companion PKI RBAC must use exact Secret reads, guarded creation and seed-only deletion.")
+        gaps.append("Companion PKI RBAC must use exact Secret and public identity reads, guarded creation and seed-only deletion.")
+    pki_actor = f"system:serviceaccount:{namespace}:{pki_name}"
+    public_policy = _table(objects.get(("ValidatingAdmissionPolicy", public_jwt), {}), "spec")
+    actor_match = f"request.userInfo.username == '{pki_actor}'"
+    name_match = f"object.metadata.name == '{public_jwt}'"
+    if (public_policy.get("matchConditions") != [{"name": "signer-or-public-identity",
+                                                  "expression": f"{actor_match} || {name_match}"}]
+            or _table(public_policy, "matchConstraints").get("resourceRules") != [
+                {"apiGroups": [""], "apiVersions": ["v1"], "resources": ["configmaps"], "operations": ["CREATE"]}]):
+        gaps.append("Companion PKI must restrict public ConfigMap creation to the exact workspace identity.")
 
     bootstrap_name = f"{release}-bootstrap"
     bootstrap = objects.get(("Job", bootstrap_name), {})
@@ -187,6 +200,9 @@ def _check_companion(objects, release, namespace, *, server, peer, trust, jwt, k
         "bootstrap-writes": (["secrets"], ["request.operation == 'CREATE'", "object.immutable", "!has(object.stringData)", *guarded_secrets]),
         "pki-writes": (["secrets"], ["request.operation == 'CREATE'", "object.immutable", "!has(object.stringData)",
                                      f"oldObject.metadata.name == '{seed}'", *pki_reads[:-1]]),
+        "apf-jwt-public": (["configmaps"], [f"{actor_match} && {name_match}", "object.immutable",
+                                           "!has(object.binaryData)", "object.data.size() == 2",
+                                           "object.data['kid'].size() == 32", "object.data['public.pem'].size() == 113"]),
         "driver-secrets": (["secrets"], ["metadata.ownerReferences", "secretObject.immutable"]),
         "driver-pod-deletes": (["pods"], ["oldObject.spec.serviceAccountName", "== 'Sandbox'"]),
     }

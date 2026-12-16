@@ -24,6 +24,10 @@ rules:
     verbs: [get]
     resourceNames: [{{ $gateway }}-pki-seed, {{ $gateway }}-ca-signing, {{ $gateway }}-server-tls, {{ $gateway }}-peer-tls, {{ $gateway }}-reconciler-tls, {{ $gateway }}-jwt, {{ $gateway }}-public-ca]
   - {apiGroups: [""], resources: [secrets], verbs: [delete], resourceNames: [{{ $gateway }}-pki-seed]}
+  {{- if .Values.workspace.enabled }}
+  - {apiGroups: [""], resources: [configmaps], verbs: [create]}
+  - {apiGroups: [""], resources: [configmaps], verbs: [get], resourceNames: [{{ $gateway }}-apf-jwt-public]}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

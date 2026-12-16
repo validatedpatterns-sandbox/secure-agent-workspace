@@ -58,6 +58,7 @@ apf:
   runtimeMode: vm
   bundleConfigMap: governance-apf-bundle
   trustConfigMap: governance-apf-trust
+  expectedBundleSHA256: ""
   # Bump after replacing externally managed runtime inputs (never use secret
   # contents as values). Signed bundle changes also trigger a rollout.
   runtimeRevision: "1"

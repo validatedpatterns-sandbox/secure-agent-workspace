@@ -101,6 +101,16 @@ def test_standard_workspace_matches_pinned_gateway_contract(chart, mode):
     assert pin.check_render(documents, require_companion=True, **context) == []
 
 
+def test_workspace_checker_rejects_unfenced_public_identity_writes(chart):
+    context = {"release": RELEASE, "namespace": NAMESPACE, "mode": "container"}
+    documents = pin.render_workspace(chart, **context)
+    policy = next(doc for doc in documents if doc["kind"] == "ValidatingAdmissionPolicy"
+                  and doc["metadata"]["name"] == f"{RELEASE}-apf-jwt-public")
+    policy["spec"]["matchConditions"] = []
+    assert "Companion PKI must restrict public ConfigMap creation to the exact workspace identity." in pin.check_render(
+        documents, require_companion=True, **context)
+
+
 @pytest.mark.parametrize(("overrides", "error"), [
     (("replicaCount=2",), "multiple gateway replicas cannot share the default per-pod SQLite"),
     (("workload.kind=deployment", "replicaCount=2"), "deployment requires server.externalDbSecret"),

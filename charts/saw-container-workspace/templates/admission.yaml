@@ -9,6 +9,7 @@
 {{- $service := eq $suffix "driver-services" }}
 {{- $network := eq $suffix "driver-network-policies" }}
 {{- $pki := eq $suffix "pki-writes" }}
+{{- $apf := and $pods $.Values.apfImages }}
 {{- $name := printf "%s-%s" $gateway $suffix }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -116,9 +117,20 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
+    {{- if $apf }}
+    - name: apf
+      expression: >-
+        variables.pod.serviceAccountName == 'saw-apf' &&
+        'app.kubernetes.io/name' in variables.labels && variables.labels['app.kubernetes.io/name'] == 'apf' &&
+        'app.kubernetes.io/instance' in variables.labels && variables.labels['app.kubernetes.io/instance'] == 'saw-apf' &&
+        variables.owners.size() == 1 && variables.owners[0].apiVersion == 'apps/v1' &&
+        variables.owners[0].kind == 'ReplicaSet' && has(variables.owners[0].controller) &&
+        variables.owners[0].controller && 'pod-template-hash' in variables.labels &&
+        variables.owners[0].name == 'saw-apf-' + variables.labels['pod-template-hash']
+    {{- end }}
   validations:
     - expression: >-
-        variables.gateway || variables.bootstrap || variables.pki || variables.preparation || variables.reconciler || variables.relay ||
+        variables.gateway || variables.bootstrap || variables.pki || variables.preparation || variables.reconciler || variables.relay {{ if $apf }}|| variables.apf {{ end }}||
         (variables.pod.serviceAccountName == '{{ $gateway }}-sandbox' &&
         variables.role in ['workload','supervisor'] && variables.pair.matches('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') &&
         has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
@@ -154,7 +166,7 @@ spec:
           ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
         (variables.preparation && request.userInfo.username in
           ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
-        ((variables.reconciler || variables.relay) && request.userInfo.username in
+        ((variables.reconciler || variables.relay{{ if $apf }} || variables.apf{{ end }}) && request.userInfo.username in
           ['system:serviceaccount:kube-system:replicaset-controller', 'system:kube-controller-manager']) ||
         (variables.role == 'workload' && variables.owners.size() == 1 &&
           variables.owners[0].kind == 'Sandbox' && variables.owners[0].apiVersion in ['agents.x-k8s.io/v1alpha1','agents.x-k8s.io/v1beta1'] &&
@@ -177,9 +189,38 @@ spec:
     - expression: >-
         (!('saw.redhat.com/kubernetes-api' in variables.labels) || variables.gateway || variables.bootstrap || variables.pki || variables.reconciler) &&
         (!('app.kubernetes.io/instance' in variables.labels) || variables.labels['app.kubernetes.io/instance'] != '{{ $gateway }}' || variables.gateway) &&
+        {{- if $apf }}
+        (!('app.kubernetes.io/name' in variables.labels) || variables.labels['app.kubernetes.io/name'] != 'apf' || variables.apf) &&
+        {{- end }}
         (!('role' in variables.labels) || variables.labels['role'] != 'relay' || variables.relay) &&
         (!('app.kubernetes.io/component' in variables.labels) || variables.labels['app.kubernetes.io/component'] != 'workspace-reconciler' || variables.reconciler)
       message: Platform and private ingress identities are reserved for their owning controllers.
+    {{- if $apf }}
+    - expression: >-
+        !variables.apf ||
+        (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+         (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0) &&
+         variables.pod.containers.size() == 2 && variables.pod.containers.all(c,
+           !has(c.command) && !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))) &&
+           ((c.name == 'policy-service' && c.image == {{ $.Values.apfImages.service | toJson }}) ||
+            (c.name == 'policy-gateway' && c.image == {{ $.Values.apfImages.gateway | toJson }}))) &&
+         variables.pod.initContainers.size() == 1 && variables.pod.initContainers.all(c,
+           c.name == 'prepare' && c.image == {{ $.Values.apfImages.service | toJson }} &&
+           c.command == ['/bin/sh','-ec'] && !has(c.envFrom) &&
+           (!has(c.env) || c.env.all(e, !has(e.valueFrom)))) &&
+         variables.pod.volumes.size() == 12 && variables.pod.volumes.all(v,
+           (v.name in ['socket','gateway-socket','bundle','secure-files'] && has(v.emptyDir)) ||
+           (v.name in ['state','audit'] && has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'saw-apf-' + v.name) ||
+           (v.name == 'bundle-src' && has(v.configMap) && v.configMap.name == 'governance-apf-bundle') ||
+           (v.name == 'trust' && has(v.configMap) && v.configMap.name == 'governance-apf-trust') ||
+           (has(v.secret) && has(v.secret.items) &&
+            ((v.name == 'signing' && v.secret.secretName == 'saw-apf-runtime' && v.secret.items.size() == 1 && v.secret.items[0].key == 'document-signing.seed') ||
+             (v.name == 'httptoken' && v.secret.secretName == 'saw-apf-runtime' && v.secret.items.size() == 1 && v.secret.items[0].key == 'token') ||
+             ((v.name == 'interceptor-tls-src' && v.secret.secretName == 'saw-apf-admission' ||
+               v.name == 'middleware-tls-src' && v.secret.secretName == 'saw-apf-egress') &&
+              v.secret.items.size() == 3 && v.secret.items.all(item, item.key in ['tls.crt','tls.key','trust.toml']))))))
+      message: APF uses its pinned stock Pods, tokenless identity and APF-only storage and listener Secrets.
+    {{- end }}
     - expression: >-
         !variables.pki ||
         (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&

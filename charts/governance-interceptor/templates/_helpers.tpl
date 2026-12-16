@@ -19,7 +19,14 @@
 
 {{- define "governance.apfValues" -}}
 {{- $workspace := include "governance.apfWorkspace" . -}}
-{{- $v := deepCopy .Values.apf.values -}}
+{{- $sum := printf "%s:%s:%s" (.Files.Get "files/apf/bundle.tar.gz" | sha256sum) (.Files.Get "files/apf/apf.pub" | sha256sum) .Values.apf.runtimeRevision | sha256sum -}}
+{{- include "governance.apfValuesFor" (dict "workspace" $workspace "config" .Values.apf "revision" $sum) -}}
+{{- end -}}
+
+{{- define "governance.apfValuesFor" -}}
+{{- $workspace := .workspace -}}
+{{- $config := .config -}}
+{{- $v := deepCopy $config.values -}}
 {{- range $component := list $v.policyGateway $v.policyService -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" ($component.image.digest | default "")) -}}
 {{- fail "APF images must be pinned by digest" -}}
@@ -28,11 +35,10 @@
 {{- if or (not $v.policyGateway.openshell.egress.enabled) $v.policyGateway.openshell.admission.allowInsecureTransport -}}
 {{- fail "workspace APF requires authenticated admission and egress" -}}
 {{- end -}}
-{{- $_ := set $v.policyService.bundle.local "existingConfigMap" .Values.apf.bundleConfigMap -}}
-{{- $_ := set $v.policyService "trustRoot" (dict "existingConfigMap" .Values.apf.trustConfigMap) -}}
-{{- $sum := printf "%s:%s:%s" (.Files.Get "files/apf/bundle.tar.gz" | sha256sum) (.Files.Get "files/apf/apf.pub" | sha256sum) .Values.apf.runtimeRevision | sha256sum -}}
-{{- $_ := set $v "rollout" (dict "revision" $sum) -}}
-{{- $mode := .Values.apf.runtimeMode -}}
+{{- $_ := set $v.policyService.bundle.local "existingConfigMap" $config.bundleConfigMap -}}
+{{- $_ := set $v.policyService "trustRoot" (dict "existingConfigMap" $config.trustConfigMap) -}}
+{{- $_ := set $v "rollout" (dict "revision" .revision) -}}
+{{- $mode := $config.runtimeMode -}}
 {{- if not (has $mode (list "vm" "container" "kata")) -}}
 {{- fail "APF workspace runtime mode must be vm, container or kata" -}}
 {{- end -}}

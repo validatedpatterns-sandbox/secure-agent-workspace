@@ -5,6 +5,9 @@
 {{- if or (not $bundle) (not $pub) }}
 {{- fail "engine apf needs files/apf/bundle.tar.gz and files/apf/apf.pub in this chart: each deployment generates them: run `make apf-keys apf-bundle` and commit them to the branch the pattern deploys from (docs/apf.md)" }}
 {{- end }}
+{{- with .Values.apf.expectedBundleSHA256 }}
+{{- if ne . ($bundle | sha256sum) }}{{ fail "the APF bundle does not match the site's pinned bundle hash" }}{{ end }}
+{{- end }}
 # The signed policy bundle, built from charts/governance-policy by
 # scripts/apf-bundle.py. The APF pod verifies it against the trust root below.
 apiVersion: v1

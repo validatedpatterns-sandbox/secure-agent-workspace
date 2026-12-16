@@ -58,7 +58,11 @@ spec:
           image: {{ .Values.bootstrapImage | quote }}
           command: [python3, /scripts/pki.py]
           args: {{ include "saw-container-workspace.pkiArgs" . }}
-          env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
+          env:
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            {{- if .Values.workspace.enabled }}
+            - {name: SAW_PROJECT_APF_PUBLIC_JWT, value: "true"}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

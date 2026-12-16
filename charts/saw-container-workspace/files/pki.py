@@ -101,7 +101,27 @@ def validate_jwt(data):
         raise Failure("Retained OpenShell JWT key material is inconsistent.")
 
 
-def provision(call, namespace, gateway, certgen, dns, work):
+def project_jwt_public_identity(call, namespace, gateway, jwt):
+    name = f"{gateway}-apf-jwt-public"
+    resource = f"/api/v1/namespaces/{namespace}/configmaps"
+    data = {key: jwt[key].decode("ascii") for key in ("kid", "public.pem")}
+    existing = call("GET", f"{resource}/{name}")
+    if existing is None:
+        call("POST", resource, {
+            "apiVersion": "v1", "kind": "ConfigMap", "immutable": True,
+            "metadata": {"name": name, "namespace": namespace, "labels": {LABEL: gateway}},
+            "data": data,
+        })
+        existing = call("GET", f"{resource}/{name}")
+    meta = (existing or {}).get("metadata", {})
+    if (not existing or existing.get("immutable") is not True or existing.get("data") != data
+            or existing.get("binaryData") or meta.get("deletionTimestamp") or meta.get("ownerReferences")
+            or meta.get("name") != name or meta.get("namespace") != namespace
+            or meta.get("labels", {}).get(LABEL) != gateway):
+        raise Failure("The APF public identity differs from the workspace's retained gateway JWT identity.")
+
+
+def provision(call, namespace, gateway, certgen, dns, work, *, project_public_jwt=False):
     path = f"/api/v1/namespaces/{namespace}/secrets/{gateway}-"
 
     def keep(suffix, keys, generate, validate, *, secret_type="Opaque"):
@@ -148,6 +168,8 @@ def provision(call, namespace, gateway, certgen, dns, work):
     jwt, _ = keep("jwt", JWT_KEYS, (lambda: stock_jwt) if stock else missing_stock, validate_jwt)
     if stock_jwt and jwt != stock_jwt:
         raise Failure("The retained JWT identity differs from the OpenShell seed.")
+    if project_public_jwt:
+        project_jwt_public_identity(call, namespace, gateway, jwt)
     keep("reconciler-tls", LEAF_KEYS, lambda: issue_operator(work, root, gateway),
          lambda leaf: validate_leaf(work, root, gateway, "reconciler", leaf), secret_type="kubernetes.io/tls")
     if seed_meta is not None:
@@ -166,7 +188,8 @@ def main():
             raise Failure("Invalid workspace PKI names.")
         os.umask(0o077)
         with TemporaryDirectory(prefix="signing-", dir="/pki") as work:
-            provision(api_client(), namespace, gateway, Path("/pki/certgen"), dns, Path(work))
+            provision(api_client(), namespace, gateway, Path("/pki/certgen"), dns, Path(work),
+                      project_public_jwt=os.environ.get("SAW_PROJECT_APF_PUBLIC_JWT") == "true")
         return 0
     except Failure as error:
         print(error, file=sys.stderr)

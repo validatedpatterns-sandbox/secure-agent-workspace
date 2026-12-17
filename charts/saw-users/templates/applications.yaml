@@ -1,12 +1,10 @@
 {{- include "saw-users.validate" . -}}
 {{- range $user := .Values.users | default list }}
 {{- $container := has (dig "deployment" "mode" "vm" ($user.values | default dict)) (list "container" "kata") }}
-{{- $apf := $user.apf | default dict }}
 {{- $engine := include "saw-users.governanceEngine" (dict "root" $ "user" $user) -}}
-{{- if and $apf.enforce (not $apf.enabled) }}{{ fail "APF enforcement needs apf.enabled first" }}{{ end }}
 {{- if not $container }}
-{{- if or $apf.enabled (eq $engine "apf") }}
-{{- $apfValues := dict "workspace" $user.name "runtimeRevision" ($apf.runtimeRevision | default "1") }}
+{{- if eq $engine "apf" }}
+{{- $apfValues := dict "workspace" $user.name "runtimeRevision" (dig "governance" "apf" "runtimeRevision" "1" ($user.values | default dict)) }}
 {{- $argo := dict "namespace" (include "saw-users.argoNamespace" $) "project" $.Values.argo.project "destinationName" $.Values.argo.destinationName }}
 ---
 {{ include "saw-users.application" (dict

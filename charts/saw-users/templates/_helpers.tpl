@@ -50,7 +50,7 @@ watches, not in whatever namespace this chart happens to be released into.
 {{- $children = append $children (printf "%s-gateway" $name) -}}
 {{- else -}}
 {{- $children = append $children (printf "%s-secrets" $name) -}}
-{{- if or (dig "enabled" false (.apf | default dict)) (eq (include "saw-users.governanceEngine" (dict "root" $ "user" .)) "apf") -}}
+{{- if eq (include "saw-users.governanceEngine" (dict "root" $ "user" .)) "apf" -}}
 {{- $children = append $children (printf "%s-apf" $name) -}}
 {{- end -}}
 {{- end -}}
@@ -170,15 +170,12 @@ user's `values` on top. Nested maps merge; the user's keys win.
 {{- $_ := set $ac "ownerSubjectSource" "resolved" -}}
 {{- end -}}
 {{- $base = mergeOverwrite $base $overlay -}}
-{{- $apf := $user.apf | default dict -}}
 {{- $governance := index $base "governance" | default dict -}}
 {{- if eq (include "saw-users.governanceEngine" .) "apf" -}}
-{{- $ca := (dig "apf" "caBundle" "" $governance) | default $apf.caBundle -}}
+{{- $ca := dig "apf" "caBundle" "" $governance -}}
 {{- $_ := set $governance "engine" "apf" -}}
 {{- $_ := set $governance "apf" (dict "caBundle" (required "VM APF requires governance.apf.caBundle" $ca)) -}}
 {{- $_ := set $base "governance" $governance -}}
-{{- else if hasKey $governance "engine" -}}
-{{- $_ := set $governance "engine" "interceptor" -}}
 {{- end -}}
 {{- $proxy := index $base "credentialProxy" | default dict -}}
 {{- $_ := set $proxy "enabled" (eq (include "saw-users.credentialProxyEnabled" .) "true") -}}

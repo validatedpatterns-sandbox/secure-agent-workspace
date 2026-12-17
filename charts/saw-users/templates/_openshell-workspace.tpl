@@ -28,9 +28,6 @@
 {{- $mode := dig "deployment" "mode" "vm" ($user.values | default dict) -}}
 {{- $apf := eq (include "saw-users.governanceEngine" $scope) "apf" -}}
 {{- $apfUser := dig "governance" "apf" dict ($user.values | default dict) -}}
-{{- if dig "apf" "enabled" false $user -}}
-{{- fail "upstream workspaces select APF with values.governance.engine" -}}
-{{- end -}}
 {{- $profiles := include "saw-users.profileNames" $scope | fromJsonArray -}}
 {{- if or (ne (len $profiles) 1) $user.imageOverrides -}}
 {{- fail (printf "workspace %q requires one workspace profile with site-owned images" $owner) -}}

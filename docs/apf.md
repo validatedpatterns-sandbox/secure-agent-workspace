@@ -2,7 +2,7 @@
 
 NVIDIA Agent Policy Fabric (APF) supplies a signed policy and provider catalog to OpenShell. The gateway calls APF for sandbox admission and policy changes. Sandboxes send requests to APF's supervisor middleware for the hosts selected in the signed policy. OpenShell still enforces the sandbox policy, including host and filesystem restrictions.
 
-`governance.engine: governance-policy` selects the shared OpenShell interceptor and is the default. Each APF workspace has its own APF release because the pinned APF chart trusts one OpenShell gateway signing key per listener. The current APF image works with the VM installer. Container and Kata use the shared interceptor until a compatible APF image is published and pinned.
+`governance.engine: interceptor` selects the shared OpenShell interceptor and is the default. Each APF workspace has its own APF release because the pinned APF chart trusts one OpenShell gateway signing key per listener. The current APF image works with the VM installer. Container and Kata use the shared interceptor until a compatible APF image is published and pinned.
 
 SAW builds the two images and packages the Helm chart from the same [NVIDIA APF source commit](https://github.com/NVIDIA/agent-policy-fabric/tree/5bc7544054b2f23c9fce9c477b2f2bef4d61a18f). Both install paths use public project artifacts pinned by digest. See the [publishing workflow](../.github/workflows/build-apf.yml) for the signing identity and verification job.
 
@@ -65,7 +65,7 @@ Keep the rest of the user's settings. Use `apf.runtimeRevision` to roll APF afte
 
 This procedure requires a published APF gateway image with the Kubernetes operator support. The stock site values leave the image and policy hash unset, so requesting APF without both inputs fails at render time. Portal self-service uses the site interceptor.
 
-1. Start the workspace with `governance-policy`. Its PKI job publishes the key ID and public Ed25519 PEM in the immutable `<gateway>-apf-jwt-public` ConfigMap.
+1. Start the workspace with `governance.engine: interceptor`. Its PKI job publishes the key ID and public Ed25519 PEM in the immutable `<gateway>-apf-jwt-public` ConfigMap.
 2. Run `uv run --locked python scripts/apf-workspace-inputs.py alice <input-directory> --runtime kubernetes` using the workspace cluster's `oc` context. Load the generated `values-secret.yaml` with the Pattern Vault loader. The listener trust is pinned to `openshell-gateway:saw-alice-gateway` and its separate interceptor and middleware audiences.
 3. Build a signed bundle using `uv run --locked python scripts/apf-bundle.py build --include-kubernetes`, then run `make apf-bundle-check`. Commit the bundle and public trust key to the deployment branch. Set `openshellWorkspace.apf.policyBundleSHA256` to the archive's SHA-256 and `openshellWorkspace.apf.gatewayImageDigest` to the qualified APF gateway image digest.
 4. Set `values.governance.engine: apf` and add the public listener CA from `<input-directory>/ca.pem` as `values.governance.apf.caBundle`. Leave `values.deployment.mode` as `container` or `kata`. Sync the Pattern. The existing workspace Applications deliver the APF resources, gateway interceptor, and supervisor middleware.
@@ -84,7 +84,7 @@ Use the same workspace options as the original `saw-create`, including its provi
 ## Update and roll back
 
 - Re-sign policy updates at a higher revision. To roll back policy, re-sign the earlier content at a higher revision. APF keeps the revision counter in a persistent volume and retains it across pod replacement.
-- To switch back to the interceptor with Pattern, set `values.governance.engine: governance-policy`, sync, and restart the VM during the same maintenance window. Argo can retire the APF applications when the engine changes. With quickstart, reapply the same workspace with `GOVERNANCE_ENGINE=interceptor` and restart it before removing APF resources.
+- To switch back to the interceptor with Pattern, set `values.governance.engine: interceptor`, sync, and restart the VM during the same maintenance window. Argo can retire the APF applications when the engine changes. With quickstart, reapply the same workspace with `GOVERNANCE_ENGINE=interceptor` and restart it before removing APF resources.
 - The OpenShell gateway refuses to start when it cannot negotiate with a registered extension. APF's admission path and requests to hosts selected for middleware fail closed.
 - After an existing VM switches engines, verify policy and provenance on a newly admitted sandbox. Recreate existing sandboxes as needed under the new policy and preserve their workspace data first.
 - Retain the policy counter and audit storage for workspaces that will use APF again. When deleting a disposable workspace, remove its namespace and the exact test Vault path.

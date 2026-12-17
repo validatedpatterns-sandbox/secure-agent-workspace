@@ -248,15 +248,33 @@ def test_registry_pull_secret_uses_shared_vault_entry(tmp_path):
 
 
 @pytest.mark.ci_external
-def test_apf_prepares_and_enforces_per_vm(tmp_path):
-    alice = {**ALICE, "apf": {"enabled": True}}
+def test_apf_engine_deploys_and_enforces_apf_per_vm(tmp_path):
+    ca = "-----BEGIN CERTIFICATE-----fixture"
+    alice = {**ALICE, "values": {"governance": {"engine": "apf", "apf": {"caBundle": ca, "runtimeRevision": "3"}}}}
     docs = docs_from(render_file(tmp_path, [alice, {"name": "bob"}]))
-    assert helm_values(app(docs, "saw-alice-apf"))["apf"]["workspace"] == "alice"
-    assert "governance" not in helm_values(app(docs, "saw-alice"))
-    alice["apf"].update(enforce=True, caBundle="-----BEGIN CERTIFICATE-----fixture")
-    docs = docs_from(render_file(tmp_path, [alice, {"name": "bob"}]))
-    assert helm_values(app(docs, "saw-alice"))["governance"]["engine"] == "apf"
+    apf = helm_values(app(docs, "saw-alice-apf"))["apf"]
+    assert apf["workspace"] == "alice" and apf["runtimeRevision"] == "3"
+    assert helm_values(app(docs, "saw-alice"))["governance"] == {"engine": "apf", "apf": {"caBundle": ca}}
     assert "governance" not in helm_values(app(docs, "saw-bob"))
+    assert not [d for d in docs if d.get("metadata", {}).get("name") == "saw-bob-apf"]
+
+
+@pytest.mark.ci_external
+@pytest.mark.parametrize("values, error", [
+    ({"governance": {"engine": "apf"}}, "VM APF requires governance.apf.caBundle"),
+    ({"governance": {"engine": "governance-policy"}}, "governance.engine must be interceptor or apf"),
+])
+def test_apf_engine_requires_valid_settings(tmp_path, values, error):
+    result = render_file(tmp_path, [{**ALICE, "values": values}])
+    assert result.returncode != 0 and error in result.stderr
+
+
+@pytest.mark.ci_external
+@pytest.mark.parametrize("mode", ["vm", "container"])
+def test_top_level_apf_block_is_rejected(tmp_path, mode):
+    alice = {**ALICE, "apf": {"enabled": True}, "values": {"deployment": {"mode": mode}}}
+    result = render_file(tmp_path, [alice])
+    assert result.returncode != 0 and "the top-level apf block is gone" in result.stderr
 
 
 @pytest.mark.ci_external

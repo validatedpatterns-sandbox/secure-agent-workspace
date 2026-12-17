@@ -4,9 +4,9 @@ metadata:
   name: saw-workspace-limits
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    {{- include "saw-kubernetes.labels" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-wave: "-16"
 spec:
   limits:
     - type: Container

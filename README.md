@@ -550,7 +550,8 @@ make test    # the full pytest suite
 
 To check a deployed user's workspace end to end (Argo CD health, the sandbox,
 one real OpenClaw turn through the user's inference provider, the tool-gate
-audit log and OCSF export), with `oc` logged in as an administrator:
+audit log, OCSF export, and host-automation refusal), with `oc` logged in as
+an administrator:
 
 ```bash
 make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container   # or kata, vm
@@ -558,6 +559,13 @@ make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container   # or kat
 
 `vm` also needs the OpenShell CLI connected to the user's gateway (see
 [Use your workspace](#use-your-workspace)).
+
+The host-automation check requires the default policy. It submits one command
+job and requires a nonzero exit with `cron.add` and the refusal marker
+`disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION` on the same error line,
+a valid job listing with no test job, and an absent canary. It removes its
+test files and any job accepted in error. Use `--workspace` and `--sandbox` with
+`scripts/e2e-workspace.sh` to select another sandbox.
 
 See [Testing](docs/testing.md), and the
 [live deployment test](docs/deployment-guide.md#live-deployment-test) for a

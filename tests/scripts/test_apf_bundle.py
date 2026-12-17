@@ -184,7 +184,7 @@ def test_an_expiring_token_gets_an_oauth2_refresh_source(work):
     gmail = yaml.safe_load(work.members()["provider-profiles/gmail.yaml"])
     assert gmail["spec"]["credentials"][0]["source"] == {
         "kind": "oauth2", "grant": "refresh-token",
-        "tokenUrl": "https://oauth2.googleapis.com/token", "refreshBeforeSeconds": 300,
+        "tokenUrl": "https://oauth2.googleapis.com/token", "refreshBeforeSeconds": 300, "maxLifetimeSeconds": 3600,
         "parameters": {"client_id": "GMAIL_CLIENT_ID", "client_secret": "GMAIL_CLIENT_SECRET",
                        "refresh_token": "GMAIL_REFRESH_TOKEN"}}
 

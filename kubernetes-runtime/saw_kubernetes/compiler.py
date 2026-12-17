@@ -90,7 +90,8 @@ def _claim(binding, workspace, mount_path, volume_name):
 
 
 def _storage(binding, workspace):
-    mapping(binding, {"workspace", "mounts", "resources", "browser", "toolGate"}, {"workspace"}, "sandbox binding")
+    mapping(binding, {"workspace", "mounts", "resources", "browser", "toolGate"},
+            {"workspace", "resources"}, "sandbox binding")
     volume, mount, reference = _claim(binding["workspace"], workspace, "/sandbox/workspace", "saw-workspace")
     if reference["name"].startswith(("saw-gate-", "saw-audit-")):
         raise ContractError("reserved tool PVC cannot be used as a workspace")
@@ -142,11 +143,11 @@ def _storage(binding, workspace):
         if any(r["name"] == reference["name"] for r in refs):
             raise ContractError("one PVC cannot be attached through multiple bindings")
         volumes.append(volume); mounts.append(mount); refs.append(reference)
-    resources = binding.get("resources", {})
-    mapping(resources, {"requests", "limits"}, set(), "resources")
-    for group in resources.values():
-        mapping(group, {"cpu", "memory", "ephemeral-storage"}, set(), "resource quantities")
-        if any(not isinstance(v, str) or not QUANTITY.fullmatch(v) for v in group.values()):
+    resources = mapping(binding["resources"], {"requests", "limits"}, {"limits"}, "resources")
+    for group, quantities in resources.items():
+        required = {"cpu", "memory"} if group == "limits" else set()
+        mapping(quantities, {"cpu", "memory", "ephemeral-storage"}, required, f"resource {group}")
+        if any(not isinstance(value, str) or not QUANTITY.fullmatch(value) for value in quantities.values()):
             raise ContractError("resource quantities must be positive supported quantity strings")
     return {"volumes": volumes, "containers": {"agent": {
         "volume_mounts": mounts, "resources": resources}}}, refs

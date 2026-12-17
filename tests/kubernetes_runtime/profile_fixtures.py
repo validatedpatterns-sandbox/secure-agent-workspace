@@ -20,6 +20,7 @@ def browser_slot():
     key = base64.b64encode(bytes.fromhex("302a300506032b6570032100") + bytes(range(32))).decode()
     return {
         "workspace": pvc("workspace-fixture", False),
+        "resources": {"limits": {"cpu": "2", "memory": "4Gi"}},
         "browser": {"origin": "https://fixture.example", "ownerLogin": "fixture"},
         "toolGate": {
             "receiptKey": key,

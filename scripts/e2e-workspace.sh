@@ -2,8 +2,8 @@
 # Live end-to-end check of one SAW user's workspace, for any deployment mode.
 #
 # Follows the README: a user added in overrides/saw-users.yaml, deployed by
-# Argo CD. This script changes nothing on the cluster except one OpenClaw
-# turn inside the user's own sandbox (which adds one tool-gate audit entry).
+# Argo CD. This script runs one OpenClaw turn and attempts one command
+# automation inside the user's sandbox. It removes its test jobs and files.
 #
 #   W1  Argo CD applications for the user are Synced and Healthy
 #   W2  sandbox is running (container/kata: supervisor + workload Ready;
@@ -18,13 +18,14 @@
 #   W5  container/kata: the tool gate recorded that turn's tool call
 #       (local log by default; receipts mode is reported, not checked here)
 #   W6  container/kata: a fresh OCSF body for this sandbox reached the collector
+#   W7  cron.add refuses a host command and no test canary appears
 #
 # Usage:
 #   scripts/e2e-workspace.sh --mode container|kata|vm --user NAME
 #                            [--sandbox openclaw] [--workspace default]
 #                            [--kata-class saw-kata] [--supervisor-class CLASS]
 #                            [--argo-namespace vp-gitops]
-#   make e2e-workspace MODE=container SAW_USER=alice
+#   make e2e-workspace DEPLOYMENT_MODE=container OPENSHELL_SAW_NAME=alice
 #
 # Needs: oc logged in with exec rights in the user's runtime namespace.
 # vm mode also needs the openshell CLI with a gateway named after the user
@@ -63,13 +64,14 @@ pass() { echo -e "  ${GREEN}PASS${NC} $1"; }
 fail() { echo -e "  ${RED}FAIL${NC} $1"; FAILED=1; }
 note() { echo -e "  ${YELLOW}NOTE${NC} $1"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
-# macOS has no timeout(1); use coreutils' gtimeout when present, else none.
+# macOS can use coreutils' gtimeout. A live check must have a time limit.
 limit() {
   if command -v timeout >/dev/null; then timeout "${TURN_TIMEOUT}" "$@"
   elif command -v gtimeout >/dev/null; then gtimeout "${TURN_TIMEOUT}" "$@"
-  else "$@"; fi
+  else echo "Error: timeout or gtimeout is required" >&2; return 2; fi
 }
 
+command -v python3 >/dev/null || { echo "Error: python3 is required" >&2; exit 2; }
 command -v oc >/dev/null || { echo "Error: oc is required" >&2; exit 2; }
 oc get namespace "${NS}" >/dev/null 2>&1 || { echo "Error: namespace ${NS} not found; is ${USER_NAME} deployed?" >&2; exit 1; }
 START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -119,9 +121,9 @@ if [[ "${MODE}" == vm ]]; then
   else
     fail "gateway ${USER_NAME} does not list sandbox ${SANDBOX} (is the CLI logged in?)"
   fi
-  run_turn() {
+  run_in_sandbox() {
     limit openshell --gateway "${USER_NAME}" sandbox exec -n "${SANDBOX}" \
-      --workspace "${WORKSPACE}" --no-tty -- bash -c "${TURN}" turn \
+      --workspace "${WORKSPACE}" --no-tty -- sh -c "$1" saw-e2e \
       /sandbox/.openclaw/openclaw.json /sandbox "${NONCE}"
   }
 else
@@ -149,14 +151,14 @@ else
 
   AUDIT=/sandbox/.saw/audit/tool-actions.jsonl
   before="$(oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "wc -l < ${AUDIT} 2>/dev/null || echo missing" | tr -d ' ')"
-  run_turn() {
-    limit oc exec -n "${NS}" "${WORKLOAD}" -c agent -- bash -c "${TURN}" turn \
+  run_in_sandbox() {
+    limit oc exec -n "${NS}" "${WORKLOAD}" -c agent -- sh -c "$1" saw-e2e \
       /sandbox/workspace/.openclaw/openclaw.json /sandbox/workspace "${NONCE}"
   }
 fi
 
 step "W4 OpenClaw inference turn"
-if out="$(run_turn 2>&1)"; then status=0; else status=$?; fi
+if out="$(run_in_sandbox "${TURN}" 2>&1)"; then status=0; else status=$?; fi
 if [[ "${status}" -eq 0 ]] && grep -qF "${NONCE}" <<< "${out}"; then
   pass "model returned the nonce through the user's inference profile"
 else
@@ -185,22 +187,42 @@ if [[ "${MODE}" != vm ]]; then
   fi
 
   step "W6 OCSF export"
-  collector="$(oc get pods -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  if [[ -z "${collector}" ]]; then
-    fail "no OCSF collector Pod in ${COLLECTOR_NS}"
+  if ! collector_pods="$(oc get pods -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" --field-selector=status.phase=Running -o json)"; then
+    fail "could not list OCSF collector Pods in ${COLLECTOR_NS}"
+  elif ! collectors="$(json "print('\n'.join(
+      pod['metadata']['name'] for pod in d['items']
+      if any(c['type'] == 'Ready' and c['status'] == 'True'
+             for c in pod['status'].get('conditions', []))))" <<< "${collector_pods}")"; then
+    fail "could not parse OCSF collector Pods in ${COLLECTOR_NS}"
+  elif [[ -z "${collectors}" ]]; then
+    fail "no Ready OCSF collector Pod in ${COLLECTOR_NS}"
   else
     found=0
     for attempt in 1 2 3 4 5 6; do
-      if event="$(oc logs -n "${COLLECTOR_NS}" -l "${COLLECTOR_SELECTOR}" --tail=-1 --since-time="${START}" 2>/dev/null \
-          | python3 "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
-        pass "collector preserved a fresh OCSF body: ${event}"
-        found=1
-        break
-      fi
+      while IFS= read -r collector; do
+        if event="$(oc logs -n "${COLLECTOR_NS}" "${collector}" --tail=-1 --since-time="${START}" \
+            | python3 "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
+          pass "collector preserved a fresh OCSF body: ${event}"
+          found=1
+          break
+        fi
+      done <<< "${collectors}"
+      (( found )) && break
       (( attempt == 6 )) || sleep 5
     done
     (( found )) || fail "no fresh OCSF body for sandbox ${SANDBOX_ID}; W6 requires detailed collector log output"
   fi
+fi
+
+step "W7 host-executed automations"
+CANARY="$(cat "${SCRIPT_DIR}/ci/host_exec_canary.sh")"
+CANARY+=$'\nsaw_host_exec_canary "$1" "$2"'
+if out="$(run_in_sandbox "${CANARY}" 2>&1)"; then status=0; else status=$?; fi
+if [[ "${status}" -eq 0 ]] && grep -qxF 'verdict: host-exec-refused' <<< "${out}"; then
+  pass "cron.add refused the host command; canary absent; cleanup passed"
+else
+  fail "host-execution check failed (exit ${status}):"
+  sed 's/^/    /' <<< "${out}"
 fi
 
 echo

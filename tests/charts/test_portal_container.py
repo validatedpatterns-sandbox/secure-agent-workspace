@@ -917,6 +917,58 @@ def test_container_gateways_have_no_route_by_default():
     assert all(".apps." not in san for san in identity["serverSans"])
 
 
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_workspace_limit_range_sets_companion_defaults_before_gateway(mode):
+    gateway, _ = _portal_apps(copy.deepcopy(SITE))
+    gateway["deployment"] = {"mode": mode}
+    if mode == "kata":
+        gateway["kubernetes"]["workload"]["runtimeClassName"] = "saw-kata"
+    namespace = "saw-" + U
+    rendered = render("openshell-saw-kubernetes", U, namespace, gateway)
+    limits, = [obj for obj in rendered if obj["kind"] == "LimitRange"]
+    statefulset, = [obj for obj in rendered if obj["kind"] == "StatefulSet"]
+    assert limits["metadata"]["name"] == "saw-workspace-limits"
+    assert limits["metadata"]["namespace"] == namespace
+    wave = "argocd.argoproj.io/sync-wave"
+    assert int(limits["metadata"]["annotations"][wave]) < int(
+        statefulset["metadata"].get("annotations", {}).get(wave, 0))
+    assert limits["spec"]["limits"] == [{
+        "type": "Container",
+        "defaultRequest": {"cpu": "100m", "memory": "128Mi"},
+        "default": {"cpu": "1", "memory": "1Gi"},
+    }]
+    gateway_container, = statefulset["spec"]["template"]["spec"]["containers"]
+    assert gateway_container["resources"] == {
+        "requests": {"cpu": "100m", "memory": "256Mi"},
+        "limits": {"cpu": "1", "memory": "1Gi"},
+    }
+
+
+def test_gateway_site_override_preserves_explicit_cpu_budget():
+    site = copy.deepcopy(SITE)
+    gateway_chart = site["stack"]["gateway"]["values"].setdefault("kubernetes", {})
+    gateway_chart.setdefault("gateway", {})["resources"] = {
+        "requests": {"cpu": "1500m"},
+        "limits": {"cpu": "2"},
+    }
+    gateway, _ = _portal_apps(site)
+    rendered = render("openshell-saw-kubernetes", U, "saw-" + U, gateway)
+    statefulset, = [obj for obj in rendered if obj["kind"] == "StatefulSet"]
+    gateway_container, = statefulset["spec"]["template"]["spec"]["containers"]
+    assert gateway_container["resources"] == {
+        "requests": {"cpu": "1500m", "memory": "256Mi"},
+        "limits": {"cpu": "2", "memory": "1Gi"},
+    }
+
+
+def test_gateway_cannot_remove_the_cpu_limit():
+    gateway, _ = _portal_apps(copy.deepcopy(SITE))
+    resources = gateway["kubernetes"].setdefault("gateway", {}).setdefault("resources", {})
+    resources.setdefault("limits", {})["cpu"] = None
+    with pytest.raises(AssertionError, match=r"cpu is required|missing property 'cpu'"):
+        render("openshell-saw-kubernetes", U, "saw-" + U, gateway)
+
+
 @pytest.mark.parametrize("host, expected", [
     (None, f"{U}-gateway-saw-{U}.apps.cluster.example.com"),
     ("cli.example.test", "cli.example.test"),

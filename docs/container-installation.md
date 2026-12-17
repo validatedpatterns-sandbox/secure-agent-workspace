@@ -39,6 +39,41 @@ The current workspace chart accepts ordinary Container and Kata with local
 audit. Confidential Kata and signed audit receipts require the earlier
 qualified release. The current chart rejects those settings at render time.
 
+### Workspace resource budgets
+
+Git and Developer Hub use the same Container and Kata budgets.
+
+| Container | CPU request | CPU limit | Memory request | Memory limit |
+| --- | ---: | ---: | ---: | ---: |
+| Agent in each sandbox | `500m` | `2` | `1Gi` | `4Gi` |
+| OpenShell gateway | `100m` | `1` | `256Mi` | `1Gi` |
+| Containers and init containers without explicit settings | `100m` | `1` | `128Mi` | `1Gi` |
+
+To override the defaults, merge the following example into
+`overrides/saw-container.yaml` before creating a workspace.
+
+```yaml
+openshellWorkspace:
+  agentResources:
+    requests: {cpu: 600m, memory: 1Gi}
+    limits: {cpu: "2", memory: 3Gi}
+  gatewayResources:
+    requests: {cpu: 1500m, memory: 256Mi}
+    limits: {cpu: "2", memory: 1Gi}
+```
+
+Each agent binding requires CPU and memory limits. Optional agent requests
+and `ephemeral-storage` quantities pass through to the Kubernetes driver.
+Quote numeric CPU quantities. Keep requests at or below limits and check
+the rendered gateway StatefulSet with a server-side dry run before rollout.
+
+The companion installs the `saw-workspace-limits` LimitRange in the owner
+namespace before launching the reconciler. Kubernetes fills in missing
+resource fields on newly admitted containers, including the supervisor and
+bootstrap init containers. Explicit settings take precedence. Resolve any
+competing Container defaults before rollout because Kubernetes can select
+either LimitRange when multiple defaults exist.
+
 ### Check Argo access before creating a workspace
 
 Verify that the `saw-upstream` AppProject permits the rendered destinations and

@@ -124,6 +124,12 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
     assert values["ownerResolver"]["expectedSubject"] == subject
     assert values["workspace"]["vaultPrefix"] == "secret/data/hub/saw-alice"
     assert values["workspace"]["mode"] == mode
+    for binding in values["reconciler"]["compiler"]["bindings"].values():
+        assert binding["resources"]["limits"] == {"cpu": "2", "memory": "4Gi"}
+    gateway = next(obj for obj in applications if obj["metadata"]["name"] == "saw-alice-gateway")
+    assert gateway["spec"]["source"]["helm"]["valuesObject"]["resources"]["limits"] == {
+        "cpu": "1", "memory": "1Gi",
+    }
     assert companion["repoURL"] == "https://example.com/secure-agent-workspace.git"
     assert vault_ops == [("write", "hub/saw-alice/inference", uid)]
     assert all(obj["metadata"]["annotations"]["saw.redhat.com/workspace-registry-uid"] == uid for obj in applications)

@@ -66,6 +66,8 @@ def test_pinned_gateway_preserves_workspace_security_contract(chart, tmp_path, m
     assert not driver.get("supervisor_topology") and not driver.get("shared_supervisor")
     assert driver["allow_driver_config"] and driver["resource_admission"]["enabled"]
     gateway_container = next(container for container in pod["containers"] if container["name"] == "openshell-gateway")
+    assert gateway_container["resources"] == {"requests": {"cpu": "100m", "memory": "256Mi"},
+                                              "limits": {"cpu": "1", "memory": "1Gi"}}
     assert all(re.fullmatch(r"[^@]+@sha256:[0-9a-f]{64}", image) for image in (
         gateway_container["image"], driver["default_image"], driver["supervisor_image"], driver["sandbox_runtime_image"],
     ))

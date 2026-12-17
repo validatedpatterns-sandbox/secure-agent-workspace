@@ -126,6 +126,15 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     assert by_kind_name["PersistentVolumeClaim", "workspace-notebook"]["spec"]["storageClassName"] == "workspaces"
     gate_claim = by_kind_name["PersistentVolumeClaim", "saw-gate-notebook"]
     assert gate_claim["spec"]["storageClassName"] == "tool-gates"
+    limit_range = by_kind_name["LimitRange", "saw-workspace-limits"]
+    assert limit_range["metadata"]["namespace"] == namespace
+    wave = "argocd.argoproj.io/sync-wave"
+    assert int(limit_range["metadata"]["annotations"][wave]) < min(
+        int(doc["metadata"].get("annotations", {}).get(wave, 0)) for doc in children if doc["kind"] == "Job")
+    assert limit_range["spec"]["limits"] == [{
+        "type": "Container", "defaultRequest": {"cpu": "100m", "memory": "128Mi"},
+        "default": {"cpu": "1", "memory": "1Gi"},
+    }]
     gate = next(doc for doc in children if doc["kind"] == "Job" and any(
         volume.get("persistentVolumeClaim", {}).get("claimName") == "saw-gate-notebook"
         for volume in doc["spec"]["template"]["spec"]["volumes"]))
@@ -170,6 +179,9 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
             **placement,
         }
     config = json.loads(resources[base + "/configmaps/saw-pilot-gateway-reconciler-config"]["data"]["controller.json"])
+    for binding in config["compiler"]["bindings"].values():
+        assert binding["resources"] == {"requests": {"cpu": "500m", "memory": "1Gi"},
+                                        "limits": {"cpu": "2", "memory": "4Gi"}}
     resources[base + "/configmaps/saw-owner-subject"] = {
         "metadata": {"name": "saw-owner-subject", "uid": "owner", "resourceVersion": "one",
                      "annotations": {"saw.redhat.com/owner-resolution": "resolved"}},

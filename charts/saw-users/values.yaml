@@ -11,6 +11,12 @@ users: []
 openshellWorkspace:
   # Empty uses the companion chart's published runtime digest.
   reconcilerImage: ""
+  agentResources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {cpu: "2", memory: 4Gi}
+  gatewayResources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
   oidc: {}
   governanceNamespace: openshell-agents
   apf:

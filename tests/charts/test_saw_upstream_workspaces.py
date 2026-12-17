@@ -201,3 +201,35 @@ def test_the_pattern_installs_the_collector():
     for signal in ("logs", "traces"):   # OCSF events and relayed agent traces
         assert pipelines[signal]["receivers"] == ["otlp"] and pipelines[signal]["exporters"] == ["debug"]
     assert collector["spec"]["config"]["receivers"]["otlp"]["protocols"] == {"grpc": {"endpoint": "0.0.0.0:4317"}}
+
+
+@pytest.mark.parametrize("field", ["gatewayResources", "agentResources"])
+@pytest.mark.parametrize("quantity", ["cpu", "memory"])
+def test_site_cannot_drop_resource_limits(tmp_path, field, quantity):
+    config = upstream_config()
+    config["openshellWorkspace"][field] = {"limits": {quantity: None}}
+    result = render_file(tmp_path, [workspace("pilot")], config)
+    assert result.returncode and f"{field}.limits.{quantity} is required" in result.stderr
+
+
+def test_gateway_cpu_limit_requires_a_quantity(tmp_path):
+    config = upstream_config()
+    config["openshellWorkspace"]["gatewayResources"] = {"limits": {"cpu": True}}
+    result = render_file(tmp_path, [workspace("pilot")], config)
+    assert result.returncode and "gatewayResources.limits.cpu must be a resource quantity" in result.stderr
+
+
+def test_site_overrides_workspace_resources(tmp_path):
+    config = upstream_config()
+    config["openshellWorkspace"].update(
+        gatewayResources={"requests": {"cpu": "1500m"}, "limits": {"cpu": "2"}},
+        agentResources={"limits": {"memory": "3Gi"}},
+    )
+    docs = docs_from(render_file(tmp_path, [workspace("pilot")], config))
+    apps = {d["metadata"]["name"]: d["spec"] for d in by_kind(docs, "Application")}
+    gateway = apps["saw-pilot-gateway"]["source"]["helm"]["valuesObject"]
+    assert gateway["resources"] == {"requests": {"cpu": "1500m", "memory": "256Mi"},
+                                    "limits": {"cpu": "2", "memory": "1Gi"}}
+    source = next(s for s in apps["saw-pilot"]["sources"] if s["path"] == "charts/saw-container-workspace")
+    bindings = source["helm"]["valuesObject"]["reconciler"]["compiler"]["bindings"]
+    assert all(binding["resources"]["limits"] == {"cpu": "2", "memory": "3Gi"} for binding in bindings.values())

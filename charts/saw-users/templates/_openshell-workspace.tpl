@@ -107,6 +107,16 @@
       "namespace" $ns "labels" (merge (dict "saw.redhat.com/runtime-owner" $ns) $labels)
       "annotations" $supportAnnotations) "data" (dict "workspace.json" ($desiredRequest | toJson)) -}}
 {{- $gatewayValues := $root.Files.Get "files/openshell-gateway-values.yaml" | fromYaml -}}
+{{- range $name := list "agentResources" "gatewayResources" -}}
+{{- $budget := required (printf "%s is required" $name) (get $site $name) -}}
+{{- range $key := list "cpu" "memory" -}}
+{{- $limit := required (printf "%s.limits.%s is required" $name $key) (get ($budget.limits | default dict) $key) -}}
+{{- if not (or (kindIs "string" $limit) (and (eq $name "gatewayResources") (kindIs "float64" $limit))) -}}
+{{- fail (printf "%s.limits.%s must be a resource quantity" $name $key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $gatewayValues "resources" $site.gatewayResources -}}
 {{- $_ := set $gatewayValues "fullnameOverride" $gateway -}}
 {{- $_ := set $gatewayValues.serviceAccount "name" $gateway -}}
 {{- $_ := set $gatewayValues.sandboxServiceAccount "name" (printf "%s-sandbox" $gateway) -}}
@@ -232,7 +242,7 @@
 {{- end -}}
 {{- if not (regexMatch "^.+@sha256:[a-f0-9]{64}$" $slot.image) -}}{{ fail "slot images must be digest pinned" }}{{- end -}}
 {{- $base := required "slot PVC base required" $slot.base -}}
-{{- $binding := dict "workspace" (dict "claimName" (printf "workspace-%s" $base) "readOnly" false) -}}
+{{- $binding := dict "resources" $site.agentResources "workspace" (dict "claimName" (printf "workspace-%s" $base) "readOnly" false) -}}
 {{- if ne (toString $slot.toolGate) "false" -}}
 {{- $gate := dict "trusted" (dict "claimName" (printf "saw-gate-%s" $base) "readOnly" true)
       "audit" (dict "claimName" (printf "saw-audit-%s" $base) "readOnly" false) "ownerLogin" $owner "localAudit" true -}}

@@ -70,15 +70,39 @@ def test_proxy_renders_bindings_and_catalog_identity(engine):
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
-def test_governance_role_grants_only_named_catalog_get():
-    docs = render(PROFILES.parent)
-    assert any(d["kind"] == "ConfigMap" and d["metadata"]["name"] == "governance-interceptor-profiles"
-               for d in docs)
-    role = next(d for d in docs if d["kind"] == "Role")
-    assert role["metadata"]["namespace"] == "saw-test"
-    assert role["metadata"]["name"] == "governance-provider-profile-reader"
+def test_default_proxy_can_read_only_the_pattern_catalog():
+    applications = yaml.safe_load((ROOT / "values-prod.yaml").read_text())["clusterGroup"]["applications"]
+    governance = applications["governance-policy"]
+    namespace = governance["namespace"]
+    governance_docs = render(ROOT / governance["path"], namespace=namespace)
+    catalog = next(d for d in governance_docs if d["kind"] == "ConfigMap" and
+                   d["metadata"]["name"] == "governance-interceptor-profiles")
+    docs = render(SAW)
+    proxy = next(d for d in docs if d["kind"] == "Deployment" and
+                 d["metadata"]["name"] == "saw-test-credential-proxy")
+    pod = proxy["spec"]["template"]["spec"]
+    env = {entry["name"]: entry["value"] for entry in pod["containers"][0]["env"]}
+    assert env["SAW_GOVERNANCE_NAMESPACE"] == catalog["metadata"].get("namespace", namespace)
+    binding = next(d for d in docs if d["kind"] == "RoleBinding" and
+                   d["roleRef"]["name"] == "governance-provider-profile-reader")
+    assert binding["metadata"]["namespace"] == namespace
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": pod["serviceAccountName"],
+                                    "namespace": "saw-test"}]
+    role = next(d for d in governance_docs if d["kind"] == "Role" and
+                d["metadata"]["name"] == binding["roleRef"]["name"])
+    assert role["metadata"]["namespace"] == binding["metadata"]["namespace"]
     assert role["rules"] == [{"apiGroups": [""], "resources": ["configmaps"],
-                              "resourceNames": ["governance-interceptor-profiles"], "verbs": ["get"]}]
+                              "resourceNames": [catalog["metadata"]["name"]], "verbs": ["get"]}]
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+@pytest.mark.parametrize("namespace", ["", "Wrong_Namespace"])
+def test_proxy_requires_a_valid_catalog_namespace(namespace):
+    result = run_helm([HELM, "template", "saw-test", str(SAW), "-n", "saw-test",
+                       "--set-string", f"governance.namespace={namespace}"], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "governance.namespace must name the Kubernetes namespace of the governance-policy chart" in result.stderr
 
 
 @pytest.mark.ci_external

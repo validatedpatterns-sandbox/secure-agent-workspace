@@ -1572,6 +1572,24 @@ def test_verify_images_refuses_a_stale_credential_proxy(runner, monkeypatch):
         runner.verify_images()
 
 
+@pytest.mark.parametrize("probe_path", ["/readyz", "/healthz"])
+def test_verify_credential_proxy_requires_catalog_readiness(runner, monkeypatch, probe_path):
+    image = "registry.example/saw-credential-proxy@sha256:" + "a" * 64
+    container = {"image": image, "readinessProbe": {"httpGet": {"path": probe_path, "port": "health"}}}
+    deployment = {"spec": {"template": {"spec": {"containers": [container]}}}}
+    calls = []
+    monkeypatch.setattr(runner, "oc_json", lambda *_: deployment)
+    monkeypatch.setattr(runner, "call", lambda args, **kwargs: calls.append(args))
+    if probe_path == "/healthz":
+        with pytest.raises(pattern_e2e.E2EError, match="readiness must require a usable catalog"):
+            runner.verify_credential_proxy("alice", image)
+        assert not calls
+    else:
+        runner.verify_credential_proxy("alice", image)
+        assert calls == [["oc", "rollout", "status", "deployment/alice-credential-proxy",
+                          "-n", "saw-alice", "--timeout=5m"]]
+
+
 @pytest.mark.parametrize("status,output,passes", [
     (0, "verdict: host-exec-refused\n", True),
     (8, "verdict: host-exec-refused\n", False),

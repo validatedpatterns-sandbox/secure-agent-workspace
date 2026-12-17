@@ -1,0 +1,1 @@
+../../saw-users/templates/_openshell-workspace.tpl

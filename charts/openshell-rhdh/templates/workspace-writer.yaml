@@ -1,0 +1,227 @@
+{{- if include "openshell-rhdh.directWorkspaces" . }}
+{{- $portal := .Values.portal.namespace -}}
+{{- $argo := include "openshell-rhdh.argoNamespace" . -}}
+{{- $writer := .Values.rhdh.namespace -}}
+{{- $sa := "saw-openshell-workspace-writer" -}}
+{{- $identity := printf "system:serviceaccount:%s:%s" $writer $sa -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $sa }}, namespace: {{ $writer }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ $sa }}-scripts, namespace: {{ $writer }}}
+data:
+  {{- range $name := list "portal.py" "openshell_workspace.py" "workspace.py" }}
+  {{ $name }}: |
+{{ $.Files.Get (printf "files/%s" $name) | indent 4 }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $sa }}, namespace: {{ $writer }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $sa }}}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $sa }}}
+      annotations:
+        checksum/scripts: {{ include "openshell-rhdh.portalScriptsChecksum" . }}
+    spec:
+      serviceAccountName: {{ $sa }}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        {{- include "openshell-rhdh.caInitContainer" . | nindent 8 }}
+      containers:
+        - name: writer
+          image: {{ .Values.portal.image | quote }}
+          command: [python3, /opt/saw/portal.py, serve-direct-workspaces]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          env:
+            - {name: NAMESPACE, value: {{ $portal }}}
+            - {name: ARGO_NAMESPACE, value: {{ $argo }}}
+            - {name: KEYCLOAK_URL, value: {{ printf "https://%s" (include "openshell-rhdh.keycloakHost" .) | quote }}}
+            - {name: KEYCLOAK_REALM, value: {{ .Values.keycloak.realm | quote }}}
+            - {name: KEYCLOAK_CLIENT_ID, value: {{ .Values.keycloak.clientId | quote }}}
+            - {name: KEYCLOAK_SECRET_FILE, value: /etc/saw-keycloak/client_secret}
+            - {name: KEYCLOAK_CA_FILE, value: /opt/saw-ca/ca-bundle.crt}
+            - {name: SSL_CERT_FILE, value: /opt/saw-ca/ca-bundle.crt}
+          volumeMounts:
+            - {name: scripts, mountPath: /opt/saw, readOnly: true}
+            - {name: workspace-templates, mountPath: /etc/saw-workspace-templates, readOnly: true}
+            - {name: keycloak, mountPath: /etc/saw-keycloak, readOnly: true}
+            - {name: saw-ca, mountPath: /opt/saw-ca, readOnly: true}
+      volumes:
+        - {name: scripts, configMap: {name: {{ $sa }}-scripts}}
+        - {name: workspace-templates, configMap: {name: {{ include "openshell-rhdh.workspaceTemplateName" . }}}}
+        - name: keycloak
+          secret:
+            secretName: rhdh-oidc
+            items: [{key: AUTH_OIDC_CLIENT_SECRET, path: client_secret}]
+        {{- include "openshell-rhdh.caVolumes" . | nindent 8 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ $sa }}, namespace: {{ $writer }}}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: {{ $sa }}}}
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $sa }}-registry, namespace: {{ $portal }}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $sa }}-registry, namespace: {{ $portal }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $sa }}-registry}
+subjects: [{kind: ServiceAccount, name: {{ $sa }}, namespace: {{ $writer }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $sa }}-reader, namespace: {{ $writer }}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [{{ include "openshell-rhdh.workspaceTemplateName" . }}], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $sa }}-reader, namespace: {{ $writer }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $sa }}-reader}
+subjects: [{kind: ServiceAccount, name: {{ .Values.portal.provisionerServiceAccount }}, namespace: {{ $portal }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: saw-openshell-workspace-writer, namespace: {{ $argo }}}
+rules:
+  - {apiGroups: [argoproj.io], resources: [applications], verbs: [get, create, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: saw-openshell-workspace-writer, namespace: {{ $argo }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: saw-openshell-workspace-writer}
+subjects: [{kind: ServiceAccount, name: {{ $sa }}, namespace: {{ $writer }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: saw-openshell-workspace-writer}
+rules:
+  - {apiGroups: [""], resources: [namespaces], verbs: [get, create, delete]}
+  - {apiGroups: [""], resources: [configmaps], verbs: [create]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-workspace-desired], verbs: [get, update]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [create]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], resourceNames: [saw-intake-deny], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: saw-openshell-workspace-writer}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: saw-openshell-workspace-writer}
+subjects: [{kind: ServiceAccount, name: {{ $sa }}, namespace: {{ $writer }}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: saw-openshell-workspace-observer}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-workspace-desired, saw-runtime-status], verbs: [get]}
+  - {apiGroups: [""], resources: [namespaces], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: saw-openshell-workspace-observer}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: saw-openshell-workspace-observer}
+subjects:
+  - {kind: ServiceAccount, name: {{ .Values.portal.provisionerServiceAccount }}, namespace: {{ $portal }}}
+  - {kind: ServiceAccount, name: saw-workspaces-generator, namespace: {{ $portal }}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: saw-openshell-workspace-writer
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [argoproj.io], apiVersions: [v1alpha1], resources: [applications], operations: [CREATE, DELETE]}
+      - {apiGroups: [""], apiVersions: [v1], resources: [namespaces], operations: [CREATE, DELETE]}
+      - {apiGroups: [""], apiVersions: [v1], resources: [configmaps], operations: [CREATE, UPDATE]}
+      - {apiGroups: [networking.k8s.io], apiVersions: [v1], resources: [networkpolicies], operations: [CREATE]}
+  matchConditions:
+    - name: workspace-writer
+      expression: >-
+        request.userInfo.username == {{ $identity | toJson }}
+  variables:
+    - name: current
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: labels
+      expression: variables.current.metadata.labels
+    - name: owner
+      expression: "variables.labels['openshell.pattern/owner']"
+    - name: workspace
+      expression: "'saw-' + variables.owner"
+  validations:
+    - expression: >-
+        variables.owner.matches('^[a-z0-9]([-a-z0-9]{0,17}[a-z0-9])?$') &&
+        !variables.owner.endsWith('-gateway') && !variables.owner.endsWith('-bom') &&
+        !variables.owner.endsWith('-secrets') && !variables.owner.endsWith('-apf') &&
+        variables.labels['saw.redhat.com/workspace-backend'] == 'upstream' &&
+        variables.labels['saw.redhat.com/workspace-intake'] == 'portal' &&
+        variables.labels['saw.redhat.com/workspace-mode'] in ['container','kata'] &&
+        variables.labels['saw.redhat.com/portal'] == 'true' &&
+        variables.current.metadata.annotations['saw.redhat.com/workspace-registry-uid'].matches('^[0-9a-f-]{36}$')
+      message: The portal can write only its owned OpenShell workspaces.
+    - expression: >-
+        request.operation == 'DELETE' && request.kind.kind == 'Application' ?
+          (request.namespace == {{ $argo | toJson }} &&
+           variables.current.metadata.name in [variables.workspace, variables.workspace + '-gateway', variables.workspace + '-bom']) :
+        request.kind.kind == 'Namespace' ?
+          (variables.current.metadata.name == variables.workspace &&
+           variables.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+           variables.labels['argocd.argoproj.io/managed-by'] == {{ $argo | toJson }} &&
+           variables.labels['saw.redhat.com/runtime-owner'] == variables.workspace) :
+        request.kind.kind == 'ConfigMap' ?
+          (request.namespace == variables.workspace && object.metadata.name == 'saw-workspace-desired' &&
+           !has(object.binaryData) && size(object.data) == 1 && 'workspace.json' in object.data &&
+           (oldObject == null || (oldObject.metadata.labels == object.metadata.labels &&
+             oldObject.metadata.annotations == object.metadata.annotations))) :
+        request.kind.kind == 'NetworkPolicy' ?
+          (request.namespace == variables.workspace && object.metadata.name == 'saw-intake-deny' &&
+           size(object.spec.policyTypes) == 2 && 'Ingress' in object.spec.policyTypes && 'Egress' in object.spec.policyTypes &&
+           (!has(object.spec.ingress) || size(object.spec.ingress) == 0) &&
+           (!has(object.spec.egress) || size(object.spec.egress) == 0) &&
+           (!has(object.spec.podSelector.matchLabels) || size(object.spec.podSelector.matchLabels) == 0) &&
+           (!has(object.spec.podSelector.matchExpressions) || size(object.spec.podSelector.matchExpressions) == 0)) :
+          (request.namespace == {{ $argo | toJson }} &&
+           object.spec.project == {{ include "saw-users.workspaceProject" . | toJson }} &&
+           object.spec.destination.name == 'in-cluster' && object.spec.destination.namespace == variables.workspace &&
+           size(object.metadata.finalizers) == 1 &&
+           object.metadata.finalizers[0] == 'resources-finalizer.argocd.argoproj.io' &&
+           (!has(object.metadata.ownerReferences) || size(object.metadata.ownerReferences) == 0) &&
+           !has(object.operation) &&
+           (object.metadata.name == variables.workspace + '-gateway' ?
+             (!has(object.spec.sources) && object.spec.source.repoURL == 'oci://quay.io/ai-openshell/charts/openshell' &&
+              object.spec.source.path == '.' &&
+              object.spec.source.targetRevision == 'sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94') :
+            object.metadata.name == variables.workspace + '-bom' ?
+             (!has(object.spec.sources) && object.spec.source.repoURL == {{ .Values.global.repoURL | toJson }} &&
+              object.spec.source.targetRevision == {{ .Values.global.targetRevision | toJson }} &&
+              object.spec.source.path == 'charts/saw-bom') :
+             (object.metadata.name == variables.workspace && !has(object.spec.source) &&
+              size(object.spec.sources) >= 2 && object.spec.sources.all(source,
+                source.repoURL == {{ .Values.global.repoURL | toJson }} &&
+                source.targetRevision == {{ .Values.global.targetRevision | toJson }} &&
+                source.path in ['charts/saw-container-workspace','charts/saw-runtime-policies','charts/saw-workspace-relay'] &&
+                !has(source.plugin) && !has(source.kustomize) && !has(source.directory)))))
+      message: The portal can publish only the workspace namespace, desired state, deny policy and three OpenShell applications.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: saw-openshell-workspace-writer
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+spec: {policyName: saw-openshell-workspace-writer, validationActions: [Deny]}
+{{- end }}

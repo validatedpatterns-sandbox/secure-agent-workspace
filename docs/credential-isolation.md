@@ -199,6 +199,9 @@ CA ConfigMap is a required VM disk in proxy mode.
 The proxy reads `governance-interceptor-profiles` through the Kubernetes API
 with its own ServiceAccount and the cluster CA. The catalog is deployment-wide
 and shared by both governance engines; the proxy does not call either engine.
+If you override `credentialProxy.image`, update or remove the old override as
+part of this chart upgrade. An older binary cannot use the bindings-only
+configuration or pass the `/readyz` probe.
 For standalone Helm installs, install `governance-policy` first and set
 `governance.namespace` to its namespace so the proxy can bind its named-reader
 Role. The workspace ConfigMap contains only bindings and an allowlist. Catalog

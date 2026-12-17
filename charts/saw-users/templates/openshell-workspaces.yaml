@@ -1,0 +1,9 @@
+{{- include "saw-users.validate" . -}}
+{{- range $user := .Values.users }}
+{{- if has (dig "deployment" "mode" "vm" ($user.values | default dict)) (list "container" "kata") }}
+{{- range (include "saw-users.workspaceResources" (dict "root" $ "user" $user) | fromJsonArray) }}
+---
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+{{- end }}

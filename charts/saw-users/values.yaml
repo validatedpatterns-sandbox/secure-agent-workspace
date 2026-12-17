@@ -7,10 +7,18 @@
 # Set it to false when that user's Vault prefix has no web-search key.
 users: []
 
-# Operator-owned revision pins for individual owners, in global.repoURL.
-# Each value is a full Git commit SHA; unlisted owners use global.targetRevision.
-# RHDH passes the same map through sawUsers.workspaceRevisions.
-workspaceRevisions: {}
+# Cluster-wide inputs for the OpenShell Container and Kata workspaces.
+openshellWorkspace:
+  # Empty uses the companion chart's published runtime digest.
+  reconcilerImage: ""
+  oidc: {}
+  governanceNamespace: openshell-agents
+  apf:
+    # Set both after qualifying an operator-compatible APF gateway and signing a Kubernetes bundle.
+    gatewayImageDigest: ""
+    policyBundleSHA256: ""
+  relay:
+    keycloakNamespace: saw-keycloak
 
 # Pattern Keycloak accounts are resolved centrally. Disable this only for an
 # external issuer and supply a verified ownerSubject in each user entry.
@@ -130,48 +138,3 @@ global:
   clusterDomain: example.com
   pattern: secure-agent-workspace
   vpArgoNamespace: vp-gitops
-
-# Container and Kata users (values.deployment.mode). A user entry needs only
-# name, ownerSubject, profiles and vaultPrefix (the credential base path);
-# registration, installationID, pruneOnRemove and intentGeneration have defaults
-# (see saw-users.containerUser in _helpers.tpl).
-#
-# containerDefaults: the cluster-wide site every container user gets, with
-# @OWNER@/@RUNTIME@/... placeholders. subject defaults to the user's
-# ownerSubject and every chart revision to global.targetRevision.
-# automaticEnrollment.autoApprove: true enrolls on first observation instead of
-# an operator-reviewed reference/approvedProfiles (dev and demo clusters).
-containerDefaults: {}
-# containerSites.<name>: per-user overrides layered over containerDefaults.
-containerSites: {}
-# RuntimeClass a Kata user runs in when their site names none: the one the
-# saw-kata application creates. On an autoApprove site the projector binds it
-# by its live UID and placement digest; a reviewed site sets
-# containerSites.<name>.kataRuntimeClass {name, uid, sha256} explicitly.
-kata:
-  runtimeClassName: saw-kata
-
-# Static container entries use the same workspace projector as the portal.
-# RHDH supplies already-projected values and leaves this disabled.
-projection:
-  enabled: false
-  image: registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
-  # DNS for the projector and its identity bootstrap. They reach the
-  # Kubernetes API through kubernetesApi below, so no cluster IPs are needed.
-  egress:
-    - to:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
-          podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
-      ports: [{protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}, {protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-  # An AdminNetworkPolicy that lets the projector's pods reach the API on the
-  # control-plane nodes. On a hosted control plane, list the API addresses
-  # instead: [{networks: ["<ip>/32"]}].
-  kubernetesApi:
-    priority: 70
-    port: 6443
-    to:
-      - nodes: {matchExpressions: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]}
-  # The ApplicationSet controller Pod labels, used together with the Argo
-  # namespace selector. Empty means the OpenShift GitOps convention for an
-  # instance named after its namespace (<namespace>-applicationset-controller).
-  applicationSetControllerLabels: {}

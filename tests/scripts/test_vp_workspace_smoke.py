@@ -150,7 +150,7 @@ def test_workspace_marker_on_failed_turn_is_not_success(tmp_path, exit_code, exp
                    " if 'saw_host_exec_canary' in sys.argv[sys.argv.index('-c')+1]:\n"
                    "  print('verdict: host-exec-refused'); sys.exit(0)\n"
                    f" print(sys.argv[-2]); sys.exit({exit_code})\n"
-                   "print('notebook')\n")
+                   "print('openclaw')\n")
     cli.chmod(0o755)
     directory = tmp_path / "runner"
     directory.mkdir()

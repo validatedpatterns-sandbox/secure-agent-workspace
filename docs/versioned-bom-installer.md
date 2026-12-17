@@ -493,7 +493,7 @@ delete`, and `provider profile delete` exist. `workspace create` and
 ## Official API providers
 
 The `data-science` profile uses NVIDIA
-`nvidia/nemotron-3.5-lightning-30b-a3b` by default. Its `default/notebook`
+`nvidia/nemotron-3.5-lightning-30b-a3b` by default. Its `default/openclaw`
 sandbox can also attach the optional `openai` and `anthropic` providers;
 both are disabled until enabled in the profile and listed in the sandbox's
 `providers`. They read separate `inference-openai` and `inference-anthropic`
@@ -505,7 +505,7 @@ generate their proxy bindings. The VM mounts only `inference-openai-meta` /
 mounted into the namespace proxy.
 See the [provider setup steps](../README.md#supported-inference-providers).
 
-Providers hold credentials. The notebook's `inference.providerRef` and
+Providers hold credentials. The openclaw sandbox's `inference.providerRef` and
 `inference.model` select the startup model (NVIDIA by default).
 `inference.models` adds native OpenAI and Anthropic choices to the same
 OpenClaw chat without changing that startup model:
@@ -588,7 +588,7 @@ model:
   secretKeyRef: {name: inference, key: model}   # /run/saw/secrets/inference/model
   default: meta-llama/Llama-3.1-8B-Instruct     # used when the key is absent
   required: false                               # default: required when no default
-  title: Model (notebook)                       # the RHDH form's label
+  title: Model (openclaw)                       # the RHDH form's label
 ```
 
 A literal (`model: llama-3.1-8b`) is fixed by the profile. The RHDH "create
@@ -607,7 +607,7 @@ openshell-saw values, which `saw-users` sets from the catalog.
 
 ```yaml
 sandboxes:
-  - name: notebook
+  - name: openclaw
     type: openclaw
     providers: [internal-llm, github]
     inference:

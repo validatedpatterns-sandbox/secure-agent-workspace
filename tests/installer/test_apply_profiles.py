@@ -22,7 +22,7 @@ def creds(ab, profiles, secrets_dir, config, credential_mode):
 
 
 def _shipped_harness(ab):
-    """Matches the digest pinned on the real 'notebook' sandbox in the shipped
+    """Matches the digest pinned on the real 'openclaw' sandbox in the shipped
     profile, so tests that don't care about the harness still get a working
     default instead of an 'unknown bundle' error."""
     return {"bundles": ab.parse_harness_files(harness_files())}
@@ -62,16 +62,16 @@ def test_shipped_profile_lifecycle(ab, fake_env, config, profiles, creds, capsys
     assert not [c for c in fake_env.openshell_calls() if c[:1] == ["inference"]]
 
     # Enabled sandboxes only.
-    assert set(state["sandboxes"]) == {"default/notebook", "cuda-dev/cuda-sandbox"}
-    assert state["sandboxes"]["default/notebook"]["providers"] == ["nvidia"]
+    assert set(state["sandboxes"]) == {"default/openclaw", "cuda-dev/nemoclaw"}
+    assert state["sandboxes"]["default/openclaw"]["providers"] == ["nvidia"]
     before_verify = len(fake_env.openshell_calls())
     assert applier.verify(profiles) == []
     checks = [c for c in fake_env.openshell_calls()[before_verify:]
               if c[:2] == ["sandbox", "exec"] and c[-1] == "openclaw --version"]
-    assert sorted(c[c.index("-n") + 1] for c in checks) == ["cuda-sandbox", "notebook"]
+    assert sorted(c[c.index("-n") + 1] for c in checks) == ["nemoclaw", "openclaw"]
     assert not [c for c in fake_env.openshell_calls() if c[:2] == ["provider", "profile"]]
-    name = ab.harness_volume_name("default", "notebook")
-    notebook = fake_env.openshell_state()["sandboxes"]["default/notebook"]
+    name = ab.harness_volume_name("default", "openclaw")
+    notebook = fake_env.openshell_state()["sandboxes"]["default/openclaw"]
     assert notebook["driverConfig"]["podman"]["mounts"][0] == {
         "type": "volume", "source": name,
         "target": "/sandbox/harness", "read_only": True}
@@ -86,25 +86,25 @@ def test_shipped_profile_lifecycle(ab, fake_env, config, profiles, creds, capsys
     assert "openclaw plugins enable ds-default --accept-capabilities" in scripts
     assert "openclaw plugins enable saw-echo --accept-capabilities" in scripts
     # The bundle's MCP server, re-declared where OpenClaw expands ${VAR}.
-    cfg = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    cfg = fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"]
     echo = cfg["mcp.servers.saw-mcp-echo"]
     assert echo["args"] == ["/sandbox/harness/mcp/echo-server.mjs"]
     assert echo["env"]["NODE_EXTRA_CA_CERTS"] == "${NODE_EXTRA_CA_CERTS}"
 
     onboard = next(c[-1] for c in fake_env.openshell_calls()
-                   if c[:2] == ["sandbox", "exec"] and "onboard" in c[-1] and "notebook" in c)
+                   if c[:2] == ["sandbox", "exec"] and "onboard" in c[-1] and "openclaw" in c)
     assert '--custom-base-url https://integrate.api.nvidia.com/v1 ' in onboard
     assert 'CUSTOM_API_KEY="$NVIDIA_API_KEY"' in onboard
     assert "inference.local" not in onboard
     calls = fake_env.other_calls("nemoclaw")
     assert len(calls) == 1
-    assert calls[0]["args"][:2] == ["onboard", "--fresh"] and "cuda-sandbox" in calls[0]["args"]
+    assert calls[0]["args"][:2] == ["onboard", "--fresh"] and "nemoclaw" in calls[0]["args"]
     assert calls[0]["has_key"]
     tees = [c for c in fake_env.other_calls("sudo") if c["args"][:2] == ["-n", "tee"]]
     units = {c["args"][2]: c["stdin"] for c in tees}
-    assert set(units) == {"/etc/systemd/system/openshell-sandbox-notebook.service",
-                          "/etc/systemd/system/openshell-sandbox-cuda-sandbox.service"}
-    cuda = units["/etc/systemd/system/openshell-sandbox-cuda-sandbox.service"]
+    assert set(units) == {"/etc/systemd/system/openshell-sandbox-openclaw.service",
+                          "/etc/systemd/system/openshell-sandbox-nemoclaw.service"}
+    cuda = units["/etc/systemd/system/openshell-sandbox-nemoclaw.service"]
     assert "--workspace cuda-dev" in cuda and "User=cloud-user" in cuda
     # Credential arguments name environment variables; provider state contains markers only.
     credential_args = [c[i + 1] for c in fake_env.openshell_calls()
@@ -147,14 +147,14 @@ def test_sandbox_create_omits_gpu_unless_the_profile_asks(ab, fake_env, config, 
 
 def test_sandbox_create_passes_gpu_when_the_profile_asks(ab, fake_env, config, profiles, creds):
     cuda = next(s for p in profiles for ws in p.workspaces for s in ws.sandboxes
-                if s.name == "cuda-sandbox" and s.enabled)
+                if s.name == "nemoclaw" and s.enabled)
     cuda.gpu_enabled = True
     cuda.gpu_count = 2
     make_applier(ab, config, creds).apply(profiles)
-    create = _creates(fake_env, "cuda-sandbox")
+    create = _creates(fake_env, "nemoclaw")
     assert len(create) == 1
     assert create[0][create[0].index("--gpu") + 1] == "2"
-    assert _creates(fake_env, "notebook") and "--gpu" not in _creates(fake_env, "notebook")[0]
+    assert _creates(fake_env, "openclaw") and "--gpu" not in _creates(fake_env, "openclaw")[0]
     # nemoclaw onboard does not read NEMOCLAW_GPU_* and has no count flag.
     onboard = fake_env.other_calls("nemoclaw")[0]
     assert onboard["gpu"] == "" and onboard["gpu_count"] == ""
@@ -169,26 +169,26 @@ def test_sandbox_create_passes_gpu_when_the_profile_asks(ab, fake_env, config, p
 def test_gpu_drift_recreates_and_preserves_files(ab, fake_env, config, profiles, creds,
                                                 capsys, before, after):
     cuda = next(s for p in profiles for ws in p.workspaces for s in ws.sandboxes
-                if s.name == "cuda-sandbox" and s.enabled)
+                if s.name == "nemoclaw" and s.enabled)
     cuda.gpu_enabled, cuda.gpu_count = before is not None, before or 1
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["cuda-dev/cuda-sandbox"]["files"] = {"proof.txt": "keep this work"}
+    state["sandboxes"]["cuda-dev/nemoclaw"]["files"] = {"proof.txt": "keep this work"}
     (fake_env.state / "openshell.json").write_text(json.dumps(state))
     cuda.gpu_enabled, cuda.gpu_count = after is not None, after or 1
     make_applier(ab, config, creds).apply(profiles)
-    creates = _creates(fake_env, "cuda-sandbox")
+    creates = _creates(fake_env, "nemoclaw")
     assert len(creates) == 2
-    assert len(_creates(fake_env, "notebook")) == 1
+    assert len(_creates(fake_env, "openclaw")) == 1
     if after is None:
         assert "--gpu" not in creates[-1]
     else:
         assert creates[-1][creates[-1].index("--gpu") + 1] == str(after)
         assert f"{ab.GPU_LABEL_KEY}={after}" in creates[-1]
-    assert fake_env.openshell_state()["sandboxes"]["cuda-dev/cuda-sandbox"]["files"]["proof.txt"] == "keep this work"
+    assert fake_env.openshell_state()["sandboxes"]["cuda-dev/nemoclaw"]["files"]["proof.txt"] == "keep this work"
     assert "a different GPU request; recreating it" in capsys.readouterr().out
     make_applier(ab, config, creds).apply(profiles)
-    assert len(_creates(fake_env, "cuda-sandbox")) == 2
+    assert len(_creates(fake_env, "nemoclaw")) == 2
 
 
 def test_gpu_off_upgrade_keeps_sandboxes_without_gpu_labels(ab, fake_env, config, profiles, creds):
@@ -196,8 +196,8 @@ def test_gpu_off_upgrade_keeps_sandboxes_without_gpu_labels(ab, fake_env, config
     state = fake_env.openshell_state()
     assert all(ab.GPU_LABEL_KEY not in labels for labels in state["labels"].values())
     make_applier(ab, config, creds).apply(profiles)
-    assert len(_creates(fake_env, "cuda-sandbox")) == 1
-    assert len(_creates(fake_env, "notebook")) == 1
+    assert len(_creates(fake_env, "nemoclaw")) == 1
+    assert len(_creates(fake_env, "openclaw")) == 1
 
 
 def test_gpu_inspection_read_failure_does_not_trigger_recreation(ab, fake_env, config, profiles, creds):
@@ -223,13 +223,13 @@ def test_broken_nemoclaw_sandbox_is_onboarded_again(ab, fake_env, config, profil
     monkeypatch.setattr(ab.ProfileApplier, "BROKEN_GRACE_SECONDS", 0)
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["cuda-dev/cuda-sandbox"]["phase"] = "Error"
-    state["sandboxes"]["cuda-dev/cuda-sandbox"].setdefault("files", {})["notes.md"] = "keep me"
+    state["sandboxes"]["cuda-dev/nemoclaw"]["phase"] = "Error"
+    state["sandboxes"]["cuda-dev/nemoclaw"].setdefault("files", {})["notes.md"] = "keep me"
     (fake_env.state / "openshell.json").write_text(json.dumps(state))
     make_applier(ab, config, creds).apply(profiles)
     assert len(fake_env.other_calls("nemoclaw")) == 2
-    assert fake_env.openshell_state()["sandboxes"]["cuda-dev/cuda-sandbox"]["phase"] == "Ready"
-    assert fake_env.openshell_state()["sandboxes"]["cuda-dev/cuda-sandbox"]["files"]["notes.md"] == "keep me"
+    assert fake_env.openshell_state()["sandboxes"]["cuda-dev/nemoclaw"]["phase"] == "Ready"
+    assert fake_env.openshell_state()["sandboxes"]["cuda-dev/nemoclaw"]["files"]["notes.md"] == "keep me"
 
 
 def test_owner_subject_becomes_admin_of_each_workspace(ab, fake_env, config, profiles, creds):
@@ -346,14 +346,14 @@ def test_errored_sandbox_is_recreated_with_its_files(ab, fake_env, config, profi
     monkeypatch.setattr(ab.ProfileApplier, "BROKEN_GRACE_SECONDS", 0)
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["phase"] = "Error"
-    state["sandboxes"]["default/notebook"].setdefault("files", {})["notes.md"] = "keep me"
+    state["sandboxes"]["default/openclaw"]["phase"] = "Error"
+    state["sandboxes"]["default/openclaw"].setdefault("files", {})["notes.md"] = "keep me"
     fake_env.set_openshell_state(state)
     make_applier(ab, config, creds).apply(profiles)
     ops = fake_env.openshell_calls()
-    assert ["sandbox", "delete", "notebook"] in ops
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["phase"] == "Ready"
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["files"]["notes.md"] == "keep me"
+    assert ["sandbox", "delete", "openclaw"] in ops
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["phase"] == "Ready"
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["files"]["notes.md"] == "keep me"
 
 
 @pytest.fixture
@@ -366,14 +366,14 @@ def test_a_sandbox_that_recovers_is_not_recreated(ab, fake_env, config, profiles
     its supervisor reconnected. Avoid ending sessions unnecessarily."""
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"].update(phase="Error", after=[2, "Ready"])
+    state["sandboxes"]["default/openclaw"].update(phase="Error", after=[2, "Ready"])
     fake_env.set_openshell_state(state)
     make_applier(ab, config, creds).apply(profiles)
-    assert ["sandbox", "delete", "notebook"] not in fake_env.openshell_calls()
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["phase"] == "Ready"
+    assert ["sandbox", "delete", "openclaw"] not in fake_env.openshell_calls()
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["phase"] == "Ready"
 
 
-@pytest.mark.parametrize("target", ["default/notebook", "cuda-dev/cuda-sandbox"])
+@pytest.mark.parametrize("target", ["default/openclaw", "cuda-dev/nemoclaw"])
 @pytest.mark.parametrize("use_ledger", [False, True])
 def test_broken_shipped_sandbox_keeps_files_and_password_on_later_apply(
         ab, fake_env, config, profiles, creds, target, use_ledger, tmp_path, fake_clock, capsys):
@@ -403,26 +403,26 @@ def test_a_recreate_waits_for_the_deletion(ab, fake_env, config, profiles, creds
     monkeypatch.setattr(ab.ProfileApplier, "BROKEN_GRACE_SECONDS", 0)
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["phase"] = "Error"
+    state["sandboxes"]["default/openclaw"]["phase"] = "Error"
     state["deleteDelay"] = 3
     fake_env.set_openshell_state(state)
     make_applier(ab, config, creds).apply(profiles)
     ops = fake_env.openshell_calls()
-    delete = ops.index(["sandbox", "delete", "notebook"])
-    creates = [i for i, c in enumerate(ops) if c[:2] == ["sandbox", "create"] and "notebook" in c]
-    gets = [i for i, c in enumerate(ops) if c[:3] == ["sandbox", "get", "notebook"] and delete < i < creates[-1]]
+    delete = ops.index(["sandbox", "delete", "openclaw"])
+    creates = [i for i, c in enumerate(ops) if c[:2] == ["sandbox", "create"] and "openclaw" in c]
+    gets = [i for i, c in enumerate(ops) if c[:3] == ["sandbox", "get", "openclaw"] and delete < i < creates[-1]]
     assert len(creates) == 2 and delete < creates[-1]
     assert len(gets) >= 3, "polled until the deletion finished"
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["phase"] == "Ready"
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["phase"] == "Ready"
 
 
 def test_a_deletion_left_by_an_earlier_run_is_finished(ab, fake_env, config, profiles, creds, fast_polls):
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"].update(phase="Deleting", after=[2, "gone"])
+    state["sandboxes"]["default/openclaw"].update(phase="Deleting", after=[2, "gone"])
     fake_env.set_openshell_state(state)
     make_applier(ab, config, creds).apply(profiles)
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["phase"] == "Ready"
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["phase"] == "Ready"
 
 
 def test_a_deletion_that_never_finishes_fails_clearly(ab, fake_env, config, profiles, creds, fast_polls,
@@ -430,7 +430,7 @@ def test_a_deletion_that_never_finishes_fails_clearly(ab, fake_env, config, prof
     monkeypatch.setattr(ab.ProfileApplier, "DELETE_WAIT_SECONDS", 0)
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"].update(phase="Deleting", after=[99, "gone"])
+    state["sandboxes"]["default/openclaw"].update(phase="Deleting", after=[99, "gone"])
     fake_env.set_openshell_state(state)
     with pytest.raises(ab.InstallerError, match="still being deleted"):
         make_applier(ab, config, creds).apply(profiles)
@@ -459,12 +459,12 @@ def test_verify_reports_missing_resources(ab, fake_env, config, profiles, creds)
     applier.apply(profiles)
     state = fake_env.openshell_state()
     del state["providers"]["default/brave"]
-    state["sandboxes"]["default/notebook"]["providers"] = []
+    state["sandboxes"]["default/openclaw"]["providers"] = []
     state["workspaces"].remove("cuda-dev")
     fake_env.set_openshell_state(state)
     failures = applier.verify(profiles)
     assert "provider 'brave' in 'default' is missing" in failures
-    assert "sandbox 'notebook' is missing provider 'nvidia'" in failures
+    assert "sandbox 'openclaw' is missing provider 'nvidia'" in failures
     assert "workspace 'cuda-dev' is missing" in failures
 
 
@@ -549,18 +549,18 @@ def test_provider_without_gateway_profile_is_skipped_not_fatal(ab, fake_env, con
     state = fake_env.openshell_state()
     assert "default/brave" not in state["providers"]
     assert {"default/nvidia", "cuda-dev/nvidia"} <= set(state["providers"])
-    assert set(state["sandboxes"]) == {"default/notebook", "cuda-dev/cuda-sandbox"}
+    assert set(state["sandboxes"]) == {"default/openclaw", "cuda-dev/nemoclaw"}
     assert applier.skipped == {("default", "brave")}
     assert applier.verify(profiles) == []
 
 
 def test_sandbox_is_created_without_a_skipped_provider(ab, fake_env, config, profiles, creds):
     fake_env.without_profiles("brave")
-    notebook = next(sb for sb in default_ws(ab, profiles).sandboxes if sb.name == "notebook")
+    notebook = next(sb for sb in default_ws(ab, profiles).sandboxes if sb.name == "openclaw")
     notebook.providers = ["nvidia", "brave"]
     applier = make_applier(ab, config, creds)
     applier.apply(profiles)
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["providers"] == ["nvidia"]
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["providers"] == ["nvidia"]
     assert applier.verify(profiles) == []
 
 
@@ -601,7 +601,7 @@ def test_rendered_installer_uses_the_embedded_credential_proxy_profile_ids(ab, t
 
 def test_verify_fails_when_openclaw_cannot_run_in_the_sandbox(ab, fake_env, config, profiles, creds):
     """A gate that cannot be enabled fails the apply before gateway startup."""
-    fake_env.exec_fails_in("notebook")
+    fake_env.exec_fails_in("openclaw")
     applier = make_applier(ab, config, creds)
     with pytest.raises(ab.InstallerError, match="could not enable saw-tool-gate"):
         applier.apply(profiles)
@@ -689,7 +689,7 @@ def with_keyless(ab, profiles, **overrides):
     ws.providers.append(ab.Provider(name="local-mcp", type="local-mcp",
                                     credential_free=True, **overrides))
     for sb in ws.sandboxes:
-        if sb.name == "notebook":
+        if sb.name == "openclaw":
             sb.providers = [*sb.providers, "local-mcp"]
     return profiles
 
@@ -699,7 +699,7 @@ def test_a_keyless_provider_is_created_without_a_credential(ab, fake_env, config
     make_applier(ab, config, creds).apply(with_keyless(ab, profiles))
     state = fake_env.openshell_state()
     assert state["providers"]["default/local-mcp"] == {"type": "local-mcp", "credential": None}
-    assert "local-mcp" in state["sandboxes"]["default/notebook"]["providers"]
+    assert "local-mcp" in state["sandboxes"]["default/openclaw"]["providers"]
     create = next(c for c in fake_env.openshell_calls()
                   if c[:2] == ["provider", "create"] and "local-mcp" in c)
     assert "--credential" not in create
@@ -799,7 +799,7 @@ def test_a_keyless_provider_reaches_a_sandbox_that_already_runs(
     make_applier(ab, config, creds).apply(later)
 
     state = fake_env.openshell_state()
-    assert state["sandboxes"]["default/notebook"]["providers"] == ["nvidia", "local-mcp"]
+    assert state["sandboxes"]["default/openclaw"]["providers"] == ["nvidia", "local-mcp"]
     attach = next(c for c in fake_env.openshell_calls()
                   if c[:3] == ["sandbox", "provider", "attach"] and "local-mcp" in c)
     assert "--wait" in attach
@@ -817,14 +817,14 @@ def test_attaching_a_keyless_provider_marks_openclaw_for_restart(
 
     later = with_keyless(ab, ab.parse_profiles(shipped_profile_files))
     ws = next(w for p in later for w in p.workspaces if w.name == "default")
-    sb = next(s for s in ws.sandboxes if s.name == "notebook")
+    sb = next(s for s in ws.sandboxes if s.name == "openclaw")
     applier = make_applier(ab, config, creds)
     applier.cli("provider", "create", "--name", "local-mcp", "--type", "local-mcp")
     applier.attach_missing_providers(ws, sb)
-    assert applier.harness_refilled[("default", "notebook")] is True
+    assert applier.harness_refilled[("default", "openclaw")] is True
 
 
-@pytest.mark.parametrize("target", ["default/notebook", "cuda-dev/cuda-sandbox"])
+@pytest.mark.parametrize("target", ["default/openclaw", "cuda-dev/nemoclaw"])
 @pytest.mark.parametrize("fault", [
     {"setFail": True}, {"getFail": True}, {"response": "false"},
     {"response": '"true"'}, {"response": "1"}, {"response": "null"},
@@ -844,7 +844,7 @@ def test_workspace_confinement_failure_stops_apply(
     assert not any('SUP=/sandbox/.saw/trusted/' in c[-1] for c in calls)
 
 
-@pytest.mark.parametrize("target", ["default/notebook", "cuda-dev/cuda-sandbox"])
+@pytest.mark.parametrize("target", ["default/openclaw", "cuda-dev/nemoclaw"])
 def test_existing_workspace_confinement_is_repaired_before_policy_update(
         ab, fake_env, config, profiles, creds, target, monkeypatch):
     applier = applier_with_shipped_profiles(ab, config, creds)
@@ -901,7 +901,7 @@ def test_gateway_get_failure_cannot_replace_a_running_agents_policy(
     assert all(sb["agentStopped"] for sb in fake_env.openshell_state()["sandboxes"].values())
 
 
-@pytest.mark.parametrize("target", ["default/notebook", "cuda-dev/cuda-sandbox"])
+@pytest.mark.parametrize("target", ["default/openclaw", "cuda-dev/nemoclaw"])
 @pytest.mark.parametrize("phase", ["Error", "Completed"])
 def test_workload_exiting_during_exec_wait_can_recover_on_next_apply(
         ab, fake_env, config, profiles, creds, target, phase, monkeypatch, fake_clock):
@@ -952,7 +952,7 @@ def test_workload_exiting_during_exec_wait_can_recover_on_next_apply(
     assert not retry.confinement_stops
 
 
-@pytest.mark.parametrize("target", ["default/notebook", "cuda-dev/cuda-sandbox"])
+@pytest.mark.parametrize("target", ["default/openclaw", "cuda-dev/nemoclaw"])
 @pytest.mark.parametrize("use_ledger", [False, True])
 def test_confinement_host_stop_survives_later_applies_without_recreation(
         ab, fake_env, config, profiles, creds, target, use_ledger, tmp_path, fake_clock):
@@ -1004,7 +1004,7 @@ def test_confinement_host_stop_survives_later_applies_without_recreation(
     assert target not in json.loads(recovered.confinement_stops_path.read_text())
 
 
-@pytest.mark.parametrize("target", ["default/notebook", "cuda-dev/cuda-sandbox"])
+@pytest.mark.parametrize("target", ["default/openclaw", "cuda-dev/nemoclaw"])
 @pytest.mark.parametrize("failed_first", [False, True])
 @pytest.mark.parametrize("provider_mode", ["missing", "no-endpoint"])
 def test_confinement_repair_resumes_existing_agent_without_usable_provider(
@@ -1065,7 +1065,7 @@ def test_failed_providerless_resume_keeps_confinement_hold(
         ab, fake_env, config, profiles, creds, monkeypatch, failed_step):
     applier_with_shipped_profiles(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["openclawConfig"]["tools.fs.workspaceOnly"] = False
+    state["sandboxes"]["default/openclaw"]["openclawConfig"]["tools.fs.workspaceOnly"] = False
     fake_env.set_openshell_state(state)
     retry = applier_with_shipped_profiles(ab, config, creds)
     monkeypatch.setattr(retry, "find_provider", lambda *args: None)
@@ -1073,18 +1073,18 @@ def test_failed_providerless_resume_keeps_confinement_hold(
     marker = ("# SAW: check saved OpenClaw supervisor" if failed_step == "saved-supervisor"
               else 'SUP=/sandbox/.saw/trusted/')
     def fail_resume(*args, **kwargs):
-        if args[:2] == ("sandbox", "exec") and "notebook" in args and marker in args[-1]:
+        if args[:2] == ("sandbox", "exec") and "openclaw" in args and marker in args[-1]:
             raise ab.InstallerError("resume transport failed")
         return original_cli(*args, **kwargs)
     monkeypatch.setattr(retry, "cli", fail_resume)
     with pytest.raises(ab.InstallerError, match="resume transport failed"):
         retry.apply(profiles)
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["agentStopped"] is True
-    assert "default/notebook" in json.loads(retry.confinement_stops_path.read_text())
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["agentStopped"] is True
+    assert "default/openclaw" in json.loads(retry.confinement_stops_path.read_text())
     # Readback is already true on the next process, but the saved stop still
     # requires an actual resume rather than an early return.
     recovered = applier_with_shipped_profiles(ab, config, creds)
     monkeypatch.setattr(recovered, "find_provider", lambda *args: None)
     recovered.apply(profiles)
-    assert fake_env.openshell_state()["sandboxes"]["default/notebook"]["agentStopped"] is False
-    assert "default/notebook" not in json.loads(recovered.confinement_stops_path.read_text())
+    assert fake_env.openshell_state()["sandboxes"]["default/openclaw"]["agentStopped"] is False
+    assert "default/openclaw" not in json.loads(recovered.confinement_stops_path.read_text())

@@ -582,12 +582,12 @@ def test_the_profile_catalog_is_current():
 
 @pytest.mark.ci_external
 def test_ui_routes_come_from_the_profiles(tmp_path):
-    """data-science flags the default workspace's notebook and the cuda-dev
+    """data-science flags the default workspace's OpenClaw sandbox and the cuda-dev
     workspace's NemoClaw sandbox (ui.route: true)."""
     values = helm_values(app(docs_from(render_file(tmp_path, [ALICE])), "saw-alice"))
-    assert values["sandboxUi"] == [{"workspace": "cuda-dev", "sandbox": "cuda-sandbox",
+    assert values["sandboxUi"] == [{"workspace": "cuda-dev", "sandbox": "nemoclaw",
                                     "proxyPort": 4201, "forwardPort": 14201},
-                                   {"workspace": "default", "sandbox": "notebook",
+                                   {"workspace": "default", "sandbox": "openclaw",
                                     "proxyPort": 4202, "forwardPort": 14202}]
 
 
@@ -616,7 +616,7 @@ def test_only_the_profiles_secrets_are_synced_and_mounted(tmp_path):
     vm = helm_values(app(docs, "saw-dave"))
     assert vm["inference"]["secretName"] == "inference"
     assert vm["additionalProviderSecrets"] == ["web-search"]
-    assert vm["sandboxUi"] == [{"workspace": "default", "sandbox": "notebook",
+    assert vm["sandboxUi"] == [{"workspace": "default", "sandbox": "openclaw",
                                  "proxyPort": 4201, "forwardPort": 14201}]
 
 

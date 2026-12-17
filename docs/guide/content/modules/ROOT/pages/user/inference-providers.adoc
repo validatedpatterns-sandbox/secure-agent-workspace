@@ -62,11 +62,11 @@ In your secrets file, the `inference` entry sets it as `provider` (for example `
 The installer refuses a key for a different provider, so changing providers also requires changing the SAW-BOM profile.
 Your administrator makes both changes.
 
-== Add a provider to the notebook sandbox
+== Add a provider to the openclaw sandbox
 
-By default, the `notebook` sandbox uses the `nvidia` provider, whose key comes from the `inference` Secret.
-An administrator can add OpenAI or Anthropic to the default `notebook` sandbox.
-Then pick the model in the notebook chat's model picker.
+By default, the `openclaw` sandbox uses the `nvidia` provider, whose key comes from the `inference` Secret.
+An administrator can add OpenAI or Anthropic to the default `openclaw` sandbox.
+Then pick the model in the OpenClaw chat's model picker.
 
 == Use a custom inference endpoint
 

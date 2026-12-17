@@ -32,7 +32,7 @@ def test_agent_gate_files_come_from_read_only_volume(
     assert applier_for(ab, config, creds).verify(profiles) == []
     policy = (GATE / "tool-actions.yaml").read_bytes()
     policy_hash = "sha256:" + hashlib.sha256(policy).hexdigest()
-    for ws, name in (("default", "notebook"), ("cuda-dev", "cuda-sandbox")):
+    for ws, name in (("default", "openclaw"), ("cuda-dev", "nemoclaw")):
         gate = ab.sandbox_volume_name(ab.GATE_VOLUME_PREFIX, ws, name)
         audit = ab.sandbox_volume_name(ab.AUDIT_VOLUME_PREFIX, ws, name)
         mounts = state[f"{ws}/{name}"]["driverConfig"]["podman"]["mounts"]
@@ -70,7 +70,7 @@ def test_audit_volume_permissions_use_podman_user_namespace(
     applier_for(ab, config, creds).apply(profiles)
 
     audit = fake_env.state / "volumes" / ab.sandbox_volume_name(
-        ab.AUDIT_VOLUME_PREFIX, "default", "notebook")
+        ab.AUDIT_VOLUME_PREFIX, "default", "openclaw")
     assert (audit / "tool-actions.jsonl").is_file()
     assert audit.stat().st_mode & 0o222 == 0
     calls = fake_env.podman_calls()
@@ -82,13 +82,13 @@ def test_generic_sandbox_has_no_gate(ab, fake_env, config):
     provider = ab.Provider(name="nvidia", type="nvidia", model="nvidia/nemotron-3-super-120b-a12b")
     workspace = ab.Workspace(name="default", providers=[provider], sandboxes=[
         ab.Sandbox(name="toolbox", type="generic", image="base", providers=["nvidia"]),
-        ab.Sandbox(name="notebook", type="openclaw", image="base", providers=["nvidia"]),
+        ab.Sandbox(name="openclaw", type="openclaw", image="base", providers=["nvidia"]),
     ])
     profile = ab.Profile(name="data-science", workspaces=[workspace])
     creds = {"default": {"nvidia": "saw-cred.inference.api_key"}}
     applier_for(ab, config, creds).apply([profile])
     assert "driverConfig" not in fake_env.openshell_state()["sandboxes"]["default/toolbox"]
-    assert len(fake_env.openshell_state()["sandboxes"]["default/notebook"]["driverConfig"]["podman"]["mounts"]) == 2
+    assert len(fake_env.openshell_state()["sandboxes"]["default/openclaw"]["driverConfig"]["podman"]["mounts"]) == 2
 
 
 @pytest.mark.parametrize("change", [
@@ -96,12 +96,12 @@ def test_generic_sandbox_has_no_gate(ab, fake_env, config):
 ])
 def test_missing_owner_or_subject_fails_apply(ab, fake_env, config, change):
     provider = ab.Provider(name="nvidia", type="nvidia", model="nvidia/test")
-    sandbox = ab.Sandbox(name="notebook", type="openclaw", image="base", providers=["nvidia"])
+    sandbox = ab.Sandbox(name="openclaw", type="openclaw", image="base", providers=["nvidia"])
     profile = ab.Profile(name="demo", workspaces=[ab.Workspace(
         name="default", providers=[provider], sandboxes=[sandbox])])
     with pytest.raises(ab.InstallerError, match="dashboard.owner|ownerSubject"):
         applier_for(ab, config, {"default": {"nvidia": "saw-cred.inference.api_key"}}, **change).apply([profile])
-    assert "default/notebook" not in fake_env.openshell_state()["sandboxes"]
+    assert "default/openclaw" not in fake_env.openshell_state()["sandboxes"]
 
 
 def test_harness_paths_and_restrictive_plugin_allow_keep_the_gate(
@@ -110,12 +110,12 @@ def test_harness_paths_and_restrictive_plugin_allow_keep_the_gate(
     creds = ab.resolve_credentials(profiles, secrets_dir, TEST_PROXY)
     applier_for(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    cfg = state["sandboxes"]["default/notebook"]["openclawConfig"]
+    cfg = state["sandboxes"]["default/openclaw"]["openclawConfig"]
     cfg["plugins.allow"] = ["memory-core"]
     fake_env.set_openshell_state(state)
     second = applier_for(ab, config, creds)
     second.apply(profiles)
-    cfg = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    cfg = fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"]
     assert cfg["plugins.load.paths"] == ["/sandbox/harness", "/sandbox/harness/plugins",
                                          ab.GATE_MOUNT + "/plugin"]
     assert cfg["plugins.allow"] == ["memory-core", "saw-tool-gate"]
@@ -128,13 +128,13 @@ def test_missing_gate_mount_recreates_the_agent_sandbox(
     creds = ab.resolve_credentials(profiles, secrets_dir, TEST_PROXY)
     applier_for(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    mounts = state["sandboxes"]["default/notebook"]["driverConfig"]["podman"]["mounts"]
-    state["sandboxes"]["default/notebook"]["driverConfig"]["podman"]["mounts"] = [
+    mounts = state["sandboxes"]["default/openclaw"]["driverConfig"]["podman"]["mounts"]
+    state["sandboxes"]["default/openclaw"]["driverConfig"]["podman"]["mounts"] = [
         m for m in mounts if m["target"] != ab.GATE_MOUNT]
     fake_env.set_openshell_state(state)
     second = applier_for(ab, config, creds)
     second.apply(profiles)
-    deletes = [c for c in fake_env.openshell_calls() if c[:3] == ["sandbox", "delete", "notebook"]]
+    deletes = [c for c in fake_env.openshell_calls() if c[:3] == ["sandbox", "delete", "openclaw"]]
     assert deletes
     assert second.verify(profiles) == []
 
@@ -184,7 +184,7 @@ def test_before_tool_call_writes_hash_and_rule(tmp_path):
 import { evaluateToolCall } from "./tool-gate.mjs";
 import { readFileSync } from "node:fs";
 const policyText = readFileSync(process.argv[1], "utf8");
-const identity = {username: "alice", subject: "subject-alice", sandbox: "notebook", workspace: "default"};
+const identity = {username: "alice", subject: "subject-alice", sandbox: "openclaw", workspace: "default"};
 const common = {policyText, identity, sessionKey: "task-1", auditFile: process.argv[2]};
 const allowed = evaluateToolCall({...common, toolName: "read", params: {path: "/tmp/x"}});
 if (allowed.hook !== undefined) throw new Error("read should execute");
@@ -232,11 +232,11 @@ def test_a_vm_gate_policy_takes_the_harness_tool_rules(ab):
     them to the gate policy as the container runtime does, so new tools need
     no installer or base-policy change. The policy hash pins them."""
     from types import SimpleNamespace as NS
-    ws, sb = NS(name="default"), NS(name="notebook", host_automations=False)
+    ws, sb = NS(name="default"), NS(name="openclaw", host_automations=False)
     rule = {"id": "harness-chat_reader-read_chat", "tool": "chat_reader__read_chat", "action": "allow"}
 
     def bundle(info):
-        applier = NS(cfg={}, harness_info={("default", "notebook"): info} if info else {},
+        applier = NS(cfg={}, harness_info={("default", "openclaw"): info} if info else {},
                      tool_gate_identity=lambda w, s: {"owner": "alice"})
         tree, _source, _digest, policy_hash = ab.ProfileApplier.tool_gate_bundle(applier, ws, sb)
         return tree["tool-actions.yaml"][0].decode(), policy_hash

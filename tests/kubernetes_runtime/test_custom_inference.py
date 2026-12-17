@@ -22,7 +22,7 @@ def test_custom_bom_uses_bound_model_endpoint_timeout_and_marker():
 ])
 def test_custom_browser_requires_approved_bindings(binding, error):
     files, cfg = fixture_inputs()
-    del cfg["bindings"]["default/notebook"][binding]
+    del cfg["bindings"]["default/openclaw"][binding]
     with pytest.raises(ContractError, match=error):
         compile_profile_files(files, cfg)
 

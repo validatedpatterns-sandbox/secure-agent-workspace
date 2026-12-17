@@ -196,7 +196,7 @@ Both fields are generated automatically on first load.
 
 Additional inference providers (OpenAI, Anthropic)::
 Commented out by default.
-Enable each provider by uncommenting its block and adding the provider name to the `notebook.providers` list in `charts/saw-bom/profiles/data-science/default`.
+Enable each provider by uncommenting its block and adding the provider name to the `openclaw.providers` list in `charts/saw-bom/profiles/data-science/default`.
 
 APF runtime credentials::
 `make apf-workspace-inputs` generates a separate loader file for them, or you merge its entry into your secrets file.
@@ -266,7 +266,7 @@ Per-user changes go under `containerSites.<name>`.
 | Key | Description | Default
 
 | `containerDefaults.profileImageOverrides`
-| Per-profile container image overrides. Maps a profile name to a `notebook` image reference (by digest).
+| Per-profile container image overrides. Maps a profile name to a `openclaw` image reference (by digest).
 | Set to the shared OpenClaw image
 
 | `containerDefaults.automaticEnrollment.enabled`

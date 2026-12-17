@@ -97,7 +97,7 @@ def test_a_failing_before_script_stops_the_sandbox(ab, tmp_path):
 
 def test_setup_is_only_for_generic_sandboxes(ab, profiles):
     notebook = next(s for p in profiles for ws in p.workspaces for s in ws.sandboxes
-                    if s.name == "notebook")
+                    if s.name == "openclaw")
     notebook.setup = SETUP
     with pytest.raises(ab.InstallerError, match="setup is only for generic sandboxes"):
         ab.validate_profiles(profiles)

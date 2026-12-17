@@ -42,14 +42,14 @@ spec:
         - properties:
             profile: {const: ci-nvidia}
             uiRoutes: {title: Sandbox web UIs, type: 'null', description: 'Published on their own route,
-                signed in with Keycloak, for you only: notebook (default)'}
+                signed in with Keycloak, for you only: openclaw (default)'}
             inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
                 in Vault for your workspace only (provider nvidia)}
           required: [inference__api_key]
         - properties:
             profile: {const: custom-inference}
             uiRoutes: {title: Sandbox web UIs, type: 'null', description: 'Published on their own route,
-                signed in with Keycloak, for you only: notebook (default)'}
+                signed in with Keycloak, for you only: openclaw (default)'}
             inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
                 in Vault for your workspace only (provider custom-inference)}
             inference__url: {title: 'inference: Endpoint base URL (OpenAI-compatible, ending in /v1)',
@@ -72,18 +72,18 @@ spec:
         - properties:
             profile: {const: data-science}
             uiRoutes: {title: Sandbox web UIs, type: 'null', description: 'Published on their own route,
-                signed in with Keycloak, for you only: notebook (default), cuda-sandbox (cuda-dev)'}
+                signed in with Keycloak, for you only: openclaw (default), nemoclaw (cuda-dev)'}
             inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
                 in Vault for your workspace only (provider nvidia)}
-            inference__model: {title: 'inference: Model (notebook)', type: string, default: nvidia/nemotron-3.5-lightning-30b-a3b}
-            inference__cuda_model: {title: 'inference: Model (cuda-sandbox)', type: string, default: nvidia/nemotron-3.5-lightning-30b-a3b}
+            inference__model: {title: 'inference: Model (openclaw)', type: string, default: nvidia/nemotron-3.5-lightning-30b-a3b}
+            inference__cuda_model: {title: 'inference: Model (nemoclaw)', type: string, default: nvidia/nemotron-3.5-lightning-30b-a3b}
             web_search__api_key: {title: 'web-search: API key', type: string, 'ui:field': Secret, description: Stored
                 in Vault for your workspace only (provider brave)}
           required: [inference__api_key, web_search__api_key]
         - properties:
             profile: {const: demo-assistant}
             uiRoutes: {title: Sandbox web UIs, type: 'null', description: 'Published on their own route,
-                signed in with Keycloak, for you only: notebook (default)'}
+                signed in with Keycloak, for you only: openclaw (default)'}
             inference__api_key: {title: 'inference: API key', type: string, 'ui:field': Secret, description: Stored
                 in Vault for your workspace only (provider custom-inference)}
             inference__url: {title: 'inference: Endpoint base URL (OpenAI-compatible, ending in /v1)',

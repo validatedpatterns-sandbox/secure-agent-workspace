@@ -86,7 +86,7 @@ The repository ships these profiles:
 
 == `data-science` (default)
 
-The `data-science` profile ships two workspaces: `default` (the notebook workspace) and `cuda-dev` (a CUDA development workspace).
+The `data-science` profile ships two workspaces: `default` (the OpenClaw workspace) and `cuda-dev` (a CUDA development workspace).
 
 === Workspace: `default`
 
@@ -97,10 +97,10 @@ The `data-science` profile ships two workspaces: `default` (the notebook workspa
 | Description
 | Data science workspace with NVIDIA inference and web search
 
-| Sandbox: `notebook`
+| Sandbox: `openclaw`
 | Type `openclaw`, enabled. Providers: `nvidia`. Harness bundle: `ds-default`. UI route: enabled.
 
-| Sandbox: `cuda-sandbox`
+| Sandbox: `nemoclaw`
 | Type `nemoclaw`, disabled by default. Provider: `nvidia`.
 
 | Sandbox: `toolbox`
@@ -134,7 +134,7 @@ Providers in the default workspace:
 | No (opt-in)
 |===
 
-The `notebook` sandbox uses the `nvidia` provider for inference by default.
+The `openclaw` sandbox uses the `nvidia` provider for inference by default.
 Its default model is `nvidia/nemotron-3.5-lightning-30b-a3b`, unless the `inference` Secret's `model` key sets another.
 When the optional `openai` or `anthropic` providers are enabled and listed in the sandbox's `providers`, additional model choices become available, each read from their own Secret and key.
 
@@ -147,7 +147,7 @@ When the optional `openai` or `anthropic` providers are enabled and listed in th
 | Description
 | CUDA development workspace with NVIDIA inference
 
-| Sandbox: `cuda-sandbox`
+| Sandbox: `nemoclaw`
 | Type `nemoclaw`, enabled. Agent: `openclaw`. Provider: `nvidia`. Harness bundle: none. UI route: enabled.
 
 | Sandbox: `toolbox`
@@ -156,7 +156,7 @@ When the optional `openai` or `anthropic` providers are enabled and listed in th
 
 The `cuda-dev` workspace has a single provider (`nvidia`) with the `inference` credential Secret.
 
-The `cuda-sandbox` reads its model from the `inference` Secret's `cuda_model` key, falling back to `nvidia/nemotron-3.5-lightning-30b-a3b`.
+The `nemoclaw` reads its model from the `inference` Secret's `cuda_model` key, falling back to `nvidia/nemotron-3.5-lightning-30b-a3b`.
 The container-level GPU request is off by default (`gpu.enabled: false`, `gpu.count: 1`); it is independent of VM GPU passthrough.
 
 == `custom-inference`
@@ -170,7 +170,7 @@ The `custom-inference` profile configures one workspace (`default`) backed by a 
 | Description
 | Agent workspace backed by a custom OpenAI-compatible endpoint (vLLM, Ollama, ...)
 
-| Sandbox: `notebook`
+| Sandbox: `openclaw`
 | Type `openclaw`, enabled. Provider: `custom-inference`. UI route: enabled.
 |===
 
@@ -189,7 +189,7 @@ Providers:
 | `web-search`
 |===
 
-The `notebook` sandbox reads the endpoint URL from the `inference` Secret's `url` key and the model name from its `model` key.
+The `openclaw` sandbox reads the endpoint URL from the `inference` Secret's `url` key and the model name from its `model` key.
 The inference protocol is explicitly set to `openai`.
 A `timeoutSeconds` of `"300"` is configured to allow for slower self-hosted models.
 
@@ -272,10 +272,10 @@ The `ci-nvidia` profile mirrors the `data-science` sandbox layout in a single `d
 | Description
 | CI workspace with NVIDIA inference
 
-| Sandbox: `notebook`
+| Sandbox: `openclaw`
 | Type `openclaw`, enabled. Provider: `nvidia`. Harness bundle: `ds-default`. UI route: enabled.
 
-| Sandbox: `cuda-sandbox`
+| Sandbox: `nemoclaw`
 | Type `nemoclaw`, disabled by default. Provider: `nvidia`.
 
 | Sandbox: `toolbox`
@@ -331,12 +331,12 @@ The `demo-assistant` profile is the VM side of the two-profile demo: an OpenClaw
 | Description
 | Personal assistant over on-cluster email, chat and calendar (Mailpit, Mattermost, Radicale)
 
-| Sandbox: `notebook`
+| Sandbox: `openclaw`
 | Type `openclaw`, enabled. Providers: `custom-inference`, `mailpit`, `mattermost`, `calendar`. Harness bundle: `demo-assistant`. Harness required: yes. UI route: enabled.
 |===
 
 Each provider has the same name and type, and reads key `api_key` from a credential Secret of the same name, except `custom-inference`, which uses the `inference` Secret.
-The `notebook` sandbox's inference settings match the `custom-inference` profile: endpoint and model from the `inference` Secret, protocol `openai`, and `timeoutSeconds: "300"`.
+The `openclaw` sandbox's inference settings match the `custom-inference` profile: endpoint and model from the `inference` Secret, protocol `openai`, and `timeoutSeconds: "300"`.
 The `mailpit`, `mattermost`, and `calendar` provider profiles are deployment profiles that `demo/demo-sources.sh profiles` writes into `overrides/governance-profiles.yaml`.
 
 == `demo-developer`

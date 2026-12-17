@@ -23,16 +23,16 @@ def test_shipped_profile_parses(ab, shipped_profile_files):
         ("nvidia", "nvidia", "inference"), ("brave", "brave", "web-search")]
     assert default.providers[0].nemoclaw_provider == ""
     assert ab.nemoclaw_provider(default.providers[0]) == "build"
-    notebook = next(s for s in default.sandboxes if s.name == "notebook")
+    notebook = next(s for s in default.sandboxes if s.name == "openclaw")
     assert notebook.type == "openclaw" and notebook.enabled and notebook.providers == ["nvidia"]
-    assert [s.name for s in default.sandboxes if not s.enabled] == ["cuda-sandbox", "toolbox"]
+    assert [s.name for s in default.sandboxes if not s.enabled] == ["nemoclaw", "toolbox"]
 
 
 def test_shipped_cuda_sandbox_does_not_request_a_gpu(ab, shipped_profile_files):
-    """cuda-sandbox is enabled in the default profile. gpu.enabled true there
+    """nemoclaw is enabled in the default profile. gpu.enabled true there
     would pass --gpu on every deploy and fail verification without a device."""
     sandboxes = [s for p in ab.parse_profiles(shipped_profile_files)
-                 for ws in p.workspaces for s in ws.sandboxes if s.name == "cuda-sandbox"]
+                 for ws in p.workspaces for s in ws.sandboxes if s.name == "nemoclaw"]
     assert sandboxes and all(s.gpu_enabled is False and s.gpu_count == 1 for s in sandboxes)
 
 

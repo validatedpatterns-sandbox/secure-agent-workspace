@@ -198,13 +198,13 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
     assert plan["ownerSubject"] == subject and plan["ownerID"] == uid
     assert plan["runtimeClass"]["name"] == ("saw-kata" if mode == "kata" else "")
     notebook = next(w for w in plan["workspaces"] if w["name"] == "default")["sandboxes"][0]
-    binding = config["compiler"]["bindings"]["default/notebook"]
+    binding = config["compiler"]["bindings"]["default/openclaw"]
     assert binding["toolGate"]["harness"]["name"] == "ds-default"
     driver = notebook["spec"]["template"]["driver_config"]["kubernetes"]
     mounts = driver["containers"]["agent"]["volume_mounts"]
     assert any(mount["mount_path"] == "/sandbox/harness" and mount["read_only"] for mount in mounts)
     assert binding["browser"]["origin"] in notebook["spec"]["command"][2]
-    assert notebook["spec"]["template"]["image"] in config["allowedImages"]["default/notebook"]
+    assert notebook["spec"]["template"]["image"] in config["allowedImages"]["default/openclaw"]
     claims = {claim["name"]: claim["uid"] for claim in plan["claims"]}
     assert claims == {name: "source-" + name for name in (
         "workspace-notebook", "saw-gate-notebook", "saw-audit-notebook",
@@ -227,7 +227,7 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
                                          model_inputs={"inference.model": "nvidia/another-model"},
                                          model_selections=selected)
     assert changed_models["revision"] == replacement["revision"]
-    assert selected["default/notebook"]["model"] == "nvidia/another-model"
+    assert selected["default/openclaw"]["model"] == "nvidia/another-model"
     for slot in selected:
         ws, name = slot.split("/")
         claim = config["compiler"]["bindings"][slot]["toolGate"]["trusted"]["claimName"]

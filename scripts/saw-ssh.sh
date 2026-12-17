@@ -3,7 +3,7 @@
 set -euo pipefail
 
 gateway="${OPENSHELL_SAW_NAME:?OPENSHELL_SAW_NAME is required}"
-sandbox="${SANDBOX_NAME:-notebook}"
+sandbox="${SANDBOX_NAME:-openclaw}"
 workspace="${WORKSPACE:-default}"
 for value in "${gateway}" "${sandbox}" "${workspace}"; do
   if [[ ! "${value}" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then

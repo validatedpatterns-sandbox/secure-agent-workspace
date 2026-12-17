@@ -30,7 +30,7 @@ Install with `values-ci.yaml` selected so that `ciowner` and `cisecond` exist
 when the `saw-users` Application was installed without it.
 and supply their generated passwords through the `keycloak-users` secret input.
 `test_ci_workspace_works` runs the existing `scripts/e2e-workspace.sh` for both
-users. It authenticates through Keycloak, lists the user's notebook, executes
+users. It authenticates through Keycloak, lists the user's openclaw sandbox, executes
 inside it, and requires a successful OpenClaw inference turn returning a random
 marker. Each case makes one real model request using the deployed provider key.
 

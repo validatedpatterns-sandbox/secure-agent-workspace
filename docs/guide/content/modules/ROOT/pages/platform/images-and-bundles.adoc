@@ -108,7 +108,7 @@ The shipped defaults use the upstream namespace `ghcr.io/validatedpatterns-sandb
 The `openshell-gateway`, `nemoclaw-cli`, `nemoclaw-sandbox`, `saw-credential-proxy`, `saw-kubernetes-runtime`, and `governance-interceptor` tags are multi-architecture indexes for `linux/amd64` and `linux/arm64`.
 `make images-mirror` on an arm64 cluster gets the arm64 Podman disk; see xref:platform/gpu-and-arm64.adoc[GPU and arm64].
 
-The data-science notebook sandbox runs `saw-openclaw`.
+The data-science `openclaw` sandbox runs `saw-openclaw`.
 `.github/workflows/build-openclaw-image.yml` builds it from `images/saw-openclaw/Containerfile` on a digest-pinned AIPCC base and pushes it for linux/amd64 and linux/arm64.
 On `main`, its tags have the form `src-<first 12 hex of the AIPCC base digest>-<full commit SHA>`.
 The `data-science` profile pins the published index by digest in `charts/saw-bom/profiles/data-science/default/sandbox.yaml`.
@@ -423,7 +423,7 @@ Without `saw-users`, set `harnessEnabled: true` on the `saw-bom` chart and `allo
 The test changes nothing; it checks the read-only mount, the applied content, OpenClaw loading, governance, the cosign signature, and the volume labels.
 The signature check runs only when `cosign` is installed locally and `HARNESS_COSIGN_IDENTITY` and `HARNESS_COSIGN_ISSUER` hold the same values as `harness.cosign`; otherwise the test skips it and can still pass.
 `<saw-name>` is the name of the SAW deployment.
-The test expects the sandbox `notebook` in the workspace `default`; add `--sandbox <sandbox>` or `--workspace <workspace>` to `E2E_ARGS` for others.
+The test expects the sandbox `openclaw` in the workspace `default`; add `--sandbox <sandbox>` or `--workspace <workspace>` to `E2E_ARGS` for others.
 +
 Check: the summary reports that the harness test passed, including the cosign check.
 +

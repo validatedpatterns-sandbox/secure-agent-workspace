@@ -26,7 +26,7 @@ def notebook(profiles):
     # Not profiles[0].workspaces[0]: the shipped fixture's first workspace is
     # cuda-dev, which has no notebook sandbox.
     return next(s for profile in profiles for ws in profile.workspaces
-                for s in ws.sandboxes if s.name == "notebook")
+                for s in ws.sandboxes if s.name == "openclaw")
 
 
 def with_opt_in(ab, value, strict=False):
@@ -85,7 +85,7 @@ def test_the_supervisor_is_in_the_read_only_gate_bundle(ab):
 
 
 def test_the_gateway_runs_only_the_read_only_supervisor(ab):
-    script = ab.openclaw_gateway_script({"sandboxUiProxy": {}}, "default", "notebook",
+    script = ab.openclaw_gateway_script({"sandboxUiProxy": {}}, "default", "openclaw",
                                         "OPENCLAW_HOME=/sandbox")
     lines = script.splitlines()
     assert f"SUP={ab.GATE_MOUNT}/{ab.GATEWAY_SUPERVISOR}" in lines
@@ -100,7 +100,7 @@ def test_the_gateway_runs_only_the_read_only_supervisor(ab):
 
 def test_opting_in_or_out_restarts_the_gateway(ab):
     def fingerprint(host_automations):
-        script = ab.openclaw_gateway_script({"sandboxUiProxy": {}}, "default", "notebook",
+        script = ab.openclaw_gateway_script({"sandboxUiProxy": {}}, "default", "openclaw",
                                             "OPENCLAW_HOME=/sandbox", host_automations=host_automations)
         return next(line for line in script.splitlines() if "saw-gateway.sha256" in line and "echo" in line)
     assert fingerprint(False) != fingerprint(True)
@@ -108,7 +108,7 @@ def test_opting_in_or_out_restarts_the_gateway(ab):
 
 def verify(ab, output, host_automations=False, ok=True):
     applier = SimpleNamespace(cli=lambda *a, **k: SimpleNamespace(ok=ok, out=output, err=""))
-    sb = SimpleNamespace(host_automations=host_automations, name="notebook")
+    sb = SimpleNamespace(host_automations=host_automations, name="openclaw")
     return ab.ProfileApplier.verify_gateway_launch(applier, None, sb, ("sandbox", "exec"))
 
 

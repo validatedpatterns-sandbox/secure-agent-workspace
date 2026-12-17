@@ -3,7 +3,7 @@ kind: Sandboxes
 metadata: {}
 spec:
   sandboxes:
-    - name: notebook
+    - name: openclaw
       type: openclaw
       enabled: true
       # The same OpenClaw image as the custom-inference profile.

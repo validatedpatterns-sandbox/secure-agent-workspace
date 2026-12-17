@@ -33,7 +33,7 @@ elif cmd=='oc':
   elif kind=='application': out({'spec':{},'status':{'operationState':{'phase':'Succeeded'}}})
   elif kind=='configmap':
    if d.get('poll_fail') and d.get('changed'): out({'data':{}})
-   else: out({'data':{'profiles__ds__default__sandbox.yaml': 'spec:\n  sandboxes:\n  - name: notebook\n'+('    harnessRef: {name: demo}\n' if d['enabled'] else '')}})
+   else: out({'data':{'profiles__ds__default__sandbox.yaml': 'spec:\n  sandboxes:\n  - name: openclaw\n'+('    harnessRef: {name: demo}\n' if d['enabled'] else '')}})
  elif 'patch' in a:
   name=a[a.index('patch')+2]; patch=json.loads(a[a.index('-p')+1]);d.setdefault('patches',[]).append([name,patch]);save()
   if name=='bom':
@@ -48,7 +48,7 @@ elif cmd=='virtctl':
 elif cmd=='openshell':
  if 'exec' not in a:
   if 'list-profiles' in a: out([])
-  elif 'list' in a: print('notebook ready')
+  elif 'list' in a: print('openclaw ready')
  else:
   args=a[a.index('--')+1:]; text=' '.join(args)
   if args[:2]==['test','-d'] and args[-1]=='/sandbox/harness': sys.exit(0 if d['enabled'] else 1)

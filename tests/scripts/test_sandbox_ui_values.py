@@ -16,9 +16,9 @@ spec.loader.exec_module(module)
 def test_default_profile_creates_enabled_ui_routes():
     routes = module.ui_routes(ROOT / "charts/saw-bom/profiles", "data-science")
     assert routes == [
-        {"workspace": "cuda-dev", "sandbox": "cuda-sandbox",
+        {"workspace": "cuda-dev", "sandbox": "nemoclaw",
          "proxyPort": 4201, "forwardPort": 14201},
-        {"workspace": "default", "sandbox": "notebook",
+        {"workspace": "default", "sandbox": "openclaw",
          "proxyPort": 4202, "forwardPort": 14202},
     ]
 

@@ -143,7 +143,7 @@ def test_read_profile_files_still_rejects_an_unknown_key(ab, tmp_path):
 
 def test_parse_profiles_reads_harness_ref(ab):
     doc = yaml.safe_dump({"spec": {"sandboxes": [
-        {"name": "notebook", "type": "openclaw", "enabled": True,
+        {"name": "openclaw", "type": "openclaw", "enabled": True,
          "image": "img", "providers": [],
          "harnessRef": {"name": "ds-default", "digest": "sha256:abc"}}]}})
     files = {"profiles__p__default__workspace.yaml":
@@ -157,7 +157,7 @@ IMAGE = "ghcr.io/example/saw-harness-ds-default@sha256:" + "a" * 64
 
 
 def _pinned(ab, ref):
-    sb = ab.Sandbox(name="notebook", type="openclaw", harness_ref=ref)
+    sb = ab.Sandbox(name="openclaw", type="openclaw", harness_ref=ref)
     ws = ab.Workspace(name="default", sandboxes=[sb])
     return [ab.Profile(name="p", workspaces=[ws])]
 
@@ -174,7 +174,7 @@ def test_validate_harness_accepts_a_bundle_without_a_digest(ab, shipped_harness_
     """Bundle and pin ship in the same ConfigMap, so the pin is optional."""
     bundles = ab.parse_harness_files(shipped_harness_files)
     assert ab.validate_harness(_pinned(ab, {"name": "ds-default"}), bundles) == {
-        "notebook": f"ds-default@{bundles['ds-default'].digest}"}
+        "openclaw": f"ds-default@{bundles['ds-default'].digest}"}
 
 
 def test_validate_harness_rejects_an_unknown_bundle(ab):
@@ -183,7 +183,7 @@ def test_validate_harness_rejects_an_unknown_bundle(ab):
 
 
 def test_validate_harness_accepts_a_digest_pinned_image(ab):
-    assert ab.validate_harness(_pinned(ab, {"image": IMAGE}), {}) == {"notebook": IMAGE}
+    assert ab.validate_harness(_pinned(ab, {"image": IMAGE}), {}) == {"openclaw": IMAGE}
 
 
 @pytest.mark.parametrize("image", ["ghcr.io/example/h:latest", "ghcr.io/example/h@sha256:abc"])
@@ -279,7 +279,7 @@ def test_volume_tarball_is_root_owned_world_readable_and_round_trips(ab, tmp_pat
 def test_mount_json_matches_the_openshell_podman_driver_schema(ab):
     """Agent mounts are named volumes; no host or image mounts are sent."""
     ws = SimpleNamespace(name="default")
-    sb = SimpleNamespace(name="notebook", type="openclaw", harness_ref={"name": "demo"})
+    sb = SimpleNamespace(name="openclaw", type="openclaw", harness_ref={"name": "demo"})
     mounts = json.loads(ab.sandbox_mounts_json(ws, sb))["podman"]["mounts"]
     assert [m["target"] for m in mounts] == [ab.HARNESS_MOUNT, ab.GATE_MOUNT, ab.AUDIT_MOUNT]
     assert [m["read_only"] for m in mounts] == [True, True, False]

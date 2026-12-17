@@ -1053,11 +1053,11 @@ class Runner:
         self.build_attempted = True
         self.update_lock_data({"build-attempted": "true"})
         for target in ("sandbox-build", "cli-build", "gateway-build-podman",
-                       "governance-interceptor-build", "credential-proxy-build"):
+                       "governance-interceptor-build"):
             print(f"{now()} build {target}", flush=True)
             self.run_image_build(target)
         names = ("nemoclaw-discovery-runtime", "nemoclaw-sandbox", "nemoclaw-cli",
-                 "openshell-gateway", "governance-interceptor", "saw-credential-proxy")
+                 "openshell-gateway", "governance-interceptor")
         for name in names:
             builds = self.oc_json("get", "builds", "-n", NAMESPACE,
                                   "-l", f"buildconfig={name}")
@@ -1140,13 +1140,11 @@ class Runner:
             raise E2EError("cluster registry CA is unavailable") from exc
         parameters: list[tuple[str, str]] = [
             ("global.ci.governanceImage", f"{registry}/governance-interceptor@{digests['governance-interceptor']}"),
-            ("defaults.imageOverrides.cuda-sandbox", f"{guest_registry}/nemoclaw-sandbox@{digests['nemoclaw-sandbox']}"),
+            ("defaults.imageOverrides.nemoclaw", f"{guest_registry}/nemoclaw-sandbox@{digests['nemoclaw-sandbox']}"),
             ("defaults.openshellSaw.bom.spec.nemoclaw.cliImage",
              f"{guest_registry}/nemoclaw-cli@{digests['nemoclaw-cli']}"),
             ("defaults.openshellSaw.source.registryURL",
              f"docker://{registry}/openshell-gateway@{digests['openshell-gateway']}"),
-            ("defaults.openshellSaw.credentialProxy.image",
-             f"{registry}/saw-credential-proxy@{digests['saw-credential-proxy']}"),
             ("defaults.openshellSaw.registry.host", REGISTRY_HOST),
             ("defaults.openshellSaw.registry.caBundleBase64", registry_ca),
             ("defaults.openshellSaw.registry.authSecret", "registry-pull"),
@@ -1390,8 +1388,9 @@ class Runner:
             if cfg.get("credentialMode", "proxy") == "proxy":
                 proxy = self.oc_json("get", "deployment", f"{user}-credential-proxy", "-n", namespace)
                 actual = proxy["spec"]["template"]["spec"]["containers"][0]["image"]
-                if actual != f"{registry}/saw-credential-proxy@{digests['saw-credential-proxy']}":
-                    raise E2EError(f"{user} credential proxy does not use the new build digest")
+                pinned = yaml.safe_load((ROOT / "charts/openshell-saw/values.yaml").read_text())["credentialProxy"]["image"]
+                if actual != pinned:
+                    raise E2EError(f"{user} credential proxy does not use the chart image pin")
             bom = yaml.safe_load(config["data"]["installer-bom.yaml"])
             cli_image = bom["spec"]["nemoclaw"]["cliImage"]
             if cli_image != f"{guest_registry}/nemoclaw-cli@{digests['nemoclaw-cli']}":
@@ -1508,10 +1507,10 @@ class Runner:
         self.env["TEST_OWNER_SUBJECT"] = self.jwt_subject(owner_token["access_token"])
         listing = self.call(["openshell", "--gateway", owner, "sandbox", "list",
                              "--output", "json"], timeout=45).stdout
-        if "notebook" not in listing:
-            raise E2EError("owner cannot list the notebook sandbox")
+        if "openclaw" not in listing:
+            raise E2EError("owner cannot list the openclaw sandbox")
         self.call(["openshell", "--gateway", owner, "sandbox", "exec", "-n",
-                   "notebook", "--no-tty", "--", "sh", "-c",
+                   "openclaw", "--no-tty", "--", "sh", "-c",
                    "test -d /sandbox && printf ready"], timeout=90)
         denial = self.call(["scripts/check-second-user-denied.sh"], timeout=30)
         if not second_user_denial_passed(denial.stdout):
@@ -1527,20 +1526,20 @@ class Runner:
             "process.stdout.write('accepted')}).catch(()=>process.exit(4))"
         )
         self.call(["openshell", "--gateway", owner, "sandbox", "exec", "-n",
-                   "notebook", "--no-tty", "--", "node", "-e", inference_script],
+                   "openclaw", "--no-tty", "--", "node", "-e", inference_script],
                   timeout=120)
         isolation_script = (
             "fetch('https://example.org',{signal:AbortSignal.timeout(8000)})"
             ".then(()=>process.exit(5)).catch(()=>process.stdout.write('blocked'))"
         )
         self.call(["openshell", "--gateway", owner, "sandbox", "exec", "-n",
-                   "notebook", "--no-tty", "--", "node", "-e", isolation_script],
+                   "openclaw", "--no-tty", "--", "node", "-e", isolation_script],
                   timeout=45)
         host_exec = self.call(["openshell", "--gateway", owner, "sandbox", "exec", "-n",
-                               "notebook", "--no-tty", "--", "sh", "-c", HOST_EXEC_CANARY_SCRIPT],
+                               "openclaw", "--no-tty", "--", "sh", "-c", HOST_EXEC_CANARY_SCRIPT],
                               timeout=90, allow_failure=True)
         if host_exec.returncode or "verdict: host-exec-refused" not in host_exec.stdout.splitlines():
-            raise E2EError("host-executed automations are not refused in the notebook sandbox: "
+            raise E2EError("host-executed automations are not refused in the openclaw sandbox: "
                            + (host_exec.stdout.strip().splitlines() or ["no output"])[-1])
 
     @staticmethod

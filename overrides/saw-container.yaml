@@ -75,21 +75,21 @@ openshellWorkspace:
   profiles:
     data-science:
       slots:
-        default/notebook:
+        default/openclaw:
           base: notebook
           ui: true
           harness:
             name: ds-default
             digest: sha256:d4ec9daaf232b0ac5256f6f3e196f908eda2a47b5cc5914ec9d2174f0e084f01
           image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
-        cuda-dev/cuda-sandbox:
+        cuda-dev/nemoclaw:
           base: cuda
           ui: true
           image: ghcr.io/validatedpatterns-sandbox/nemoclaw-sandbox@sha256:28457eec59e71eca310cd72fc4b57c71506c3fce4c30f2636a237dca85725dbd
     custom-inference:
       customInferenceURL: ""
       slots:
-        default/notebook:
+        default/openclaw:
           base: notebook
           ui: true
           image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686

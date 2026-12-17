@@ -1,5 +1,7 @@
 # Platform-owned policy release; disabled until dependencies and site inputs exist.
 enabled: false
+# In a shared workspace, a separate companion policy owns control-plane Pods.
+sharedNamespace: false
 targetNamespace: ""
 gatewayId: ""
 gatewayServiceAccount: ""

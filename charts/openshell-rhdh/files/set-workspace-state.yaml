@@ -19,7 +19,7 @@ spec:
         enum: [stop, start]
   steps:
   - id: current
-    name: Read my current registration
+    name: Read my current workspace
     action: http:backstage:request
     input:
       method: GET
@@ -41,8 +41,7 @@ spec:
           labels: {saw.redhat.com/request: 'true'}
         type: Opaque
         stringData: {action: create, token: '${{ secrets.backstageToken }}', runtimeAction: '${{ parameters.operation
-            }}', registration: '${{ steps.current.output.body.registration }}', expectedGeneration: 'g-${{
-            steps.current.output.body.generation }}'}
+            }}'}
   - id: run
     name: Start the pipeline
     action: http:backstage:request

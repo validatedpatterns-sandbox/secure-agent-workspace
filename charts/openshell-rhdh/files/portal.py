@@ -92,9 +92,10 @@ _workspace = _importlib.module_from_spec(_workspace_spec)
 _workspace_spec.loader.exec_module(_workspace)
 
 
-_preflight_spec = _importlib.spec_from_file_location("saw_preflight", _Path(__file__).with_name("preflight.py"))
-_preflight = _importlib.module_from_spec(_preflight_spec)
-_preflight_spec.loader.exec_module(_preflight)
+_openshell_spec = _importlib.spec_from_file_location("saw_openshell_workspace",
+                                                       _Path(__file__).with_name("openshell_workspace.py"))
+_openshell = _importlib.module_from_spec(_openshell_spec)
+_openshell_spec.loader.exec_module(_openshell)
 
 
 def _project(function, *args, **kwargs):
@@ -108,27 +109,12 @@ def enabled_catalog_sandboxes(profile):
     return _workspace.enabled_catalog_sandboxes(profile)
 
 
-def sandbox_targets(user, registration, profile, *, model_lifecycle=False):
-    return _workspace.sandbox_targets(user, registration, profile, model_lifecycle=model_lifecycle)
-
-
 def public_model_inputs(profile, secrets):
     return _project(_workspace.public_model_inputs, profile, secrets)
 
 
 def approved_endpoint(profile, secrets):
     return _project(_workspace.approved_endpoint, profile, secrets)
-
-
-def enrolled_site(site, workspace, read):
-    def observed(path):
-        try:
-            return read(path)
-        except HttpError as exc:
-            if exc.code == 403:  # first sync, before the named reader grant exists
-                return {}
-            raise
-    return _project(_workspace.enrolled_site, site, workspace, observed if read else None)
 
 
 class NotARequest(PortalError):
@@ -367,6 +353,65 @@ class Vault:
     def destroy(self, path):
         self.http.call("DELETE", f"/v1/{self.kv}/metadata/{path}", headers=self._h(), ok404=True)
 
+    def destroy_named(self, path, claim_uid, registry_is_current):
+        metadata_path = f"/v1/{self.kv}/metadata/{path}"
+        data_path = f"/v1/{self.kv}/data/{path}"
+        header = self._h()
+        observed = self.http.call("GET", metadata_path, headers=header, ok404=True)
+        if observed is None:
+            return {"absent": True}
+        versions = observed["data"]["versions"]
+        if not isinstance(versions, dict) or any(not re.fullmatch(r"[1-9][0-9]*", v) for v in versions):
+            raise PortalError("Vault returned invalid version metadata.")
+        owned, retained, already_destroyed = [], [], []
+        for key in sorted(versions, key=int):
+            version = int(key)
+            recorded = versions[key]
+            if recorded.get("destroyed") is True:
+                already_destroyed.append(version)
+                continue
+            result = self.http.call("GET", f"{data_path}?version={version}", headers=header, ok404=True)
+            value = (result or {}).get("data", {})
+            actual = value.get("metadata") or {}
+            if ((value.get("data") or {}).get("saw_workspace_claim_uid") == claim_uid
+                    and type(actual.get("version")) is int and actual["version"] == version
+                    and recorded.get("created_time") and recorded["created_time"] == actual.get("created_time")):
+                owned.append(version)
+            else:
+                retained.append(version)
+        if owned:
+            if not registry_is_current():
+                raise PortalError("The workspace registry changed during Vault cleanup.")
+            latest = self.http.call("GET", metadata_path, headers=header, ok404=True)
+            if (latest or {}).get("data") != observed["data"]:
+                raise PortalError("The Vault history changed during cleanup; retry the deletion.")
+            self.http.call("PUT", f"/v1/{self.kv}/destroy/{path}", {"versions": owned}, headers=header)
+        receipt = {"destroyed": owned, "retained": retained}
+        if already_destroyed:
+            receipt["alreadyDestroyed"] = already_destroyed
+        return receipt
+
+    def write_named(self, path, data, claim_uid):
+        endpoint = f"/v1/{self.kv}/data/{path}"
+        current = self.http.call("GET", endpoint, headers=self._h(), ok404=True)
+        version = 0
+        if current:
+            if current["data"]["data"].get("saw_workspace_claim_uid") != claim_uid:
+                raise PortalError("The Vault entry is owned outside this named workspace.")
+            version = current["data"]["metadata"]["version"]
+        else:
+            history = self.http.call("GET", f"/v1/{self.kv}/metadata/{path}", headers=self._h(), ok404=True)
+            if history:
+                metadata = history["data"]
+                if any(entry.get("destroyed") is not True for entry in metadata["versions"].values()):
+                    raise PortalError("The Vault entry has versions owned outside this workspace.")
+                version = metadata["current_version"]
+        try:
+            self.http.call("POST", endpoint, {"options": {"cas": version},
+                "data": {**data, "saw_workspace_claim_uid": claim_uid}}, headers=self._h())
+        except HttpError:
+            raise PortalError("The Vault entry could not be published without replacing another writer.") from None
+
 
 # -- requests ---------------------------------------------------------------------
 
@@ -389,121 +434,21 @@ def check_user(user):
 # Request policy is operator-owned, never taken from a form or registry entry.
 KUBERNETES_MODES = ("container", "kata")
 DEPLOYMENT_MODES = ("vm", *KUBERNETES_MODES)
-# A renderable foundation is not a qualified provisioning/readiness adapter.
-# Expand only when runtime lifecycle, BOM and readiness are implemented.
+# VM modes handled by the existing VM provisioning and status path.
 PROVISIONABLE_MODES = ("vm",)
-
-
-def _deep_merge(base, over):
-    out = json.loads(json.dumps(base))
-    for key, value in over.items():
-        out[key] = (_deep_merge(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict)
-                    else json.loads(json.dumps(value)))
-    return out
-
-
-def container_defaults():
-    """Operator-owned shared site (saw-users containerDefaults); empty when unset."""
-    defaults = json.loads(os.environ.get("SAW_CONTAINER_DEFAULTS") or "{}")
-    return defaults if isinstance(defaults, dict) else {}
 
 
 _OWNER_SUBJECTS = {}
 
 
-def owner_subject(user):
-    """The owner's enabled Keycloak id from the owner directory, or "" when unavailable."""
-    if user not in _OWNER_SUBJECTS:
-        url = os.environ.get("KEYCLOAK_URL", "")
-        try:
-            with open(env("KEYCLOAK_SECRET_FILE"), encoding="utf-8") as credential:
-                ids = keycloak_user_ids(url.rstrip("/"), env("KEYCLOAK_REALM"), env("KEYCLOAK_CLIENT_ID"),
-                                        credential.read().strip(), [user],
-                                        os.environ.get("KEYCLOAK_SKIP_VERIFY") == "true") if url else {}
-        except (PortalError, OSError, ValueError, KeyError) as exc:
-            log(f"WARN: owner lookup for {user} failed ({exc})")
-            return ""
-        if not ids.get(user):
-            return ""  # not cached: the account may be created later
-        _OWNER_SUBJECTS[user] = ids[user]
-    return _OWNER_SUBJECTS[user]
-
-
-def container_site(user, subject=None):
-    """Trusted site inventory, never names/URLs supplied by the request.
-
-    An owner's own containerSites entry is layered over the shared
-    containerDefaults. A site from the defaults takes the owner's subject from
-    the registry entry or the owner directory, and unset chart revisions follow
-    the pattern branch, as for saw-users entries."""
-    sites = json.loads(os.environ.get("SAW_CONTAINER_SITES", "{}"))
-    site = sites.get(user)
-    defaults = container_defaults()
-    if defaults and (site is None or isinstance(site, dict)):
-        site = _deep_merge(defaults, site or {})
-        if not site.get("subject"):
-            site["subject"] = subject or owner_subject(user)
-        # Only an autoApprove site follows the pattern branch; a reviewed site
-        # pins commit SHAs, and preflight rejects any it leaves unset.
-        revision = os.environ.get("SAW_TARGET_REVISION", "") if auto_approved(site) else ""
-        if revision:
-            stack = site.setdefault("stack", {})
-            for key in ("identity", "policy", "gateway", "audit"):
-                item = stack.setdefault(key, {})
-                if isinstance(item, dict) and not item.get("revision"):
-                    item["revision"] = revision
-            automatic = site.get("automaticEnrollment")
-            if isinstance(automatic, dict):
-                automatic.setdefault("revision", revision)
-                if isinstance(automatic.get("relay"), dict):
-                    automatic["relay"].setdefault("revision", revision)
-    if not isinstance(site, dict) or not re.fullmatch(
-            r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", str(site.get("subject", ""))):
-        return None
-    return site
-
-
-def auto_approved(site):
-    automatic = (site or {}).get("automaticEnrollment", {})
-    return isinstance(automatic, dict) and automatic.get("autoApprove") is True
-
-
-def container_profiles(site, catalog=None):
-    """Profiles an owner may request: every catalog profile on an autoApprove site."""
-    if auto_approved(site):
-        return {profile: "" for profile in (catalog or {})}
-    automatic = site.get("automaticEnrollment", {})
-    return automatic.get("approvedProfiles", {})
-
-
-def registered_links(entry, catalog, domain):
+def workspace_links(entry, catalog, domain):
+    if entry.get("backend") == "upstream":
+        return []
     if entry_deployment_mode(entry) in KUBERNETES_MODES:
         if entry.get("desiredState") == "Stopped":
             return []
         return sandbox_ui_links(entry["name"], entry.get("profiles", []), catalog, domain) if domain else []
     return ui_links(entry["name"], entry.get("profiles", []), catalog, domain)
-
-
-def container_status(k8s, user, entry, argo_ns, domain, ping, catalog=None):
-    reg = entry_generation(user, entry)
-    normalized = {**entry, "name": user, "registration": reg,
-                  "installationID": installation_id(user, reg) if reg else ""}
-    def read(path):
-        try:
-            return k8s.call("GET", path, ok404=True)
-        except HttpError as exc:
-            if exc.code == 403:
-                return {}
-            raise
-    return _workspace.container_status(read, normalized, container_site(user, entry.get("ownerSubject")),
-                                       argo_ns, domain, ping, catalog)
-
-
-def installation_id(user, registration):
-    import uuid
-    if not GENERATION_RE.fullmatch(registration):
-        raise PortalError("container requires a generation-scoped registration")
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, "urn:saw:portal:" + check_user(user) + ":" + registration))
 
 
 def deployment_modes():
@@ -648,6 +593,10 @@ def new_generation():
     return os.urandom(8).hex()
 
 
+def entry_vault_prefix(user, generation=""):
+    return f"{env('VAULT_KV_MOUNT', 'secret')}/data/{vault_prefix(user, generation)}"
+
+
 def entry_generation(user, entry):
     """The generation of a registry entry, from its vaultPrefix: "" for an
     entry from before generations (or a deletion mark that stands in for a
@@ -655,7 +604,7 @@ def entry_generation(user, entry):
     prefix = (entry or {}).get("vaultPrefix")
     if not prefix:
         return ""
-    base = f"{env('VAULT_KV_MOUNT', 'secret')}/data/{vault_prefix(user)}"
+    base = entry_vault_prefix(user)
     if prefix == base:
         return ""
     generation = prefix[len(base) + 1:] if prefix.startswith(base + "/") else ""
@@ -680,7 +629,7 @@ def registry_entry(user, profile, generation="", mode="vm"):
     mode = validate_deployment_mode(mode)
     return {"name": user, "profiles": [profile], "ownerSubject": "",
             "values": {"deployment": {"mode": mode}},
-            "vaultPrefix": f"{env('VAULT_KV_MOUNT', 'secret')}/data/{vault_prefix(user, generation)}",
+            "vaultPrefix": entry_vault_prefix(user, generation),
             "pruneOnRemove": os.environ.get("PRUNE_ON_REMOVE", "true") == "true"}
 
 
@@ -782,233 +731,6 @@ def reserve_credentials(k8s, ns, name, previous, entry, user):
         if exc.code != 409:
             raise
         raise PortalError("concurrent registration changed before credential publication") from None
-
-
-def check_container_identity(user, site):
-    """Resolve the authenticated catalog login in the configured issuer before any write."""
-    if not site or not site.get("subject"):
-        raise PortalError("missing enrolled container owner")
-    issuer = env("KEYCLOAK_URL").rstrip("/") + "/realms/" + env("KEYCLOAK_REALM")
-    relay_issuer = site.get("automaticEnrollment", {}).get("relay", {}).get("issuer")
-    if relay_issuer and relay_issuer.rstrip("/") != issuer:
-        raise PortalError("workspace relay and owner directory must use the same issuer")
-    path = env("KEYCLOAK_SECRET_FILE")
-    with open(path, encoding="utf-8") as credential:
-        ids = keycloak_user_ids(env("KEYCLOAK_URL"), env("KEYCLOAK_REALM"), env("KEYCLOAK_CLIENT_ID"),
-                                credential.read().strip(), [user], insecure=False)
-    if ids.get(user) != site["subject"]:
-        raise PortalError("current identity does not match the enrolled container owner")
-
-
-def _approved_profile_reference(site, profile):
-    boundaries = site.get("profileBoundaries", {}) if isinstance(site, dict) else {}
-    boundary = boundaries.get(profile) if isinstance(boundaries, dict) else None
-    if isinstance(boundary, dict) and isinstance(boundary.get("reference"), dict):
-        return boundary["reference"]
-    automatic = site.get("automaticEnrollment", {}) if isinstance(site, dict) else {}
-    return automatic.get("reference") if isinstance(automatic, dict) else None
-
-
-def check_live_boundary_approval(k8s, user, site, mode, profile, catalog):
-    """Check the existing namespace policy against the owner-approved hash."""
-    automatic = site.get("automaticEnrollment", {}) if isinstance(site, dict) else {}
-    if (not isinstance(automatic, dict) or not automatic or automatic.get("enabled") is False
-            or automatic.get("autoApprove") is True):
-        return  # autoApprove: enrollment publishes the first observed boundary
-    reference = _approved_profile_reference(site, profile)
-    try:
-        _preflight.verify_boundary_reference(reference, mode)
-    except _preflight.PreflightError as exc:
-        raise PortalError("Workspace preflight failed: " + exc.reason) from None
-    namespace_name = "saw-" + user
-    try:
-        namespace = k8s.call("GET", "/api/v1/namespaces/" + namespace_name, ok404=True)
-    except Exception:
-        raise PortalError("Workspace preflight failed: BoundaryNamespaceUnavailable") from None
-    if namespace is None:
-        # A first registration has no generated namespace policies yet. The
-        # site reference is complete and valid; shared live prerequisites were
-        # checked above. Compare exact policy hashes after Argo creates them.
-        return
-    labels = namespace.get("metadata", {}).get("labels", {})
-    if labels.get(PORTAL_NS_LABEL) != "true":
-        # check_namespace_is_ours reports this case before any credential write.
-        return
-    registration = labels.get("saw.redhat.com/registration", "")
-    owner_id = labels.get("saw.redhat.com/runtime-owner", "")
-    if (not GENERATION_RE.fullmatch(registration)
-            or owner_id != installation_id(user, registration)):
-        raise PortalError("Workspace preflight failed: BoundaryApprovalIdentityMismatch")
-    profiles = (catalog.get("profiles", catalog) if isinstance(catalog, dict) else {})
-    profile_data = profiles.get(profile) if isinstance(profiles, dict) else None
-    if not isinstance(profile_data, dict):
-        raise PortalError("Workspace preflight failed: BoundaryApprovalInvalid")
-    slots = sorted(sandbox_targets(user, registration, profile_data))
-    if not slots:
-        raise PortalError("Workspace preflight failed: BoundaryApprovalInvalid")
-
-    def resource(path, key, normalize=False):
-        try:
-            obj = k8s.call("GET", path, ok404=True)
-        except Exception:
-            raise PortalError("Workspace preflight failed: BoundaryPolicyUnavailable") from None
-        if not isinstance(obj, dict) or not isinstance(obj.get("spec"), dict):
-            raise PortalError("Workspace preflight failed: BoundaryPolicyUnavailable")
-        spec = obj["spec"]
-        if normalize:
-            digest = _preflight.validation_policy_digest(
-                spec, user, registration, owner_id, slots, labels.get(_workspace.CONTROL_NAMESPACE_LABEL))
-        else:
-            digest = _preflight.fingerprint(spec)
-        try:
-            _preflight.verify_boundary_hash(reference, key, digest)
-        except _preflight.PreflightError as exc:
-            raise PortalError("Workspace preflight failed: " + exc.reason + ":" + key) from None
-        if obj.get("kind") == "ValidatingAdmissionPolicy":
-            status = obj.get("status", {})
-            meta = obj.get("metadata", {})
-            if (status.get("observedGeneration") != meta.get("generation")
-                    or "typeChecking" not in status
-                    or status["typeChecking"].get("expressionWarnings")):
-                raise PortalError("Workspace preflight failed: AdmissionUnavailable:" + key)
-
-    admission = "/apis/admissionregistration.k8s.io/v1"
-    policy = "saw-" + namespace_name + "-runtime"
-    resource(admission + "/validatingadmissionpolicies/" + policy,
-             "validation", normalize=True)
-    resource(admission + "/validatingadmissionpolicybindings/" + policy, "binding")
-    if mode == "kata":
-        resource(admission + "/validatingadmissionpolicies/" + policy + "-kata",
-                 "sandboxPlacement")
-        resource(admission + "/validatingadmissionpolicybindings/" + policy + "-kata",
-                 "sandboxPlacementBinding")
-
-
-def credential_bindings(entry):
-    """Which Secret key backs which OpenShell provider type for one profile.
-
-    Mirrors the saw-users.credentialBindings helper, which renders the same
-    list into the site once the workspace is created.
-    """
-    keys = {}
-    for name, spec in (entry.get("secrets") or {}).items():
-        fields = list(spec.get("fields") or [])
-        refresh = spec.get("refresh") or {}
-        if refresh:
-            fields.append({"key": refresh.get("credentialKey"), "kind": "secret", "refresh": True})
-        for field in fields:
-            if field.get("kind") != "secret" or field.get("refreshMaterial"):
-                continue
-            binding = keys.setdefault((name, field["key"]), {"providers": [], "refresh": False})
-            for provider in spec.get("providers") or []:
-                for kind in [provider] + (["build"] if provider == "nvidia" else []):
-                    if kind not in binding["providers"]:
-                        binding["providers"].append(kind)
-            binding["refresh"] = binding["refresh"] or bool(field.get("refresh"))
-    bindings = []
-    for (name, key), binding in sorted(keys.items()):
-        for kind in binding["providers"]:
-            item = {"secret": name, "key": key, "type": kind}
-            if binding["refresh"]:
-                item["refresh"] = "oauth2_refresh_token"
-            bindings.append(item)
-    return bindings
-
-
-def check_workspace_preflight(k8s, user, site, mode, profile, catalog):
-    """Run read-only platform gates before reserving or writing keys."""
-    if "credentialBindings" not in site:
-        site = {**site, "credentialBindings": credential_bindings(catalog[profile])}
-    observations = _preflight.configuration_facts(site)
-    observations["api"] = True
-    try:
-        cluster_version = k8s.call("GET", "/apis/config.openshift.io/v1/clusterversions/version")
-    except Exception:
-        raise PortalError("Workspace preflight failed: ClusterVersionUnavailable") from None
-    try:
-        _preflight.verify_cluster_version(cluster_version)
-        observations["version"] = True
-    except _preflight.PreflightError as exc:
-        raise PortalError("Workspace preflight failed: " + exc.reason) from None
-    crd_names = ("applications.argoproj.io", "applicationsets.argoproj.io",
-                 "sandboxes.agents.x-k8s.io", "externalsecrets.external-secrets.io",
-                 "adminnetworkpolicies.policy.networking.k8s.io")
-    api_readiness = {}
-    try:
-        for crd_name in crd_names:
-            api_readiness[crd_name] = _preflight.crd_established(k8s.call(
-                "GET", "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + crd_name,
-                ok404=True))
-        admission_discovery = k8s.call("GET", "/apis/admissionregistration.k8s.io/v1", ok404=True)
-        api_readiness["admissionregistration.k8s.io/v1"] = (
-            _preflight.api_resources_available(
-                admission_discovery, "admissionregistration.k8s.io/v1",
-                ("validatingadmissionpolicies", "validatingadmissionpolicybindings")))
-    except Exception:
-        raise PortalError("Workspace preflight failed: PlatformApiUnavailable") from None
-    observations["agentSandbox"] = api_readiness["sandboxes.agents.x-k8s.io"]
-    observations["admission"] = api_readiness["admissionregistration.k8s.io/v1"]
-    observations["network"] = (observations.get("network") is True
-                                and api_readiness["adminnetworkpolicies.policy.networking.k8s.io"])
-    try:
-        storage = k8s.call("GET", "/apis/storage.k8s.io/v1/storageclasses").get("items", [])
-        _preflight.verify_storage_classes(site, storage)
-        observations["storage"] = True
-    except _preflight.PreflightError:
-        observations["storage"] = False
-    except Exception:
-        observations["storage"] = False
-    try:
-        store_items = k8s.call("GET", "/apis/external-secrets.io/v1/clustersecretstores").get("items", [])
-        _preflight.verify_secret_store(site, store_items)
-    except Exception:
-        observations["secrets"] = False
-    try:
-        vault = Http(env("VAULT_ADDR"), cafile=os.environ.get("VAULT_CACERT") or None,
-                     insecure=os.environ.get("VAULT_SKIP_VERIFY") == "true")
-        health = vault.call("GET", "/v1/sys/health?standbyok=true&perfstandbyok=true")
-        observations["secrets"] = (observations.get("secrets") is not False
-                                     and api_readiness["externalsecrets.external-secrets.io"]
-                                     and _preflight.vault_health_ready(health))
-    except Exception:
-        observations["secrets"] = False
-    try:
-        argo = env("ARGO_NAMESPACE")
-        k8s.call("GET", f"/apis/argoproj.io/v1alpha1/namespaces/{argo}/applications/saw-{user}", ok404=True)
-        observations["argo"] = (api_readiness["applications.argoproj.io"]
-                                 and api_readiness["applicationsets.argoproj.io"])
-    except Exception:
-        observations["argo"] = False
-    if mode == "kata":
-        approval = site.get("kataRuntimeClass") if isinstance(site, dict) else None
-        if not isinstance(approval, dict) or not approval.get("name"):
-            raise PortalError("Kata preflight failed: RuntimeClassApprovalMissing")
-        try:
-            runtime_class = k8s.call("GET", "/apis/node.k8s.io/v1/runtimeclasses/" + approval["name"])
-            configs = k8s.call("GET", "/apis/kataconfiguration.openshift.io/v1/kataconfigs").get("items", [])
-            nodes = k8s.call("GET", "/api/v1/nodes").get("items", [])
-            kata_crd = "kataconfigs.kataconfiguration.openshift.io"
-            api_readiness["sandboxedOperator"] = _preflight.sandboxed_operator_ready(
-                k8s.call("GET", _preflight.OSC_SUBSCRIPTIONS_PATH).get("items"),
-                k8s.call("GET", _preflight.OSC_CSVS_PATH).get("items"))
-            api_readiness[kata_crd] = _preflight.crd_established(k8s.call(
-                "GET", "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + kata_crd,
-                ok404=True))
-            _preflight.verify_kata_platform(site, runtime_class, configs, nodes,
-                                            api_readiness, cluster_version)
-            observations.update(osc=True, kataConfig=True, workers=True, runtimeClass=True)
-        except _preflight.PreflightError as exc:
-            raise PortalError("Kata preflight failed: " + exc.reason) from None
-        except Exception:
-            raise PortalError("Kata preflight failed: KataPlatformUnavailable") from None
-    try:
-        _preflight.check_observations(mode, observations)
-    except _preflight.PreflightError as exc:
-        raise PortalError("Workspace preflight failed: " + exc.reason) from None
-    except Exception:
-        # API errors can contain request details. Keep the pipeline log safe.
-        raise PortalError("Workspace preflight failed: PlatformApiUnavailable") from None
-    check_live_boundary_approval(k8s, user, site, mode, profile, catalog)
 
 
 def is_deleting(cm):
@@ -1148,7 +870,7 @@ def entities_yaml(workspaces, catalog, domain, rhdh_url, statuses=None, portal_n
     for ws in workspaces:
         user = ws["name"]
         links = [{"url": url, "title": title, "icon": "dashboard" if i == 0 else "web"}
-                 for i, (title, url) in enumerate(registered_links(ws, catalog, domain))]
+                 for i, (title, url) in enumerate(workspace_links(ws, catalog, domain))]
         if rhdh_url:
             # The delete form, with this workspace already chosen.
             form = urllib.parse.quote(json.dumps({"workspace": f"component:default/saw-{user}"},
@@ -1166,6 +888,8 @@ def entities_yaml(workspaces, catalog, domain, rhdh_url, statuses=None, portal_n
                        "tekton.dev/cicd": "true"}
         status = (statuses or {}).get(user)
         if status:
+            if ws.get("backend") == "upstream":
+                links = [{**link, "icon": "web"} for link in status.get("links", [])] + links
             description = f"{status['title']}: {status['message']}. {description}"
             annotations["openshell.pattern/status"] = status["phase"]
         docs.append({"apiVersion": "backstage.io/v1alpha1", "kind": "Component",
@@ -1278,18 +1002,25 @@ def keycloak_group_members(url, realm, client_id, secret, group, insecure=False)
         first += 100
 
 
-def keycloak_user_ids(url, realm, client_id, secret, names, insecure=False):
-    """{user name: Keycloak user id} for the names the realm has. The id is
-    the `sub` of the user's tokens, which OpenShell knows them by."""
+def keycloak_user_ids(url, realm, client_id, secret, names, insecure=False, *, include_disabled=False):
+    """Return the realm's exact username to subject mappings for enabled users.
+
+    A retirement lookup includes disabled accounts and accepts only an empty
+    result as proof that an account is absent.
+    """
     kc = keycloak_admin(url, realm, client_id, secret, insecure)
     out = {}
     for name in names:
-        users = kc.call("GET", "/users?exact=true&username="
-                        + urllib.parse.quote(name)) or []
-        if len(users) == 1 and users[0].get("username") == name and users[0].get("enabled") is True:
-            subject = users[0].get("id")
-            if isinstance(subject, str) and subject:
+        users = kc.call("GET", "/users?exact=true&username=" + urllib.parse.quote(name))
+        if isinstance(users, list) and len(users) == 1 and isinstance(users[0], dict):
+            account = users[0]
+            subject, enabled = account.get("id"), account.get("enabled")
+            if (account.get("username") == name and isinstance(subject, str) and subject
+                    and (enabled is True or (include_disabled and enabled is False))):
                 out[name] = subject
+                continue
+        if include_disabled and users != []:
+            raise PortalError("The current workspace owner could not be verified.")
     return out
 
 
@@ -1364,6 +1095,7 @@ RUN_USER_RE = re.compile(
 STATUS_TOKEN_LEEWAY = 2 * 3600
 WAIT_LIMIT = 25            # seconds one status call may wait (the router cuts at 30)
 POLL_SECONDS = 5
+UNREAD_REGISTRY = object()
 
 
 def ping_url(url, timeout=3):
@@ -1396,7 +1128,7 @@ def app_summary(app):
     return f"{app['metadata']['name']} {sync}/{health}"
 
 
-def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None):
+def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None, *, registry=UNREAD_REGISTRY):
     """Where a workspace is: each stage done, active, waiting or failed.
 
     `phase` is the last stage reached in order ("none" before the registry
@@ -1404,15 +1136,16 @@ def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None):
     for the template's log and output."""
     vm_ping = ping or ping_url
     reached, details, failure = {}, {}, ""
-    cm = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}", ok404=True)
-    try:
-        entry = json.loads(((cm or {}).get("data") or {}).get("user.json", "")) if cm else {}
-    except ValueError:
-        entry = {}
-    profiles = entry.get("profiles", []) if isinstance(entry, dict) else []
+    cm = registry
+    if cm is UNREAD_REGISTRY:
+        cm = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}", ok404=True)
+    entry = read_entry(cm)
+    profiles = entry.get("profiles", [])
+    version = {"workspaceVersion": cm["metadata"]["resourceVersion"]} if entry.get("backend") == "upstream" else {}
     if cm is not None and (cm["metadata"].get("labels") or {}).get(DELETING_LABEL) == "true":
         try:
-            _, detail = removal_status(k8s, user, argo_ns, entry)
+            _, detail = (direct_removal(k8s, user, cm) if entry.get("workspaceSource") == "portal"
+                         else removal_status(k8s, user, argo_ns))
         except HttpError as exc:
             if exc.code != 403:
                 raise
@@ -1421,7 +1154,7 @@ def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None):
             detail = "The deletion pipeline is verifying workspace removal"
         return {"user": user, "phase": "deleting", "title": PHASE_TITLES["deleting"],
                 "message": detail, "ready": False, "failed": False, "steps": [], "links": [],
-                "text": f"Deleting: {detail}"}
+                "text": f"Deleting: {detail}", **version}
     holder = (cm or {}).get("metadata", {}).get("annotations", {}).get(CREDENTIAL_WRITER)
     if holder:
         state = credential_writer_state(k8s, ns, holder)
@@ -1430,10 +1163,10 @@ def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None):
                    "missing": "Credential writer is missing. Ask the operator to recover the registration."}[state]
         return {"user": user, "deploymentMode": entry_deployment_mode(entry), "phase": "publishing" if state == "running" else "failed",
                 "title": message, "text": message, "message": message, "ready": False,
-                "failed": state != "running", "steps": [], "links": []}
+                "failed": state != "running", "steps": [], "links": [], **version}
+    if entry.get("backend") == "upstream":
+        return openshell_status(k8s, user, cm, entry, argo_ns, ping or owner_route_available)
     mode = entry_deployment_mode(entry)
-    if mode in KUBERNETES_MODES and container_site(user, entry.get("ownerSubject")):
-        return container_status(k8s, user, entry, argo_ns, domain, ping or owner_route_available, catalog)
     if mode not in PROVISIONABLE_MODES:
         message = f"{mode} workspace lifecycle and readiness are not qualified in this release"
         return {"user": user, "deploymentMode": mode, "phase": "runtime-not-qualified",
@@ -1509,7 +1242,7 @@ def workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping=None):
             "text": "\n".join(lines)}
 
 
-def removal_status(k8s, user, argo_ns, entry=None):
+def removal_status(k8s, user, argo_ns):
     """(gone, what is left) of a workspace being deleted: its Argo CD
     applications and, with pruneOnRemove, namespace saw-<user> (without it
     the namespace and the VM stay on purpose)."""
@@ -1520,18 +1253,66 @@ def removal_status(k8s, user, argo_ns, entry=None):
     ns = k8s.call("GET", f"/api/v1/namespaces/saw-{user}", ok404=True) if prune else None
     if ns is not None:
         left.append(f"namespace saw-{user} ({(ns.get('status') or {}).get('phase', 'Active')})")
-    if entry and entry_deployment_mode(entry) in KUBERNETES_MODES:
-        reg = entry_generation(user, entry)
-        if not reg:
-            raise PortalError("refusing container cleanup without a registration")
-        ui_names=entry.get("uiNamespaces",[f"saw-ui-{reg}"])
-        if any(not re.fullmatch("saw-ui-[a-f0-9]{16}", n) for n in ui_names):
-            raise PortalError("invalid portal UI namespace reference")
-        control = _workspace.control_namespace(user, reg, entry.get("controlNamespace"))
-        for scoped in [control, *ui_names]:
-            if k8s.call("GET", "/api/v1/namespaces/" + scoped, ok404=True) is not None:
-                left.append("namespace " + scoped)
     return not left, ("removed" if not left else "Argo CD is removing " + ", ".join(left))
+
+
+def openshell_status(k8s, user, cm, entry, argo_ns, probe):
+    workspace = f"saw-{user}"
+    registry_uid = cm["metadata"]["uid"]
+    applications = [k8s.call("GET", f"/apis/argoproj.io/v1alpha1/namespaces/{argo_ns}/applications/{name}",
+                             ok404=True) for name in _openshell.names(user)]
+    app_exists = all(app and _openshell.owned(app, user, registry_uid) for app in applications)
+    app_statuses = [(app.get("status") or {}) for app in applications if app]
+    synced = app_exists and all(st.get("sync", {}).get("status") == "Synced" for st in app_statuses)
+    healthy = synced and all(st.get("health", {}).get("status") == "Healthy" for st in app_statuses)
+    failure = app_exists and any(st.get("operationState", {}).get("phase") in ("Failed", "Error")
+                                 or st.get("health", {}).get("status") == "Degraded" for st in app_statuses)
+    runtime_path = f"/api/v1/namespaces/{workspace}/configmaps"
+    runtime = k8s.call("GET", f"{runtime_path}/saw-runtime-status", ok404=True)
+    desired_cm = k8s.call("GET", f"{runtime_path}/saw-workspace-desired", ok404=True)
+    namespace = k8s.call("GET", f"/api/v1/namespaces/{workspace}", ok404=True)
+    try:
+        status = json.loads((runtime or {}).get("data", {}).get("status.json", "{}"))
+        observed = json.loads((desired_cm or {}).get("data", {}).get("workspace.json", "{}"))
+    except ValueError:
+        status, observed = {}, {}
+    desired_meta = (desired_cm or {}).get("metadata", {})
+    runtime_phase = status.get("phase")
+    desired = entry["desiredState"]
+    ack = status.get("stopAcknowledgement" if desired == "Stopped" else "desiredAcknowledgement", {})
+    published = (namespace and _openshell.owned(namespace, user, registry_uid)
+                 and desired_cm and _openshell.owned(desired_cm, user, registry_uid)
+                 and observed == _openshell.desired(entry)
+                 and ack == {"namespaceUID": namespace["metadata"]["uid"], "ownerIssuer": entry["ownerIssuer"],
+                             "ownerSubject": entry["ownerSubject"], "desiredUID": desired_meta["uid"],
+                             "desiredResourceVersion": desired_meta["resourceVersion"]})
+    ready = bool(healthy and not failure and published and runtime_phase == "GenericReady" and desired == "Running")
+    stopped = bool(healthy and not failure and published and runtime_phase == "Stopped" and desired == "Stopped")
+    phases = [True, app_exists, synced, healthy, ready or stopped]
+    complete = sum(phases)
+    phase = "failed" if failure else STAGE_IDS[complete - 1]
+    steps = [{"id": stage, "title": title, "state": "done" if i < complete else
+              ("failed" if failure else "active") if i == complete else "waiting", "detail": detail}
+             for i, ((stage, _), title, detail) in enumerate(zip(STAGES,
+                 ("Workspace requested", "Applications created", "Applications synced",
+                  "OpenShell gateway", "Sandboxes reconciled"),
+                 (workspace, "Three workspace Applications", "Argo CD sync", "Named gateway",
+                  "Stopped" if stopped else "Ready" if ready else "Awaiting runtime")))]
+    message = ("An approved workspace Application could not sync" if failure else
+               "Stopped" if stopped else "Ready" if ready else "Waiting for the workspace")
+    links = []
+    if ready:
+        for app in applications:
+            for source in app.get("spec", {}).get("sources", []):
+                if source.get("path") == "charts/saw-workspace-relay":
+                    values = source["helm"]["valuesObject"]
+                    host = values.get("host", "")
+                    if re.fullmatch(r"[a-z0-9-]+(?:[.][a-z0-9-]+)+", host) and probe("https://" + host):
+                        links.append({"title": values["sandbox"], "url": "https://" + host})
+    return {"user": user, "workspace": workspace, "backend": "upstream",
+            "workspaceVersion": cm["metadata"]["resourceVersion"],
+            "deploymentMode": entry_deployment_mode(entry), "phase": phase, "title": message,
+            "message": message, "ready": ready, "failed": failure, "steps": steps, "links": links, "text": message}
 
 
 def run_status(k8s, ns, name, caller, task=None):
@@ -1628,7 +1409,6 @@ class JwksCache:
 
 PORTAL_NS_LABEL = "saw.redhat.com/portal"
 
-
 def check_applications_are_ours(k8s, user):
     """None of the Applications this user's workspace needs may belong to
     someone else (a name that collides). A Git-declared user's own apps
@@ -1648,6 +1428,38 @@ def check_namespace_is_ours(k8s, user):
     if ns is not None and (ns["metadata"].get("labels") or {}).get(PORTAL_NS_LABEL) != "true":
         raise PortalError(f"namespace saw-{user} exists and is not managed by the portal "
                           "(is the workspace declared in overrides/saw-users.yaml?)")
+
+
+def argo_path(resource):
+    return f"/apis/argoproj.io/v1alpha1/namespaces/{env('ARGO_NAMESPACE')}/{resource}"
+
+
+NAMED_SUBJECT_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def current_owner_subject(user, issuer, *, allow_offboarded=False):
+    realm = env("KEYCLOAK_REALM")
+    url = env("KEYCLOAK_URL").rstrip("/")
+    if issuer != f"{url}/realms/{realm}":
+        raise PortalError("The workspace issuer must match the verified owner directory.")
+    try:
+        client_secret = _Path(env("KEYCLOAK_SECRET_FILE")).read_text().strip()
+        subject = keycloak_user_ids(url, realm, env("KEYCLOAK_CLIENT_ID"), client_secret,
+                                    [user], insecure=False, include_disabled=allow_offboarded).get(user)
+    except (OSError, ValueError, KeyError) as exc:
+        raise PortalError("The current workspace owner could not be verified.") from exc
+    if allow_offboarded and subject is None:
+        return None
+    if not subject or not NAMED_SUBJECT_RE.fullmatch(subject):
+        raise PortalError("The current workspace owner could not be verified.")
+    return subject
+
+
+def advance_restart(entry):
+    generation = entry.get("restartGeneration", 0)
+    if type(generation) is not int or not 0 <= generation < 999_999_999:
+        raise PortalError("The workspace restart generation is out of range.")
+    entry["restartGeneration"] = generation + 1
 
 
 def delete_application(k8s, user, registry_path, marker):
@@ -1735,6 +1547,193 @@ def target_user(action, data, caller):
     return check_user(asked)
 
 
+def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
+    if user.endswith(("-gateway", "-apf")):
+        raise PortalError("The workspace's name ends in a reserved Application suffix.")
+    retained = read_entry(cm)
+    if retained and retained.get("workspaceSource") != "portal":
+        raise PortalError("This workspace belongs to another provisioning path.")
+    meta = (cm or {}).get("metadata", {})
+    if (data.get("workspaceVersion") or "") != meta.get("resourceVersion", ""):
+        raise PortalError("The request does not match the current workspace version.")
+    check_credential_writer(k8s, ns, cm)
+    path = f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}"
+    runtime_action = data.get("runtimeAction")
+    mode = entry_deployment_mode(retained) if retained else request_deployment_mode(data)
+    profile = retained["profiles"][0] if retained else data.get("profile")
+    blueprint = None
+    if action == "create":
+        if cm and is_deleting(cm):
+            raise PortalError("Wait for the workspace deletion to finish.")
+        templates = k8s.call("GET",
+            f"/api/v1/namespaces/{env('WORKSPACE_TEMPLATES_NAMESPACE')}/configmaps/{env('WORKSPACE_TEMPLATES_NAME')}")
+        blueprint = _project_openshell(_openshell.template, mode, profile, templates["data"])
+    issuer = retained["ownerIssuer"] if retained else blueprint["issuer"]
+    if caller != user:
+        pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
+        if current_owner_subject(caller, issuer) != pins.get(caller) or runtime_action:
+            raise PortalError("Use the workspace owner or a verified portal administrator.")
+    subject = current_owner_subject(user, issuer, allow_offboarded=(action == "delete" and caller != user))
+    if retained and subject is not None and retained["ownerSubject"] != subject:
+        raise PortalError("The workspace owner binding has changed.")
+
+    if action == "delete":
+        meta.setdefault("annotations", {})[DELETION_ANNOTATION] = pipeline_run()
+        meta.setdefault("labels", {})[DELETING_LABEL] = "true"
+        k8s.call("PUT", path, cm)
+        return
+
+    if runtime_action:
+        if not cm or runtime_action not in ("start", "stop") or meta.get("annotations", {}).get(CREDENTIAL_WRITER):
+            raise PortalError("Changing state requires a complete workspace and a start or stop request.")
+        retained["desiredState"] = "Running" if runtime_action == "start" else "Stopped"
+        cm["data"]["user.json"] = json.dumps(retained, sort_keys=True)
+        k8s.call("PUT", path, cm)
+        return
+
+    if mode != request_deployment_mode(data) or profile != data.get("profile"):
+        raise PortalError("Delete the workspace before changing its profile or runtime.")
+    _, secrets = parse_request(data, catalog)
+    if (approved_endpoint(catalog[profile], secrets) or "") != blueprint["customInferenceURL"]:
+        raise PortalError("The inference endpoint must match the site configuration.")
+    if not retained:
+        for candidate in (_openshell.names(user) + (f"saw-{user}-secrets", f"portal-ws-{user}")):
+            if k8s.call("GET", argo_path(f"applications/{candidate}"), ok404=True):
+                raise PortalError("An Application already owns this workspace name.")
+        if k8s.call("GET", f"/api/v1/namespaces/saw-{user}", ok404=True):
+            raise PortalError("A namespace already owns this workspace name.")
+    previous = committed_entry(cm)
+    models = public_model_inputs(catalog[profile], secrets)
+    companion = _openshell.companion_values(blueprint)
+    if models.keys() - set(companion["reconciler"].get("modelInputKeys", ())):
+        raise PortalError("The model inputs do not match the workspace profile.")
+    entry = {**registry_entry(user, profile, mode=mode),
+             "backend": "upstream", "workspaceSource": "portal", "ownerIssuer": issuer,
+             "ownerSubject": subject, "desiredState": retained.get("desiredState", "Running"),
+             "pruneOnRemove": True, "modelInputs": models, "restartGeneration": previous.get("restartGeneration", 0),
+             "vaultNames": sorted(set(retained.get("vaultNames", [])) | set(secrets))}
+    if previous and models != previous.get("modelInputs", {}):
+        bindings = companion["reconciler"]["compiler"]["bindings"]
+        previous_models = previous.get("modelInputs", {})
+        changed = {key for key in models.keys() | previous_models.keys()
+                   if models.get(key) != previous_models.get(key)}
+        for workspace, sandbox in enabled_catalog_sandboxes(catalog[profile]):
+            keys = {sandbox.get("modelInput"), *sandbox.get("modelSettingInputs", {}).values()}
+            slot = bindings.get(f"{workspace}/{sandbox['name']}", {})
+            if changed & keys and slot.get("toolGate", {}).get("modelSelector") is not True:
+                raise PortalError("This model change would replace a retained sandbox specification.")
+        advance_restart(entry)
+    marker = reserve_credentials(k8s, ns, f"saw-ws-{user}", cm, entry, user)
+    vault = vault_client()
+    for secret, values in secrets.items():
+        if not current_workspace_marker(k8s, path, marker):
+            raise PortalError("The workspace changed during credential publication.")
+        vault.write_named(f"{vault_prefix(user)}/{secret}", values, marker["metadata"]["uid"])
+    put_configmap(k8s, ns, f"saw-ws-{user}", {"user.json": json.dumps(entry, sort_keys=True)},
+                  {WORKSPACE_LABEL: "true", "openshell.pattern/owner": user},
+                  resource_version=marker["metadata"]["resourceVersion"], deployment_mode=mode)
+
+
+def _project_openshell(function, *args):
+    try:
+        return function(*args)
+    except _openshell.WorkspaceError as exc:
+        raise PortalError(str(exc)) from exc
+
+
+def publish_direct_workspace(k8s, user, path, marker, entry, blueprint):
+    uid = marker["metadata"]["uid"]
+    docs = _openshell.resources(blueprint, user, uid, entry["ownerSubject"], _openshell.desired(entry))
+    _project_openshell(_openshell.publish, k8s, env("ARGO_NAMESPACE"), user, uid, docs,
+                       lambda: current_workspace_marker(k8s, path, marker))
+
+
+def current_workspace_marker(k8s, path, marker):
+    latest = k8s.call("GET", path, ok404=True)
+    return latest and all(latest["metadata"][key] == marker["metadata"][key] for key in ("uid", "resourceVersion"))
+
+
+def reconcile_direct_workspace(k8s, ns, cm):
+    entry = read_entry(cm)
+    if entry.get("workspaceSource") != "portal":
+        return
+    user = check_user(entry["name"])
+    if user.endswith(("-gateway", "-apf")):
+        raise PortalError("The workspace's name ends in a reserved Application suffix.")
+    meta = cm["metadata"]
+    name = f"saw-ws-{user}"
+    if (meta["name"] != name or meta["labels"].get("openshell.pattern/owner") != user or
+            not NAMED_SUBJECT_RE.fullmatch(meta["uid"]) or entry.get("backend") != "upstream" or
+            not NAMED_SUBJECT_RE.fullmatch(entry.get("ownerSubject", ""))):
+        raise PortalError("The OpenShell registry marker has an invalid owner.")
+    path = f"/api/v1/namespaces/{ns}/configmaps/{name}"
+    if is_deleting(cm):
+        issuer = f"{env('KEYCLOAK_URL').rstrip('/')}/realms/{env('KEYCLOAK_REALM')}"
+        if entry["ownerIssuer"] != issuer:
+            raise PortalError("The OpenShell registry's issuer changed.")
+        subject = current_owner_subject(user, issuer, allow_offboarded=True)
+        if subject is not None and subject != entry["ownerSubject"]:
+            raise PortalError("The OpenShell registry's owner changed.")
+        direct_removal(k8s, user, cm, check_current=lambda: current_workspace_marker(k8s, path, cm))
+        return
+    if meta.get("annotations", {}).get(CREDENTIAL_WRITER):
+        return
+    if len(entry["profiles"]) != 1:
+        raise PortalError("The OpenShell registry must identify one profile.")
+    blueprint = _project_openshell(_openshell.template, entry_deployment_mode(entry), entry["profiles"][0])
+    issuer = blueprint["issuer"]
+    if entry["ownerIssuer"] != issuer or current_owner_subject(user, issuer) != entry["ownerSubject"]:
+        raise PortalError("The OpenShell registry's owner changed.")
+    desired = _openshell.desired(entry)
+    if (desired["desiredState"] not in ("Running", "Stopped") or
+            type(desired["restartGeneration"]) is not int or not 0 <= desired["restartGeneration"] <= 999_999_999):
+        raise PortalError("The OpenShell registry's desired state is invalid.")
+    models = desired["modelInputs"]
+    allowed_models = _openshell.companion_values(blueprint)["reconciler"].get("modelInputKeys", ())
+    if not isinstance(models, dict) or models.keys() - set(allowed_models) or any(
+            not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._/-]{1,180}", value) for value in models.values()):
+        raise PortalError("The OpenShell registry has invalid model inputs.")
+    publish_direct_workspace(k8s, user, path, cm, entry, blueprint)
+
+
+def serve_direct_workspaces():
+    ns = env("NAMESPACE")
+    path = f"/api/v1/namespaces/{ns}/configmaps?labelSelector=" + urllib.parse.quote(f"{WORKSPACE_LABEL}=true")
+    while True:
+        k8s = kube()
+        try:
+            items = k8s.call("GET", path).get("items", ())
+            for cm in items:
+                try:
+                    reconcile_direct_workspace(k8s, ns, cm)
+                except (PortalError, KeyError, TypeError, ValueError, OSError):
+                    log(f"Workspace reconciliation is pending for {cm['metadata']['name']}.")
+        except (PortalError, OSError):
+            log("The workspace registry is temporarily unavailable.")
+        time.sleep(POLL_SECONDS)
+
+
+def direct_removal(k8s, user, marker, *, check_current=None):
+    uid = marker["metadata"]["uid"]
+    remaining = []
+    for name in _openshell.names(user):
+        path = argo_path(f"applications/{name}")
+        obj = k8s.call("GET", path, ok404=True)
+        if obj is not None:
+            remaining.append(name)
+            if check_current and check_current():
+                _project_openshell(_openshell.delete, k8s, path, obj, user, uid)
+    if remaining:
+        return False, "Argo CD is removing " + ", ".join(remaining)
+    path = f"/api/v1/namespaces/saw-{user}"
+    obj = k8s.call("GET", path, ok404=True)
+    if obj is not None:
+        if check_current and check_current():
+            _project_openshell(_openshell.delete, k8s, path, obj, user, uid)
+        return False, f"Removing namespace saw-{user}"
+    return True, "Workspace removed"
+
+
 def handle(action, request_name):
     ns = env("NAMESPACE")
     k8s = kube()
@@ -1753,123 +1752,29 @@ def handle(action, request_name):
         check_run_label(k8s, ns, user)
         name = f"saw-ws-{user}"
         cm = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/{name}", ok404=True)
-        deleting = cm is not None and is_deleting(cm)
-        mode = entry_deployment_mode(read_entry(cm)) if cm else None
-        if mode in KUBERNETES_MODES or (action == "create" and data.get("deploymentMode") in KUBERNETES_MODES):
-            check_container_identity(user, container_site(user))
-            if caller != user:
-                pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
-                check_container_identity(caller, {"subject": pins.get(caller)})
+        retained = read_entry(cm)
+        if retained.get("workspaceSource") == "portal" or (
+                not cm and action == "create" and data.get("deploymentMode") in KUBERNETES_MODES
+                and os.environ.get("WORKSPACE_TEMPLATES_NAMESPACE")):
+            direct_workspace(k8s, ns, user, action, data, cm, catalog, caller)
+            write_result(user)
+            k8s.call("DELETE", path, ok404=True)
+            return
         check_credential_writer(k8s, ns, cm)
-        if action == "create" and "runtimeAction" in data:
-            if (cm or {}).get("metadata", {}).get("annotations", {}).get(CREDENTIAL_WRITER):
-                raise PortalError("finish credential publication before changing the runtime state")
-            entry = read_entry(cm)
-            operation = data["runtimeAction"]
-            if (operation not in ("start", "stop") or caller != user or deleting or not cm
-                    or entry_deployment_mode(entry) not in KUBERNETES_MODES or entry.get("lifecycleVersion") != 1
-                    or entry_generation(user, entry) != data.get("registration")
-                    or f"g-{entry.get('intentGeneration')}" != data.get("expectedGeneration")):
-                raise PortalError("lifecycle request does not match the current owner registration and generation")
-            desired = "Running" if operation == "start" else "Stopped"
-            if entry["desiredState"] != desired:
-                entry["desiredState"] = desired
-                entry["intentGeneration"] += 1
-                cm["data"]["user.json"] = json.dumps(entry, sort_keys=True)
-                k8s.call("PUT", f"/api/v1/namespaces/{ns}/configmaps/{name}", cm)
-            log(f"workspace {user} requested {desired}")
-        elif action == "create":
-            if deleting:
-                raise PortalError(f"workspace saw-{user} is being deleted; request it again when "
-                                  "the delete pipeline has finished")
+        if cm and entry_deployment_mode(retained) != "vm":
+            raise PortalError("This workspace predates the OpenShell deployment path.")
+        if action == "create":
+            if cm and is_deleting(cm):
+                raise PortalError(f"Workspace saw-{user} is being deleted. Retry when deletion finishes.")
             mode = request_deployment_mode(data)
-            site = container_site(user) if mode in KUBERNETES_MODES else None
-            profile = None
-            secrets = None
-            if mode in KUBERNETES_MODES:
-                profile, secrets = parse_request(data, catalog)
-                check_workspace_preflight(k8s, user, site, mode, profile, catalog)
-            if cm is not None:
-                assert_mode_unchanged(read_entry(cm), mode)
-            if mode in KUBERNETES_MODES and site:
-                try:
-                    _workspace.validate_runtime_placement(mode, site)
-                except _workspace.WorkspaceError as exc:
-                    raise PortalError(str(exc)) from exc
-                approved = container_profiles(site, catalog)
-                if data.get("profile") not in approved:
-                    raise PortalError("selected profile is not approved for your container workspace; "
-                                      "approved profiles: " + (", ".join(sorted(approved)) or "none") +
-                                      ". Ask the site administrator to enable another profile")
-                if os.environ.get("PRUNE_ON_REMOVE", "true") != "true":
-                    raise PortalError("container provisioning requires foreground cleanup; "
-                                      "the site administrator must enable portal.pruneOnRemove")
-                try:
-                    _preflight.verify_profile_image_access(site, profile, catalog)
-                except _preflight.PreflightError as exc:
-                    raise PortalError("Workspace preflight failed: " + exc.reason) from None
-            elif mode not in PROVISIONABLE_MODES:
-                raise PortalError(f"{mode} workspace provisioning is not available in this release")
-            if profile is None:
-                profile, secrets = parse_request(data, catalog)
-            if mode in KUBERNETES_MODES:
-                if cm and read_entry(cm)["profiles"] != [profile]:
-                    raise PortalError("changing the profile requires a new container registration")
-                endpoint = approved_endpoint(catalog[profile], secrets)
-                if cm and endpoint != read_entry(cm).get("customInferenceURL"):
-                    raise PortalError("changing the endpoint requires a new registration")
-                models = public_model_inputs(catalog[profile], secrets)
-                previous = committed_entry(cm)
-                # A profile whose generic sandbox reads the model fixes it at
-                # registration, even on a site with model lifecycle on.
-                lifecycle = (previous.get("lifecycleVersion") == 1 if previous else
-                             container_site(user).get("modelLifecycle") is True
-                             and _workspace.model_lifecycle_supported(catalog[profile]))
-                try:
-                    _workspace.validate_model_audit(site, lifecycle, catalog[profile])
-                except _workspace.WorkspaceError as exc:
-                    raise PortalError(str(exc)) from exc
-                if previous and not lifecycle and previous.get("modelInputs", {}) != models:
-                    raise PortalError("changing model selection requires a new container registration")
+            if mode != "vm" or "runtimeAction" in data:
+                raise PortalError("The requested deployment is unavailable.")
+            profile, secrets = parse_request(data, catalog)
             check_namespace_is_ours(k8s, user)
             check_applications_are_ours(k8s, user)
-            # An update keeps the entry's keys where they are; a new
-            # registration gets its own generation (see vault_prefix).
-            generation = entry_generation(user, read_entry(cm)) if cm else new_generation()
+            generation = entry_generation(user, retained) if cm else new_generation()
             prefix = vault_prefix(user, generation)
             entry = registry_entry(user, profile, generation, mode)
-            if mode in KUBERNETES_MODES:
-                control = previous.get("controlNamespace")
-                if not cm and user not in json.loads(os.environ.get("SAW_PINNED_WORKSPACES", "[]")):
-                    control = _workspace.owner_control_namespace(user)
-                    if k8s.call("GET", f"/apis/argoproj.io/v1alpha1/namespaces/{env('ARGO_NAMESPACE')}/applications/portal-ws-{user}",
-                                ok404=True) is not None:
-                        raise PortalError(f"workspace Application portal-ws-{user} must be removed before registration")
-                    for namespace in (f"saw-{user}", control):
-                        if k8s.call("GET", f"/api/v1/namespaces/{namespace}", ok404=True) is not None:
-                            raise PortalError(f"workspace namespace {namespace} must be removed before registration")
-                if control is not None:
-                    entry["controlNamespace"] = _workspace.control_namespace(user, generation, control)
-                if lifecycle:
-                    entry["lifecycleVersion"] = 1
-                    entry["initialModelInputs"] = previous.get("initialModelInputs", models)
-                    entry["desiredState"] = previous.get("desiredState", "Running")
-                    changed = bool(previous and previous.get("modelInputs", {}) != models)
-                    entry["restartGeneration"] = (previous["intentGeneration"] + 1 if changed
-                                                  else previous.get("restartGeneration", 0))
-                if endpoint:
-                    entry["customInferenceURL"] = endpoint
-                if "dedicatedEndpointSecrets" in catalog[profile]:
-                    entry["webSearch"] = {"enabled": False}
-                if models:
-                    entry["modelInputs"] = models
-                if "approvedProfiles" in site.get("automaticEnrollment",{}) or auto_approved(site):
-                    # Pinned split-layout charts may still own these namespaces.
-                    slots = sandbox_targets(user, generation, catalog[profile])
-                    legacy_names = previous.get("uiNamespaces", [f"saw-ui-{generation}"] if previous else [])
-                    candidates = {f"saw-ui-{slot['relayID']}" for slot in slots.values() if slot["ui"]}
-                    entry["uiNamespaces"] = sorted(candidates.union(legacy_names))
-                entry["intentGeneration"] = previous.get("intentGeneration", 0) + 1
             cm = reserve_credentials(k8s, ns, name, cm, entry, user)
             vault = vault_client()
             for secret, values in secrets.items():
@@ -1877,9 +1782,8 @@ def handle(action, request_name):
                 log(f"Vault: {prefix}/{secret} ({', '.join(sorted(values))})")
             put_configmap(k8s, ns, name, {"user.json": json.dumps(entry, sort_keys=True)},
                           {WORKSPACE_LABEL: "true", "openshell.pattern/owner": user},
-                          resource_version=cm["metadata"].get("resourceVersion") if cm else None,
-                          deployment_mode=mode)
-            log(f"workspace saw-{user} registered with profile {profile}; Argo CD builds it next")
+                          resource_version=cm["metadata"]["resourceVersion"], deployment_mode=mode)
+            log(f"Workspace saw-{user} will be built by Argo CD.")
         else:
             argo_app = f"/apis/argoproj.io/v1alpha1/namespaces/{env('ARGO_NAMESPACE')}/applications/portal-ws-{user}"
             if cm is None and k8s.call("GET", argo_app, ok404=True) is None:
@@ -1950,15 +1854,33 @@ def finish_delete(user):
         return
     run = pipeline_run()
     owner = (cm["metadata"].get("annotations") or {}).get(DELETION_ANNOTATION)
+    entry = read_entry(cm)
     if not is_deleting(cm) or (owner is not None and owner != run):
         raise PortalError(f"{name} is not this run's deletion any more "
                           f"({'re-created' if not is_deleting(cm) else 'taken over by ' + owner}); "
                           "its entry and keys are left alone")
-    entry = read_entry(cm)
-    if entry.get("controlNamespace"):
-        gone, detail = removal_status(k8s, user, env("ARGO_NAMESPACE"), entry)
+    if entry.get("workspaceSource") == "portal":
+        if owner != run:
+            raise PortalError("Another request holds this workspace deletion.")
+        check_credential_writer(k8s, ns, cm)
+        gone, detail = direct_removal(k8s, user, cm)
         if not gone:
             raise PortalError(detail)
+        path = f"/api/v1/namespaces/{ns}/configmaps/{name}"
+        preconditions = {key: cm["metadata"][key] for key in ("uid", "resourceVersion")}
+        if entry.get("vaultPrefix") != entry_vault_prefix(user):
+            raise PortalError("The Vault cleanup paths do not match the workspace.")
+        names = entry.get("vaultNames", ())
+        profile = catalog[entry["profiles"][0]]
+        approved = profile.get("dedicatedEndpointSecrets", profile.get("secrets", {}))
+        if any(secret not in approved or not NAME_RE.fullmatch(secret) for secret in names):
+            raise PortalError("The Vault cleanup paths do not match the workspace profile.")
+        if names and os.environ.get("DELETE_VAULT_SECRETS", "true") == "true":
+            destroy_openshell_vault_versions(k8s, user, path, cm, preconditions, names)
+        k8s.call("DELETE", path, {"apiVersion": "v1", "kind": "DeleteOptions",
+                                  "preconditions": preconditions}, ok404=True)
+        write_result(user)
+        return
     prefix = vault_prefix(user, entry_generation(user, entry))
     if os.environ.get("DELETE_VAULT_SECRETS", "true") == "true":
         vault = vault_client()
@@ -1979,6 +1901,23 @@ def finish_delete(user):
     write_result(user)
 
 
+def destroy_openshell_vault_versions(k8s, user, path, marker, preconditions, names):
+    registry_uid = marker["metadata"]["uid"]
+
+    def registry_is_current():
+        current = k8s.call("GET", path, ok404=True)
+        return current and all(current["metadata"][key] == value for key, value in preconditions.items())
+
+    vault = vault_client()
+    for secret in sorted(set(names)):
+        key = f"{vault_prefix(user)}/{secret}"
+        try:
+            receipt = vault.destroy_named(key, registry_uid, registry_is_current)
+        except HttpError as exc:
+            raise PortalError(f"Vault cleanup for {key} returned HTTP {exc.code}; retry the deletion.") from None
+        log(f"Vault cleanup {key}: {json.dumps(receipt, sort_keys=True)}")
+
+
 def wait_stage(stage, user, timeout, sleep=time.sleep, clock=time.monotonic, ping=None):
     """A create pipeline task: wait until the workspace reaches `stage`
     (or, for "gone", until Argo CD has removed it), logging each change.
@@ -1995,7 +1934,13 @@ def wait_stage(stage, user, timeout, sleep=time.sleep, clock=time.monotonic, pin
         budget = timeout
         if stage == "gone":
             marker = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}", ok404=True)
-            done, detail = removal_status(k8s, user, argo_ns, read_entry(marker))
+            entry = read_entry(marker)
+            if entry.get("workspaceSource") == "portal":
+                if marker["metadata"].get("annotations", {}).get(DELETION_ANNOTATION) != pipeline_run():
+                    raise PortalError("Another request holds this workspace deletion.")
+                done, detail = direct_removal(k8s, user, marker)
+            else:
+                done, detail = removal_status(k8s, user, argo_ns)
             failed = False
         else:
             st = workspace_status(k8s, user, catalog, ns, argo_ns, domain, ping)
@@ -2043,31 +1988,14 @@ def cleanup(max_age=REQUEST_MAX_AGE):
 
 
 def generator_params(workspaces, defaults, read=None, catalog=None, previous=None):
-    """Adapt authenticated registry entries to the common workspace projector."""
+    """Render a saw-users ApplicationSet entry for each VM workspace."""
     out = []
     for entry in workspaces:
-        ws = {**entry, "values": {**entry.get("values", {}),
-                                  "deployment": {"mode": entry_deployment_mode(entry)}}}
-        site = (container_site(ws["name"], ws.get("ownerSubject"))
-                if entry_deployment_mode(ws) in KUBERNETES_MODES else {})
-        if site:
-            if not ws.get("ownerSubject") or ws["ownerSubject"] != site["subject"]:
-                continue
-            reg = entry_generation(ws["name"], ws)
-            ws.update(registration=reg, installationID=installation_id(ws["name"], reg))
-        def observed(path):
-            try:
-                return read(path)
-            except HttpError as exc:
-                if exc.code == 403:  # named reader grant is not installed yet
-                    return {}
-                raise
-        try:
-            values = _workspace.project_workspace(ws, defaults, site, catalog or {},
-                                                  observed if read else None, previous)
-        except _workspace.WorkspaceError as exc:
-            raise PortalError(str(exc)) from exc
-        out.append({"name": ws["name"], "revision": values.get("global", {}).get("targetRevision", ""),
+        if entry_deployment_mode(entry) != "vm":
+            continue
+        user = {**entry, "values": {**entry.get("values", {}), "deployment": {"mode": "vm"}}}
+        values = {**defaults, "users": [user]}
+        out.append({"name": user["name"], "revision": values.get("global", {}).get("targetRevision", ""),
                     "values": json.dumps(values, sort_keys=True)})
     return out
 
@@ -2175,6 +2103,7 @@ def serve():
         def _status(self, url):
             """GET /status/run/<pipelinerun>[?wait=S][&assert=1]
             GET /status/workspace[?for=<stage>&wait=S][&assert=ready][&user=<u>, admins]
+            GET /status/workspace?reference=1&retirement=1&workspace=saw-<u> (admins)
 
             For the caller named by the Backstage token in X-Saw-Token. wait
             holds the answer until the run ends / the stage is reached / it
@@ -2209,15 +2138,50 @@ def serve():
 
                     def reached(st):
                         return st["phase"] in STAGE_IDS and STAGE_IDS.index(st["phase"]) >= target
-                    who = arg("user") or caller
+                    try:
+                        who = workspace_user(arg("workspace")) if arg("workspace") else arg("user") or caller
+                    except PortalError as exc:
+                        return self._send(400, {"error": str(exc)})
+                    reference = bool(arg("reference"))
+                    retirement = reference and arg("retirement") == "1"
+                    if retirement and caller not in admins():
+                        return self._send(403, {"error": "Workspace retirement lookup requires an administrator"})
                     if who != caller and caller not in admins():
                         return self._send(403, {"error": f"{caller} may only see their own workspace"})
                     try:
                         who = check_user(who)
                     except PortalError as exc:
                         return self._send(400, {"error": str(exc)})
-                    body = wait_for(lambda: workspace_status(k8s, who, catalog, ns, argo_ns, domain),
-                                    lambda st: st["failed"] or reached(st), wait)
+                    marker = k8s.call("GET", f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{who}", ok404=True)
+                    entry = read_entry(marker)
+                    named = entry.get("backend") == "upstream"
+                    if named and retirement:
+                        try:
+                            issuer = entry["ownerIssuer"]
+                            pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
+                            if current_owner_subject(caller, issuer) != pins.get(caller):
+                                raise PortalError("The workspace administrator binding has changed.")
+                        except HttpError:
+                            raise
+                        except PortalError as exc:
+                            return self._send(403, {"error": str(exc)})
+                    elif named:
+                        issuer = entry["ownerIssuer"]
+                        if current_owner_subject(who, issuer) != entry["ownerSubject"]:
+                            return self._send(403, {"error": "The workspace owner binding has changed"})
+                        if caller != who:
+                            pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
+                            if current_owner_subject(caller, issuer) != pins.get(caller):
+                                return self._send(403, {"error": "The workspace administrator binding has changed"})
+                    if reference:
+                        version = marker["metadata"]["resourceVersion"] if named else ""
+                        return self._send(200, {"workspaceVersion": version})
+                    if wait > 0:
+                        body = wait_for(lambda: workspace_status(k8s, who, catalog, ns, argo_ns, domain),
+                                        lambda st: st["failed"] or reached(st), wait)
+                    else:
+                        # Return the version and registration from the marker whose owner was just checked.
+                        body = workspace_status(k8s, who, catalog, ns, argo_ns, domain, registry=marker)
                     bad = bool(arg("assert")) and (body["failed"] or not reached(body))
                     if bad:
                         body["error"] = (body["message"] if body["failed"] else
@@ -2237,11 +2201,7 @@ def serve():
             if self.headers.get("Authorization", "") != f"Bearer {token}":
                 return self._send(403, {"error": "forbidden"})
             try:
-                params = generator_params(owner_subjects.fill(list_workspaces(kube(), ns)), defaults,
-                                          lambda path:kube().call("GET",path,ok404=True),catalog,
-                                          lambda owner: _workspace.previous_child(kube().call("GET",
-                                              f"/apis/argoproj.io/v1alpha1/namespaces/{argo_ns}/applications/portal-ws-{owner['name']}",
-                                              ok404=True), "saw-portal-workspaces", owner))
+                params = generator_params(owner_subjects.fill(list_workspaces(kube(), ns)), defaults)
             except PortalError as exc:
                 log(f"ERROR: {exc}")
                 return self._send(500, {"error": str(exc)})
@@ -2262,6 +2222,8 @@ def main(argv):
     try:
         if argv[:1] == ["serve"]:
             serve()
+        elif argv[:1] == ["serve-direct-workspaces"]:
+            serve_direct_workspaces()
         elif argv[:1] == ["cleanup"]:
             cleanup()
         elif len(argv) == 2 and argv[0] in ("create", "delete"):

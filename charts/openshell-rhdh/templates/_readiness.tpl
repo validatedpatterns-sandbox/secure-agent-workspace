@@ -2,6 +2,22 @@
 {{- define "openshell-rhdh.minutesDuration" -}}
 {{- if ge (int .) 60 -}}{{ printf "%dh%dm0s" (div (int .) 60) (mod (int .) 60) }}{{- else -}}{{ printf "%dm0s" (int .) }}{{- end -}}
 {{- end -}}
+{{/* A two-relay workspace can take 20 one-minute worker passes before API or reconciliation delays. */}}
+{{- define "openshell-rhdh.workspaceRemovalBudget" -}}
+{{- $minutes := ternary 40 20 (eq (include "openshell-rhdh.directWorkspaces" .) "true") -}}
+{{- dict "waitSeconds" (printf "%d" (mul $minutes 60)) "taskMinutes" (add $minutes 2) | toJson -}}
+{{- end -}}
+{{- define "openshell-rhdh.deleteTemplate" -}}
+{{- $template := .root.Files.Get .path | fromYaml -}}
+{{- include "openshell-rhdh.workspaceVersionStep" (dict "root" .root "template" $template) -}}
+{{- $budget := include "openshell-rhdh.workspaceRemovalBudget" .root | fromJson -}}
+{{- range $step := $template.spec.steps -}}
+{{- if eq $step.id "task-argo-cd-removes" -}}
+{{- $_ := set $step "each" (untilStep 1 (int (add (mul $budget.taskMinutes 3) 1)) 1) -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $template | replace "__PROVISIONER_SA__" .root.Values.portal.provisionerServiceAccount -}}
+{{- end -}}
 {{/* Keep the UI's bounded status polling aligned with the Tekton wait. */}}
 {{- define "openshell-rhdh.readinessTemplate" -}}
 {{- $template := .template -}}

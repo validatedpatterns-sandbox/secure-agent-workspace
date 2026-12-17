@@ -4,10 +4,12 @@ on:
   pull_request:
     paths:
       - .github/workflows/build-apf.yml
+      - scripts/apf-operator-context.patch
   push:
     branches: [main]
     paths:
       - .github/workflows/build-apf.yml
+      - scripts/apf-operator-context.patch
   workflow_dispatch:
     inputs:
       verify_only:
@@ -24,6 +26,7 @@ concurrency:
 env:
   APF_UPSTREAM: NVIDIA/agent-policy-fabric
   APF_SHA: 5bc7544054b2f23c9fce9c477b2f2bef4d61a18f
+  APF_GATEWAY_PATCH_DIGEST: 52e8482010ed307f9e4b310714ef54c8b1691146947c43d7cd8900141696d835
   APF_CHART_VERSION: '0.6.0'
   APF_RUST_BUILDER: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
   APF_REGISTRY: ghcr.io/validatedpatterns-sandbox
@@ -47,9 +50,42 @@ jobs:
           ref: ${{ env.APF_SHA }}
           persist-credentials: false
 
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: matrix.image == 'apf-policy-gateway'
+        with:
+          path: saw-build-support
+          sparse-checkout: scripts/apf-operator-context.patch
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Carry authenticated OpenShell operator context
+        if: matrix.image == 'apf-policy-gateway'
+        run: |
+          set -euo pipefail
+          patch=saw-build-support/scripts/apf-operator-context.patch
+          printf '%s  %s\n' "$APF_GATEWAY_PATCH_DIGEST" "$patch" | sha256sum --check
+          git apply --check "$patch"
+          git apply "$patch"
+          mv saw-build-support "$RUNNER_TEMP/saw-build-support"
+
+      - name: Resolve the platform image reference
+        id: image
+        env:
+          IMAGE: ${{ matrix.image }}
+          ARCH: ${{ matrix.platform.arch }}
+        run: |
+          set -euo pipefail
+          ref="$APF_REGISTRY/$IMAGE"
+          if [[ "$IMAGE" == apf-policy-gateway ]]; then
+            ref="$ref:sha-$APF_SHA-saw-$APF_GATEWAY_PATCH_DIGEST-$ARCH"
+          fi
+          printf 'ref=%s\n' "$ref" >> "$GITHUB_OUTPUT"
+
       - name: Match the Rust builder to the lockfile
         env:
           DOCKERFILE: deploy/docker/${{ matrix.image }}/Dockerfile
+          IMAGE: ${{ matrix.image }}
+          ARCH: ${{ matrix.platform.arch }}
         run: |
           set -euo pipefail
           # The pinned source uses Rust 1.88 here. Its locked yaml-sigil
@@ -58,6 +94,9 @@ jobs:
           grep -Fq 'cargo build --release' "$DOCKERFILE"
           sed -i -e "s|^FROM rust:1.88-bookworm AS build$|FROM $APF_RUST_BUILDER AS build|" \
             -e 's/cargo build --release/cargo build --locked --release/' "$DOCKERFILE"
+          if [[ "$IMAGE" == apf-policy-gateway && "$ARCH" == amd64 ]]; then
+            sed -i 's/cargo build --locked --release/cargo test --locked --release -p apf-openshell-interceptor gateway_operator_roles \&\& cargo build --locked --release/' "$DOCKERFILE"
+          fi
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -68,7 +107,7 @@ jobs:
           file: deploy/docker/${{ matrix.image }}/Dockerfile
           target: runtime
           platforms: linux/${{ matrix.platform.arch }}
-          tags: ${{ env.APF_REGISTRY }}/${{ matrix.image }}
+          tags: ${{ steps.image.outputs.ref }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.APF_SHA }}
@@ -80,7 +119,7 @@ jobs:
 
       - name: Check runtime and license files
         env:
-          IMAGE: ${{ env.APF_REGISTRY }}/${{ matrix.image }}
+          IMAGE: ${{ steps.image.outputs.ref }}
         run: |
           set -euo pipefail
           docker run --rm "$IMAGE" --help
@@ -107,7 +146,7 @@ jobs:
           file: deploy/docker/${{ matrix.image }}/Dockerfile
           target: runtime
           platforms: linux/${{ matrix.platform.arch }}
-          tags: ${{ env.APF_REGISTRY }}/${{ matrix.image }}
+          tags: ${{ steps.image.outputs.ref }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.APF_SHA }}
@@ -227,11 +266,15 @@ jobs:
           : > "$refs"
           for image in apf-policy-gateway apf-policy-service; do
             repo="$APF_REGISTRY/$image"
+            tag="sha-$APF_SHA"
+            if [[ "$image" == apf-policy-gateway ]]; then
+              tag="$tag-saw-$APF_GATEWAY_PATCH_DIGEST"
+            fi
             amd64=$(<"artifacts/apf-digest-$image-amd64/digest")
             arm64=$(<"artifacts/apf-digest-$image-arm64/digest")
             metadata="$RUNNER_TEMP/$image-metadata.json"
             docker buildx imagetools create --metadata-file "$metadata" \
-              --tag "$repo:sha-$APF_SHA" "$repo@$amd64" "$repo@$arm64"
+              --tag "$repo:$tag" "$repo@$amd64" "$repo@$arm64"
             digest=$(jq -er '."containerimage.descriptor".digest' "$metadata")
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
             printf '%s@%s\n' "$repo" "$digest" >> "$refs"
@@ -273,7 +316,7 @@ jobs:
           export HELM_REGISTRY_CONFIG="$DOCKER_CONFIG/config.json"
           printf '{"auths":{}}\n' > "$HELM_REGISTRY_CONFIG"
           version="$APF_CHART_VERSION-saw.$APF_SHA"
-          for tag in "$APF_REGISTRY/apf-policy-gateway:sha-$APF_SHA" \
+          for tag in "$APF_REGISTRY/apf-policy-gateway:sha-$APF_SHA-saw-$APF_GATEWAY_PATCH_DIGEST" \
                      "$APF_REGISTRY/apf-policy-service:sha-$APF_SHA" \
                      "$APF_REGISTRY/charts/apf:$version"; do
             digest=$(oras resolve "$tag")

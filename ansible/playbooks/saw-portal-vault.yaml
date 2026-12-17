@@ -62,6 +62,9 @@
             path "{{ kv_mount }}/metadata/{{ prefix_base }}/saw-*" {
               capabilities = ["read", "list", "delete"]
             }
+            path "{{ kv_mount }}/destroy/{{ prefix_base }}/saw-*" {
+              capabilities = ["update"]
+            }
         status_code: [200, 204]
         validate_certs: true
         ca_path: "{{ vault_ca }}"

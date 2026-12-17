@@ -151,37 +151,90 @@ class Kubernetes:
         return request(self.url + path, method, body, token, ctx=self.ctx)
 
 
-def subject_for(kc, owner):
-    users = kc("/users?exact=true&username=" + urllib.parse.quote(owner)) or []
+def subject_for(kc, owner, *, identify_disabled=False):
+    users = kc("/users?exact=true&username=" + urllib.parse.quote(owner))
+    if not isinstance(users, list) or any(not isinstance(user, dict) for user in users):
+        raise ValueError("invalid Keycloak user lookup response")
     if len(users) != 1:
         return "", "unknown" if not users else "ambiguous"
     user = users[0]
     if user.get("username") != owner:
         return "", "mismatch"
-    if user.get("enabled") is not True:
-        return "", "disabled"
+    status = "resolved" if user.get("enabled") is True else "disabled"
+    if status == "disabled" and not identify_disabled:
+        return "", status
     subject = user.get("id")
     if not isinstance(subject, str) or not SUBJECT_RE.fullmatch(subject):
         return "", "invalid-subject"
-    return subject, "resolved"
+    return subject, status
 
 
-def reconcile(kube, kc):
+def named_binding(current, namespace_meta, lookup, issuer):
+    metadata = current["metadata"]
+    annotations = metadata.get("annotations") or {}
+    expected_issuer = annotations.get("saw.redhat.com/owner-issuer")
+    previous = current.get("data") or {}
+    namespace_uid = namespace_meta["uid"]
+    explicit = annotations.get("saw.redhat.com/verified-external-subject")
+    expected_subject = annotations.get("saw.redhat.com/expected-owner-subject")
+    data = None
+    if not expected_issuer or (previous and (previous.get("issuer") != expected_issuer
+                                            or previous.get("namespaceUID") != namespace_uid)):
+        status = "binding-mismatch"
+    elif explicit:
+        subject, status = explicit, "resolved"
+    elif not issuer:
+        status = "lookup-error"
+    elif issuer != expected_issuer:
+        status = "binding-mismatch"
+    else:
+        try:
+            subject, status = lookup(namespace_meta["name"].removeprefix("saw-"))
+        except (OSError, KeyError, ValueError):
+            status = "lookup-error"
+    if status in {"resolved", "disabled"}:
+        if (not isinstance(subject, str) or not SUBJECT_RE.fullmatch(subject)
+                or (expected_subject and subject != expected_subject)
+                or (previous and subject != previous.get("subject"))):
+            status = "subject-mismatch"
+        elif status == "resolved":
+            data = {"issuer": expected_issuer, "subject": subject, "namespaceUID": namespace_uid}
+    patch = {}
+    if data is not None and data != previous:
+        patch["data"] = data
+    if patch or annotations.get("saw.redhat.com/owner-resolution") != status:
+        patch["metadata"] = {"resourceVersion": metadata["resourceVersion"],
+                             "annotations": {"saw.redhat.com/owner-resolution": status}}
+    return patch
+
+
+def reconcile(kube, kc, issuer=None):
     selected = os.environ.get("NAMESPACE_SELECTOR", "openshell.pattern/saw=true")
     key, separator, value = selected.partition("=")
     if not separator or not key or not value:
         raise ValueError("NAMESPACE_SELECTOR must be key=value")
     selector = urllib.parse.quote(selected)
     namespaces = kube.call(f"/api/v1/namespaces?labelSelector={selector}").get("items", [])
+    selector = urllib.parse.quote("saw.redhat.com/workspace-backend=upstream")
+    named = kube.call(f"/api/v1/namespaces?labelSelector={selector}").get("items", [])
+    by_name = {ns["metadata"]["name"]: ns for ns in namespaces}
+    by_name.update({ns["metadata"]["name"]: ns for ns in named
+                    if ns["metadata"].get("labels", {}).get("saw.redhat.com/workspace-backend") == "upstream"})
+    namespaces = by_name.values()
     for namespace in namespaces:
         meta = namespace.get("metadata") or {}
         name = meta.get("name", "")
         owner = (meta.get("labels") or {}).get("openshell.pattern/owner", "")
-        if not USER_RE.fullmatch(owner) or name != f"saw-{owner}":
+        if not USER_RE.fullmatch(owner) or name != f"saw-{owner}" or meta.get("deletionTimestamp"):
             continue
         path = f"/api/v1/namespaces/{name}/configmaps/saw-owner-subject"
         try:
             current = kube.call(path)
+            if meta["labels"].get("saw.redhat.com/workspace-backend") == "upstream":
+                patch = named_binding(current, meta, lambda user: subject_for(kc, user, identify_disabled=True), issuer)
+                if patch:
+                    kube.call(path, "PATCH", patch)
+                continue
             old = (current.get("data") or {}).get("subject", "")
             old_status = (current.get("metadata", {}).get("annotations") or {}).get(
                 "saw.redhat.com/owner-resolution", "")
@@ -217,7 +270,7 @@ def run():
                                                  "client_id": client_id, "client_secret": secret}, ctx)
             def lookup(path):
                 return kc_call(url, realm, token, path, ctx=ctx)
-            reconcile(kube, lookup)
+            reconcile(kube, lookup, f"{url}/realms/{realm}")
         except (ApiError, OSError, KeyError, ValueError) as exc:
             print(f"[owner-resolver] sync pending ({type(exc).__name__})", flush=True)
             def unavailable(_path):

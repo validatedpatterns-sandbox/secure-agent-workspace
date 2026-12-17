@@ -2,7 +2,7 @@
 # Let the self-service portal's pipeline write users' keys to Vault.
 #
 # Creates (idempotently) the Vault policy saw-portal-writer, which may write
-# and delete only <kv>/data/<base>/saw-* and <kv>/metadata/<base>/saw-*, and
+# and clean up only <kv>/{data,metadata,destroy}/<base>/saw-*, and
 # the Kubernetes auth role saw-portal-writer bound to the portal's
 # provisioner service account. Uses the pattern's Vault root token (secret
 # vaultkeys in namespace imperative), passed to the Vault pod on stdin, not
@@ -34,6 +34,9 @@ path "${KV_MOUNT}/data/${PREFIX_BASE}/saw-*" {
 }
 path "${KV_MOUNT}/metadata/${PREFIX_BASE}/saw-*" {
   capabilities = ["read", "list", "delete"]
+}
+path "${KV_MOUNT}/destroy/${PREFIX_BASE}/saw-*" {
+  capabilities = ["update"]
 }
 POLICY
 vault write auth/${AUTH_MOUNT}/role/${ROLE} \

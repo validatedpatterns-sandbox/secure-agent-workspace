@@ -1,0 +1,67 @@
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $script := .Files.Get "files/bootstrap.py" -}}
+{{- $scriptName := printf "%s-bootstrap-%s" $gateway (sha256sum $script | trunc 10) -}}
+{{- if not (regexMatch "^.+@sha256:[0-9a-f]{64}$" .Values.bootstrapImage) }}{{ fail "bootstrap image must be digest-pinned" }}{{ end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $scriptName }}
+  namespace: {{ .Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-4"}
+immutable: true
+data:
+  bootstrap.py: |
+{{ $script | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $gateway }}-bootstrap
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  activeDeadlineSeconds: 300
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        saw.redhat.com/kubernetes-api: allow
+        app.kubernetes.io/component: workspace-identity-bootstrap
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $gateway }}-bootstrap
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: bootstrap
+          image: {{ .Values.bootstrapImage | quote }}
+          command: [python3, /bootstrap/bootstrap.py]
+          args: [{{ .Release.Namespace }}, {{ $gateway }}]
+          env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 30m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: script, mountPath: /bootstrap, readOnly: true}
+            - {name: issued-ca, mountPath: /ca, readOnly: true}
+            - {name: api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+        - name: script
+          configMap: {name: {{ $scriptName }}}
+        - name: issued-ca
+          secret:
+            secretName: {{ $gateway }}-server-tls
+            items: [{key: ca.crt, path: ca.crt}]
+        - name: api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}

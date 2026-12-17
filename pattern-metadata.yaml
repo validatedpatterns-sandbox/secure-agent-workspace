@@ -12,7 +12,7 @@ docs_url: https://validatedpatterns.io/patterns/secure-agent-workspace
 ci_url: https://validatedpatterns.io/ci/?pattern=secure-agent-workspace
 # logo: https://validatedpatterns.io/images/logos/multicloud-gitops.png
 # can be sandbox, tested or maintained
-tier: sandbox
+tier: tested
 owners: dminnear-rh, sauagarwa
 requirements:
   hub: # Main cluster

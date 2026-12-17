@@ -132,7 +132,7 @@ enters the VM, so VM root and the agent cannot read it.
    (`providers.yaml`, and the sandbox's `providers` list):
 
    ```yaml
-   - name: notebook
+   - name: openclaw
      providers: [nvidia, brave]
      harnessRef: {name: my-bundle}
    ```

@@ -3,7 +3,7 @@ kind: Sandboxes
 metadata: {}
 spec:
   sandboxes:
-    - name: notebook
+    - name: openclaw
       type: openclaw
       enabled: true
       # OpenClaw 2026.11.8 on the AIPCC runtime, prepared for OpenShift UIDs.
@@ -34,7 +34,7 @@ spec:
             name: inference
             key: model
           default: nvidia/nemotron-3.5-lightning-30b-a3b
-          title: Model (notebook)
+          title: Model (openclaw)
         # Additional chat choices; read only when the provider is enabled and attached.
         models:
           openai:
@@ -42,13 +42,13 @@ spec:
               name: inference-openai
               key: model
             default: gpt-6-luna
-            title: OpenAI model (notebook)
+            title: OpenAI model (openclaw)
           anthropic:
             secretKeyRef:
               name: inference-anthropic
               key: model
             default: claude-sonnet-4-6
-            title: Anthropic model (notebook)
+            title: Anthropic model (openclaw)
       # ui.route: publish the agent's web UI (OpenClaw control UI, port
       # 18789) on its own route, <user>-<workspace>-<sandbox>-ui, behind an
       # oauth2-proxy that signs in with Keycloak and admits only the
@@ -56,7 +56,7 @@ spec:
       # sandbox. Changing which sandboxes have a route restarts the VM.
       ui:
         route: true
-    - name: cuda-sandbox
+    - name: nemoclaw
       type: nemoclaw
       enabled: false
       agent: openclaw

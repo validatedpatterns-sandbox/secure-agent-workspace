@@ -3,7 +3,7 @@ kind: Sandboxes
 metadata: {}
 spec:
   sandboxes:
-    - name: notebook
+    - name: openclaw
       type: openclaw
       enabled: true
       # OpenClaw 2026.11.8 on the AIPCC runtime, prepared for OpenShift UIDs.

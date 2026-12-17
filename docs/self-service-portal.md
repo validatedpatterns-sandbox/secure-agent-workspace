@@ -395,13 +395,13 @@ A sandbox in a SAW-BOM `sandbox.yaml` can publish its agent's web UI (the
 OpenClaw control UI, also in NemoClaw sandboxes):
 
 ```yaml
-- name: notebook
+- name: openclaw
   type: openclaw
   ui:
     route: true
 ```
 
-The `data-science` profile does this for the default workspace's `notebook`.
+The `data-science` profile does this for the default workspace's `openclaw`.
 It works for every workspace, from the portal or from `overrides/saw-users.yaml`:
 
 - `saw-users` numbers the user's UI sandboxes (sorted by

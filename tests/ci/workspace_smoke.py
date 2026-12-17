@@ -256,7 +256,7 @@ class WorkspaceSmoke:
         self.login(user)
         # VP/Jenkins uses WORKSPACE for its checkout path, not an OpenShell name.
         self.run(["scripts/e2e-workspace.sh", "--mode", "vm", "--user", user,
-                  "--workspace", "default", "--sandbox", "notebook"], timeout=300)
+                  "--workspace", "default", "--sandbox", "openclaw"], timeout=300)
 
     def cleanup(self):
         failures = []

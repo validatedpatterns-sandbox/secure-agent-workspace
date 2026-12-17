@@ -68,7 +68,7 @@ Use it for interactive agent conversations from your terminal.
 +
 [source,bash]
 ----
-SANDBOX_NAME=notebook make saw-tui
+SANDBOX_NAME=openclaw make saw-tui
 ----
 +
 The TUI opens in your terminal and connects to the OpenClaw gateway inside the sandbox.
@@ -77,7 +77,7 @@ The TUI opens in your terminal and connects to the OpenClaw gateway inside the s
 +
 [source,bash]
 ----
-SANDBOX_NAME=cuda-sandbox WORKSPACE=cuda-dev make saw-tui
+SANDBOX_NAME=nemoclaw WORKSPACE=cuda-dev make saw-tui
 ----
 
 [NOTE]
@@ -100,7 +100,7 @@ Set `GUI_PORT` to a free port in that case.
 +
 [source,bash]
 ----
-SANDBOX_NAME=notebook GUI_PORT=18790 make saw-gui
+SANDBOX_NAME=openclaw GUI_PORT=18790 make saw-gui
 ----
 +
 The target opens the UI in your browser.
@@ -126,14 +126,14 @@ Use `exec` instead.
 +
 [source,bash]
 ----
-openshell sandbox exec -n notebook -- sh
+openshell sandbox exec -n openclaw -- sh
 ----
 
 . For a sandbox in a non-default workspace, add the `--workspace` flag.
 +
 [source,bash]
 ----
-openshell sandbox exec -n cuda-sandbox --workspace cuda-dev -- sh
+openshell sandbox exec -n nemoclaw --workspace cuda-dev -- sh
 ----
 
 == Choosing an access method

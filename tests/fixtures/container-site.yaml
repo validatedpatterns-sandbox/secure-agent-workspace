@@ -299,15 +299,15 @@ portal:
           custom-inference: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       profileImageOverrides:
         data-science:
-          notebook: registry.example.test/saw-openclaw-home@sha256:a89f54d5ffe6d1ee9df9c9a65978c26c54fd46aaf5f0b4e4c2c2c0c64ad5b18a
+          openclaw: registry.example.test/saw-openclaw-home@sha256:a89f54d5ffe6d1ee9df9c9a65978c26c54fd46aaf5f0b4e4c2c2c0c64ad5b18a
       imagePull:
         namespace: saw-builds
         streams:
         - saw-openclaw-home
       targets:
-        default/notebook:
+        default/openclaw:
           workspace: default
-          sandbox: notebook
+          sandbox: openclaw
           ui: true
           base: alice
           relayID: a8cb6cbd0eb62f31

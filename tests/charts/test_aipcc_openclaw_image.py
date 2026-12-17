@@ -68,7 +68,7 @@ def test_container_notebook_builder_preserves_image_user_and_contents(trigger):
         pytest.skip("helm is not installed")
     image = next(sb["image"] for path, sb in openclaw_sandboxes()
                  if path.parent.name == "default" and path.parent.parent.name == "data-science"
-                 and sb["name"] == "notebook")
+                 and sb["name"] == "openclaw")
     options = [] if trigger else ["--set", "configChangeTrigger=false",
                                    "--set-string", "buildArchitecture=amd64"]
     out = run_helm([helm, "template", "test", str(ROOT / "image-builder-charts/helm/openshift-home-access"),

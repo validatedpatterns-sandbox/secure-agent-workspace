@@ -1532,7 +1532,7 @@ def test_live_canary_requires_success_and_exact_verdict(
         if args == ["scripts/check-second-user-denied.sh"]:
             return subprocess.CompletedProcess(args, 0,
                 '{"result":"denied","protocol":"grpc","grpc_code":7}', "")
-        return subprocess.CompletedProcess(args, 0, "notebook", "")
+        return subprocess.CompletedProcess(args, 0, "openclaw", "")
 
     monkeypatch.setattr(runner, "call", call)
     if passes:

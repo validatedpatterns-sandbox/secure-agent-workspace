@@ -77,7 +77,7 @@ def test_install_then_apply_reaches_ready(world, credential_mode):
     assert status["apply"]["phase"] == "Done"
     assert status["apply"]["bom"] == world.bom["metadata"]["name"]
     assert (world.state / "ready").read_text().strip() == world.bom["metadata"]["name"]
-    assert set(world.fake.openshell_state()["sandboxes"]) == {"default/notebook", "cuda-dev/cuda-sandbox"}
+    assert set(world.fake.openshell_state()["sandboxes"]) == {"default/openclaw", "cuda-dev/nemoclaw"}
     # The runtime user runs a root-owned, world-readable copy of the script.
     copy = world.state / "installer" / "apply_bom.py"
     assert copy.read_text() == (world.inputs / "installer" / "apply_bom.py").read_text()

@@ -11,7 +11,7 @@ source_image=$(uv run --locked python -c '
 import yaml
 from pathlib import Path
 p = Path("charts/saw-bom/profiles/data-science/default/sandbox.yaml")
-print(next(s["image"] for s in yaml.safe_load(p.read_text())["spec"]["sandboxes"] if s["name"] == "notebook"))')
+print(next(s["image"] for s in yaml.safe_load(p.read_text())["spec"]["sandboxes"] if s["name"] == "openclaw"))')
 if [[ ! "$source_image" =~ ^[a-z0-9][a-z0-9./:_-]+@sha256:([0-9a-f]{64})$ ]]; then
   echo "The notebook BOM must pin its source image by digest." >&2
   exit 1
@@ -35,7 +35,7 @@ repository=$(oc -n "$BUILD_NS" get imagestream "$stream" -o json | jq -er '.stat
 cat <<YAML
 profileImageOverrides:
   data-science:
-    notebook: "$repository@$digest"
+    openclaw: "$repository@$digest"
 imagePull:
   namespace: "$BUILD_NS"
   streams: ["$stream"]

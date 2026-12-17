@@ -21,7 +21,7 @@ def inputs():
                  modelInputs={"inference.model": "second"}, desiredState="Running", restartGeneration=2)
     site = dict(subject=owner["ownerSubject"], auditReceipts=True,
                 automaticEnrollment={"approvedProfiles": {"data-science": "b"*64}},
-                profileImageOverrides={"data-science": {"default": {"notebook": "example/agent@sha256:"+"c"*64}}})
+                profileImageOverrides={"data-science": {"default": {"openclaw": "example/agent@sha256:"+"c"*64}}})
     return owner, site
 
 
@@ -30,7 +30,7 @@ def test_projection_uses_catalog_targets_and_preserves_callers_inputs():
     before = copy.deepcopy((owner, site))
     result = workspace.project_workspace(owner, {"defaults": {}}, site, CATALOG)
     projected = result["containerSites"]["alice"]
-    assert set(projected["targets"]) == {"default/notebook", "cuda-dev/cuda-sandbox"}
+    assert set(projected["targets"]) == {"default/openclaw", "cuda-dev/nemoclaw"}
     assert projected["modelInputs"] == {"inference.model": "first"}
     assert projected["requestedModels"] == {"inference.model": "second"}
     assert projected["restartGeneration"] == 2
@@ -41,11 +41,11 @@ def test_projection_uses_catalog_targets_and_preserves_callers_inputs():
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
-@pytest.mark.parametrize("site_override", [None, {}, {"notebook": "example/site-agent@sha256:" + "d" * 64}])
+@pytest.mark.parametrize("site_override", [None, {}, {"openclaw": "example/site-agent@sha256:" + "d" * 64}])
 def test_user_image_override_matches_the_admission_target(mode, site_override):
     owner, site = inputs()
     owner["values"]["deployment"]["mode"] = mode
-    owner["imageOverrides"] = {"notebook": "example/owner-agent@sha256:" + "e" * 64}
+    owner["imageOverrides"] = {"openclaw": "example/owner-agent@sha256:" + "e" * 64}
     site.pop("profileImageOverrides")
     if site_override is not None:
         site["profileImageOverrides"] = {"data-science": site_override}
@@ -61,9 +61,9 @@ def test_user_image_override_matches_the_admission_target(mode, site_override):
     effective = site_override or owner["imageOverrides"]
     assert result["users"][0]["imageOverrides"] == effective
     targets = result["containerSites"]["alice"]["targets"]
-    assert targets["default/notebook"]["image"] == effective["notebook"]
+    assert targets["default/openclaw"]["image"] == effective["openclaw"]
     original = workspace.sandbox_targets("alice", owner["registration"], CATALOG["data-science"])
-    assert targets["cuda-dev/cuda-sandbox"]["image"] == original["cuda-dev/cuda-sandbox"]["image"]
+    assert targets["cuda-dev/nemoclaw"]["image"] == original["cuda-dev/nemoclaw"]["image"]
     assert (owner, site) == before
 
 

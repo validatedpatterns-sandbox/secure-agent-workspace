@@ -162,7 +162,7 @@ gpu:
   count: 1
 ```
 
-The shipped `cuda-sandbox` has `gpu.enabled: false`. The installer passes
+The shipped `nemoclaw` has `gpu.enabled: false`. The installer passes
 `--gpu COUNT` to OpenShell 0.1.2 only for enabled sandboxes, then verifies
 `nvidia-smi -L` inside each one. OpenShell's Podman driver attaches CDI
 `nvidia.com/gpu` devices. If a sandbox already exists and its GPU request

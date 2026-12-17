@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PORTAL = ROOT / "charts" / "openshell-rhdh" / "files" / "portal.py"
 CATALOG = ROOT / "charts" / "openshell-rhdh" / "files" / "profile-catalog.json"
 # data-science's sandboxes read their model from the inference Secret (each
-# its own key: notebook `model`, cuda-sandbox `cuda_model`); the form submits
+# its own key: openclaw `model`, nemoclaw `cuda_model`); the form submits
 # the profile default unless changed.
 DS_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
@@ -363,7 +363,7 @@ def test_entities_link_the_web_uis(portal, catalog):
     assert entity["spec"]["owner"] == "user:default/alice"
     urls = [link["url"] for link in entity["metadata"]["links"]]
     assert "https://alice-webui-saw-alice.apps.example.com" in urls
-    assert "https://alice-default-notebook-ui.apps.example.com" in urls
+    assert "https://alice-default-openclaw-ui.apps.example.com" in urls
 
 
 def test_no_workspaces_is_still_a_valid_location(portal, catalog):
@@ -611,7 +611,7 @@ def synthetic_preflight_site(portal, site, mode="container"):
     image = "registry.example.invalid/saw@sha256:" + "b" * 64
     overrides = site.setdefault("profileImageOverrides", {})
     for profile in ("data-science", "custom-inference", "ci-nvidia"):
-        overrides.setdefault(profile, {}).setdefault("notebook", image)
+        overrides.setdefault(profile, {}).setdefault("openclaw", image)
     site.setdefault("providerAllowHosts", ["api.example.invalid"])
     site.setdefault("providerPolicy", {"allowHosts": ["api.example.invalid"]})
     site.setdefault("stack", {
@@ -651,13 +651,13 @@ def test_portal_rejects_nontraversable_image_before_vault(portal, world, monkeyp
         "subject": "478fdd1f-8db9-41e8-97ad-b563215c89e9",
         "automaticEnrollment": {"approvedProfiles": {"data-science": "a" * 64}},
     }, mode)
-    del site["profileImageOverrides"]["data-science"]["notebook"]
+    del site["profileImageOverrides"]["data-science"]["openclaw"]
     # Exercise the legacy image regardless of the current published default.
     catalog_path = Path(portal.env("CATALOG_PATH"))
     fixture_catalog = json.loads(catalog_path.read_text())
     for workspace in fixture_catalog["profiles"]["data-science"]["workspaces"]:
         for sandbox in workspace["sandboxes"]:
-            if sandbox["name"] == "notebook":
+            if sandbox["name"] == "openclaw":
                 sandbox["image"] = next(iter(portal._preflight.NON_TRAVERSABLE_WORKLOAD_IMAGES))
     catalog_path.write_text(json.dumps(fixture_catalog))
     monkeypatch.setenv("SAW_DEPLOYMENT_MODES", json.dumps(["vm", mode]))
@@ -1231,7 +1231,7 @@ def test_custom_inference_waits_for_the_webui_and_sandbox_ui(
     assert st["ready"] is webui_up
     assert st["phase"] == ("ready" if webui_up else "running")
     assert checked == ["https://alice-webui-saw-alice.apps.example.com",
-                       "https://alice-default-notebook-ui.apps.example.com"]
+                       "https://alice-default-openclaw-ui.apps.example.com"]
 
 
 @pytest.mark.parametrize("reason,rpc_code,expected", [
@@ -1307,7 +1307,7 @@ def test_sandbox_uis_do_not_hide_an_unavailable_openshell_webui(portal, world):
     fake.objects[REGISTRY] = {"metadata": {"name": "saw-ws-alice"},
                               "data": {"user.json": json.dumps({"profiles": ["ui-profile"]})}}
     catalog = {"ui-profile": {"workspaces": [{"name": "default", "enabled": True,
-               "sandboxes": [{"name": "notebook", "enabled": True, "uiRoute": True}]}]}}
+               "sandboxes": [{"name": "openclaw", "enabled": True, "uiRoute": True}]}]}}
     add_apps(fake)
     add_vm(fake, "Running")
     st = portal.workspace_status(portal.kube(), "alice", catalog, "saw-portal",
@@ -1333,10 +1333,10 @@ def test_a_workspace_goes_through_its_stages(portal, world, catalog):
     add_vm(fake, "Running")
     st = status(portal, catalog)
     assert (st["phase"], st["title"]) == ("running", "Installing")
-    assert "waiting for OpenShell web UI, notebook UI (default)" in st["text"] and not st["ready"]
+    assert "waiting for OpenShell web UI, openclaw UI (default)" in st["text"] and not st["ready"]
     st = status(portal, catalog, up=True)
     assert st["ready"] and set(states(st).values()) == {"done"}
-    assert "https://alice-default-notebook-ui.apps.example.com" in st["text"]
+    assert "https://alice-default-openclaw-ui.apps.example.com" in st["text"]
 
 
 @pytest.mark.parametrize("setup, message", [
@@ -2366,7 +2366,7 @@ def test_generator_publishes_only_immutable_owner_bound_data(portal, confidentia
 
 def test_model_input_cannot_publish_a_submitted_credential(portal):
     profile={"workspaces":[{"name":"research","enabled":True,"sandboxes":[
-        {"name":"notebook","enabled":True,"modelInput":"provider.choice"}]}],
+        {"name":"openclaw","enabled":True,"modelInput":"provider.choice"}]}],
         "secrets":{"provider":{"fields":[{"key":"choice","kind":"text"},{"key":"api_key","kind":"secret"}]}}}
     inputs={"provider":{"api_key":"synthetic-private-value","choice":"model-x"}}
     assert portal.public_model_inputs(profile, inputs)=={"provider.choice":"model-x"}

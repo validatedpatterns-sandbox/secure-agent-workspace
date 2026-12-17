@@ -53,14 +53,14 @@ def briefing_inputs(image=IMAGE):
 def fixture_inputs():
     site = yaml.safe_load((ROOT / "tests/fixtures/container-site.yaml").read_text())
     owner, = site["portal"]["containerSites"].values()
-    image = owner["profileImageOverrides"]["data-science"]["notebook"]
+    image = owner["profileImageOverrides"]["data-science"]["openclaw"]
     rendered = subprocess.check_output(["helm", "template", "fixture", str(ROOT/"charts/saw-bom"),
         "--set", "profiles[0]=custom-inference", "--set", "webSearch.enabled=false",
-        "--set-string", "imageOverrides.notebook="+image], text=True)
+        "--set-string", "imageOverrides.openclaw="+image], text=True)
     cfg = dict(namespace="saw-fixture", namespaceUID="fixture", ownerSubject="fixture-owner", mode="container",
                ownerID="b032b2e4-2cd5-47a7-8ef8-ac73e15700b1", gatewayVersion="0.1.2-rhaiv.6",
                approvedCredentialFreeProviders=[],
                credentialBindings=[{"type":"custom-inference","secret":"inference","key":"api_key"}],
                customInferenceURL="https://models.fixture.test/v1", modelInputs={"inference.model":"fixture/model"},
-               bindings={"default/notebook":browser_slot()})
+               bindings={"default/openclaw":browser_slot()})
     return yaml.safe_load(rendered)["data"], cfg

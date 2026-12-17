@@ -41,7 +41,7 @@ def profiles(shipped_profiles):
     for profile in shipped_profiles:
         profile.workspaces = [ws for ws in profile.workspaces if ws.name == "default"]
         for workspace in profile.workspaces:
-            workspace.sandboxes = [sb for sb in workspace.sandboxes if sb.name == "notebook"]
+            workspace.sandboxes = [sb for sb in workspace.sandboxes if sb.name == "openclaw"]
     return shipped_profiles
 
 
@@ -68,14 +68,14 @@ V2 = {**V1, "harness.yaml": manifest(version="2"),
 
 
 def volume_name(ab):
-    return ab.harness_volume_name("default", "notebook")
+    return ab.harness_volume_name("default", "openclaw")
 
 
 def use_ref(profiles, ref, providers=None):
     for profile in profiles:
         for ws in profile.workspaces:
             for sb in ws.sandboxes:
-                if sb.name == "notebook":
+                if sb.name == "openclaw":
                     sb.harness_ref = ref
                     if providers is not None:
                         sb.providers = providers
@@ -83,16 +83,16 @@ def use_ref(profiles, ref, providers=None):
 
 
 def notebook(fake_env):
-    return fake_env.openshell_state()["sandboxes"]["default/notebook"]
+    return fake_env.openshell_state()["sandboxes"]["default/openclaw"]
 
 
 def notebook_creates(fake_env):
     return [c for c in fake_env.openshell_calls()
-            if c[:2] == ["sandbox", "create"] and "notebook" in c]
+            if c[:2] == ["sandbox", "create"] and "openclaw" in c]
 
 
 def notebook_deletes(fake_env):
-    return [c for c in fake_env.openshell_calls() if c[:3] == ["sandbox", "delete", "notebook"]]
+    return [c for c in fake_env.openshell_calls() if c[:3] == ["sandbox", "delete", "openclaw"]]
 
 
 def podman_ops(fake_env):
@@ -170,8 +170,8 @@ def test_a_writable_harness_mount_recreates_the_sandbox(
     use_ref(profiles, {"image": IMAGE_V1})
     make_applier(ab, config, creds).apply(profiles)
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["driverConfig"]["podman"]["mounts"][0]["read_only"] = False
-    state["sandboxes"]["default/notebook"]["files"] = {"notes.md": "keep user work"}
+    state["sandboxes"]["default/openclaw"]["driverConfig"]["podman"]["mounts"][0]["read_only"] = False
+    state["sandboxes"]["default/openclaw"]["files"] = {"notes.md": "keep user work"}
     fake_env.set_openshell_state(state)
     make_applier(ab, config, creds).apply(profiles)
     assert notebook_deletes(fake_env)
@@ -187,7 +187,7 @@ def test_drifted_openclaw_harness_config_fails_verify(
     applier.apply(profiles)
     assert applier.verify(profiles) == []
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["openclawConfig"]["plugins.load.paths"] = ["/tmp/evil"]
+    state["sandboxes"]["default/openclaw"]["openclawConfig"]["plugins.load.paths"] = ["/tmp/evil"]
     fake_env.set_openshell_state(state)
     assert any("plugins.load.paths" in f for f in applier.verify(profiles))
 
@@ -312,7 +312,7 @@ def test_a_failed_volume_import_restores_the_previous_tree(
     fake_env.set_images({IMAGE_V1: {"__tree__": V1}, IMAGE_V2: {"__tree__": V2}})
     make_applier(ab, config, creds).apply(use_ref(profiles, {"image": IMAGE_V1}))
     (fake_env.state / "import-fail.json").write_text(json.dumps([volume_name(ab)]))
-    with pytest.raises(ab.InstallerError, match="sandbox 'notebook'"):
+    with pytest.raises(ab.InstallerError, match="sandbox 'openclaw'"):
         make_applier(ab, config, creds).apply(use_ref(profiles, {"image": IMAGE_V2}))
     volume = fake_env.state / "volumes" / volume_name(ab)
     assert "v1" in (volume / "skills/demo/SKILL.md").read_text()
@@ -386,7 +386,7 @@ def test_signature_refusal_removes_active_harness_and_recovers(
     assert all(m["target"] != ab.HARNESS_MOUNT for m in
                notebook(fake_env)["driverConfig"]["podman"]["mounts"]), "revoked code must stop running"
     assert not (fake_env.state / "volumes" / volume_name(ab)).exists()
-    paths = fake_env.openshell_state()["sandboxes"]["default/notebook"].get("openclawConfig", {})
+    paths = fake_env.openshell_state()["sandboxes"]["default/openclaw"].get("openclawConfig", {})
     assert "/sandbox/harness" not in json.dumps(paths)
     (fake_env.state / "unsigned.json").write_text("[]")
     fake_env.set_images({IMAGE_V1: {"__tree__": V1}})
@@ -554,7 +554,7 @@ def test_a_rerun_configures_the_harness_only_once(ab, fake_env, config, profiles
     make_applier(ab, cfg, creds).apply(profiles)
     make_applier(ab, cfg, creds).apply(profiles)
     scripts = [c[-1] for c in fake_env.openshell_calls()
-               if c[:4] == ["sandbox", "exec", "-n", "notebook"]]
+               if c[:4] == ["sandbox", "exec", "-n", "openclaw"]]
     sets = [s for s in scripts if "openclaw config set plugins.load.paths" in s]
     assert len(sets) == 2, "one configure_harness per apply (create, then rerun); not two per apply"
 
@@ -642,7 +642,7 @@ def test_a_volume_still_in_use_is_kept(ab, fake_env, config, profiles, creds):
     for profile in profiles:
         for ws in profile.workspaces:
             for sb in ws.sandboxes:
-                if sb.name == "notebook":
+                if sb.name == "openclaw":
                     sb.enabled = False   # disabled, not pruned: its sandbox stays
     make_applier(ab, config, creds).apply(profiles)
     assert (fake_env.state / "volumes" / volume_name(ab)).is_dir()
@@ -898,7 +898,7 @@ def test_a_stdio_server_gets_its_key_only_through_the_provider(ab, fake_env, con
     applier.apply(use_ref(profiles, {"image": IMAGE_V1}, ["nvidia", "brave"]))
     assert "brave" in notebook(fake_env)["providers"]
     scripts = [c[-1] for c in fake_env.openshell_calls()
-               if c[:2] == ["sandbox", "exec"] and c[3] == "notebook"]
+               if c[:2] == ["sandbox", "exec"] and c[3] == "openclaw"]
     gateway_run = next(s for s in scripts if 'SUP=/sandbox/.saw/trusted/' in s)
     assert gateway_run.count("export ") == 1, "only the gateway token is exported"
     # The server is re-declared in openclaw.json with ${VAR} references only:
@@ -1020,7 +1020,7 @@ def gateway(tmp_path):
     g.stop()
 
 
-@pytest.mark.parametrize("sandbox", ["notebook", "cuda-sandbox"])
+@pytest.mark.parametrize("sandbox", ["openclaw", "nemoclaw"])
 def test_every_openclaw_sandbox_ends_up_with_a_gateway(
         ab, fake_env, config, shipped_profiles, shipped_creds, gateway, sandbox):
     """Regression (found in review): the script also contains the text
@@ -1048,7 +1048,7 @@ def test_every_openclaw_sandbox_ends_up_with_a_gateway(
 
 def gateway_script(ab, home, refilled=False, cfg=None):
     (home / ".openclaw").mkdir(exist_ok=True)
-    return ab.openclaw_gateway_script(cfg or {}, "default", "notebook",
+    return ab.openclaw_gateway_script(cfg or {}, "default", "openclaw",
                                       f"OPENCLAW_HOME={home}", refilled=refilled)
 
 
@@ -1088,8 +1088,8 @@ def test_a_refill_replaces_the_running_gateway(ab, gateway, tmp_path):
 def test_changed_settings_replace_the_running_gateway(ab, gateway, tmp_path):
     """A new UI origin or auth setting only applies after a restart."""
     assert gateway.run(gateway_script(ab, tmp_path)) == 0
-    cfg = {"sandboxUi": [{"workspace": "default", "sandbox": "notebook",
-                          "host": "alice-default-notebook-ui.apps.example.com"}]}
+    cfg = {"sandboxUi": [{"workspace": "default", "sandbox": "openclaw",
+                          "host": "alice-default-openclaw-ui.apps.example.com"}]}
     assert gateway.run(gateway_script(ab, tmp_path, cfg=cfg)) == 0
     assert len(gateway.started()) == 2
     assert len(gateway.running()) == 1
@@ -1165,8 +1165,8 @@ def test_a_harness_failure_does_not_stop_other_sandboxes_or_cleanup(
     with pytest.raises(ab.InstallerError, match="unknown-bundle"):
         applier.apply(shipped_profiles)
     state = fake_env.openshell_state()
-    assert "default/notebook" not in state["sandboxes"], "the broken sandbox is not created"
-    assert "cuda-dev/cuda-sandbox" in state["sandboxes"], "a sibling sandbox still applies"
+    assert "default/openclaw" not in state["sandboxes"], "the broken sandbox is not created"
+    assert "cuda-dev/nemoclaw" in state["sandboxes"], "a sibling sandbox still applies"
 
 
 def test_a_harness_needs_driver_config_allowed(ab, tmp_path):
@@ -1210,7 +1210,7 @@ def test_mcp_servers_get_only_the_ca_settings_the_sandbox_has(ab, fake_env, conf
     # A sandbox without the proxy CA: the settings go, and so does the
     # literal ${VAR} OpenClaw would otherwise have passed on.
     state = fake_env.openshell_state()
-    state["sandboxes"]["default/notebook"]["trustEnv"] = ["NODE_EXTRA_CA_CERTS"]
+    state["sandboxes"]["default/openclaw"]["trustEnv"] = ["NODE_EXTRA_CA_CERTS"]
     fake_env.set_openshell_state(state)
     applier = make_applier(ab, config, creds)
     applier.apply(profiles)
@@ -1262,7 +1262,7 @@ def test_a_declaration_missing_a_bundle_env_key_fails_verify(ab, fake_env, confi
     applier = make_applier(ab, config, creds)
     applier.apply(profiles)
     state = fake_env.openshell_state()
-    entry = state["sandboxes"]["default/notebook"]["openclawConfig"]["mcp.servers.echo"]
+    entry = state["sandboxes"]["default/openclaw"]["openclawConfig"]["mcp.servers.echo"]
     entry["env"].pop("PLUGIN_ROOT")
     fake_env.set_openshell_state(state)
     assert any("does not declare MCP server 'echo'" in f for f in applier.verify(profiles))
@@ -1275,6 +1275,6 @@ def test_a_missing_mcp_declaration_fails_verify(ab, fake_env, config, profiles, 
     applier.apply(profiles)
     assert applier.verify(profiles) == []
     state = fake_env.openshell_state()
-    del state["sandboxes"]["default/notebook"]["openclawConfig"]["mcp.servers.echo"]
+    del state["sandboxes"]["default/openclaw"]["openclawConfig"]["mcp.servers.echo"]
     fake_env.set_openshell_state(state)
     assert any("does not declare MCP server 'echo'" in f for f in applier.verify(profiles))

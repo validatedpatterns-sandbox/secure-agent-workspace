@@ -83,15 +83,15 @@ def test_reset_removes_sandboxes_and_keeps_a_backup(ab, tmp_path, fake_env, monk
         def run(self, argv, **kw):
             calls.append(argv)
             if "ps" in argv:
-                return ab.Result(0, "openshell-default--notebook-1\nopenshell-cuda-dev--cuda-sandbox-2\n")
+                return ab.Result(0, "openshell-default--openclaw-1\nopenshell-cuda-dev--nemoclaw-2\n")
             if "volume" in argv:
                 return ab.Result(0, "openshell-sandbox-1-workspace\nother\n")
             return ab.Result(0)
 
     ab.reset_gateway_state(Recorder(), lambda argv: argv, home, "0.0.116-rhaiv.0", "0.1.2-rhaiv.0")
     assert ["systemctl", "--user", "stop", "openshell-gateway.service"] in calls
-    assert ["podman", "rm", "-f", "openshell-default--notebook-1",
-            "openshell-cuda-dev--cuda-sandbox-2"] in calls
+    assert ["podman", "rm", "-f", "openshell-default--openclaw-1",
+            "openshell-cuda-dev--nemoclaw-2"] in calls
     ps = next(c for c in calls if "ps" in c)
     assert "label=openshell.ai/sandbox-name" in ps
     assert not state.exists() and tls.exists()
@@ -135,11 +135,11 @@ def test_onboarding_quotes_what_comes_from_profiles(ab, fake_env, config, profil
     # The shipped notebook takes its model from its `inference:` block.
     for _, ws in ab.enabled_workspaces(profiles):
         for sb in ws.sandboxes:
-            if sb.name == "notebook":
+            if sb.name == "openclaw":
                 sb.inference_values["model"] = "my model's/v1"
     make_applier(ab, config, creds).apply(profiles)
     onboard = next(c[-1] for c in fake_env.openshell_calls()
-                   if c[:2] == ["sandbox", "exec"] and "onboard" in c[-1] and "notebook" in c)
+                   if c[:2] == ["sandbox", "exec"] and "onboard" in c[-1] and "openclaw" in c)
     assert "--custom-model-id 'my model'\"'\"'s/v1'" in onboard
 
 
@@ -151,7 +151,7 @@ def test_an_unknown_provider_type_still_gets_the_keepalive(ab, fake_env, config,
     creds = {ws: {n: v for n, v in c.items()} for ws, c in creds.items()}
     make_applier(ab, config, creds).apply(profiles)
     units = [c for c in fake_env.other_calls("sudo") if "tee" in c["args"]]
-    assert any("openshell-sandbox-notebook" in " ".join(c["args"]) for c in units)
+    assert any("openshell-sandbox-openclaw" in " ".join(c["args"]) for c in units)
 
 
 # -- caBundle: the issuer CA, for the gateway and the oauth2-proxies only ------------

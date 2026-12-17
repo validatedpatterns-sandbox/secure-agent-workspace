@@ -55,7 +55,7 @@ Three pieces work together:
 | Shipped
 |===
 
-The `custom-inference` SAW-BOM profile creates the workspace `default` with one OpenClaw sandbox, `notebook`.
+The `custom-inference` SAW-BOM profile creates the workspace `default` with one OpenClaw sandbox, `openclaw`.
 Its provider `custom-inference` holds only the credential, from key `api_key` of the `inference` Secret.
 The sandbox's `inference:` block reads the endpoint (`url`) and the model (`model`) from the same Secret, states the protocol `openai`, and sets `timeoutSeconds` to `"300"`.
 The installer validates the URL and onboards OpenClaw against it.
@@ -372,9 +372,9 @@ The `custom-inference` profile ships only an OpenClaw sandbox.
 
 == Enable OpenAI or Anthropic in the default profile
 
-The `notebook` sandbox of the default `data-science` profile uses the `nvidia` provider.
+The `openclaw` sandbox of the default `data-science` profile uses the `nvidia` provider.
 The profile also defines `openai` and `anthropic` providers, disabled.
-Enable one when users should pick its models in the notebook chat.
+Enable one when users should pick its models in the OpenClaw chat.
 
 . **Enable the provider.**
 +
@@ -399,7 +399,7 @@ grep -n -A2 'name: openai' charts/saw-bom/profiles/data-science/default/provider
 
 . **Add the provider to the sandbox.**
 +
-In `sandbox.yaml` in the same directory, uncomment the provider under `notebook.providers`:
+In `sandbox.yaml` in the same directory, uncomment the provider under `openclaw.providers`:
 +
 [source,yaml]
 ----
@@ -459,4 +459,4 @@ uv run --locked scripts/saw-profile-catalog.py --check
 ----
 // expect: exit 0
 
-After the change syncs, users pick the model in the notebook chat's model picker.
+After the change syncs, users pick the model in the OpenClaw chat's model picker.

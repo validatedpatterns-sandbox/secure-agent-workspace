@@ -110,7 +110,7 @@ With a GPU or dedicated CPUs, the chart sets a memory limit equal to the request
 |`gpu.enabled`, `gpu.count` (SAW-BOM sandbox)
 |Requests the GPU for one sandbox (`openshell sandbox create --gpu`).
 This is independent of `vm.gpu.enabled`.
-|`false`, `1` (shipped value of `cuda-sandbox`)
+|`false`, `1` (shipped value of `nemoclaw`)
 
 |`GATEWAY_GPU` (make variable)
 |`true` makes `make gateway-build-podman` build the separate `openshell-gateway-gpu` image.
@@ -222,7 +222,7 @@ gpu:
   count: 1
 ----
 +
-The shipped `cuda-sandbox` has `gpu.enabled: false`.
+The shipped `nemoclaw` sandbox has `gpu.enabled: false`.
 The installer passes `--gpu COUNT` only for enabled sandboxes, then verifies `nvidia-smi -L` inside each one.
 
 . **Create the SAW.**

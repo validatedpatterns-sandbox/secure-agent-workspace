@@ -33,7 +33,7 @@ def test_attached_models_resolve_and_register_without_changing_default(
         "openai": "selected-openai", "anthropic": "claude-sonnet-4-6"}
     sb.harness_ref = {}
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
-    saved = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    saved = fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"]
     choices = saved["agents.defaults.models"]
     assert "openai/selected-openai" in choices
     assert "anthropic/claude-sonnet-4-6" in choices
@@ -41,12 +41,12 @@ def test_attached_models_resolve_and_register_without_changing_default(
     assert choices["openai/selected-openai"]["agentRuntime"] == {"id": "openclaw"}
     assert saved["agents.entries.main.model"].startswith("nvidia/")
     state = fake_env.openshell_state()
-    choices = state["sandboxes"]["default/notebook"]["openclawConfig"]["agents.defaults.models"]
+    choices = state["sandboxes"]["default/openclaw"]["openclawConfig"]["agents.defaults.models"]
     choices["other/user-choice"] = {"alias": "keep"}
     choices["anthropic/claude-sonnet-4-6"] = {"alias": "Claude"}
     fake_env.set_openshell_state(state)
     ab.ProfileApplier(ab.Shell(), config, creds).apply(profiles)
-    saved = fake_env.openshell_state()["sandboxes"]["default/notebook"]["openclawConfig"]
+    saved = fake_env.openshell_state()["sandboxes"]["default/openclaw"]["openclawConfig"]
     assert saved["agents.defaults.models"]["other/user-choice"] == {"alias": "keep"}
     assert saved["agents.defaults.models"]["anthropic/claude-sonnet-4-6"] == {"alias": "Claude"}
     assert saved["agents.entries.main.model"].startswith("nvidia/")

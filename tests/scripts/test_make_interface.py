@@ -23,24 +23,20 @@ def executable(path, body):
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize("target,action", [("saw-create", "apply"), ("saw-preflight", "preflight"),
-                                           ("saw-status", "status"), ("saw-delete", "delete")])
-def test_container_make_dispatch_never_calls_vm_operations(tmp_path, target, action):
+@pytest.mark.parametrize("mode", ["container", "kata"])
+@pytest.mark.parametrize("target", ["saw-create", "saw-status", "sandbox-pre-delete", "saw-delete"])
+def test_standalone_make_redirects_kubernetes_lifecycle_to_git_or_developer_hub(tmp_path, target, mode):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "check-saw-name.sh").symlink_to(ROOT / "scripts/check-saw-name.sh")
     marker = tmp_path / "called"
-    (scripts / "container-workspace.py").write_text(
-        'import os,sys\nfrom pathlib import Path\nPath(os.environ["MARKER"]).write_text(sys.argv[1])\n')
-    for filename in ("openshell-saw-create.sh", "saw-delete.sh"):
-        executable(scripts / filename, "exit 99\n")
-    # saw-create checks the cluster first; the real saw-init.sh needs one.
-    executable(scripts / "saw-init.sh", 'touch "$MARKER.init"\n')
-    result = run_make(target, "OPENSHELL_SAW_NAME=alice", "DEPLOYMENT_MODE=container",
-                      "PYTHON=python3", f"SCRIPTS_DIR={scripts}", env=dict(os.environ, MARKER=str(marker)))
-    assert result.returncode == 0, result.stderr
-    assert marker.read_text() == action
-    assert (tmp_path / "called.init").exists() == (target == "saw-create")
+    for filename in ("openshell-saw-create.sh", "saw-delete.sh", "saw-init.sh", "openshell-saw-vm-ssh.sh"):
+        executable(scripts / filename, 'touch "$MARKER"; exit 99\n')
+    result = run_make(target, "OPENSHELL_SAW_NAME=alice", f"DEPLOYMENT_MODE={mode}",
+                      f"SCRIPTS_DIR={scripts}", env=dict(os.environ, MARKER=str(marker)))
+    assert result.returncode != 0
+    assert "overrides/saw-users.yaml or Developer Hub" in result.stderr
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize("target", ["saw-logs", "saw-vm-ssh", "saw-restart", "saw-restart-pending"])
@@ -269,23 +265,13 @@ exec /bin/bash "$@"
             # Helm lint deliberately softens template fail() guards and cannot
             # accept --api-versions. Real template renders must therefore check
             # enabled runtime paths with synthetic discovery as well.
-            gateway = next(call for call in helm_calls if call.startswith(
-                "helm template saw-lint charts/openshell-saw-kubernetes"))
-            assert "-f tests/fixtures/saw-kubernetes-values.yaml" in gateway
-            assert "--api-versions agents.x-k8s.io/v1beta1/Sandbox" in gateway
-            assert "--api-versions policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy" in gateway
             policy = next(call for call in helm_calls if call.startswith(
                 "helm template runtime-lint charts/saw-runtime-policies"))
             assert "/container-values.yaml" in policy
             assert "--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" in policy
             assert "helm lint charts/agent-sandbox" in helm_calls
             assert "helm lint charts/saw-runtime-policies" in helm_calls
-            assert "helm lint charts/saw-kubernetes-identity" in helm_calls
-            identity = next(call for call in helm_calls if call.startswith(
-                "helm template identity-lint charts/saw-kubernetes-identity"))
-            assert "--namespace saw-lint-trusted" in identity
-            assert "-f tests/fixtures/saw-kubernetes-identity-values.yaml" in identity
-            assert "sandboxName" not in identity
+            assert "helm lint charts/saw-container-workspace" in helm_calls
             assert "helm template agent-sandbox charts/agent-sandbox --namespace agent-sandbox-system --set enabled=true" in helm_calls
 
 

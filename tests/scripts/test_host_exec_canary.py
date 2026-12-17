@@ -43,7 +43,7 @@ if not (os.environ.get("OPENCLAW_GATEWAY_TOKEN") or os.environ.get("OPENCLAW_GAT
 with open(os.environ["TEST_CALLS"], "a") as stream:
     stream.write(json.dumps(args) + "\n")
 if args[0] == "agent":
-    print(args[args.index("--message") + 1])
+    print(args[args.index("--message") + 1].split()[-1])
     sys.exit(0)
 jobs = Path(os.environ["TEST_JOBS"])
 mode = os.environ.get("TEST_MODE", "refuse")

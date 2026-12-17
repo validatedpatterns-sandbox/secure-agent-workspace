@@ -49,7 +49,7 @@ def _notebook_driver(config):
     bundle = read_bundles(raw, index)["ds-default"]
     slot = browser_slot()
     slot["toolGate"]["harness"] = {"name": bundle.name, "digest": bundle.digest}
-    config = dict(config, bindings={"default/notebook": slot},
+    config = dict(config, bindings={"default/openclaw": slot},
                   credentialBindings=[{"type": "nvidia", "secret": "inference", "key": "api_key"}])
     return compile_profile_files(files, config)["workspaces"][0]["sandboxes"][0]["spec"]["template"]["driver_config"]
 

@@ -167,10 +167,10 @@ oc logs -n saw-portal deploy/saw-workspaces-generator --tail=20
 
 1. In RHDH: **Create** → **Create or update my agent workspace** → **Choose**.
 2. Select the deployment and profile. **Virtual machine** is the default.
-   **Container** appears when the site advertises an approved container profile.
-   The portal also checks that the signed-in owner is approved for the selected
-   profile. For the GitOps inputs, digest check and first enrollment, follow
-   [first-owner container approval](container-installation.md#approve-the-first-rhdh-container-profile).
+   **Container** and **Kata** appear for the deployment modes and workspace
+   profiles the platform publishes. Kata requires a ready worker pool and
+   approved RuntimeClass placement. Developer Hub verifies the owner before
+   creating their workspace. [Create a Container or Kata workspace in Developer Hub](container-installation.md#create-a-workspace-in-developer-hub)
 3. Enter credentials for the provider configured in the selected profile.
    For the shipped NVIDIA `data-science` profile these are:
    - `inference: API key`: the NVIDIA API key (build.nvidia.com);
@@ -180,11 +180,9 @@ oc logs -n saw-portal deploy/saw-workspaces-generator --tail=20
    (`notebook (default)`).
 4. **Review** → **Create**.
 
-For container registrations the first two tasks, `register` and
-`argo-cd-apps`, verify the registration and generated Applications.
-The run can still be waiting for site enrollment, storage or the sandboxes.
-Wait for readiness and send a message through the owner's chat link to verify
-the deployed workspace.
+For Container or Kata, wait for the workspace Applications and runtime to
+report ready. Open the owner's chat link and send a message to verify the
+deployed workspace.
 
 Argo CD builds the workspace as before; pipeline `saw-workspace-create`
 follows it, one task per stage, and the run page shows one step per task

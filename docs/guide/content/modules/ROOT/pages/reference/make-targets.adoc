@@ -194,10 +194,7 @@ Targets for authentication, provisioning, connecting to, and accessing workspace
 | Revoke the OIDC token and clear sandbox credentials.
 
 | `make saw-create`
-| Provision one SAW workspace. Set `OPENSHELL_SAW_NAME=<name>` and `DEPLOYMENT_MODE=vm`, `container`, or `kata`.
-
-| `make saw-preflight`
-| Check Kubernetes workspace prerequisites without changing the cluster. Applies to container and Kata modes only.
+| Provision one standalone VM workspace. Set `OPENSHELL_SAW_NAME=<name>`. For Container and Kata, use `overrides/saw-users.yaml` or Developer Hub.
 
 | `make saw-configure`
 | Configure the OpenShell CLI for one gateway. Set `OPENSHELL_SAW_NAME=<name>`.
@@ -215,7 +212,7 @@ Targets for authentication, provisioning, connecting to, and accessing workspace
 | Restart every SAW VM waiting for a restart. Set `CONFIRM=yes` to proceed; without it, the target lists the VMs.
 
 | `make saw-delete`
-| Uninstall one workspace and its owned namespace. Runs `make sandbox-pre-delete` first.
+| Uninstall one standalone VM workspace and its owned namespace. Runs `make sandbox-pre-delete` first.
 
 | `make sandbox-ui`
 | List the sandbox web UI routes without credentials.
@@ -428,7 +425,7 @@ Targets that remove workspaces, the quickstart stack, or the entire pattern.
 | Schedule deletion of a VM workspace's VM and disk. `make saw-delete` runs it first.
 
 | `make quickstart-delete`
-| Remove quickstart Keycloak and image releases. SAW releases remain; delete each workspace with `make saw-delete`.
+| Remove quickstart Keycloak and image releases. VM workspace releases remain. Delete each VM workspace with `make saw-delete`.
 
 | `make uninstall`
 | Uninstall the pattern, then clean operator state. Runs `make pre-uninstall` first.

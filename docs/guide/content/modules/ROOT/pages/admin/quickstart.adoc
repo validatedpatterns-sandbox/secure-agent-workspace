@@ -147,16 +147,23 @@ openshell sandbox list
 
 == Container and Kata workspaces
 
-For container or Kata workspaces, add `DEPLOYMENT_MODE` to both `saw-init` and `saw-create`.
+Use the xref:admin/installation.adoc[Validated Pattern installation] for Container and Kata workspaces.
+Add the user to `overrides/saw-users.yaml` and sync through Argo CD:
 
-[source,bash]
+[source,yaml]
 ----
-make saw-init DEPLOYMENT_MODE=container
-make saw-create DEPLOYMENT_MODE=container PROVIDER=build MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+users:
+  - name: alice
+    profiles: [data-science]
+    values:
+      deployment:
+        mode: container
 ----
 
-Replace `container` with `kata` for a Kata workspace.
-`DEPLOYMENT_MODE` defaults to `vm`, so pass the same value to `saw-status` and `saw-delete` for a container or Kata workspace.
+For Kata, qualify the worker pool and wait for `make kata-status` before setting `mode: kata`.
+You can also create a Container or Kata workspace through Developer Hub.
+Check Git-managed workspace status in Argo CD and remove it by removing the user entry.
+Use the Developer Hub workspace page to manage a self-service workspace.
 
 == Remove a quickstart workspace
 
@@ -187,7 +194,7 @@ make quickstart-delete
 ----
 +
 `quickstart-delete` removes Keycloak and the image releases in `openshell-agents`.
-Workspace releases stay; delete each workspace with `make saw-delete`.
+VM workspace releases stay. Delete each VM release with `make saw-delete`.
 +
 Check: the Keycloak release is gone.
 +

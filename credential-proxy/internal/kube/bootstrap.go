@@ -2,6 +2,7 @@ package kube
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -9,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,8 +22,8 @@ import (
 )
 
 type client struct {
-	base, token string
-	http        *http.Client
+	base, tokenPath string
+	http            *http.Client
 }
 
 type object struct {
@@ -33,15 +36,16 @@ type object struct {
 
 type metadata struct {
 	Name            string `json:"name"`
+	Namespace       string `json:"namespace,omitempty"`
 	ResourceVersion string `json:"resourceVersion,omitempty"`
 }
 
-func newClient() (*client, error) {
-	const sa = "/var/run/secrets/kubernetes.io/serviceaccount"
-	token, err := os.ReadFile(filepath.Join(sa, "token"))
-	if err != nil {
-		return nil, err
-	}
+const ServiceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount"
+const catalogName = "governance-interceptor-profiles"
+
+var namespacePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func newClient(sa string) (*client, error) {
 	caPEM, err := os.ReadFile(filepath.Join(sa, "ca.crt"))
 	if err != nil {
 		return nil, err
@@ -56,15 +60,21 @@ func newClient() (*client, error) {
 		return nil, errors.New("Kubernetes API service is not configured")
 	}
 	return &client{
-		base:  "https://" + host + ":" + port,
-		token: strings.TrimSpace(string(token)),
-		http: &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
-			Proxy: nil, TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-		}},
+		base:      "https://" + net.JoinHostPort(host, port),
+		tokenPath: filepath.Join(sa, "token"),
+		http: &http.Client{
+			Timeout:       15 * time.Second,
+			Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}, nil
 }
 
 func (c *client) call(method, path string, body *object) (int, object, error) {
+	return c.callContext(context.Background(), method, path, body)
+}
+
+func (c *client) callContext(ctx context.Context, method, path string, body *object) (int, object, error) {
 	var payload io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -73,11 +83,19 @@ func (c *client) call(method, path string, body *object) (int, object, error) {
 		}
 		payload = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, c.base+path, payload)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, payload)
 	if err != nil {
 		return 0, object{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	token, err := os.ReadFile(c.tokenPath)
+	if err != nil {
+		return 0, object{}, err
+	}
+	identity := strings.TrimSpace(string(token))
+	if identity == "" || strings.ContainsAny(identity, "\r\n") {
+		return 0, object{}, errors.New("invalid Kubernetes ServiceAccount token")
+	}
+	req.Header.Set("Authorization", "Bearer "+identity)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -96,13 +114,38 @@ func (c *client) call(method, path string, body *object) (int, object, error) {
 	return resp.StatusCode, result, nil
 }
 
+func NewCatalogReader(namespace, sa string) (func(context.Context) (string, map[string]string, error), error) {
+	if !namespacePattern.MatchString(namespace) {
+		return nil, errors.New("SAW_GOVERNANCE_NAMESPACE must name a Kubernetes namespace")
+	}
+	c, err := newClient(sa)
+	if err != nil {
+		return nil, err
+	}
+	path := "/api/v1/namespaces/" + namespace + "/configmaps/" + catalogName
+	return func(ctx context.Context) (string, map[string]string, error) {
+		status, result, err := c.callContext(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return "", nil, err
+		}
+		if status != http.StatusOK {
+			return "", nil, fmt.Errorf("read governance catalog: HTTP %d", status)
+		}
+		if result.Kind != "ConfigMap" || result.APIVersion != "v1" || result.Metadata.Namespace != namespace ||
+			result.Metadata.Name != catalogName || strings.TrimSpace(result.Metadata.ResourceVersion) == "" {
+			return "", nil, errors.New("unexpected governance catalog identity or revision")
+		}
+		return result.Metadata.ResourceVersion, result.Data, nil
+	}, nil
+}
+
 // InitCA creates the private CA exactly once. A second hook run only repairs
 // the public ConfigMap; it never replaces an existing signing key.
 func InitCA(namespace, secretName, mapName string) error {
 	if namespace == "" || secretName == "" || mapName == "" {
 		return errors.New("namespace and CA object names are required")
 	}
-	c, err := newClient()
+	c, err := newClient(ServiceAccountDir)
 	if err != nil {
 		return err
 	}

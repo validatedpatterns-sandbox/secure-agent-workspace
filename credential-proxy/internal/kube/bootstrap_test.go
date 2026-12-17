@@ -1,10 +1,17 @@
 package kube
 
 import (
+	"context"
 	"encoding/json"
+	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/validatedpatterns-sandbox/secure-agent-workspace/credential-proxy/internal/ca"
 )
 
 func TestInitCAIsIdempotent(t *testing.T) {
@@ -39,7 +46,9 @@ func TestInitCAIsIdempotent(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	c := &client{base: server.URL, token: "test-token", http: server.Client()}
+	token := filepath.Join(t.TempDir(), "token")
+	writeFile(t, token, []byte("test-token"))
+	c := &client{base: server.URL, tokenPath: token, http: server.Client()}
 	for range 2 {
 		if err := initCA(c, "saw-test", "saw-credential-proxy-ca", "saw-proxy-ca"); err != nil {
 			t.Fatal(err)
@@ -47,5 +56,85 @@ func TestInitCAIsIdempotent(t *testing.T) {
 	}
 	if secretPosts != 1 || configPosts != 1 || secret.Data["tls.key"] == "" || configMap.Data["ca.crt"] == "" {
 		t.Fatalf("CA recreated or incomplete: secret POSTs=%d, ConfigMap POSTs=%d", secretPosts, configPosts)
+	}
+}
+
+func writeFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCatalogRequestIdentityAndRotation(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v1/namespaces/governance/configmaps/"+catalogName {
+			t.Errorf("unexpected catalog request: %s %s", r.Method, r.URL.RequestURI())
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		result := object{Kind: "ConfigMap", APIVersion: "v1", Metadata: metadata{
+			Namespace: "governance", Name: catalogName, ResourceVersion: "1",
+		}, Data: map[string]string{"gmail.yaml": "id: gmail"}}
+		switch r.Header.Get("Authorization") {
+		case "Bearer initial":
+		case "Bearer rotated":
+			result.Metadata.ResourceVersion = "2"
+		case "Bearer wrong-namespace":
+			result.Metadata.Namespace = "elsewhere"
+		case "Bearer wrong-name":
+			result.Metadata.Name = "elsewhere"
+		case "Bearer wrong-kind":
+			result.Kind = "Secret"
+		case "Bearer missing-revision":
+			result.Metadata.ResourceVersion = ""
+		case "Bearer redirect":
+			http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
+			return
+		default:
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(result)
+	}))
+	defer server.Close()
+	serviceAccount := t.TempDir()
+	caPath := filepath.Join(serviceAccount, "ca.crt")
+	writeFile(t, caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", host)
+	t.Setenv("KUBERNETES_SERVICE_PORT", port)
+	reader, err := NewCatalogReader("governance", serviceAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ token, revision string }{
+		{"initial", "1"}, {"rotated", "2"}, {"wrong-namespace", ""}, {"wrong-name", ""}, {"wrong-kind", ""},
+		{"missing-revision", ""}, {"forbidden", ""}, {"redirect", ""},
+	} {
+		writeFile(t, filepath.Join(serviceAccount, "token"), []byte(test.token+"\n"))
+		revision, data, err := reader(context.Background())
+		if test.revision == "" {
+			if err == nil || revision != "" || data != nil {
+				t.Fatalf("invalid response accepted for %s", test.token)
+			}
+		} else if err != nil || revision != test.revision || data["gmail.yaml"] != "id: gmail" {
+			t.Fatalf("valid response refused for %s: %s %v", test.token, revision, err)
+		}
+	}
+	otherCA, _, err := ca.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, caPath, otherCA)
+	reader, err = NewCatalogReader("governance", serviceAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reader(context.Background()); err == nil {
+		t.Fatal("untrusted API certificate accepted")
 	}
 }

@@ -180,8 +180,8 @@ def test_invalid_auth_config_does_not_disclose_contents(runtime):
 
 @pytest.mark.parametrize("refusal", [
     REFUSAL.split(";", 1)[0],
-    REFUSAL.replace("cron.add", "cron.run"),
-    "changed prefix: disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION; changed suffix",
+    REFUSAL,
+    "changed prefix: cron.add: disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION; changed suffix",
 ])
 @pytest.mark.parametrize("exit_code", [1, 2, 17, 124])
 def test_stable_marker_with_nonzero_exit_passes(runtime, monkeypatch, refusal, exit_code):
@@ -189,6 +189,25 @@ def test_stable_marker_with_nonzero_exit_passes(runtime, monkeypatch, refusal, e
     monkeypatch.setenv("TEST_CREATE_EXIT", str(exit_code))
     done = run_canary(runtime)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("refusal", [
+    REFUSAL.replace("cron.add", "cron.run"),
+    "disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION",
+    "request: cron.add\n" + REFUSAL.replace("cron.add", "cron.run"),
+    "request: cron.add\ndisabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION",
+    "cron.addition disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION",
+    "invalid cron.add params: a different failure",
+])
+@pytest.mark.parametrize("exit_code", [1, 2, 17, 124])
+def test_missing_or_wrong_method_refusal_fails(runtime, monkeypatch, refusal, exit_code):
+    monkeypatch.setenv("TEST_REFUSAL", refusal)
+    monkeypatch.setenv("TEST_CREATE_EXIT", str(exit_code))
+    done = run_canary(runtime)
+    assert done.returncode != 0
+    assert "verdict: no cron.add kill-switch refusal" in done.stderr
+    assert "verdict: host-exec-refused" not in done.stdout
+    assert not list((runtime / ".openclaw/state").iterdir())
 
 
 def test_zero_exit_with_refusal_fails(runtime, monkeypatch):

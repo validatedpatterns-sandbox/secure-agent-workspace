@@ -561,10 +561,10 @@ make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container   # or kat
 [Use your workspace](#use-your-workspace)).
 
 The host-automation check requires the default policy. It submits one command
-job and requires a nonzero exit with the refusal marker
-`disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION`, a valid job listing with
-no test job, and an absent canary. It removes its test files and any job
-accepted in error. Use `--workspace` and `--sandbox` with
+job and requires a nonzero exit with `cron.add` and the refusal marker
+`disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION` on the same error line,
+a valid job listing with no test job, and an absent canary. It removes its
+test files and any job accepted in error. Use `--workspace` and `--sandbox` with
 `scripts/e2e-workspace.sh` to select another sandbox.
 
 See [Testing](docs/testing.md), and the

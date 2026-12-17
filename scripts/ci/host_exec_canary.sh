@@ -76,8 +76,8 @@ saw_host_exec_canary() (
         printf '%s\n' 'verdict: cron.add created a job or returned success' >&2
         exit 8
     fi
-    if ! grep -Fq 'disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION' "$work/create"; then
-        printf '%s\n' 'verdict: no kill-switch refusal' >&2
+    if ! grep -Eq 'cron[.]add[[:space:]:].*disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION' "$work/create"; then
+        printf '%s\n' 'verdict: no cron.add kill-switch refusal' >&2
         exit 8
     fi
 )

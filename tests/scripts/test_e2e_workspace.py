@@ -86,8 +86,8 @@ else:
     monkeypatch.setenv("TEST_MODE", result)
     monkeypatch.setenv("TEST_SANDBOX", sandbox)
     monkeypatch.setenv("TEST_COLLECTOR_STATE", collector_state)
-    monkeypatch.setenv("PYTHON", sys.executable)
-    # CI does not install uv. The interpreter override must be sufficient.
+    monkeypatch.delenv("PYTHON", raising=False)
+    # This automation needs only python3; uv must not be called.
     uv = bin_dir / "uv"
     uv.write_text("#!/bin/sh\nprintf 'unexpected uv call\\n' >&2\nexit 99\n")
     uv.chmod(0o755)

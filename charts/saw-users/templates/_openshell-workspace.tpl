@@ -296,9 +296,14 @@
 {{- end -}}
 {{- $govPeer := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $governance))
       "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "governance-interceptor")) -}}
-{{- if $apf -}}{{- $govPeer = dict "podSelector" $apfPeer -}}{{- end -}}
+{{- $govPorts := list (dict "protocol" "TCP" "port" 18081) -}}
+{{- if $apf -}}
+{{- $govPeer = dict "podSelector" $apfPeer -}}
+{{- /* The gateway registers the middleware before the supervisor calls it. */ -}}
+{{- $govPorts = append $govPorts (dict "protocol" "TCP" "port" 9099) -}}
+{{- end -}}
 {{- $_ := set $companionNetwork.gateway "egress" (prepend ($companionNetwork.gateway.egress | default list)
-      (dict "to" (list $govPeer) "ports" (list (dict "protocol" "TCP" "port" 18081)))) -}}
+      (dict "to" (list $govPeer) "ports" $govPorts)) -}}
 {{- if $collectorPeer -}}
 {{- $_ := set $companionNetwork.gateway "egress" (append $companionNetwork.gateway.egress
       (dict "to" (list $collectorPeer) "ports" (list (dict "protocol" "TCP" "port" $collectorPort)))) -}}

@@ -268,8 +268,6 @@ def test_upstream_apf_uses_the_existing_companion_application(tmp_path, kubernet
     assert "governanceNamespace" not in companion["network"]
     assert companion["trustConfigMaps"]["saw-apf-listener-ca"] == {"ca.crt": ca}
     apf_peer = {"matchLabels": {"app.kubernetes.io/name": "apf", "app.kubernetes.io/instance": "saw-apf"}}
-    assert companion["network"]["gateway"]["egress"][0] == {
-        "to": [{"podSelector": apf_peer}], "ports": [{"protocol": "TCP", "port": 18081}]}
     [middleware_peer] = [rule for rule in sources["saw-alice-gateway"]["helm"]["valuesObject"]["network"]["egress"]
                          if rule["name"] == "apf-middleware"]
     assert middleware_peer["ports"] == [{"portNumber": {"protocol": "TCP", "port": 9099}}]
@@ -280,7 +278,15 @@ def test_upstream_apf_uses_the_existing_companion_application(tmp_path, kubernet
     output = template(companion_chart, "-f", str(values), "--api-versions",
                       "policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy", namespace="saw-alice")
     assert output.returncode == 0, output.stderr
-    projection = next(item for item in yaml.safe_load_all(output.stdout) if item and
+    companion_docs = [item for item in yaml.safe_load_all(output.stdout) if item]
+    connectivity = next(item for item in companion_docs if item["kind"] == "NetworkPolicy"
+                        and item["metadata"]["name"] == "saw-alice-gateway-gateway-connectivity")
+    assert connectivity["spec"]["podSelector"] == {"matchLabels": {
+        "app.kubernetes.io/name": "openshell", "app.kubernetes.io/instance": "saw-alice-gateway"}}
+    [apf_egress] = [rule for rule in connectivity["spec"]["egress"] if {"podSelector": apf_peer} in rule["to"]]
+    assert apf_egress == {"to": [{"podSelector": apf_peer}],
+                          "ports": [{"protocol": "TCP", "port": 18081}, {"protocol": "TCP", "port": 9099}]}
+    projection = next(item for item in companion_docs if
                       item["kind"] == "ValidatingAdmissionPolicy" and item["metadata"]["name"].endswith("-apf-jwt-public"))
     rule, = projection["spec"]["validations"]
     assert "object.data.size() == 2" in rule["expression"]

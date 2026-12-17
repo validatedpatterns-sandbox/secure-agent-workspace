@@ -271,8 +271,8 @@ peers. Keep the issuer hostname for TLS verification.
 ## Pin the built components
 
 The [OCI source](#check-argo-access-before-creating-a-workspace) fixes the
-gateway templates. The companion's default runtime pin is declared in
-`charts/saw-users/values.yaml`. A site can set
+gateway templates. The default runtime pin is `bootstrapImage` in the
+[companion chart values](../charts/saw-container-workspace/values.yaml). A site can set
 `openshellWorkspace.reconcilerImage` to another immutable digest, such as a
 mirror of the same artifact. The effective gateway and supervisor pins are
 in `charts/saw-users/files/openshell-gateway-values.yaml`. Set site-owned

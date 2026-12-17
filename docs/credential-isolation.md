@@ -196,24 +196,28 @@ for the release and mirror commands. The proxy CA hook creates a namespace
 CA Secret and its public ConfigMap before the VM and proxy Deployment. The
 CA ConfigMap is a required VM disk in proxy mode.
 
-The proxy reads profiles from the same governance Service as the VM gateway.
-Its ConfigMap carries bindings and an allowlist, not profile or OAuth metadata.
-The Secret's `url` can still bind a keyed custom HTTPS endpoint, and an optional
-Secret `provider` narrows a binding with multiple provider types.
+The proxy reads `governance-interceptor-profiles` through the Kubernetes API
+with its own ServiceAccount and the cluster CA. The catalog is deployment-wide
+and shared by both governance engines; the proxy does not call either engine.
+For standalone Helm installs, install `governance-policy` first and set
+`governance.namespace` to its namespace so the proxy can bind its named-reader
+Role. The workspace ConfigMap contains only bindings and an allowlist. Catalog
+hosts cannot widen that list. A credential Secret's exact HTTPS `url` can admit
+only its own binding, and an optional Secret `provider` narrows a binding with
+multiple provider types. OAuth issuers must independently match the allowlist.
 
-The proxy polls every 30 seconds and exposes `catalogRevision`, `catalogAgeSeconds`,
-and `catalogStale` on `/healthz` and `/readyz` (port 8081). It serves no keys
-before the first valid snapshot or after two minutes without a successful read.
+The proxy polls every 30 seconds. `/readyz` (port 8081) reports the ConfigMap's
+`resourceVersion` as `catalogRevision`, along with `catalogAgeSeconds` and
+`catalogStale`; it also checks the CA and bindings. The proxy serves no keys
+before the first valid read or after two minutes without a successful read.
+`/healthz` checks only the CA. The Deployment still uses TCP for liveness.
 Validate on a fresh OpenShift cluster using the [Pattern installation
 steps](../README.md#installation) and [container enrollment](container-installation.md#pattern-and-rhdh-enablement).
-Change only the governance profile and measure from when governance starts
-serving the new revision. The VM proxy must apply the change within one poll
-plus its five-second RPC deadline, with its pod unchanged and no user-chart
-sync. Also verify a container workspace still uses native providers.
-
-Do not ship the chart cutover before APF has an authenticated, workspace-scoped
-snapshot path and Gmail refresh passes through it. The proxy must not use the
-shared interceptor for an APF workspace.
+Change only the governance profile and measure from when the ConfigMap revision
+becomes available. The VM proxy must apply the change within one poll plus its
+five-second request deadline, with its pod unchanged and no user-chart sync.
+Before the cutover, verify Gmail refresh in shared-interceptor and APF workspaces,
+and verify a container workspace still uses native providers.
 
 Before a production rollout, verify the deployed OpenShell gateway accepts
 `https_proxy`, `proxy_ca_bundle`, and `proxy_connect_by_hostname`; that the
@@ -358,7 +362,7 @@ preflight when the live profile lacks gateway refresh metadata.
 Run `make test-credential-proxy` locally and
 `make test-credential-isolation OPENSHELL_SAW_NAME=<name> SAW_NS=saw-<name>`
 on a test SAW. For a live check, inspect `/var/lib/saw/status.json` for matching
-proxy and PKI fingerprints, confirm the proxy `/healthz` endpoint, and run an
+proxy and PKI fingerprints, confirm the proxy `/readyz` endpoint, and run an
 inference request from a sandbox. `SKIP_LIVE=1 tests/test-credential-isolation.sh`
 runs only the offline render checks. The live script uses an SSH key already
 authorized for the VM and restarts `saw-apply` to observe the temporary CA;

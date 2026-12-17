@@ -6058,7 +6058,7 @@ def runtime_home(cfg, as_current_user):
     return Path(info.pw_dir), (info.pw_uid, info.pw_gid)
 
 
-def check_proxy_health(cfg, timeout=30):
+def check_proxy_ready(cfg, timeout=30):
     host = urlsplit(cfg["credentialProxy"]["url"]).hostname
     if not host:
         raise InstallerError("credential proxy URL is missing")
@@ -6066,7 +6066,7 @@ def check_proxy_health(cfg, timeout=30):
     while True:
         try:
             with socket.create_connection((host, 8081), timeout=2) as conn:
-                conn.sendall(b"GET /healthz HTTP/1.1\r\nHost: proxy\r\nConnection: close\r\n\r\n")
+                conn.sendall(b"GET /readyz HTTP/1.1\r\nHost: proxy\r\nConnection: close\r\n\r\n")
                 response = conn.recv(128)
                 if response.startswith(b"HTTP/1.1 200"):
                     return
@@ -6267,7 +6267,7 @@ def cmd_apply(args):
             write_json_atomic(state_dir / "credential-mode.json", mode_state, mode=0o600)
         if (cfg.get("credentialMigration") and cfg["credentialMode"] == "proxy"
                 and not args.dry_run and not args.as_current_user):
-            check_proxy_health(cfg)
+            check_proxy_ready(cfg)
         cfg["credentialProxy"] = {**cfg["credentialProxy"],
                                   "caFingerprint": certificate_fingerprint(inputs.proxy_ca / "ca.crt")}
         cfg["gatewayPki"] = {**cfg["gatewayPki"],
@@ -6350,7 +6350,7 @@ def cmd_apply(args):
         if (tls / "ca.key").exists():
             raise InstallerError("gateway CA private key is present after apply")
         if cfg["credentialMode"] == "proxy" and not args.as_current_user:
-            check_proxy_health(cfg)
+            check_proxy_ready(cfg)
         finish_credential_mode(state_dir, cfg, mode_state, profiles, home, etc_dir)
         report = {}
         ledger_path = state_dir / "user" / "managed.json"

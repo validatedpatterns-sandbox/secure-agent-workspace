@@ -15,8 +15,8 @@ PROFILES = ROOT / "charts/governance-policy/profiles"
 HELM = shutil.which("helm")
 
 
-def render(chart, *args):
-    result = run_helm([HELM, "template", "saw-test", str(chart), "-n", "saw-test", *args],
+def render(chart, *args, namespace="saw-test"):
+    result = run_helm([HELM, "template", "saw-test", str(chart), "-n", namespace, *args],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     return [d for d in yaml.safe_load_all(result.stdout) if d]
@@ -24,12 +24,14 @@ def render(chart, *args):
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
-def test_proxy_renders_bindings_and_governance_network():
+@pytest.mark.parametrize("engine", ["interceptor", "apf"])
+def test_proxy_renders_bindings_and_catalog_identity(engine):
     docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
-                  "--set", "governance.namespace=governance-test,governance.port=17801",
+                  "--set", f"governance.namespace=governance-test,governance.engine={engine}",
+                  "--set-string", "governance.apf.caBundle=-----BEGIN CERTIFICATE-----fixture",
                   "--set-json", 'additionalProviderSecrets=["gmail","slack"]',
                   "--set-json", 'credentialProxy.secrets=[{"name":"gmail","key":"access_token","providers":["gmail"],"refresh":true},'
-                  '{"name":"slack","key":"api_token","providers":["slack"]}]')
+                  '{"name":"slack","key":"api_token","providers":["slack"]}]', namespace="saw-saw-test")
     resources = {(item["kind"], item["metadata"]["name"]): item for item in docs}
     config = resources["ConfigMap", "saw-test-credential-proxy-config"]
     policy = json.loads(config["data"]["config.json"])
@@ -46,24 +48,45 @@ def test_proxy_renders_bindings_and_governance_network():
     deployment = resources["Deployment", "saw-test-credential-proxy"]
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
+    account = resources["ServiceAccount", pod["serviceAccountName"]]
+    assert account["automountServiceAccountToken"] is False
     container = pod["containers"][0]
-    assert container["env"] == [{"name": "SAW_GOVERNANCE_ENDPOINT",
-                                 "value": "http://governance-interceptor.governance-test.svc.cluster.local:17801"}]
+    assert container["env"] == [{"name": "SAW_GOVERNANCE_NAMESPACE", "value": "governance-test"}]
     assert container["readinessProbe"]["httpGet"]["path"] == "/readyz"
-    assert {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "governance-test"}},
-                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "governance-interceptor"}}}],
-            "ports": [{"protocol": "TCP", "port": 17801}]} in resources["NetworkPolicy", "saw-credential-proxy"]["spec"]["egress"]
+    assert {"name": "kubernetes-api", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "readOnly": True} in container["volumeMounts"]
+    assert next(volume for volume in pod["volumes"] if volume["name"] == "kubernetes-api") == {
+        "name": "kubernetes-api", "projected": {"sources": [
+            {"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}},
+            {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}]}}
+    reader = next(d for d in docs if d["kind"] == "RoleBinding" and
+                  d["roleRef"]["name"] == "governance-provider-profile-reader")
+    assert reader["metadata"]["namespace"] == "governance-test"
+    assert reader["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
+                                 "name": "governance-provider-profile-reader"}
+    assert reader["subjects"] == [{"kind": "ServiceAccount", "name": pod["serviceAccountName"],
+                                   "namespace": "saw-saw-test"}]
 
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
-def test_apf_workspace_cannot_use_the_shared_interceptor_catalog():
-    result = run_helm([HELM, "template", "saw-test", str(SAW), "-n", "saw-saw-test",
-                       "--set", "governance.engine=apf",
-                       "--set-string", "governance.apf.caBundle=-----BEGIN CERTIFICATE-----fixture"],
-                      capture_output=True, text=True)
-    assert result.returncode != 0
-    assert "APF credential proxy requires an authenticated read-only catalog endpoint" in result.stderr
+def test_governance_role_grants_only_named_catalog_get():
+    docs = render(PROFILES.parent)
+    assert any(d["kind"] == "ConfigMap" and d["metadata"]["name"] == "governance-interceptor-profiles"
+               for d in docs)
+    role = next(d for d in docs if d["kind"] == "Role")
+    assert role["metadata"]["namespace"] == "saw-test"
+    assert role["metadata"]["name"] == "governance-provider-profile-reader"
+    assert role["rules"] == [{"apiGroups": [""], "resources": ["configmaps"],
+                              "resourceNames": ["governance-interceptor-profiles"], "verbs": ["get"]}]
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+def test_direct_mode_has_no_catalog_grant():
+    docs = render(SAW, "--set", "credentialProxy.enabled=false")
+    assert not any(d["kind"] == "RoleBinding" and d["roleRef"]["name"] == "governance-provider-profile-reader"
+                   for d in docs)
 
 
 @pytest.mark.ci_external

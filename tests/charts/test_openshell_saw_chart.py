@@ -937,20 +937,23 @@ def test_the_root_disk_is_imported_from_the_golden_image_by_default():
         "url": "docker://image-registry.openshift-image-registry.svc:5000/openshell-agents/openshell-gateway:latest",
         "pullMethod": "node"}}
     shared = [d for d in docs if d["metadata"].get("namespace") == "openshell-agents"]
-    assert [(d["kind"], d["metadata"]["name"]) for d in shared] == [
-        ("RoleBinding", "saw-test-saw-alice-golden-image-puller")]
-    assert shared[0]["roleRef"]["name"] == "system:image-puller"
-    assert shared[0]["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group",
-                                      "name": "system:serviceaccounts:saw-alice"}]
+    assert {(d["kind"], d["roleRef"]["name"]) for d in shared} == {
+        ("RoleBinding", "system:image-puller"), ("RoleBinding", "governance-provider-profile-reader")}
+    puller = next(d for d in shared if d["roleRef"]["name"] == "system:image-puller")
+    assert puller["metadata"]["name"] == "saw-test-saw-alice-golden-image-puller"
+    assert puller["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group",
+                                   "name": "system:serviceaccounts:saw-alice"}]
 
 
 @pytest.mark.ci_external
-def test_a_registry_image_needs_nothing_in_the_shared_namespace():
+def test_a_registry_image_needs_no_disk_resources_in_the_shared_namespace():
     docs = all_docs("--set", "source.registryURL=docker://quay.io/x/disk@sha256:" + "a" * 64,
                     "--set", "source.pullMethod=pod")
     assert root_source(docs)["source"]["registry"] == {"url": "docker://quay.io/x/disk@sha256:" + "a" * 64,
                                                        "pullMethod": "pod"}
-    assert not [d for d in docs if d["metadata"].get("namespace") == "openshell-agents"]
+    shared = [d for d in docs if d["metadata"].get("namespace") == "openshell-agents"]
+    assert [(d["kind"], d["roleRef"]["name"]) for d in shared] == [
+        ("RoleBinding", "governance-provider-profile-reader")]
     docs = all_docs("--set", "source.goldenImageURL=docker://quay.io/x/old:1")
     assert root_source(docs)["source"]["registry"]["url"] == "docker://quay.io/x/old:1"
 

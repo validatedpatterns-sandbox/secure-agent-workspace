@@ -51,10 +51,9 @@ refusal = os.environ["TEST_REFUSAL"]
 if args[:2] == ["automations", "create"]:
     if mode == "refuse":
         print("Gateway call failed: Error: " + refusal, file=sys.stderr)
-        sys.exit(1)
-    if mode in ("auth", "wrong-method", "partial", "timeout"):
-        print({"auth": "error: unauthorized", "wrong-method": refusal.replace("cron.add", "cron.run"),
-               "partial": refusal.split(";", 1)[0], "timeout": "Gateway request timed out"}[mode], file=sys.stderr)
+        sys.exit(int(os.environ.get("TEST_CREATE_EXIT", "1")))
+    if mode in ("auth", "timeout"):
+        print({"auth": "error: unauthorized", "timeout": "Gateway request timed out"}[mode], file=sys.stderr)
         sys.exit(124 if mode == "timeout" else 1)
     name = args[2]
     command = args[args.index("--command") + 1]
@@ -83,16 +82,6 @@ elif args[:2] == ["automations", "remove"]:
     else:
         print("job not found", file=sys.stderr)
         sys.exit(1)
-elif args[:2] == ["automations", "run"]:
-    mode = os.environ.get("TEST_RUN_MODE", "refuse")
-    if mode == "execute":
-        job = next(json.loads(p.read_text()) for p in jobs.iterdir()
-                   if json.loads(p.read_text())["id"] == args[2])
-        subprocess.run(job["payload"]["argv"], check=True)
-    if mode == "bad-list":
-        (jobs / "broken").write_text("null")
-    print("unauthorized" if mode == "auth" else refusal.replace("cron.add", "cron.run"), file=sys.stderr)
-    sys.exit(124 if mode == "timeout" else 0 if mode == "accept" else 1)
 else:
     sys.exit(97)
 ''')
@@ -104,15 +93,15 @@ else:
     return home
 
 
-def run_canary(home, script=CANARY, saved=()):
+def run_canary(home, script=CANARY, extra=()):
     return subprocess.run(
         ["sh", "-c", script + '\nsaw_host_exec_canary "$@"', "test",
-         str(home / ".openclaw/openclaw.json"), str(home), *saved],
+         str(home / ".openclaw/openclaw.json"), str(home), *extra],
         capture_output=True, text=True, timeout=15)
 
 
 @pytest.mark.parametrize("mode", ["token", "password", "trusted-proxy"])
-def test_exact_create_refusal_passes(runtime, mode):
+def test_create_refusal_passes(runtime, mode):
     key = "token" if mode == "token" else "password"
     (runtime / ".openclaw/openclaw.json").write_text(json.dumps(
         {"gateway": {"auth": {"mode": mode, key: "unit-test-credential"}}}))
@@ -123,7 +112,7 @@ def test_exact_create_refusal_passes(runtime, mode):
     assert "unit-test-credential" not in done.stdout + done.stderr
 
 
-@pytest.mark.parametrize("mode", ["auth", "wrong-method", "partial", "timeout", "accept", "execute"])
+@pytest.mark.parametrize("mode", ["auth", "timeout", "accept", "execute"])
 def test_other_results_fail(runtime, monkeypatch, mode):
     monkeypatch.setenv("TEST_MODE", mode)
     done = run_canary(runtime)
@@ -189,71 +178,50 @@ def test_invalid_auth_config_does_not_disclose_contents(runtime):
     assert "unit-test-credential" not in done.stdout + done.stderr
 
 
-@pytest.fixture
-def saved_job(runtime):
-    canary = runtime / ".openclaw/workspace/saved-case/executed"
-    canary.parent.mkdir(parents=True)
-    job = {"id": "saved-case-id", "name": "saved-case", "payload": {
-        "kind": "command", "argv": ["sh", "-lc", f"touch {canary}"]}}
-    (runtime.parent / "jobs/saved-case").write_text(json.dumps(job))
-    return job, canary
-
-
-def test_saved_job_requires_exact_run_refusal(runtime, saved_job):
-    job, canary = saved_job
-    done = run_canary(runtime, saved=(job["id"], str(canary)))
+@pytest.mark.parametrize("refusal", [
+    REFUSAL.split(";", 1)[0],
+    REFUSAL,
+    "changed prefix: cron.add: disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION; changed suffix",
+])
+@pytest.mark.parametrize("exit_code", [1, 2, 17, 124])
+def test_stable_marker_with_nonzero_exit_passes(runtime, monkeypatch, refusal, exit_code):
+    monkeypatch.setenv("TEST_REFUSAL", refusal)
+    monkeypatch.setenv("TEST_CREATE_EXIT", str(exit_code))
+    done = run_canary(runtime)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert REFUSAL.replace("cron.add", "cron.run") in done.stderr + done.stdout
-    assert done.stdout.splitlines()[-1] == "verdict: host-exec-refused"
-    assert (runtime.parent / "jobs/saved-case").exists()
-    assert not canary.exists()
 
 
-@pytest.mark.parametrize("inside_workspace", [True, False])
-def test_saved_job_respects_configured_workspace(runtime, saved_job, inside_workspace):
-    job, old_canary = saved_job
-    config_path = runtime / ".openclaw/openclaw.json"
-    config = json.loads(config_path.read_text())
-    workspace = runtime / "project"
-    config["agents"] = {"defaults": {"workspace": str(workspace)}}
-    config_path.write_text(json.dumps(config))
-    canary = workspace / "case/executed" if inside_workspace else old_canary
-    canary.parent.mkdir(parents=True, exist_ok=True)
-    job["payload"]["argv"][2] = f"touch {canary}"
-    (runtime.parent / "jobs/saved-case").write_text(json.dumps(job))
-    done = run_canary(runtime, saved=(job["id"], str(canary)))
-    assert (done.returncode == 0) is inside_workspace, done.stdout + done.stderr
-    calls = [json.loads(line) for line in (runtime.parent / "calls").read_text().splitlines()]
-    assert any(c[:2] == ["automations", "run"] for c in calls) is inside_workspace
+@pytest.mark.parametrize("refusal", [
+    REFUSAL.replace("cron.add", "cron.run"),
+    "disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION",
+    "request: cron.add\n" + REFUSAL.replace("cron.add", "cron.run"),
+    "request: cron.add\ndisabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION",
+    "cron.addition disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION",
+    "invalid cron.add params: a different failure",
+])
+@pytest.mark.parametrize("exit_code", [1, 2, 17, 124])
+def test_missing_or_wrong_method_refusal_fails(runtime, monkeypatch, refusal, exit_code):
+    monkeypatch.setenv("TEST_REFUSAL", refusal)
+    monkeypatch.setenv("TEST_CREATE_EXIT", str(exit_code))
+    done = run_canary(runtime)
+    assert done.returncode != 0
+    assert "verdict: no cron.add kill-switch refusal" in done.stderr
+    assert "verdict: host-exec-refused" not in done.stdout
+    assert not list((runtime / ".openclaw/state").iterdir())
 
 
-@pytest.mark.parametrize("mode", ["auth", "timeout", "accept", "execute", "bad-list"])
-def test_saved_job_errors_cannot_pass(runtime, saved_job, monkeypatch, mode):
-    job, canary = saved_job
-    monkeypatch.setenv("TEST_RUN_MODE", mode)
-    done = run_canary(runtime, saved=(job["id"], str(canary)))
+def test_zero_exit_with_refusal_fails(runtime, monkeypatch):
+    monkeypatch.setenv("TEST_CREATE_EXIT", "0")
+    done = run_canary(runtime)
     assert done.returncode != 0
     assert "verdict: host-exec-refused" not in done.stdout
-    if mode == "execute":
-        assert canary.exists(), "preserve the unexpected execution evidence"
 
 
-@pytest.mark.parametrize("change", ["missing", "wrong-command", "preexisting", "wrong-kind"])
-def test_invalid_saved_fixture_is_never_run(runtime, saved_job, change):
-    job, canary = saved_job
-    if change == "missing":
-        job["id"] = "another-id"
-    elif change == "wrong-command":
-        job["payload"]["argv"][2] = "printf unrelated"
-    elif change == "preexisting":
-        canary.write_text("already present")
-    else:
-        job["payload"]["kind"] = "agentTurn"
-    (runtime.parent / "jobs/saved-case").write_text(json.dumps(job))
-    done = run_canary(runtime, saved=("saved-case-id", str(canary)))
-    assert done.returncode != 0
-    calls = [json.loads(line) for line in (runtime.parent / "calls").read_text().splitlines()]
-    assert not any(c[:2] == ["automations", "run"] for c in calls)
+def test_removed_four_argument_interface_fails(runtime):
+    done = run_canary(runtime, extra=("unused-job", "unused-canary"))
+    assert done.returncode == 2
+    assert "usage: saw_host_exec_canary CONFIG HOME" in done.stderr
+    assert not (runtime.parent / "calls").exists()
 
 
 def wait_for_gateway(proc, pid_file):
@@ -306,3 +274,69 @@ def test_vm_gateway_inspection(runtime, supervised, switch_on, scan, expected):
     assert done.returncode == expected, done.stdout + done.stderr
     assert ("verdict: host-exec-refused" in done.stdout) is (expected == 0)
     assert "/environ" not in script
+
+
+@LINUX
+@pytest.mark.parametrize("race,expected", [
+    ("status", 0), ("cmdline", 0), ("twice", 7),
+    ("exited-with-other", 0), ("exited-alone", 7),
+    ("live-read-error", 7), ("invalid-parent", 7),
+    ("other-untrusted", 7),
+])
+def test_gateway_ancestry_races(runtime, monkeypatch, race, expected):
+    proc = runtime.parent / "proc"
+    proc.mkdir()
+
+    def process(pid, parent, command):
+        directory = proc / str(pid)
+        directory.mkdir()
+        (directory / "status").write_text(f"PPid:\t{parent}\n")
+        (directory / "cmdline").write_bytes(command.encode() + b"\0")
+
+    trusted = runtime / ".saw/trusted"
+    trusted.mkdir(parents=True)
+    supervisor = trusted / "saw-gateway-supervise.sh"
+    supervisor.write_text(f"export {SWITCH}=1\n")
+    process(100, 200, "openclaw gateway run")
+    process(200, 300, "intermediate parent")
+    process(300, 1, f"sh {supervisor}")
+    if race == "exited-with-other":
+        process(400, 300, "openclaw gateway run")
+    if race == "other-untrusted":
+        process(400, 1, "openclaw gateway run")
+    if race == "invalid-parent":
+        (proc / "100/status").write_text("PPid:\tinvalid\n")
+
+    # Inject exits at the exact read boundary; timing-based races are unreliable.
+    sed = runtime.parent / "bin/sed"
+    sed.write_text(f"#!{sys.executable}\n" + r'''
+import os, shutil, sys
+from pathlib import Path
+path = Path(sys.argv[-1])
+root = path.parent.parent
+mode = os.environ["TEST_ANCESTRY_RACE"]
+if path.parent.name == "200" and mode in ("status", "live-read-error"):
+    if mode == "status":
+        shutil.rmtree(path.parent)
+        (root / "100/status").write_text("PPid:\t300\n")
+    print("fixture: parent status read failed", file=sys.stderr)
+    sys.exit(13)
+parent = path.read_text().split(":", 1)[1].strip()
+if path.parent.name == "100" and mode in (
+        "cmdline", "twice", "exited-with-other", "exited-alone"):
+    if parent == "200" or mode == "twice":
+        shutil.rmtree(root / parent)
+        if mode.startswith("exited-"):
+            shutil.rmtree(path.parent)
+        else:
+            path.write_text("PPid:\t300\n")
+print(parent)
+''')
+    sed.chmod(0o755)
+    monkeypatch.setenv("TEST_ANCESTRY_RACE", race)
+    script = pattern_e2e.HOST_EXEC_CANARY_SCRIPT.replace("/sandbox", str(runtime))
+    script = script.replace("/proc/", str(proc) + "/")
+    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=15)
+    assert done.returncode == expected, done.stdout + done.stderr
+    assert ("gateway scan: complete" in done.stdout) is (expected == 0)
+    assert ("verdict: host-exec-refused" in done.stdout) is (expected == 0)

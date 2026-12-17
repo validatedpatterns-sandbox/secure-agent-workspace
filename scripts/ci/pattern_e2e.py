@@ -49,18 +49,36 @@ for d in /proc/[0-9]*; do
   else echo "verdict: cannot inspect gateway processes"; exit 7; fi
   case "$c" in *"sh -c "*|*"bash -c "*) continue;; esac
   case "$c" in *"openclaw gateway run"*|openclaw-gateway*) ;; *) continue;; esac
-  launch=untrusted
-  q=${d#/proc/}; n=0
-  while [ "$n" -lt 6 ]; do
-    q=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$q/status) || exit 7
-    case "$q" in ""|0|1) break;; esac
-    parent=$(tr "\000" " " < /proc/$q/cmdline) || exit 7
-    case "$parent" in
-      *" /sandbox/.saw/trusted/saw-gateway-supervise.sh"*) launch=trusted; break;;
-    esac
-    n=$((n + 1))
+  attempt=0
+  while :; do
+    ancestry=untrusted
+    q=${d#/proc/}; n=0
+    while [ "$n" -lt 6 ]; do
+      if p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$q/status); then :
+      elif [ ! -d "/proc/$q" ]; then ancestry=vanished; break
+      else echo "verdict: cannot inspect gateway ancestry"; exit 7; fi
+      case "$p" in
+        0|1) break;;
+        ""|*[!0-9]*) echo "verdict: invalid gateway ancestry"; exit 7;;
+      esac
+      q=$p
+      if parent=$(tr "\000" " " < /proc/$q/cmdline); then :
+      elif [ ! -d "/proc/$q" ]; then ancestry=vanished; break
+      else echo "verdict: cannot inspect gateway ancestry"; exit 7; fi
+      case "$parent" in
+        *" /sandbox/.saw/trusted/saw-gateway-supervise.sh"*) ancestry=trusted; break;;
+      esac
+      n=$((n + 1))
+    done
+    [ -d "$d" ] || continue 2
+    if [ "$ancestry" = vanished ] && [ "$attempt" -eq 0 ]; then
+      attempt=1
+      continue
+    fi
+    [ "$ancestry" = trusted ] || { echo "verdict: gateway ancestry $ancestry"; exit 7; }
+    launch=trusted
+    break
   done
-  [ "$launch" = trusted ] || break
 done
 if ! grep -qx 'export OPENCLAW_DISABLE_CRON_HOST_EXECUTION=1' /sandbox/.saw/trusted/saw-gateway-supervise.sh; then
   launch="$launch-without-switch"

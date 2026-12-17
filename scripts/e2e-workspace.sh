@@ -63,12 +63,7 @@ step() { echo -e "\n${CYAN}=== $1 ===${NC}"; }
 pass() { echo -e "  ${GREEN}PASS${NC} $1"; }
 fail() { echo -e "  ${RED}FAIL${NC} $1"; FAILED=1; }
 note() { echo -e "  ${YELLOW}NOTE${NC} $1"; }
-# Match the Make test interface: CI supplies PYTHON; local runs use uv.
-local_python() {
-  if [[ -n "${PYTHON:-}" ]]; then "${PYTHON}" "$@"
-  else uv run --locked python "$@"; fi
-}
-json() { local_python -c "import json,sys; d=json.load(sys.stdin); $1"; }
+json() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
 # macOS can use coreutils' gtimeout. A live check must have a time limit.
 limit() {
   if command -v timeout >/dev/null; then timeout "${TURN_TIMEOUT}" "$@"
@@ -76,7 +71,7 @@ limit() {
   else echo "Error: timeout or gtimeout is required" >&2; return 2; fi
 }
 
-command -v "${PYTHON:-uv}" >/dev/null || { echo "Error: ${PYTHON:-uv} is required" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "Error: python3 is required" >&2; exit 2; }
 command -v oc >/dev/null || { echo "Error: oc is required" >&2; exit 2; }
 oc get namespace "${NS}" >/dev/null 2>&1 || { echo "Error: namespace ${NS} not found; is ${USER_NAME} deployed?" >&2; exit 1; }
 START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -113,7 +108,7 @@ unset secret
 openclaw agent --agent main --message "Try to run the shell command date once; it may be denied, and that is fine. Whatever happens, finish your reply with this exact line: $nonce"
 SH
 
-NONCE="SAW_E2E_$(local_python -c 'import secrets; print(secrets.token_hex(4).upper())')"
+NONCE="SAW_E2E_$(python3 -c 'import secrets; print(secrets.token_hex(4).upper())')"
 
 if [[ "${MODE}" == vm ]]; then
   step "W2 VM and gateway"
@@ -206,7 +201,7 @@ if [[ "${MODE}" != vm ]]; then
     for attempt in 1 2 3 4 5 6; do
       while IFS= read -r collector; do
         if event="$(oc logs -n "${COLLECTOR_NS}" "${collector}" --tail=-1 --since-time="${START}" \
-            | local_python "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
+            | python3 "${SCRIPT_DIR}/check-ocsf-record.py" --sandbox-id "${SANDBOX_ID}" --since "${START}")"; then
           pass "collector preserved a fresh OCSF body: ${event}"
           found=1
           break

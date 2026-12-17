@@ -561,18 +561,11 @@ make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container   # or kat
 [Use your workspace](#use-your-workspace)).
 
 The host-automation check requires the default policy. It submits one command
-job and requires the exact `cron.add` refusal, a valid job listing, and an
-absent canary. It removes its test files and any job accepted in error. Use
-`--workspace` and `--sandbox` with `scripts/e2e-workspace.sh` to select another
-sandbox.
-
-A policy-cycle test can also source `scripts/ci/host_exec_canary.sh` and call
-`saw_host_exec_canary CONFIG HOME SAVED_JOB_ID CANARY` after revocation. Create
-the saved command job during explicit opt-in. Its payload must only touch the
-specified file under the OpenClaw workspace. Remove the successful opt-in
-canary before revocation. The helper requires the exact `cron.run` refusal,
-valid job inspection, and an absent canary. The caller must remove the saved
-fixture after testing. Unexpected execution evidence remains available.
+job and requires a nonzero exit with `cron.add` and the refusal marker
+`disabled by OPENCLAW_DISABLE_CRON_HOST_EXECUTION` on the same error line,
+a valid job listing with no test job, and an absent canary. It removes its
+test files and any job accepted in error. Use `--workspace` and `--sandbox` with
+`scripts/e2e-workspace.sh` to select another sandbox.
 
 See [Testing](docs/testing.md), and the
 [live deployment test](docs/deployment-guide.md#live-deployment-test) for a

@@ -1,46 +1,95 @@
-# Cluster-wide settings for container and Kata workspaces, set once by the
-# platform admin; saw-users and the portal (openshell-rhdh) both read it. Users
-# only add an entry to overrides/saw-users.yaml; per-user changes go under
-# containerSites.<name>. Everything else a site needs is a default in
-# charts/saw-portal-container (siteDefaults).
-#
-# Production: set automaticEnrollment.enabled and autoApprove to false below.
-# A new workspace then waits (AwaitingApproval) for an operator to review its
-# boundary and turn enrollment back on with the reviewed reference
-# (docs/container-installation.md, "Standalone installation and first-site
-# approval"). With autoApprove true, enrollment trusts the first boundary and
-# BOM it observes and chart revisions may follow the pattern's branch; later
-# boundary changes still fail closed (start a new generation to re-enroll).
-#
-# Nothing here is cluster specific: workspaces reach the Kubernetes API
-# through the control-plane nodes and DNS through the cluster DNS pods, and use
-# the cluster's default StorageClass plus saw-shared, which `make saw-init`
-# creates as a copy of its shared-filesystem class.
-projection:
-  enabled: true
-
-containerDefaults:
-  # OpenClaw with /sandbox searchable by OpenShift namespace UIDs, published by
-  # .github/workflows/build-openclaw-image.yml. OpenClaw 2026.11.8 on the AIPCC
-  # runtime; the multi-arch digest matches the shared notebook BOM.
-  # Disconnected clusters can build it in-cluster (make container-notebook-image).
-  profileImageOverrides:
+# Cluster-wide settings for OpenShell Container and Kata workspaces. The
+# saw-users and openshell-rhdh applications share this file.
+openshellWorkspace:
+  # Configure private issuer trust and any site-specific egress here.
+  # Matches the default handler, overhead and node selector in charts/saw-kata.
+  # Update this digest if those RuntimeClass settings change at this site.
+  kataRuntimeClassDigest: 518a09375e907a9758e20179aec8c02bbebca7d5c0bd03dda783e680fefd6464
+  # Optional digest-pinned image override for mirrors or candidate builds.
+  reconcilerImage: ""
+  oidc:
+    issuer: ""
+    # Optional private issuer trust (PEM). RHDH and the owner resolver share
+    # their own platform Keycloak trust settings.
+    caBundle: ""
+  storage:
+    gatewayClass: ""
+    reconcilerClass: ""
+    workspaceClass: ""
+    sharedClass: saw-shared
+  governanceNamespace: openshell-agents
+  gatewayRoute: false
+  telemetry:
+    # Best-effort OCSF export over OTLP/gRPC. Use an empty endpoint to disable it.
+    ocsfEndpoint: http://saw-ocsf-collector.openshell-agents.svc:4317
+    agentTraces: false
+    # Match the collector's pods and receiver port. For a collector reached
+    # through site-managed egress rules, set collector to null.
+    collector:
+      namespace: openshell-agents
+      podLabels:
+        app.kubernetes.io/name: saw-ocsf-collector
+        app.kubernetes.io/component: opentelemetry-collector
+      port: 4317
+  companionNetwork:
+    # Shared by API policies for disjoint named workspace namespaces.
+    api:
+      priority: 50
+      port: 6443
+      # On a hosted control plane, set explicit API server network peers.
+      to:
+        - nodes: {matchExpressions: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]}
+    gateway:
+      egress:
+        # Pattern Keycloak's public issuer terminates on OpenShift ingress.
+        - to:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}
+          ports: [{protocol: TCP, port: 443}]
+  network:
+    # Shared by supervisor policies for disjoint named workspace namespaces.
+    priority: 51
+    egress:
+      - name: dns
+        to:
+          - pods:
+              namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+              podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+        ports:
+          - portNumber: {protocol: UDP, port: 53}
+          - portNumber: {protocol: TCP, port: 53}
+          - portNumber: {protocol: UDP, port: 5353}
+          - portNumber: {protocol: TCP, port: 5353}
+    publicHTTPS: true
+  relay:
+    keycloakNamespace: saw-keycloak
+    keycloakProvisionerSecret: saw-relay-provisioner
+    # The relay chart adds its namespace-local gateway connection.
+    egress:
+      - to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+            podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+        ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}, {protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}]
+      - to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}
+        ports: [{protocol: TCP, port: 443}]
+  profiles:
     data-science:
-      notebook: "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686"
+      slots:
+        default/notebook:
+          base: notebook
+          ui: true
+          harness:
+            name: ds-default
+            digest: sha256:d4ec9daaf232b0ac5256f6f3e196f908eda2a47b5cc5914ec9d2174f0e084f01
+          image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
+        cuda-dev/cuda-sandbox:
+          base: cuda
+          ui: true
+          image: ghcr.io/validatedpatterns-sandbox/nemoclaw-sandbox@sha256:28457eec59e71eca310cd72fc4b57c71506c3fce4c30f2636a237dca85725dbd
     custom-inference:
-      notebook: "ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686"
-  automaticEnrollment:
-    # Production: false and false, to review each workspace before it starts
-    # (see the top of this file).
-    enabled: true
-    autoApprove: true
-    # The saw-kubernetes-runtime image, pinned by digest and pullable
-    # anonymously from inside the cluster (make saw-init checks this).
-    # Multi-arch CI build with private OpenClaw temporary storage and gateway logs
-    # (tag sha-db481d735f6c3cf31abb159b903c14a8271f18f8; includes the
-    # 600s session-CA trust wait, 0c5a6a30).
-    image: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:92d544376246a011b3bc71a13b9f317ccc984484dbfa2f43a59e617ee2276421
-    buildNamespace: saw-component-builds
-    relay:
-      keycloakNamespace: saw-keycloak
-      keycloakProvisionerSecret: saw-relay-provisioner
+      customInferenceURL: ""
+      slots:
+        default/notebook:
+          base: notebook
+          ui: true
+          image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686

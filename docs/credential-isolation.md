@@ -196,6 +196,32 @@ for the release and mirror commands. The proxy CA hook creates a namespace
 CA Secret and its public ConfigMap before the VM and proxy Deployment. The
 CA ConfigMap is a required VM disk in proxy mode.
 
+The proxy reads `governance-interceptor-profiles` through the Kubernetes API
+with its own ServiceAccount and the cluster CA. The catalog is deployment-wide
+and shared by both governance engines; the proxy does not call either engine.
+If you override `credentialProxy.image`, update or remove the old override as
+part of this chart upgrade. An older binary cannot use the bindings-only
+configuration or pass the `/readyz` probe.
+For standalone Helm installs, install `governance-policy` first and set
+`governance.namespace` to its namespace so the proxy can bind its named-reader
+Role. The workspace ConfigMap contains only bindings and an allowlist. Catalog
+hosts cannot widen that list. A credential Secret's exact HTTPS `url` can admit
+only its own binding, and an optional Secret `provider` narrows a binding with
+multiple provider types. OAuth issuers must independently match the allowlist.
+
+The proxy polls every 30 seconds. `/readyz` (port 8081) reports the ConfigMap's
+`resourceVersion` as `catalogRevision`, along with `catalogAgeSeconds` and
+`catalogStale`; it also checks the CA and bindings. The proxy serves no keys
+before the first valid read or after two minutes without a successful read.
+`/healthz` checks only the CA. The Deployment still uses TCP for liveness.
+Validate on a fresh OpenShift cluster using the [Pattern installation
+steps](../README.md#installation) and [container enrollment](container-installation.md#pattern-and-rhdh-enablement).
+Change only the governance profile and measure from when the ConfigMap revision
+becomes available. The VM proxy must apply the change within one poll plus its
+five-second request deadline, with its pod unchanged and no user-chart sync.
+Before the cutover, verify Gmail refresh in shared-interceptor and APF workspaces,
+and verify a container workspace still uses native providers.
+
 Before a production rollout, verify the deployed OpenShell gateway accepts
 `https_proxy`, `proxy_ca_bundle`, and `proxy_connect_by_hostname`; that the
 supervisor accepts proxy-signed HTTP/1.1 TLS; and that OpenClaw and NemoClaw
@@ -263,9 +289,8 @@ gateway PKI and causes the same sandbox recreation.
   is refused. Configure failures stop apply; failed initial rotation is retried
   on the next apply. `oauth2.googleapis.com` must remain in `egress.allow`.
 - In proxy mode Gmail OAuth2 refresh runs in the namespace credential proxy. A binding
-  with `refresh: true` gets its token URL only from the shipped provider
-  profile, never from a Secret, Vault or the VM: a tenant-controlled URL
-  could redirect the client secret. The proxy reads `client_id`,
+  with `refresh: true` gets its token URL from the active governance catalog. The URL never
+  comes from a Secret, Vault or the VM. The proxy reads `client_id`,
   `client_secret`, and `refresh_token`, caches access tokens in memory, and
   refreshes five minutes before expiry. Material keys never get their own
   marker or binding. The VM receives only `saw-cred.gmail.access_token`.
@@ -340,7 +365,7 @@ preflight when the live profile lacks gateway refresh metadata.
 Run `make test-credential-proxy` locally and
 `make test-credential-isolation OPENSHELL_SAW_NAME=<name> SAW_NS=saw-<name>`
 on a test SAW. For a live check, inspect `/var/lib/saw/status.json` for matching
-proxy and PKI fingerprints, confirm the proxy `/healthz` endpoint, and run an
+proxy and PKI fingerprints, confirm the proxy `/readyz` endpoint, and run an
 inference request from a sandbox. `SKIP_LIVE=1 tests/test-credential-isolation.sh`
 runs only the offline render checks. The live script uses an SSH key already
 authorized for the VM and restarts `saw-apply` to observe the temporary CA;

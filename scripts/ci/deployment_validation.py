@@ -100,9 +100,10 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
             flags += ["--set-string", "peerPods.initdata=H4sIpublicfixture"]
         return flags
     if name == "openshell-saw":
+        flags = ["--set", "sandboxName=ciowner"]
         if mode == "direct":
-            return ["--set", "sandboxName=ciowner", "--set", "credentialProxy.enabled=false"]
-        return ["--set", "sandboxName=ciowner"]
+            flags += ["--set", "credentialProxy.enabled=false"]
+        return flags
     if name == "saw-users":
         return ["-f", str(ROOT / "tests/fixtures/deployment-validation-users.yaml")]
     if name == "openshell-keycloak":

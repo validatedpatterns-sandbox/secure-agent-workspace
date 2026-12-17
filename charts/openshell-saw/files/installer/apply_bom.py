@@ -73,7 +73,6 @@ _SAW_UI_LIMIT_EMBEDDED_B64 = "__SAW_UI_LIMIT_SOURCE_BASE64__"
 # The profile ids whose hosts the namespace credential proxy binds a key to (a
 # JSON list Helm renders from the chart's provider profiles). Embedded here, in
 # the signed file, so golden images' verify-bundle covers it unchanged.
-_CREDENTIAL_PROXY_PROFILES_JSON = "__CREDENTIAL_PROXY_PROFILES_JSON__"
 
 
 def _load_saw_module(name, embedded):
@@ -373,6 +372,7 @@ CONFIG_DEFAULTS = {
     "credentialMode": "proxy",
     "governanceEngine": "interceptor",
     "credentialProxy": {"url": "", "markerPrefix": "saw-cred", "secrets": [], "keyGeneration": 1},
+    "refreshEgress": {"enabled": True, "allowHosts": []},
     "gatewayPki": {"generation": 1},
     "ownerSubject": "",
     "ownerSubjectSource": "",
@@ -442,6 +442,11 @@ def load_config(path):
         raise InstallerError("installer config: proxy mode requires credentialProxy.url")
     if mode == "direct" and (proxy.get("url") or proxy["secrets"]):
         raise InstallerError("installer config: direct mode requires an empty proxy url and no bindings")
+    if mode == "direct":
+        egress = merged.get("refreshEgress")
+        if (not isinstance(egress, dict) or type(egress.get("enabled")) is not bool
+                or not isinstance(egress.get("allowHosts"), list)):
+            raise InstallerError("installer config: direct mode requires refreshEgress settings")
     key_generation = proxy.get("keyGeneration", 1)
     if type(key_generation) is not int or key_generation < 1:
         raise InstallerError("installer config: credentialProxy.keyGeneration must be a positive integer")
@@ -975,10 +980,26 @@ def check_provider_type(provider, configured):
 
 def check_binding_provider(provider, configured, binding):
     allowed = set(binding["providers"])
+    expected = {provider.type, nemoclaw_provider(provider)}
     if ((configured and configured not in allowed) or
-            (not configured and not allowed.intersection({provider.type, nemoclaw_provider(provider)}))):
+            (not configured and not allowed.intersection(expected))):
         raise InstallerError(f"Secret '{provider.credential_secret}' provider type is not allowed "
                              "by credentialProxy.secrets")
+
+
+def validate_refresh_issuer(token_url, egress):
+    try:
+        if not isinstance(token_url, str) or re.search(r"[\s?#]", token_url):
+            raise ValueError
+        issuer = urlsplit(token_url)
+        if (issuer.scheme != "https" or issuer.username is not None or issuer.port not in (None, 443)
+                or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::443)?", issuer.netloc)):
+            raise ValueError
+    except ValueError:
+        return "refresh token URL must be HTTPS on port 443 without userinfo, query or fragment"
+    if egress.get("enabled") and issuer.hostname not in egress.get("allowHosts", []):
+        return "refresh token URL host is not in the VM egress allowlist"
+    return None
 
 
 def check_proxy_endpoint(url, what):
@@ -1204,15 +1225,10 @@ def resolve_sandbox_inference(ws, sb, secrets_dir, mode="proxy", forbidden=()):
             return
         if url:
             check_proxy_endpoint(url, f"{where}: inference baseUrl")
-        installer = Path(__file__).resolve().parent
-        profile_type = "nvidia" if provider.type == "build" else provider.type
-        shipped = (profile_type in proxy_host_profiles(installer) or
-                   (installer.parent / "provider-profiles" / f"{profile_type}.yaml").is_file())
-        if not shipped and secret_ref(spec.get("baseUrl")) != (provider.credential_secret, "url"):
-            raise InstallerError(f"{where}: keyed provider type '{provider.type}' has no shipped "
-                                 "proxy host profile; inference baseUrl must use secretKeyRef "
-                                 f"{{name: {provider.credential_secret}, key: url}} so the proxy "
-                                 "can bind the credential to the Secret's url host")
+        if (provider.type == "custom-inference"
+                and secret_ref(spec.get("baseUrl")) != (provider.credential_secret, "url")):
+            raise InstallerError(f"{where}: keyed custom-inference baseUrl must reference "
+                                 f"the credential Secret '{provider.credential_secret}' key 'url'")
 
     def read_value(name, key):
         return read_secret_value(Path(secrets_dir) / name, key)
@@ -2791,18 +2807,21 @@ class ProfileApplier:
         errors = []
         for profile, ws in enabled_workspaces(profiles):
             where = f"{profile.name}/{ws.name}"
-            if (self.cfg.get("credentialMode", "proxy") == "direct"
-                    and self.cfg.get("governanceEngine") == "apf"):
+            if self.cfg.get("credentialMode", "proxy") == "direct":
+                egress = self.cfg.get("refreshEgress", CONFIG_DEFAULTS["refreshEgress"])
                 refreshed = [p for p in ws.providers if p.enabled and p.refresh_strategy]
                 if refreshed:
                     self.governance_catalog(Workspace(name="default"))
                 for p in refreshed:
                     record = self.catalog_details.get("default", {}).get(p.type, {})
-                    if not any((c.get("refresh") or {}).get("strategy") == p.refresh_strategy
-                               for c in record.get("credentials", []) if isinstance(c, dict)):
-                        errors.append(f"{where}: direct-mode refresh provider '{p.name}' requires "
-                                      "gateway refresh metadata that APF does not advertise; "
-                                      "use proxy mode or the interceptor engine")
+                    env_name = credential_env_name(p.type, self.provider_profiles)
+                    refresh = next((c.get("refresh") or {} for c in record.get("credentials", [])
+                                    if isinstance(c, dict) and env_name in (c.get("env_vars") or [])), {})
+                    issue = (validate_refresh_issuer(refresh.get("token_url"), egress)
+                             if refresh.get("strategy") == p.refresh_strategy
+                             else "matching OAuth refresh metadata is missing from governance")
+                    if issue:
+                        errors.append(f"{where}: direct-mode refresh provider '{p.name}': {issue}")
             for prov in ws.providers:
                 if not prov.enabled or not prov.credentials_spec:
                     continue
@@ -6039,7 +6058,7 @@ def runtime_home(cfg, as_current_user):
     return Path(info.pw_dir), (info.pw_uid, info.pw_gid)
 
 
-def check_proxy_health(cfg, timeout=30):
+def check_proxy_ready(cfg, timeout=30):
     host = urlsplit(cfg["credentialProxy"]["url"]).hostname
     if not host:
         raise InstallerError("credential proxy URL is missing")
@@ -6047,7 +6066,7 @@ def check_proxy_health(cfg, timeout=30):
     while True:
         try:
             with socket.create_connection((host, 8081), timeout=2) as conn:
-                conn.sendall(b"GET /healthz HTTP/1.1\r\nHost: proxy\r\nConnection: close\r\n\r\n")
+                conn.sendall(b"GET /readyz HTTP/1.1\r\nHost: proxy\r\nConnection: close\r\n\r\n")
                 response = conn.recv(128)
                 if response.startswith(b"HTTP/1.1 200"):
                     return
@@ -6200,25 +6219,6 @@ def cmd_install(args):
         return 1
 
 
-def proxy_host_profiles(installer_dir=None):
-    """Profile ids whose hosts the namespace credential proxy binds a key to
-    (the chart's built-in profiles, embedded by Helm). Any other keyed type
-    binds to the host of the url in its Secret. Checked-out source and test
-    fixtures, which Helm did not render, read credential-proxy-profiles.json
-    from installer_dir instead."""
-    text = _CREDENTIAL_PROXY_PROFILES_JSON
-    if text == "__CREDENTIAL_PROXY_" + "PROFILES_JSON__":
-        try:
-            text = (Path(installer_dir) / "credential-proxy-profiles.json").read_text(encoding="utf-8")
-        except (OSError, TypeError):
-            return set()
-    try:
-        ids = json.loads(text)
-    except ValueError:
-        return set()
-    return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
-
-
 def plan_for_user(cfg, profiles, creds, dashboard_script, harness=None):
     harness = harness or {}
     return {"config": cfg, "profiles": [asdict(p) for p in profiles],
@@ -6267,7 +6267,7 @@ def cmd_apply(args):
             write_json_atomic(state_dir / "credential-mode.json", mode_state, mode=0o600)
         if (cfg.get("credentialMigration") and cfg["credentialMode"] == "proxy"
                 and not args.dry_run and not args.as_current_user):
-            check_proxy_health(cfg)
+            check_proxy_ready(cfg)
         cfg["credentialProxy"] = {**cfg["credentialProxy"],
                                   "caFingerprint": certificate_fingerprint(inputs.proxy_ca / "ca.crt")}
         cfg["gatewayPki"] = {**cfg["gatewayPki"],
@@ -6350,7 +6350,7 @@ def cmd_apply(args):
         if (tls / "ca.key").exists():
             raise InstallerError("gateway CA private key is present after apply")
         if cfg["credentialMode"] == "proxy" and not args.as_current_user:
-            check_proxy_health(cfg)
+            check_proxy_ready(cfg)
         finish_credential_mode(state_dir, cfg, mode_state, profiles, home, etc_dir)
         report = {}
         ledger_path = state_dir / "user" / "managed.json"

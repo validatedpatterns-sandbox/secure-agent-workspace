@@ -15,8 +15,8 @@ PROFILES = ROOT / "charts/governance-policy/profiles"
 HELM = shutil.which("helm")
 
 
-def render(chart, *args):
-    result = run_helm([HELM, "template", "saw-test", str(chart), "-n", "saw-test", *args],
+def render(chart, *args, namespace="saw-test"):
+    result = run_helm([HELM, "template", "saw-test", str(chart), "-n", namespace, *args],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     return [d for d in yaml.safe_load_all(result.stdout) if d]
@@ -24,7 +24,98 @@ def render(chart, *args):
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
-def test_proxy_policy_matches_all_keyed_profile_copies():
+@pytest.mark.parametrize("engine", ["interceptor", "apf"])
+def test_proxy_renders_bindings_and_catalog_identity(engine):
+    docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"),
+                  "--set", f"governance.namespace=governance-test,governance.engine={engine}",
+                  "--set-string", "governance.apf.caBundle=-----BEGIN CERTIFICATE-----fixture",
+                  "--set-json", 'additionalProviderSecrets=["gmail","slack"]',
+                  "--set-json", 'credentialProxy.secrets=[{"name":"gmail","key":"access_token","providers":["gmail"],"refresh":true},'
+                  '{"name":"slack","key":"api_token","providers":["slack"]}]', namespace="saw-saw-test")
+    resources = {(item["kind"], item["metadata"]["name"]): item for item in docs}
+    config = resources["ConfigMap", "saw-test-credential-proxy-config"]
+    policy = json.loads(config["data"]["config.json"])
+    assert set(policy) == {"markerPrefix", "allowHosts", "bindings"}
+    assert policy["bindings"] == [
+        {"secret": "gmail", "key": "access_token", "providers": ["gmail"], "refresh": True},
+        {"secret": "slack", "key": "api_token", "providers": ["slack"]},
+    ]
+    for binding in policy["bindings"]:
+        profile = yaml.safe_load((PROFILES / f"{binding['providers'][0]}.yaml").read_text())
+        credential = next(item for item in profile["credentials"] if item["name"] == binding["key"])
+        if binding.get("refresh"):
+            assert credential["refresh"]["strategy"] == "oauth2_refresh_token"
+    deployment = resources["Deployment", "saw-test-credential-proxy"]
+    pod = deployment["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    account = resources["ServiceAccount", pod["serviceAccountName"]]
+    assert account["automountServiceAccountToken"] is False
+    container = pod["containers"][0]
+    assert container["env"] == [{"name": "SAW_GOVERNANCE_NAMESPACE", "value": "governance-test"}]
+    assert container["readinessProbe"]["httpGet"]["path"] == "/readyz"
+    assert {"name": "kubernetes-api", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "readOnly": True} in container["volumeMounts"]
+    assert next(volume for volume in pod["volumes"] if volume["name"] == "kubernetes-api") == {
+        "name": "kubernetes-api", "projected": {"sources": [
+            {"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}},
+            {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}]}}
+    reader = next(d for d in docs if d["kind"] == "RoleBinding" and
+                  d["roleRef"]["name"] == "governance-provider-profile-reader")
+    assert reader["metadata"]["namespace"] == "governance-test"
+    assert reader["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
+                                 "name": "governance-provider-profile-reader"}
+    assert reader["subjects"] == [{"kind": "ServiceAccount", "name": pod["serviceAccountName"],
+                                   "namespace": "saw-saw-test"}]
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+def test_default_proxy_can_read_only_the_pattern_catalog():
+    applications = yaml.safe_load((ROOT / "values-prod.yaml").read_text())["clusterGroup"]["applications"]
+    governance = applications["governance-policy"]
+    namespace = governance["namespace"]
+    governance_docs = render(ROOT / governance["path"], namespace=namespace)
+    catalog = next(d for d in governance_docs if d["kind"] == "ConfigMap" and
+                   d["metadata"]["name"] == "governance-interceptor-profiles")
+    docs = render(SAW)
+    proxy = next(d for d in docs if d["kind"] == "Deployment" and
+                 d["metadata"]["name"] == "saw-test-credential-proxy")
+    pod = proxy["spec"]["template"]["spec"]
+    env = {entry["name"]: entry["value"] for entry in pod["containers"][0]["env"]}
+    assert env["SAW_GOVERNANCE_NAMESPACE"] == catalog["metadata"].get("namespace", namespace)
+    binding = next(d for d in docs if d["kind"] == "RoleBinding" and
+                   d["roleRef"]["name"] == "governance-provider-profile-reader")
+    assert binding["metadata"]["namespace"] == namespace
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": pod["serviceAccountName"],
+                                    "namespace": "saw-test"}]
+    role = next(d for d in governance_docs if d["kind"] == "Role" and
+                d["metadata"]["name"] == binding["roleRef"]["name"])
+    assert role["metadata"]["namespace"] == binding["metadata"]["namespace"]
+    assert role["rules"] == [{"apiGroups": [""], "resources": ["configmaps"],
+                              "resourceNames": [catalog["metadata"]["name"]], "verbs": ["get"]}]
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+@pytest.mark.parametrize("namespace", ["", "Wrong_Namespace"])
+def test_proxy_requires_a_valid_catalog_namespace(namespace):
+    result = run_helm([HELM, "template", "saw-test", str(SAW), "-n", "saw-test",
+                       "--set-string", f"governance.namespace={namespace}"], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "governance.namespace must name the Kubernetes namespace of the governance-policy chart" in result.stderr
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+def test_direct_mode_has_no_catalog_grant():
+    docs = render(SAW, "--set", "credentialProxy.enabled=false")
+    assert not any(d["kind"] == "RoleBinding" and d["roleRef"]["name"] == "governance-provider-profile-reader"
+                   for d in docs)
+
+
+@pytest.mark.ci_external
+@pytest.mark.skipif(not HELM, reason="helm is not installed")
+def test_proxy_policy_contains_only_workspace_bindings():
     docs = render(SAW, "-f", str(ROOT / "tests/fixtures/credential-proxy-values.yaml"))
     cm = next(d for d in docs if d["kind"] == "ConfigMap" and
               d["metadata"]["name"] == "saw-test-credential-proxy-config")
@@ -32,18 +123,7 @@ def test_proxy_policy_matches_all_keyed_profile_copies():
     assert policy["markerPrefix"] == "saw-cred"
     assert {(b["secret"], b["key"]) for b in policy["bindings"]} == {
         ("inference", "api_key"), ("web-search", "api_key")}
-    copies = SAW / "files/provider-profiles"
-    for path in sorted(PROFILES.glob("*.yaml")):
-        profile = yaml.safe_load(path.read_text())
-        if not profile.get("credentials"):
-            continue
-        assert (copies / path.name).read_bytes() == path.read_bytes()
-        assert set(policy["profiles"][profile["id"]]) == {e["host"] for e in profile["endpoints"]}
-    for binding in policy["bindings"]:
-        for typ in binding["providers"]:
-            for host in policy["profiles"].get(typ, []):
-                if "*" not in host:
-                    assert host in policy["allowHosts"], (typ, host)
+    assert "profiles" not in policy
 
 
 @pytest.mark.ci_external
@@ -162,22 +242,19 @@ def test_public_issuer_ca_stays_in_the_guest_mount_list():
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
-def test_gmail_refresh_uses_only_the_shipped_profile_url():
+def test_gmail_refresh_binding_does_not_embed_issuer_or_material():
     docs = render(SAW, '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
                   '--set-json', 'additionalProviderSecrets=["gmail"]',
                   '--set-json', 'credentialProxy.secrets=[{"name":"gmail","key":"access_token","providers":["gmail"],"refresh":true}]')
     cm = next(d for d in docs if d['kind'] == 'ConfigMap' and d['metadata']['name'].endswith('credential-proxy-config'))
     [binding] = json.loads(cm['data']['config.json'])['bindings']
-    assert binding['refresh'] == {'strategy': 'oauth2_refresh_token', 'tokenURL': 'https://oauth2.googleapis.com/token',
-                                  'refreshBeforeSeconds': 300, 'maxLifetimeSeconds': 3600,
-                                  'material': {'clientID':'client_id','clientSecret':'client_secret','refreshToken':'refresh_token'}}
+    assert binding == {'secret': 'gmail', 'key': 'access_token', 'providers': ['gmail'], 'refresh': True}
 
 
 @pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
-@pytest.mark.parametrize('types,key', [(['nvidia'], 'api_key'), (['gmail','slack'], 'access_token'), (['gmail'], 'refresh_token')])
-def test_invalid_refresh_binding_is_refused(types, key):
-    binding = json.dumps([{'name':'gmail','key':key,'providers':types,'refresh':True}])
+def test_refresh_binding_requires_a_single_provider():
+    binding = json.dumps([{'name': 'gmail', 'key': 'access_token', 'providers': ['gmail', 'slack'], 'refresh': True}])
     result = run_helm([HELM, 'template', 'saw-test', str(SAW),
                        '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'), '--set-json', 'additionalProviderSecrets=["gmail"]',
                        '--set-json', 'credentialProxy.secrets=' + binding], capture_output=True, text=True)
@@ -192,29 +269,6 @@ def test_every_shipped_token_issuer_is_allowlisted():
         for cred in yaml.safe_load(path.read_text()).get('credentials', []):
             if cred.get('refresh'):
                 assert urlsplit(cred['refresh']['token_url']).hostname in allowed
-
-
-@pytest.mark.ci_external
-@pytest.mark.skipif(not HELM, reason="helm is not installed")
-@pytest.mark.parametrize('mode', ['proxy', 'direct'])
-@pytest.mark.parametrize('token_url', ['http://oauth2.googleapis.com/token',
-    'https://oauth2.googleapis.com:8443/token', 'https://user@oauth2.googleapis.com/token',
-    'https://oauth2.googleapis.com/token?tenant=1', 'https://oauth2.googleapis.com/token#fragment',
-    'https://untrusted.example.test/token'])
-def test_shipped_refresh_url_is_validated_at_render(tmp_path, token_url, mode):
-    chart = tmp_path / 'chart'
-    shutil.copytree(SAW, chart)
-    path = chart / 'files/provider-profiles/gmail.yaml'
-    profile = yaml.safe_load(path.read_text())
-    profile['credentials'][0]['refresh']['token_url'] = token_url
-    path.write_text(yaml.safe_dump(profile))
-    result = run_helm([HELM, 'template', 'saw-test', str(chart),
-                       '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
-                       '--set', 'credentialProxy.enabled=' + str(mode == 'proxy').lower(),
-                       '--set-json', 'additionalProviderSecrets=["gmail"]',
-                       '--set-json', 'credentialProxy.secrets=[{"name":"gmail","key":"access_token","providers":["gmail"],"refresh":true}]'],
-                      capture_output=True, text=True)
-    assert result.returncode != 0 and 'refresh token_url' in result.stderr
 
 
 @pytest.mark.ci_external
@@ -293,41 +347,16 @@ def test_selected_refresh_egress_respects_egress_firewall(mode, egress_enabled, 
                        '--set-json', 'egress.allow=' + json.dumps(allowed),
                        '--set-json', 'egress.extraAllow=' + json.dumps(extra)],
                       capture_output=True, text=True)
-    if egress_enabled and issuer_list == 'missing':
-        assert result.returncode != 0
-        assert 'refresh token_url host must be in egress.allow' in result.stderr
-    else:
-        assert result.returncode == 0, result.stderr
-        docs = [d for d in yaml.safe_load_all(result.stdout) if d]
-        firewalls = [d for d in docs if d['kind'] == 'EgressFirewall']
-        assert bool(firewalls) == egress_enabled
-        if firewalls:
-            assert any(r['to'].get('dnsName') == 'oauth2.googleapis.com'
-                       for r in firewalls[0]['spec']['egress'])
-
-
-@pytest.mark.ci_external
-@pytest.mark.parametrize('mode', ['proxy', 'direct'])
-@pytest.mark.parametrize('selected', [False, True])
-def test_refresh_url_safety_only_applies_to_selected_providers(tmp_path, mode, selected):
-    chart = tmp_path / 'chart'
-    shutil.copytree(SAW, chart)
-    path = chart / 'files/provider-profiles/gmail.yaml'
-    profile = yaml.safe_load(path.read_text())
-    profile['credentials'][0]['refresh']['token_url'] = 'http://oauth2.googleapis.com/token'
-    path.write_text(yaml.safe_dump(profile))
-    bindings = [{'name': 'inference', 'key': 'api_key', 'providers': ['nvidia']}]
-    if selected:
-        bindings.append({'name': 'gmail', 'key': 'access_token', 'providers': ['gmail'], 'refresh': True})
-    result = run_helm([HELM, 'template', 'saw-test', str(chart),
-                       '-f', str(ROOT / 'tests/fixtures/credential-proxy-values.yaml'),
-                       '--set', 'credentialProxy.enabled=' + str(mode == 'proxy').lower(),
-                       '--set-json', 'additionalProviderSecrets=' + json.dumps(['gmail'] if selected else []),
-                       '--set-json', 'credentialProxy.secrets=' + json.dumps(bindings),
-                       '--set', 'egress.enabled=false', '--set-json', 'egress.allow=[]'],
-                      capture_output=True, text=True)
-    if selected:
-        assert result.returncode != 0
-        assert 'refresh token_url must be HTTPS' in result.stderr
-    else:
-        assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, result.stderr
+    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    firewalls = [d for d in docs if d['kind'] == 'EgressFirewall']
+    issuer_allowed = issuer_list in ('allow', 'extraAllow')
+    assert bool(firewalls) == egress_enabled
+    if firewalls:
+        assert any(r['to'].get('dnsName') == 'oauth2.googleapis.com'
+                   for r in firewalls[0]['spec']['egress']) == issuer_allowed
+    name = 'saw-test-installer' if mode == 'direct' else 'saw-test-credential-proxy-config'
+    config = next(d for d in docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == name)
+    config = json.loads(config['data']['config.json'])
+    egress = config['refreshEgress'] if mode == 'direct' else config
+    assert ('oauth2.googleapis.com' in egress['allowHosts']) == issuer_allowed

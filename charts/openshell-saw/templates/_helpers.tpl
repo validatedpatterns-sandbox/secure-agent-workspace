@@ -252,19 +252,6 @@ Governance interceptor gRPC endpoint reachable from the VM.
 {{- .Values.governance.endpoint | default (printf "http://governance-interceptor.%s.svc.cluster.local:%v" (.Values.governance.namespace | default .Release.Namespace) (.Values.governance.port | default 18081)) -}}
 {{- end }}
 
-{{- define "openshell-sandbox.interceptorEgress" -}}
-- to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: {{ .Values.governance.namespace | quote }}
-      podSelector:
-        matchLabels:
-          app.kubernetes.io/name: governance-interceptor
-  ports:
-    - protocol: TCP
-      port: {{ .Values.governance.port }}
-{{- end }}
-
 {{/*
 Namespace of the golden image DataSource.
 */}}

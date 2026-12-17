@@ -90,6 +90,10 @@ def test_default_deny_and_policy_scopes():
     assert ps["saw-cleanup-hook"]["spec"]["policyTypes"] == ["Egress"]
     assert ps["saw-cleanup-hook"]["spec"]["egress"] == HOOK_EGRESS
     assert ps["saw-credential-proxy-ca-hook"]["spec"]["egress"] == HOOK_EGRESS
+    proxy_egress = ps["saw-credential-proxy"]["spec"]["egress"]
+    assert all(rule in proxy_egress for rule in HOOK_EGRESS)
+    assert not by_port(proxy_egress, 18081)
+    assert not by_port(ps["saw-vm"]["spec"]["egress"], 6443)
     assert docs[("Pod", "saw-test-cleanup")]["metadata"]["labels"]["openshell.pattern/role"] == "cleanup"
     assert docs[("Pod", "saw-test-cleanup")]["spec"]["activeDeadlineSeconds"] == 240
     script = docs[("Pod", "saw-test-cleanup")]["spec"]["containers"][0]["command"][-1]
@@ -238,19 +242,18 @@ def test_admin_network_policy_denies_other_pods_without_cluster_addresses(tmp_pa
 
 
 @pytest.mark.ci_external
-def test_hosted_api_stays_hook_only(tmp_path):
+def test_hosted_api_is_allowed_only_for_proxy_and_hooks(tmp_path):
     hosted = tmp_path / "hosted.yaml"
     hosted.write_text(yaml.safe_dump({"cleanupOnDelete": True, "kubernetesApi": {
         "port": 443, "to": [{"cidrSelector": "192.0.2.10/32"}]}}))
     docs = render("-f", str(hosted))
     nps = policies(docs)
-    # The workload's outside rule excludes the API address; the hook's doesn't.
-    for name in ("saw-vm", "saw-credential-proxy"):
-        outside = [r for r in nps[name]["spec"]["egress"]
-                   if r["to"][0].get("ipBlock", {}).get("cidr") == "0.0.0.0/0"]
-        assert outside and all("192.0.2.10/32" in r["to"][0]["ipBlock"]["except"] for r in outside), name
-    hook = nps["saw-cleanup-hook"]["spec"]["egress"][0]["to"][0]["ipBlock"]
-    assert "192.0.2.10/32" not in hook["except"]
+    outside = [rule for rule in nps["saw-vm"]["spec"]["egress"]
+               if rule["to"][0].get("ipBlock", {}).get("cidr") == "0.0.0.0/0"]
+    assert outside and all("192.0.2.10/32" in rule["to"][0]["ipBlock"]["except"] for rule in outside)
+    api_rule = nps["saw-cleanup-hook"]["spec"]["egress"][0]
+    assert "192.0.2.10/32" not in api_rule["to"][0]["ipBlock"]["except"]
+    assert api_rule in nps["saw-credential-proxy"]["spec"]["egress"]
     firewall = docs[("EgressFirewall", "default")]["spec"]["egress"]
     assert {"type": "Allow", "to": {"cidrSelector": "192.0.2.10/32"},
             "ports": [{"protocol": "TCP", "port": 443}]} in firewall

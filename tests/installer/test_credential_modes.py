@@ -186,6 +186,30 @@ def test_proxy_wiring_formula_is_compatible(ab, config):
     assert ab.ProfileApplier(ab.Shell(), config, {}).wiring_label == "2512abc6923b877e"
 
 
+def test_proxy_waits_for_readiness_not_liveness(ab, config, monkeypatch):
+    responses = iter((b"HTTP/1.1 503 Service Unavailable\r\n", b"HTTP/1.1 200 OK\r\n"))
+    requests = []
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def sendall(self, request):
+            requests.append(request)
+
+        def recv(self, _):
+            return next(responses)
+
+    monkeypatch.setattr(ab.socket, "create_connection", lambda *_, **__: Connection())
+    monkeypatch.setattr(ab.time, "sleep", lambda _: None)
+    ab.check_proxy_ready(config)
+    assert len(requests) == 2
+    assert all(request.startswith(b"GET /readyz HTTP/1.1\r\n") for request in requests)
+
+
 def test_static_token_fallback_still_guards_refresh_material_refs(ab, secrets_dir):
     profiles, ws, p = small_profile(ab, refresh_strategy="oauth2_refresh_token")
     (secrets_dir / "inference/api_key").write_text("static-token-sentinel")

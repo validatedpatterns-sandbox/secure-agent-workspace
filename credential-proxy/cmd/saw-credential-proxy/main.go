@@ -37,11 +37,11 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		reader, err := catalog.New(os.Getenv("SAW_GOVERNANCE_ENDPOINT"), store)
+		fetch, err := kube.NewCatalogReader(os.Getenv("SAW_GOVERNANCE_NAMESPACE"), env("SAW_SERVICE_ACCOUNT_DIR", kube.ServiceAccountDir))
 		if err != nil {
 			return err
 		}
-		defer reader.Close()
+		reader := catalog.New(fetch, store)
 		s := &proxy.Server{Store: store, CA: ca.New(
 			env("SAW_CA_CERT", "/var/run/saw/ca/tls.crt"),
 			env("SAW_CA_KEY", "/var/run/saw/ca/tls.key"))}

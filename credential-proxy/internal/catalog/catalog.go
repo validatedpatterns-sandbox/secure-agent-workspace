@@ -2,46 +2,31 @@ package catalog
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"io"
 	"log"
-	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/validatedpatterns-sandbox/secure-agent-workspace/credential-proxy/internal/catalog/wire"
 	"github.com/validatedpatterns-sandbox/secure-agent-workspace/credential-proxy/internal/config"
 	"github.com/validatedpatterns-sandbox/secure-agent-workspace/credential-proxy/internal/oauth"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/durationpb"
+	"go.yaml.in/yaml/v3"
 )
 
 const pollInterval = 30 * time.Second
 const requestTimeout = 5 * time.Second
 
+var profileID = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,17}[a-z0-9])?$`)
+
 type Reader struct {
-	client wire.GatewayInterceptorClient
-	conn   *grpc.ClientConn
-	store  *config.Store
+	fetch func(context.Context) (string, map[string]string, error)
+	store *config.Store
 }
 
-func New(endpoint string, store *config.Store) (*Reader, error) {
-	target, err := url.Parse(endpoint)
-	if err != nil || target.Scheme != "http" || target.Hostname() == "" || target.Port() == "" ||
-		target.User != nil || target.Path != "" || target.ForceQuery || target.RawQuery != "" || strings.Contains(endpoint, "#") {
-		return nil, errors.New("SAW_GOVERNANCE_ENDPOINT must be an http://host:port governance Service endpoint")
-	}
-	conn, err := grpc.NewClient(target.Host, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy())
-	if err != nil {
-		return nil, err
-	}
-	return &Reader{client: wire.NewGatewayInterceptorClient(conn), conn: conn, store: store}, nil
-}
-
-func (r *Reader) Close() error {
-	return r.conn.Close()
+func New(fetch func(context.Context) (string, map[string]string, error), store *config.Store) *Reader {
+	return &Reader{fetch: fetch, store: store}
 }
 
 func (r *Reader) Run(ctx context.Context) {
@@ -60,58 +45,83 @@ func (r *Reader) Run(ctx context.Context) {
 func (r *Reader) refresh(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	snapshot, err := r.client.SnapshotProviderProfiles(ctx, &wire.ProviderProfileSnapshotRequest{})
+	revision, data, err := r.fetch(ctx)
 	if err != nil {
 		r.store.CatalogFailed()
-		log.Printf("event=provider-catalog status=rpc-failed code=%s", status.Code(err))
+		log.Printf("event=provider-catalog status=read-failed error=%s", err)
 		return
 	}
-	profiles, err := decode(snapshot)
+	profiles, err := decode(data)
 	if err != nil {
 		r.store.CatalogFailed()
 		log.Printf("event=provider-catalog status=invalid-snapshot error=%s", err)
 		return
 	}
 	previous := r.store.CatalogStatus()
-	r.store.SetCatalog(snapshot.GetRevision(), profiles)
-	if previous.Revision != snapshot.GetRevision() || previous.Stale {
-		log.Printf("event=provider-catalog status=loaded revision=%q profiles=%d", snapshot.GetRevision(), len(profiles))
+	r.store.SetCatalog(revision, profiles)
+	if previous.Revision != revision || previous.Stale {
+		log.Printf("event=provider-catalog status=loaded revision=%q profiles=%d", revision, len(profiles))
 	}
 }
 
-func decode(snapshot *wire.ProviderProfileSnapshot) (map[string]config.Profile, error) {
-	if strings.TrimSpace(snapshot.GetRevision()) == "" {
-		return nil, errors.New("missing revision")
+type profileYAML struct {
+	ID          string
+	Credentials []struct {
+		Name    string
+		Refresh *refreshYAML
 	}
+	Endpoints []struct {
+		Host  string
+		Port  int
+		Ports []int
+	}
+}
+
+type refreshYAML struct {
+	Strategy      string
+	TokenURL      string `yaml:"token_url"`
+	RefreshBefore *int   `yaml:"refresh_before_seconds"`
+	MaxLifetime   *int   `yaml:"max_lifetime_seconds"`
+	Scopes        []string
+	Additional    []yaml.Node `yaml:"additional_outputs"`
+	Material      []struct {
+		Name     string
+		Required bool
+	}
+}
+
+func decode(data map[string]string) (map[string]config.Profile, error) {
 	profiles := make(map[string]config.Profile)
-	seen := make(map[string]bool)
-	for _, record := range snapshot.GetProfiles() {
-		id := record.GetId()
-		if id == "" || seen[id] {
-			return nil, errors.New("empty or duplicate profile ID")
+	for name, raw := range data {
+		id, yamlFile := strings.CutSuffix(name, ".yaml")
+		if !yamlFile || !profileID.MatchString(id) {
+			return nil, fmt.Errorf("invalid catalog key %q", name)
 		}
-		seen[id] = true
+		var record profileYAML
+		decoder := yaml.NewDecoder(strings.NewReader(raw))
+		if decoder.Decode(&record) != nil || record.ID != id || decoder.Decode(new(yaml.Node)) != io.EOF {
+			return nil, fmt.Errorf("invalid profile document %q", name)
+		}
 		profile := config.Profile{Refresh: make(map[string]oauth.Refresh)}
 		credentials := make(map[string]bool)
-		for _, credential := range record.GetCredentials() {
-			name := credential.GetName()
-			if name == "" || credentials[name] {
-				return nil, errors.New("empty or duplicate profile credential name")
+		for _, credential := range record.Credentials {
+			if credential.Name == "" || credentials[credential.Name] {
+				return nil, fmt.Errorf("invalid credential name in %q", name)
 			}
-			credentials[name] = true
-			if spec, ok := oauthSpec(credential.GetRefresh()); ok {
-				profile.Refresh[name] = spec
+			credentials[credential.Name] = true
+			if spec, ok := oauthSpec(credential.Refresh); ok {
+				profile.Refresh[credential.Name] = spec
 			}
 		}
 		if len(credentials) == 0 {
 			continue
 		}
-		for _, endpoint := range record.GetEndpoints() {
-			ports := endpoint.GetPorts()
-			if (len(ports) == 0 && endpoint.GetPort() == 443) || slices.Contains(ports, 443) {
-				if host := endpoint.GetHost(); host != "" {
-					profile.Hosts = append(profile.Hosts, host)
+		for _, endpoint := range record.Endpoints {
+			if (len(endpoint.Ports) == 0 && endpoint.Port == 443) || slices.Contains(endpoint.Ports, 443) {
+				if endpoint.Host == "" {
+					return nil, fmt.Errorf("missing endpoint host in %q", name)
 				}
+				profile.Hosts = append(profile.Hosts, endpoint.Host)
 			}
 		}
 		profiles[id] = profile
@@ -119,26 +129,21 @@ func decode(snapshot *wire.ProviderProfileSnapshot) (map[string]config.Profile, 
 	return profiles, nil
 }
 
-func oauthSpec(refresh *wire.ProviderCredentialRefresh) (oauth.Refresh, bool) {
-	if refresh.GetStrategy() != wire.ProviderCredentialRefreshStrategy_PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_REFRESH_TOKEN ||
-		len(refresh.GetScopes()) != 0 || len(refresh.GetAdditionalOutputs()) != 0 {
-		return oauth.Refresh{}, false
-	}
-	before, beforeOK := seconds(refresh.GetRefreshBefore())
-	lifetime, lifetimeOK := seconds(refresh.GetMaxLifetime())
-	if !beforeOK || !lifetimeOK {
+func oauthSpec(refresh *refreshYAML) (oauth.Refresh, bool) {
+	if refresh == nil || refresh.Strategy != "oauth2_refresh_token" || len(refresh.Scopes) != 0 ||
+		len(refresh.Additional) != 0 || refresh.RefreshBefore == nil || refresh.MaxLifetime == nil {
 		return oauth.Refresh{}, false
 	}
 	material := make(map[string]bool)
-	for _, entry := range refresh.GetMaterial() {
-		switch name := entry.GetName(); name {
+	for _, entry := range refresh.Material {
+		switch entry.Name {
 		case "client_id", "client_secret", "refresh_token":
-			if material[name] {
+			if material[entry.Name] {
 				return oauth.Refresh{}, false
 			}
-			material[name] = true
+			material[entry.Name] = true
 		default:
-			if entry.GetRequired() {
+			if entry.Required {
 				return oauth.Refresh{}, false
 			}
 		}
@@ -146,14 +151,7 @@ func oauthSpec(refresh *wire.ProviderCredentialRefresh) (oauth.Refresh, bool) {
 	if len(material) != 3 {
 		return oauth.Refresh{}, false
 	}
-	return oauth.Refresh{Strategy: "oauth2_refresh_token", TokenURL: refresh.GetTokenUrl(),
-		RefreshBeforeSeconds: before, MaxLifetimeSeconds: lifetime,
+	return oauth.Refresh{Strategy: refresh.Strategy, TokenURL: refresh.TokenURL,
+		RefreshBeforeSeconds: *refresh.RefreshBefore, MaxLifetimeSeconds: *refresh.MaxLifetime,
 		Material: oauth.Material{ClientID: "client_id", ClientSecret: "client_secret", RefreshToken: "refresh_token"}}, true
-}
-
-func seconds(duration *durationpb.Duration) (int, bool) {
-	if duration == nil || !duration.IsValid() || duration.Nanos != 0 || duration.Seconds < 0 || duration.Seconds > 86400 {
-		return 0, false
-	}
-	return int(duration.Seconds), true
 }

@@ -36,18 +36,38 @@ func (s *Server) Ready(w http.ResponseWriter, _ *http.Request) {
 	_, _, bindingErr := s.Store.Snapshot()
 	status := s.Store.CatalogStatus()
 	healthy := status.Available() && s.CA.Ready() == nil && bindingErr == nil
-	w.Header().Set("Content-Type", "application/json")
-	if !healthy {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
-	_ = json.NewEncoder(w).Encode(struct {
+	writeStatus(w, healthy, struct {
 		config.CatalogStatus
 		Healthy bool `json:"healthy"`
 	}{status, healthy})
 }
 
-func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
-	s.Ready(w, r)
+func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
+	healthy := s.CA.Ready() == nil
+	writeStatus(w, healthy, struct {
+		Healthy bool `json:"healthy"`
+	}{healthy})
+}
+
+func writeStatus(w http.ResponseWriter, healthy bool, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	if !healthy {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func destinationBindings(host string, policy config.Policy, bindings []config.Resolved) ([]config.Resolved, bool) {
+	if config.Allowed(host, policy, nil) {
+		return bindings, true
+	}
+	var local []config.Resolved
+	for _, binding := range bindings {
+		if binding.SecretURLHost == host {
+			local = append(local, binding)
+		}
+	}
+	return local, len(local) != 0
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +86,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "credential binding unavailable", http.StatusBadGateway)
 		return
 	}
-	if !config.Allowed(host, policy, bindings) {
+	bindings, allowed := destinationBindings(host, policy, bindings)
+	if !allowed {
 		http.Error(w, "host not allowlisted", http.StatusForbidden)
 		return
 	}
@@ -177,6 +198,7 @@ func (s *Server) intercept(client net.Conn, host string) {
 		// A CONNECT tunnel can carry multiple HTTP requests. Resolve mounted
 		// Secrets for each one so a rotation takes effect on keepalive tunnels.
 		policy, bindings, snapshotErr := s.Store.Snapshot()
+		eligible, allowed := destinationBindings(host, policy, bindings)
 		path := r.URL.Path // capture before rewriting: logging the new path could leak a key
 		for _, b := range bindings {
 			if b.Value != "" {
@@ -191,7 +213,7 @@ func (s *Server) intercept(client net.Conn, host string) {
 			}
 			log.Printf("method=%s host=%s path=%q binding=%s status=%d", r.Method, host, path, binding, status.code)
 		}()
-		if snapshotErr != nil || !config.Allowed(host, policy, bindings) {
+		if snapshotErr != nil || !allowed {
 			http.Error(status, "credential binding unavailable", http.StatusBadGateway)
 			return
 		}
@@ -204,7 +226,7 @@ func (s *Server) intercept(client net.Conn, host string) {
 			return
 		}
 		var err error
-		binding, err = rewrite.Request(r, host, policy.MarkerPrefix, bindings)
+		binding, err = rewrite.Request(r, host, policy.MarkerPrefix, eligible)
 		if err != nil {
 			if errors.Is(err, rewrite.ErrRefresh) {
 				http.Error(status, "credential refresh failed", http.StatusBadGateway)

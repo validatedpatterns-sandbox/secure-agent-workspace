@@ -51,12 +51,13 @@ func (status CatalogStatus) Available() bool {
 }
 
 type Resolved struct {
-	Token  func(context.Context) (string, error)
-	Marker string
-	Secret string
-	Key    string
-	Hosts  []string
-	Value  string
+	Token         func(context.Context) (string, error)
+	Marker        string
+	Secret        string
+	Key           string
+	Hosts         []string
+	SecretURLHost string
+	Value         string
 }
 
 type Store struct {
@@ -213,10 +214,11 @@ func (s *Store) resolve(policy Policy, profiles map[string]Profile, binding Bind
 		}
 		if endpoint.Scheme == "https" {
 			host := strings.ToLower(endpoint.Hostname())
-			if (endpoint.Port() != "" && endpoint.Port() != "443") || !validPattern(host) || strings.Contains(host, "*") {
+			if (endpoint.Port() != "" && endpoint.Port() != "443") || !validDNSHost(host) {
 				return nil, errors.New("Secret has an invalid HTTPS host or port")
 			}
 			resolved.Hosts = append(resolved.Hosts, host)
+			resolved.SecretURLHost = host
 		} else {
 			plainHTTP = true
 		}

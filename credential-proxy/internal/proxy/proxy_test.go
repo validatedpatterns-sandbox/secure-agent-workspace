@@ -171,24 +171,23 @@ func TestCatalogHealthAndAtomicBindings(t *testing.T) {
 	}
 	fixture.store.SetCatalog("working", map[string]config.Profile{"nvidia": {Hosts: []string{"api.example.test"}}})
 	fixture.store.CatalogFailed()
-	for _, test := range []struct {
-		path  string
-		probe http.HandlerFunc
-	}{
-		{"/healthz", fixture.server.Health}, {"/readyz", fixture.server.Ready},
-	} {
-		writer := httptest.NewRecorder()
-		test.probe(writer, httptest.NewRequest(http.MethodGet, test.path, nil))
-		var actual config.CatalogStatus
-		if err := json.Unmarshal(writer.Body.Bytes(), &actual); err != nil || writer.Code != http.StatusServiceUnavailable ||
-			actual.Revision != "working" || !actual.Stale {
-			t.Fatalf("unexpected %s response: %d %s", test.path, writer.Code, writer.Body)
-		}
-	}
 	writer := httptest.NewRecorder()
+	fixture.server.Ready(writer, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	var actual config.CatalogStatus
+	if err := json.Unmarshal(writer.Body.Bytes(), &actual); err != nil || writer.Code != http.StatusServiceUnavailable ||
+		actual.Revision != "working" || !actual.Stale {
+		t.Fatalf("unexpected readiness response: %d %s", writer.Code, writer.Body)
+	}
+	writer = httptest.NewRecorder()
 	fixture.server.ServeHTTP(writer, httptest.NewRequest(http.MethodConnect, "api.example.test:443", nil))
 	if writer.Code != http.StatusBadGateway || !strings.Contains(writer.Body.String(), "credential binding unavailable") {
 		t.Fatalf("partial binding snapshot was accepted: %d %s", writer.Code, writer.Body)
+	}
+	fixture.store.SetCatalog("", nil)
+	writer = httptest.NewRecorder()
+	fixture.server.Health(writer, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if writer.Code != http.StatusOK {
+		t.Fatal("CA health depends on the catalog")
 	}
 }
 
@@ -215,6 +214,59 @@ func TestReadyTracksBindingAvailability(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkReady(http.StatusOK)
+}
+
+func TestCatalogCannotOpenDestinationsOrBorrowSecretURL(t *testing.T) {
+	const host = "denied.example.test"
+	fixture := newFixture(t, host, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer local-test-key" {
+			t.Error("unexpected credential reached the local Secret host")
+		}
+	})
+	writer := httptest.NewRecorder()
+	fixture.server.ServeHTTP(writer, httptest.NewRequest(http.MethodConnect, host+":443", nil))
+	if writer.Code != http.StatusForbidden {
+		t.Fatalf("catalog opened a destination outside AllowHosts: %d", writer.Code)
+	}
+	localSecret := filepath.Join(filepath.Dir(filepath.Dir(fixture.secretPath)), "custom")
+	if err := os.Mkdir(localSecret, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"api_key": "local-test-key", "url": "https://" + host + "/v1"} {
+		if err := os.WriteFile(filepath.Join(localSecret, key), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := `{"markerPrefix":"saw-cred","allowHosts":["api.example.test"],"bindings":[` +
+		`{"secret":"inference","key":"api_key","providers":["nvidia"]},` +
+		`{"secret":"custom","key":"api_key","providers":["custom-inference"]}]}`
+	if err := os.WriteFile(fixture.policyPath, []byte(policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	request := func(secret string, want int) {
+		request, err := http.NewRequest(http.MethodGet, "https://"+host+"/v1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer saw-cred."+secret+".api_key")
+		response, err := fixture.client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		_, _ = io.Copy(io.Discard, response.Body)
+		if response.StatusCode != want {
+			t.Fatalf("%s binding returned %d, want %d", secret, response.StatusCode, want)
+		}
+	}
+	request("custom", http.StatusOK)
+	request("inference", http.StatusBadGateway)
+	if fixture.connects.Load() != 1 {
+		t.Fatal("test did not exercise a reused CONNECT tunnel")
+	}
 }
 
 func TestInterceptRewritesAndRefusesUnbound(t *testing.T) {
@@ -411,7 +463,7 @@ func TestGmailRefreshAndFailureIsolation(t *testing.T) {
 	f.store.Broker = &oauth.Broker{Client: &http.Client{Transport: transport}, Now: func() time.Time { return now }}
 	health := func() {
 		w := httptest.NewRecorder()
-		f.server.Health(w, httptest.NewRequest("GET", "/healthz", nil))
+		f.server.Ready(w, httptest.NewRequest("GET", "/readyz", nil))
 		if w.Code != 200 {
 			t.Fatal("proxy unhealthy")
 		}

@@ -3,14 +3,15 @@
 import json
 import os
 from pathlib import Path
-import select
-import shutil
+from ipaddress import ip_address
 import socket
 import ssl
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPResponse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -45,10 +46,11 @@ def _ca(tmp_path):
         .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=1))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), critical=False)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()),
                        critical=False)
-        .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False,
+        .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
                                      key_encipherment=False, data_encipherment=False,
                                      key_agreement=False, key_cert_sign=True, crl_sign=True,
                                      encipher_only=False, decipher_only=False), critical=True)
@@ -62,9 +64,9 @@ def _ca(tmp_path):
     return cert_path, key_path
 
 
-def _health(port):
+def _health(port, path="readyz"):
     try:
-        with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as response:
+        with urlopen(f"http://127.0.0.1:{port}/{path}", timeout=1) as response:
             return response.status, json.load(response)
     except HTTPError as exc:
         with exc:
@@ -73,22 +75,42 @@ def _health(port):
 
 @pytest.fixture
 def catalog_endpoint(tmp_path):
-    """Build against the pinned gRPC bindings without changing the proxy image sources."""
-    module = tmp_path / "catalog-module"
-    module.mkdir()
-    for name in ("go.mod", "go.sum", "internal"):
-        (module / name).symlink_to(PROXY_SOURCE / name)
-    shutil.copyfile(Path(__file__).with_name("catalog_fixture.go"), module / "main.go")
-    binary = tmp_path / "catalog-fixture"
-    subprocess.run([GO, "build", "-buildvcs=false", "-o", str(binary), "."], cwd=module, check=True)
-    with subprocess.Popen([str(binary)], stdout=subprocess.PIPE, text=True) as process:
+    class CatalogHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if (self.path != "/api/v1/namespaces/governance/configmaps/governance-interceptor-profiles"
+                    or self.headers.get("Authorization") != "Bearer smoke-test-token"):
+                self.send_error(403)
+                return
+            body = json.dumps({
+                "kind": "ConfigMap", "apiVersion": "v1",
+                "metadata": {"name": "governance-interceptor-profiles",
+                             "namespace": "governance", "resourceVersion": "smoke-test"},
+                "data": {"nvidia.yaml": "id: nvidia\ncredentials: [{name: api_key}]\n"
+                                        "endpoints: [{host: api.example.test, port: 443}]\n"},
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    identity = tmp_path / "api-identity"
+    identity.mkdir()
+    cert, key = _ca(identity)
+    (identity / "ca.crt").write_bytes(cert.read_bytes())
+    (identity / "token").write_text("smoke-test-token", encoding="utf-8")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    with ThreadingHTTPServer(("127.0.0.1", 0), CatalogHandler) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
         try:
-            assert select.select([process.stdout], [], [], 5)[0], "catalog fixture did not listen"
-            address = process.stdout.readline().strip()
-            assert address, "catalog fixture exited before listening"
-            yield f"http://{address}"
+            yield {"KUBERNETES_SERVICE_HOST": "127.0.0.1", "KUBERNETES_SERVICE_PORT": str(server.server_port),
+                   "SAW_SERVICE_ACCOUNT_DIR": str(identity), "SAW_GOVERNANCE_NAMESPACE": "governance"}
         finally:
-            process.kill()
+            server.shutdown()
+            thread.join()
 
 
 @pytest.mark.ci_external
@@ -110,10 +132,9 @@ def test_built_proxy_refuses_unknown_marker_and_unready_secret(tmp_path, catalog
     proxy_port, health_port = _port(), _port()
     while health_port == proxy_port:
         health_port = _port()
-    env = {**os.environ, "SAW_CONFIG": str(policy),
+    env = {**os.environ, **catalog_endpoint, "SAW_CONFIG": str(policy),
            "SAW_SECRETS": str(tmp_path / "secrets"),
            "SAW_CA_CERT": str(cert), "SAW_CA_KEY": str(key),
-           "SAW_GOVERNANCE_ENDPOINT": catalog_endpoint,
            "SAW_PROXY_ADDR": f"127.0.0.1:{proxy_port}",
            "SAW_HEALTH_ADDR": f"127.0.0.1:{health_port}"}
     process = subprocess.Popen([str(binary), "serve"], env=env,
@@ -155,6 +176,7 @@ def test_built_proxy_refuses_unknown_marker_and_unready_secret(tmp_path, catalog
 
         credential.unlink()
         assert _health(health_port)[0] == 503
+        assert _health(health_port, "healthz")[0] == 200
     finally:
         process.terminate()
         try:

@@ -30,7 +30,7 @@ SAFE_FAILURE_REASONS = frozenset({
     "ProfileRejected", "InvalidPlan", "PlacementRejected", "IdentityConflict",
     "InvalidIntent", "StaleIntent", "ReconcilerStateRejected", "GatewayMismatch",
     "ProviderProfileMismatch", "ProviderRefreshFailed",
-    "WorkspaceRejected", "ProviderRejected", "SandboxRejected",
+    "WorkspaceRejected", "ProviderRejected", "SandboxRejected", "RelayPending",
     "SandboxStateMismatch", "SandboxDrift", "ReenrollRequired",
 })
 
@@ -352,7 +352,8 @@ def _compatible_inference(workspace, sandbox, config):
 REFRESH_MATERIAL = ("client_id", "client_secret", "refresh_token")
 
 
-def compile_profile_files(files, config, gateway_profiles=None):
+def compile_profile_files(files, config, gateway_profiles=None, *, model_selections=None,
+                          allow_local_audit_model_selector=False):
     """Compile stock SAW ConfigMap data with administrator-approved bindings.
 
     The shared VM/Kubernetes core owns document parsing, models and semantic
@@ -554,8 +555,16 @@ def compile_profile_files(files, config, gateway_profiles=None):
                     raise ContractError(str(exc)) from exc
                 script = Path(__file__).with_name("tool_gate_preflight.js").read_text()
                 if bindings[key]["toolGate"].get("modelSelector") is True:
-                    if not receipt_key:
+                    if not (receipt_key or (allow_local_audit_model_selector and local_audit)):
                         raise ContractError("mutable model requires a trusted gate")
+                    if model_selections is not None:
+                        inputs = config.get("modelInputs", {})
+                        settings = {}
+                        for field in input_settings:
+                            ref = sandbox.inference[field].get("secretKeyRef")
+                            if ref:
+                                settings[field] = inputs.get(ref["name"] + "." + ref["key"], "")
+                        model_selections[key] = {"model": info["model"], "settings": settings}
                     # The shared model resolver validates the original choice.
                     # The command is stable across an owner's later selections.
                     command[-1] = "model-from-gate"

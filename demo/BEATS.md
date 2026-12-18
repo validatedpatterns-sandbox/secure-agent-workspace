@@ -1,5 +1,8 @@
 # Demo beats: Secure Agent Workspace, two profiles, two users
 
+Bob’s Act 2 and the two-user checklist require the [earlier Container setup](README.md#act-2-bob-opencode-container).
+Alice’s VM demo still uses the current pattern.
+
 Runtime: about 35 minutes (intro 6, Act 1 12, Act 2 15, close 2). Two users,
 two backends: `alice` runs the assistant in a VM workspace, `bob` runs
 opencode in a container workspace. Setup: [README.md](README.md).

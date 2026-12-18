@@ -9,7 +9,6 @@ on:
       - charts/openshell-saw/files/installer/saw_admin.py
       - charts/openshell-saw/files/installer/tool-*.mjs
       - charts/openshell-saw/files/installer/tool-actions.yaml
-      - charts/saw-users/files/workspace.py
       - .github/workflows/build-kubernetes-runtime.yml
       - .github/actions/build-push-image/**
       - .github/actions/merge-image/**
@@ -21,7 +20,6 @@ on:
       - charts/openshell-saw/files/installer/saw_admin.py
       - charts/openshell-saw/files/installer/tool-*.mjs
       - charts/openshell-saw/files/installer/tool-actions.yaml
-      - charts/saw-users/files/workspace.py
       - .github/workflows/build-kubernetes-runtime.yml
       - .github/actions/build-push-image/**
       - .github/actions/merge-image/**

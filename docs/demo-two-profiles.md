@@ -1,9 +1,10 @@
 # Demo plan: one platform, two agents
 
-Status: implemented and run end to end on an OpenShift cluster: the
-assistant in VM workspaces (created from `overrides/saw-users.yaml` and from
-Developer Hub), and opencode in a container workspace taking an issue to a
-green pull request. Remaining checks: [Open validation items](#open-validation-items).
+Alice’s VM demo uses the current pattern. Bob’s Act 2 and the two-user
+validation results refer to the earlier Container deployment. To reproduce
+the issue-to-pull-request rehearsal, use the [earlier demo setup](../demo/README.md#act-2-bob-opencode-container)
+with its matching image and policy pins.
+
 Each deployment supplies its own endpoint, cluster domain and users
 ([demo/README.md, Your cluster's settings](../demo/README.md#your-clusters-settings)).
 Talk track: [demo/BEATS.md](../demo/BEATS.md). Setup: [demo/README.md](../demo/README.md).
@@ -78,18 +79,12 @@ mailbox access, not more Mailpit logins.
 | BOM profile `opencode` (general purpose, no image to build): the OpenShell community base image, providers `custom-inference` and `opencode`; no GitHub access, so existing `opencode` workspaces need no new credential. Its setup script (shared with `demo-developer`) configures opencode and, when a GitHub provider is attached, git | `charts/saw-bom/profiles/opencode/` |
 | `github-demo`: REST paths and git smart-HTTP for one repository only (ships as the placeholder `REPLACE-ME/github-demo`); no `/graphql`, no `PUT …/merge`, no `DELETE` | `deploymentProfiles.github-demo` in `overrides/governance-profiles.yaml` |
 | Creating and populating that repository (content, issues, protected `main`) and naming it in the policy | `demo/demo-sources.sh github <owner>/<repo>` |
-| Container support for generic sandboxes: no tool-gate binding or gate-preparation Job for a non-agent sandbox; agent slots unchanged | `charts/saw-users/files/workspace.py`, `charts/saw-portal-container/files/enroll.py`, `.../templates/enrolled-runtime.yaml` |
 | The application repository's initial content (Kudos Board, CI on kind, `AGENTS.md`, opencode skills, presenter scripts) | `demo/github-demo/` |
 
 Both profiles are published by the deployment as `deploymentProfiles` in
 `overrides/governance-profiles.yaml`, the same way VM workspaces get theirs:
 Argo CD renders them into the governance-policy chart's profiles ConfigMap,
 and the governance interceptor serves them to the VM and container gateways.
-That ConfigMap is part of a container workspace's reviewed boundary, so a
-change to the file needs the boundary approved again. The container runtime enforces whatever the
-interceptor serves through the gateway and keeps no copy of the profiles
-(branch `feat/container-published-profiles`), so a new profile needs no
-new runtime image.
 
 ### The one-repository boundary
 
@@ -116,7 +111,7 @@ watches CI (`check-ci`): unit tests, image build, a kind cluster,
 agent only adds a branch, a pull request and comments, so
 `scripts/reset-demo.sh --apply` reverts a run completely.
 
-## Delivery phases
+## Delivery phases for the earlier rehearsal
 
 | Phase | Work | Exit criteria |
 |---|---|---|

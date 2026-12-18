@@ -1,0 +1,5 @@
+apiVersion: v2
+name: saw-container-workspace
+description: PKI and namespace boundaries for the SAW upstream gateway pilot
+type: application
+version: 0.1.0

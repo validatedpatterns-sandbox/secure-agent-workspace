@@ -33,9 +33,8 @@ OWN_IMAGES = {
     # build-opencode-image.yml once it is on main.
     "saw-opencode",
 }
-CONTAINER_CHILD_CHARTS = {
-    "openshell-saw-kubernetes", "saw-audit-writer", "saw-kubernetes-identity",
-    "saw-runtime-policies",
+WORKSPACE_COMPONENT_CHARTS = {
+    "saw-container-workspace", "saw-runtime-policies", "saw-workspace-relay",
 }
 CONTAINER_APIS = (
     "agents.x-k8s.io/v1beta1/Sandbox",
@@ -52,7 +51,7 @@ SCHEMA_LOCATIONS = (
     "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
     "main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
 )
-IMAGE_KEY = re.compile(r"(^image$|image$|^baseImage$|^builderImage$|^runtimeImage$)")
+IMAGE_KEY = re.compile(r"(image$|^(base|builder|runtime|certgen)Image$)")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -104,7 +103,8 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
             return ["--set", "sandboxName=ciowner", "--set", "credentialProxy.enabled=false"]
         return ["--set", "sandboxName=ciowner"]
     if name == "saw-users":
-        return ["-f", str(ROOT / "tests/fixtures/deployment-validation-users.yaml")]
+        return ["-f", str(ROOT / "overrides/saw-container.yaml"),
+                "-f", str(ROOT / "tests/fixtures/deployment-validation-users.yaml")]
     if name == "openshell-keycloak":
         return ["-f", str(ROOT / "tests/fixtures/deployment-validation-keycloak.yaml")]
     if name == "nemoclaw-imagestream":
@@ -124,12 +124,8 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
     if name == "saw-trustee":
         return ["--namespace", "trustee-operator-system", "-f",
                 str(ROOT / "tests/fixtures/trustee-bridge-values.yaml")]
-    if name == "saw-kubernetes-controller":
-        return ["--namespace", "saw-ci-trusted", "-f",
-                str(ROOT / "tests/fixtures/saw-kubernetes-controller-values.yaml")]
-    if name == "saw-workspace-relay":
-        return ["--namespace", "saw-ci-ui", "-f",
-                str(ROOT / "tests/fixtures/saw-workspace-relay-values.yaml")]
+    if name == "saw-audit-writer":
+        return ["-f", str(ROOT / "tests/fixtures/deployment-validation-audit-writer.yaml")]
     if name == "openshift-home-access":
         image = read_yaml(ROOT / "charts/openshell-saw/values.yaml")["bom"]["spec"]["openshell"]["sandbox"]["image"]
         return ["--set-json", "images=" + json.dumps([
@@ -143,20 +139,9 @@ def charts() -> list[Path]:
 
 
 def render_charts(result: Validation, output_dir: Path) -> None:
-    # Validate the enabled component graph with the values actually projected by
-    # the composition chart, rather than maintaining a second set of child inputs.
-    site = read_yaml(ROOT / "tests/fixtures/container-site.yaml")["portal"]["containerSites"]["alice"]
-    portal_values = dict(
-        owner="alice", ownerSubject=site["subject"], registration="a8cb6cbd0eb62f31",
-        installationID="802fe583-9329-54b6-b5b4-7be58ec171f3", intentGeneration=1,
-        vaultPrefix="secret/data/hub/saw-alice", site=site,
-        **{"global": {"repoURL": "https://github.com/example/secure-agent-workspace",
-                      "targetRevision": "main", "vpArgoNamespace": "vp-gitops",
-                      "clusterDomain": "cluster.example.test"}})
-    portal_input = output_dir / "container-inputs.json"
-    portal_input.write_text(json.dumps(portal_values), encoding="utf-8")
+    # Render the local workspace components with the values emitted by saw-users.
     variants = [(path, mode) for path in charts()
-                if path.parent.name not in CONTAINER_CHILD_CHARTS
+                if path.parent.name not in WORKSPACE_COMPONENT_CHARTS
                 for mode in (["proxy", "direct"] if path.parent.name == "openshell-saw" else ["proxy"])]
     for name in ("saw-kata", "saw-trustee"):
         variants.extend((ROOT / "charts" / name / "Chart.yaml", hardware)
@@ -166,8 +151,6 @@ def render_charts(result: Validation, output_dir: Path) -> None:
         chart = chart_file.parent
         label = chart.relative_to(ROOT).as_posix()
         args = chart_args(chart, mode)
-        if chart.name == "saw-portal-container":
-            args = ["--namespace", "saw-alice", "-f", str(portal_input)]
         if mode != "proxy":
             label += "-" + mode
         pending.append((chart, chart.name, label, args))
@@ -191,24 +174,29 @@ def render_charts(result: Validation, output_dir: Path) -> None:
                     result.error(label, "helm template", "no Kubernetes resources rendered")
                 covered.add(chart.name)
                 result.count("charts")
-                if chart.name == "saw-portal-container":
-                    for item in documents:
-                        if not isinstance(item, dict) or item.get("kind") != "Application":
-                            continue
-                        source = item["spec"]["source"]
-                        child = ROOT / source["path"]
-                        if child.parent != ROOT / "charts" or child.name not in CONTAINER_CHILD_CHARTS:
-                            result.error(label, "Application", f"unexpected child chart {source['path']}")
-                            continue
-                        helm = source["helm"]
-                        values = helm.get("valuesObject") or yaml.safe_load(helm["values"])
-                        inputs = output_dir / (item["metadata"]["name"] + "-inputs.json")
-                        inputs.write_text(json.dumps(values), encoding="utf-8")
-                        pending.append((child, helm["releaseName"], source["path"],
-                                        ["--namespace", item["spec"]["destination"]["namespace"],
-                                         "-f", str(inputs)]))
-    for name in sorted(CONTAINER_CHILD_CHARTS - covered):
+                if chart.name == "saw-users":
+                    pending.extend(workspace_components(documents, output_dir))
+    for name in sorted(WORKSPACE_COMPONENT_CHARTS - covered):
         result.error(name, "composition", "enabled child chart was not rendered")
+
+
+def workspace_components(documents, output_dir):
+    component_paths = {f"charts/{name}" for name in WORKSPACE_COMPONENT_CHARTS}
+    for item in documents:
+        if not isinstance(item, dict) or item.get("kind") != "Application":
+            continue
+        spec = item["spec"]
+        for source in spec.get("sources", []):
+            path = source.get("path")
+            if path not in component_paths:
+                continue
+            helm = source["helm"]
+            release = helm["releaseName"]
+            label = f"{path}-{release}"
+            inputs = output_dir / (label.replace("/", "_") + "-inputs.json")
+            inputs.write_text(json.dumps(helm["valuesObject"]), encoding="utf-8")
+            yield ROOT / path, release, label, [
+                "--namespace", spec["destination"]["namespace"], "-f", str(inputs)]
 
 
 def validate_schemas(result: Validation, output_dir: Path) -> None:
@@ -252,6 +240,10 @@ def walk_values(value: Any, source: str, prefix: str = "") -> list[Reference]:
                                    f"{prefix}.git.ref".strip(".")))
         for key, item in value.items():
             path = f"{prefix}.{key}".strip(".")
+            if key == "image" and isinstance(item, dict) and item.get("repository") and item.get("digest"):
+                registry = item.get("registry")
+                repository = f"{registry}/{item['repository']}" if registry else item["repository"]
+                found.append(Reference("image", f"{repository}@{item['digest']}", source, path))
             if isinstance(item, str) and item:
                 if IMAGE_KEY.search(key) and not key.lower().endswith("imagestreamtag"):
                     if item not in {"base", "scratch", "debian-runtime"}:
@@ -278,6 +270,8 @@ def is_own_image(image: str) -> bool:
 def collect_references(output_dir: Path | None = None) -> list[Reference]:
     paths = [ROOT / "values-global.yaml", ROOT / "values-prod.yaml",
              ROOT / "charts/openshell-saw/values.yaml",
+             ROOT / "charts/saw-users/files/openshell-gateway-values.yaml",
+             ROOT / "overrides/saw-container.yaml",
              ROOT / "tests/fixtures/deployment-validation-users.yaml"]
     paths.extend(ROOT.glob("charts/*/values.yaml"))
     paths.extend(ROOT.glob("image-builder-charts/helm/*/values.yaml"))

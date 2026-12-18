@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import re
+import ssl
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
-from .compiler import ContractError, OWNER, digest
+from .compiler import ContractError, OWNER, canonical, digest
 from .reconcile import RpcError
 
+MAX_BODY = 2 * 1024 * 1024
+# Kubernetes DNS subdomains require every dot-separated label, not only the
+# entire name, to start and end with an alphanumeric character.
+DNS_SUBDOMAIN = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*\Z")
 RPC_METHODS = {
     "GetGatewayInfo", "GetWorkspace", "CreateWorkspace", "ListWorkspaceMembers",
     "AddWorkspaceMember", "GetProviderProfile", "ListProviderProfiles", "GetProvider",
@@ -75,6 +84,109 @@ class GrpcGateway:
         self.channel.close()
 
 
+class ApiError(Exception):
+    """Only the numeric HTTP code crosses the client boundary."""
+
+    def __init__(self, code=0):
+        self.code = code if type(code) is int and 0 <= code <= 599 else 0
+        super().__init__(f"Kubernetes API failure ({self.code})")
+
+
+class InputError(Exception):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
+
+def load_unique_json(raw):
+    """Decode JSON without accepting repeated object keys."""
+
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError()
+            value[key] = item
+        return value
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # Never forward the projected bearer token to another URL.
+
+
+class KubernetesClient:
+    """Verified HTTPS with a rotating projected token and no redirects.
+
+    Callers constrain resource paths; Kubernetes RBAC constrains authorization.
+    API responses/error bodies and bearer tokens are never included in errors.
+    """
+
+    def __init__(self, server, ca_file, token_file, *, timeout=20, opener=None):
+        try:
+            url = urlsplit(server)
+            port = url.port
+        except (TypeError, ValueError):
+            raise ContractError("Kubernetes API server must be an HTTPS authority") from None
+        if (url.scheme != "https" or not url.hostname or url.username or url.password
+                or url.path not in {"", "/"} or url.query or url.fragment or port == 0
+                or any(c.isspace() for c in server)):
+            raise ContractError("Kubernetes API server must be an HTTPS authority")
+        if type(timeout) not in {int, float} or not 0 < timeout <= 45:
+            raise ContractError("API timeout must be between zero and 45 seconds")
+        try:
+            self.context = ssl.create_default_context(cafile=str(ca_file))
+        except (OSError, ssl.SSLError):
+            raise ContractError("a valid Kubernetes CA file is required") from None
+        self.server = server.rstrip("/")
+        self.token_file, self.timeout = Path(token_file), timeout
+        if opener is None:
+            verified = build_opener(HTTPSHandler(context=self.context), _NoRedirect())
+            opener = lambda request, **kwargs: verified.open(request, timeout=kwargs["timeout"])
+        self.opener = opener
+
+    def _open(self, method, path, body=None, *, timeout=None):
+        try:
+            token = self.token_file.read_text().strip()
+            if not token or any(c.isspace() for c in token):
+                raise ValueError()
+        except (OSError, ValueError):
+            raise ApiError() from None
+        headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+        raw = None if body is None else canonical(body).encode()
+        if raw is not None:
+            if len(raw) > MAX_BODY:
+                raise ApiError()
+            headers["Content-Type"] = "application/json"
+        request = Request(self.server + path, data=raw, headers=headers, method=method)
+        try:
+            return self.opener(request, context=self.context, timeout=timeout or self.timeout)
+        except HTTPError as exc:
+            code = exc.code
+            exc.close()
+            raise ApiError(code) from None
+        except (OSError, URLError, ValueError):
+            raise ApiError() from None
+
+    @staticmethod
+    def _json(response):
+        try:
+            raw = response.read(MAX_BODY + 1)
+            if len(raw) > MAX_BODY:
+                raise ValueError()
+            value = json.loads(raw)
+            if not isinstance(value, dict):
+                raise ValueError()
+            return value
+        except (OSError, ValueError, UnicodeError, RecursionError):
+            raise ApiError() from None
+
+    def request(self, method, path, body=None):
+        with self._open(method, path, body) as response:
+            return self._json(response)
+
+
 class KubernetesResourceVerifier:
     """Verify identities and default stock driver attachment approval labels.
 
@@ -83,10 +195,11 @@ class KubernetesResourceVerifier:
     The OpenShell driver still performs its own admission at create/restart.
     """
 
-    def __init__(self, read_json, verify_boundary):
+    def __init__(self, read_json, verify_boundary, *, owner_label=None):
         if not callable(read_json) or not callable(verify_boundary):
             raise ContractError("resource reader and boundary verifier are required")
         self.read, self.verify_boundary = read_json, verify_boundary
+        self.owner_label = owner_label
 
     @staticmethod
     def _identity(obj, uid):
@@ -103,7 +216,7 @@ class KubernetesResourceVerifier:
         """
         namespace = self.read("namespace", plan["namespace"])
         meta = self._identity(namespace, plan["namespaceUID"])
-        if meta.get("labels", {}).get(OWNER) != plan["ownerID"]:
+        if meta.get("labels", {}).get(OWNER) != (self.owner_label or plan["ownerID"]):
             raise ContractError("runtime namespace belongs to another installation")
 
     def __call__(self, plan):
@@ -119,7 +232,7 @@ class KubernetesResourceVerifier:
             labels = meta.get("labels", {})
             if (labels.get("openshell.ai/sandbox-attachable") != "true"
                     or labels.get("openshell.ai/sandbox-attachable-workspace") != reference["workspace"]
-                    or labels.get(OWNER) != plan["ownerID"]):
+                    or labels.get(OWNER) != (self.owner_label or plan["ownerID"])):
                 raise ContractError("PVC is not approved for this workspace and installation")
             if meta.get("ownerReferences"):
                 raise ContractError("retained PVC must not have garbage-collecting owner references")

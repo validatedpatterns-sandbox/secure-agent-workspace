@@ -1,0 +1,42 @@
+# By default the Gateway Application release is <namespace>-gateway.
+gatewayRelease: ""
+routeHost: ""
+bootstrapImage: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:7e6ce2624eaee20126872403a974e8e3f54ab337cd243e8a1e8fab4b2b253127
+certgenImage: quay.io/opendatahub/odh-openshell-gateway@sha256:e4b89770ef55238cc45d9880614eda64b8ab9a76be5e6c81c63a350889eb0717
+apfImages: {}
+sandboxControllerUsername: system:serviceaccount:agent-sandbox-system:agent-sandbox-controller
+
+# Both Git and portal intake supply the complete workspace contract.
+workspace:
+  mode: container
+  slots: {}
+  credentialBindings: []
+  vaultPrefix: ""
+  secretStore: vault-backend
+  storageClass: ""
+  sharedStorageClass: saw-shared
+network:
+  api:
+    # Site-wide for API policies with disjoint workspace subjects (0–99).
+    priority: null
+    to: []
+    port: 6443
+  gateway:
+    egress: []
+  governanceNamespace: ""
+
+# Each workspace has one reconciler with a site-approved profile.
+reconciler:
+  image: ""
+  ownerIssuer: ""
+  approvedProfiles: []
+  compiler: {}
+
+# With an issuer, namespace and serviceAccount, let the platform resolver
+# publish the verified owner. Only a platform-managed external issuer should
+# also provide externalSubject. An empty map renders no owner-binding grants.
+ownerResolver: {}
+
+# Namespace-local public trust only, keyed by ConfigMap name, then data key.
+# Example: saw-issuer-ca: {"ca.crt": "-----BEGIN CERTIFICATE-----\n..."}
+trustConfigMaps: {}

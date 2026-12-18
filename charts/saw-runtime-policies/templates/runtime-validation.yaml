@@ -17,6 +17,15 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [pods]
+{{- if .Values.sharedNamespace }}
+  matchConditions:
+    - name: runtime-or-preparation
+      expression: >-
+        object.spec.serviceAccountName in [{{ .Values.sandboxServiceAccount | toJson }}, 'saw-gate-preparation'] ||
+        (has(object.metadata.labels) && 'openshell.ai/boundary-role' in object.metadata.labels) ||
+        (oldObject != null && (oldObject.spec.serviceAccountName in [{{ .Values.sandboxServiceAccount | toJson }}, 'saw-gate-preparation'] ||
+         (has(oldObject.metadata.labels) && 'openshell.ai/boundary-role' in oldObject.metadata.labels)))
+{{- end }}
   variables:
     - name: role
       expression: >-
@@ -97,7 +106,12 @@ spec:
         (has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
          object.spec.containers.size() == 1 &&
          (!has(object.spec.initContainers) || object.spec.initContainers.size() == 0) &&
-         object.spec.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))) &&
+         object.spec.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom)
+         {{- if .Values.sharedNamespace }}
+           || variables.preparation && e.name == 'SAW_OWNER_SUBJECT' && has(e.valueFrom.configMapKeyRef) &&
+              e.valueFrom.configMapKeyRef.name == 'saw-owner-subject' && e.valueFrom.configMapKeyRef.key == 'subject'
+         {{- end }}
+         )) &&
          !has(c.lifecycle) && !has(c.volumeDevices)) &&
          object.spec.volumes.all(v, has(v.configMap) || has(v.persistentVolumeClaim) ||
            (variables.preparation && v.name == 'proof' && has(v.secret) &&

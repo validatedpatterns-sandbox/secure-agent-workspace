@@ -53,6 +53,29 @@ def test_bootstrap_identity_has_only_two_fixed_reads(objects):
     assert not any(kind == "Secret" for kind, _ in objects)
 
 
+def test_only_gateway_and_relay_reach_the_router(objects):
+    routers = {name: doc["spec"] for (kind, name), doc in objects.items()
+               if kind == "AdminNetworkPolicy" and name.endswith("router")}
+    assert routers.keys() == {f"{GW}-router", f"{GW}-relay-router"}
+    labels = {name: spec["subject"]["pods"]["podSelector"]["matchLabels"] for name, spec in routers.items()}
+    assert labels == {f"{GW}-router": {"app.kubernetes.io/name": "openshell", "app.kubernetes.io/instance": GW},
+                      f"{GW}-relay-router": {"role": "relay"}}
+    for spec in routers.values():
+        pods = spec["subject"]["pods"]
+        assert pods["namespaceSelector"] == {"matchLabels": {"kubernetes.io/metadata.name": NS}}
+        # Agents and supervisors carry a boundary role; they never match.
+        assert pods["podSelector"]["matchExpressions"] == [
+            {"key": "openshell.ai/boundary-role", "operator": "DoesNotExist"}]
+        assert spec["egress"] == [{"name": "openshift-router", "action": "Allow", "to": [{"nodes": {}}],
+                                   "ports": [{"portNumber": {"protocol": "TCP", "port": 443}}]}]
+    # The selectors are safe only while admission keeps both identities reserved.
+    reserved = next(v["expression"] for (kind, _), doc in objects.items()
+                    if kind == "ValidatingAdmissionPolicy" for v in doc["spec"]["validations"]
+                    if v.get("message") == "Platform and private ingress identities are reserved for their owning controllers.")
+    assert f"variables.labels['app.kubernetes.io/instance'] != '{GW}' || variables.gateway" in reserved
+    assert "variables.labels['role'] != 'relay' || variables.relay" in reserved
+
+
 def test_operator_signer_is_separate_from_stock_certgen(objects):
     assert not {kind for kind, _ in objects} & {"Issuer", "Certificate", "Secret"}
     job = objects["Job", f"{GW}-pki"]

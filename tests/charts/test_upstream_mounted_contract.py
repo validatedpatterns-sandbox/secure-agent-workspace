@@ -311,8 +311,8 @@ def test_container_and_kata_share_site_priorities_with_disjoint_subjects(tmp_pat
                              if doc["kind"] in ("AdminNetworkPolicy", "NetworkPolicy")})
 
         api = policies[f"{gateway}-api"]["spec"]
-        supervisor = next(doc["spec"] for doc in policies.values() if doc["kind"] == "AdminNetworkPolicy"
-                          and doc["metadata"]["name"] != f"{gateway}-api")
+        supervisor = next(doc["spec"] for name, doc in policies.items() if doc["kind"] == "AdminNetworkPolicy"
+                          and name.endswith("-runtime-egress"))
         api_priorities.append(api["priority"])
         supervisor_priorities.append(supervisor["priority"])
         for subject in (api["subject"]["pods"], supervisor["subject"]["pods"]):

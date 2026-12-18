@@ -68,6 +68,32 @@ spec:
       action: Allow
       to: {{ $network.api.to | toJson }}
       ports: [{portNumber: {protocol: TCP, port: {{ $network.api.port }}}}]
+{{- /* Keycloak's public issuer is served by the OpenShift router. When the
+router runs on the host network (bare metal), *.apps resolves to an ingress VIP
+on a node, which a namespace rule never matches but a nodes peer does. Only the
+gateway and relay identities, both reserved by admission, get this rule. */}}
+{{- $routerClients := dict "router" (dict "app.kubernetes.io/name" "openshell" "app.kubernetes.io/instance" $gateway) "relay-router" (dict "role" "relay") }}
+{{- range $suffix, $labels := $routerClients }}
+---
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: {{ $gateway }}-{{ $suffix }}
+  annotations: {argocd.argoproj.io/sync-wave: "-13"}
+spec:
+  priority: {{ $priority }}
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}
+      podSelector:
+        matchLabels: {{ $labels | toJson }}
+        matchExpressions: [{key: openshell.ai/boundary-role, operator: DoesNotExist}]
+  egress:
+    - name: openshift-router
+      action: Allow
+      to: [{nodes: {}}]
+      ports: [{portNumber: {protocol: TCP, port: 443}}]
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

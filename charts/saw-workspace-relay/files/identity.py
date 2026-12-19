@@ -61,6 +61,14 @@ def validate_owner(api_options, issuer, namespace, workspace, sandbox, name, cli
     binding = api(address + "/configmaps/saw-owner-subject", **api_options)
     uid = current["metadata"]["uid"]
     owner = binding.get("data", {})
+    # Name the two states an operator can fix: no account yet, or a subject that
+    # differs from ownerSubject or from the account the workspace was bound to.
+    user = namespace.removeprefix("saw-")
+    resolution = binding.get("metadata", {}).get("annotations", {}).get("saw.redhat.com/owner-resolution")
+    if resolution == "unknown":
+        raise RuntimeError(f"owner {user} has no Keycloak account; run make keycloak-add-users, then sync the workspace")
+    if resolution == "subject-mismatch":
+        raise RuntimeError(f"owner {user}'s account subject does not match ownerSubject or the workspace's bound owner")
     if (current.get("metadata", {}).get("deletionTimestamp") or binding.get("metadata", {}).get("deletionTimestamp")
             or binding.get("metadata", {}).get("annotations", {}).get("saw.redhat.com/owner-resolution") != "resolved"
             or not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", uid)

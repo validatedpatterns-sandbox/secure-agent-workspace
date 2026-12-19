@@ -87,6 +87,28 @@ def test_workspace_removal_verifies_and_retires_the_exact_relay_receipt(monkeypa
         assert calls[-1][3]["preconditions"] == {"uid": "receipt-uid", "resourceVersion": "2"}
 
 
+@pytest.mark.parametrize("status, message", [
+    ("unknown", "owner pilot has no Keycloak account; run make keycloak-add-users, then sync the workspace"),
+    ("subject-mismatch", "owner pilot's account subject does not match ownerSubject or the workspace's bound owner"),
+    ("binding-mismatch", "relay owner binding is unresolved or foreign"),
+    ("disabled", "relay owner binding is unresolved or foreign"),
+])
+def test_relay_names_a_missing_owner_account(monkeypatch, status, message):
+    validate_owner = run_path(str(CHART / "files/identity.py"))["validate_owner"]
+    uid = "11111111-2222-3333-4444-555555555555"
+
+    def api(url, **_):
+        if url.endswith("/saw-owner-subject"):
+            return {"metadata": {"annotations": {"saw.redhat.com/owner-resolution": status}}, "data": {}}
+        return {"metadata": {"uid": uid}}
+
+    monkeypatch.setitem(validate_owner.__globals__, "api", api)
+    monkeypatch.setitem(validate_owner.__globals__, "relay_slot", lambda *_: "abc")
+    with pytest.raises(RuntimeError, match=message):
+        validate_owner({}, "https://issuer/realms/openshell", "saw-pilot", "default", "openclaw",
+                       "saw-relay-subject-abc", "client")
+
+
 @pytest.mark.parametrize("ca_bundle", ["", "public-issuer-ca-pem"])
 def test_relay_projects_only_workspace_bound_credentials(ca_bundle):
     namespace, release, values = workspace_relay(ca_bundle)

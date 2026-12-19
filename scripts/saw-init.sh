@@ -136,6 +136,22 @@ if [ "$container_users" = "-" ]; then
 fi
 echo "SAW init: container workspaces for ${container_users//,/, }"
 
+# Keycloak only exists after the install, so Git-listed owners have no account
+# on a fresh install. Their relays fail until make keycloak-add-users runs.
+unresolved="" mismatched=""
+for user in ${container_users//,/ }; do
+  state="$(oc get configmap saw-owner-subject -n "saw-${user}" \
+    -o jsonpath='{.metadata.annotations.saw\.redhat\.com/owner-resolution}' 2>/dev/null || true)"
+  case "$state" in
+    resolved) ;;
+    subject-mismatch) mismatched="${mismatched:+${mismatched}, }${user}" ;;
+    *) unresolved="${unresolved:+${unresolved}, }${user}" ;;
+  esac
+done
+[ -n "$unresolved" ] && warn "no Keycloak account yet for ${unresolved}: after install, run make keycloak-add-users, then sync their workspaces"
+[ -n "$mismatched" ] && warn "owner subject mismatch for ${mismatched}: the account does not match ownerSubject or the workspace's bound owner"
+[ -z "$unresolved$mismatched" ] && ok "Keycloak accounts exist for the workspace owners"
+
 network="$(oc get network.config.openshift.io cluster -o jsonpath='{.status.networkType}' 2>/dev/null || true)"
 [ "$network" = OVNKubernetes ] && ok "network: OVN-Kubernetes" \
   || fail "network type is '${network:-unknown}'; container mode needs OVN-Kubernetes"

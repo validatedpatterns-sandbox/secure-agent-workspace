@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 FAKE_OC = """#!/usr/bin/env bash
 case "$*" in
+  *"saw-owner-subject -n saw-${RESOLVED_OWNER:-none} "*) echo resolved ;;
+  *"saw-owner-subject -n saw-${MISMATCHED_OWNER:-none} "*) echo subject-mismatch ;;
   *network.config*) echo OVNKubernetes ;;
   *clusterversion*) echo 4.22.0 ;;
   *api-resources*agents.x-k8s.io*) echo sandboxes.agents.x-k8s.io ;;
@@ -153,3 +155,25 @@ def test_upstream_runtime_check_uses_chart_pin_unless_site_overrides(tmp_path, o
     if not succeeds:
         assert "openshellWorkspace.reconcilerImage" in result.stderr
     assert "Agent Sandbox API" in result.stdout
+
+
+@pytest.mark.parametrize(("resolved", "warned"), [("", "alice, bob"), ("alice", "bob")])
+def test_owners_without_a_keycloak_account_get_a_warning(tmp_path, resolved, warned):
+    result, _ = run(tmp_path, [("alice", "container"), ("bob", "kata"), ("carol", "vm")], RESOLVED_OWNER=resolved)
+    assert result.returncode == 0, result.stderr
+    assert (f"warn  no Keycloak account yet for {warned}: after install, run make keycloak-add-users, "
+            "then sync their workspaces") in result.stderr
+
+
+def test_resolved_owners_need_no_warning(tmp_path):
+    result, _ = run(tmp_path, [("alice", "container")], RESOLVED_OWNER="alice")
+    assert result.returncode == 0, result.stderr
+    assert "no Keycloak account" not in result.stderr
+    assert "ok    Keycloak accounts exist for the workspace owners" in result.stdout
+
+
+def test_a_subject_mismatch_gets_its_own_warning(tmp_path):
+    result, _ = run(tmp_path, [("alice", "container"), ("bob", "kata")], RESOLVED_OWNER="alice", MISMATCHED_OWNER="bob")
+    assert result.returncode == 0, result.stderr
+    assert "warn  owner subject mismatch for bob:" in result.stderr
+    assert "no Keycloak account" not in result.stderr

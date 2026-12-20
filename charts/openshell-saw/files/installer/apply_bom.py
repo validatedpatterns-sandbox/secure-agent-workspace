@@ -1220,18 +1220,24 @@ def resolve_input(src, secrets_dir, what, forbidden=()):
 
 
 def resolve_sandbox_inference(ws, sb, secrets_dir, mode="proxy", forbidden=()):
+    secret_values = {}
+
+    def read_value(name, key):
+        value = read_secret_value(Path(secrets_dir) / name, key)
+        secret_values[name, key] = value
+        return value
+
     def validate_endpoint(url, spec, provider, where):
         if mode != "proxy" or not provider or provider.credential_free:
             return
+        if provider.type not in BASE_URL_CONFIG_KEYS and provider.type not in NATIVE_BASE_URLS:
+            secret_url = (provider.credential_secret, "url")
+            if secret_ref(spec.get("baseUrl")) != secret_url or not secret_values.get(secret_url):
+                raise InstallerError(f"{where}: keyed deployment provider baseUrl must reference "
+                                     f"the credential Secret '{provider.credential_secret}' key 'url'")
         if url:
             check_proxy_endpoint(url, f"{where}: inference baseUrl")
-        if (provider.type == "custom-inference"
-                and secret_ref(spec.get("baseUrl")) != (provider.credential_secret, "url")):
-            raise InstallerError(f"{where}: keyed custom-inference baseUrl must reference "
-                                 f"the credential Secret '{provider.credential_secret}' key 'url'")
 
-    def read_value(name, key):
-        return read_secret_value(Path(secrets_dir) / name, key)
     return resolve_inference(ws, sb, read_value, validate_endpoint, forbidden)
 
 

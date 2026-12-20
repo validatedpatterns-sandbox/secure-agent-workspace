@@ -75,6 +75,12 @@ reports direct mode as Done, delete the GitOps leftovers:
 oc -n saw-<u> delete deploy/<u>-credential-proxy svc/<u>-credential-proxy cm/<u>-credential-proxy-config \
   sa/<u>-credential-proxy networkpolicy/saw-credential-proxy secret/saw-credential-proxy-ca cm/saw-proxy-ca \
   --ignore-not-found
+# Catalog reader binding (set governance_ns to governance.namespace):
+workspace_ns='saw-<u>'
+proxy_sa='<u>-credential-proxy'
+governance_ns='openshell-agents'
+binding_suffix=$(printf '%s/%s' "$workspace_ns" "$proxy_sa" | sha256sum | cut -c1-24)
+oc -n "$governance_ns" delete rolebinding "saw-proxy-catalog-$binding_suffix" --ignore-not-found
 # data-science:
 oc -n saw-<u> delete externalsecret,secret inference-meta web-search-meta --ignore-not-found
 # personal-assistant:

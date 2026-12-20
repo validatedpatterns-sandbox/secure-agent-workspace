@@ -1,5 +1,6 @@
 """Keep the shipped governance profiles and the VM's hostname allowlist aligned."""
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -112,6 +113,8 @@ def test_one_configmap_serves_the_shipped_and_the_deployment_profiles():
     expected = ({path.name for path in PROFILES.glob("*.yaml")}
                 | {f"{pid}.yaml" for pid in values["deploymentProfiles"]})
     assert set(config["data"]) == expected
+    assert json.loads(config["metadata"]["annotations"]["saw.redhat.com/shipped-provider-profiles"]) == \
+        sorted(path.stem for path in PROFILES.glob("*.yaml"))
     served = yaml.safe_load(config["data"]["custom-inference.yaml"])
     assert served == values["deploymentProfiles"]["custom-inference"]
 
@@ -139,6 +142,7 @@ def test_deployment_profiles_are_complete_and_do_not_shadow_shipped_ones():
 @pytest.mark.parametrize("args, error", [
     (["--set", "deploymentProfiles.slack.id=slack",
       "--set", "deploymentProfiles.slack.endpoints[0].host=x"], "a shipped profile has this id"),
+    (["--set", "deploymentProfiles.build.id=build"], "build is reserved as an alias for nvidia"),
     (["--set", "deploymentProfiles.mine.id=other",
       "--set", "deploymentProfiles.mine.endpoints[0].host=x"], 'its id must be "mine"'),
     (["--set", "deploymentProfiles.mine.id=mine"], "endpoints are required"),

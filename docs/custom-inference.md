@@ -55,7 +55,9 @@ model on the cluster. A tested hosted-API example uses `https://integrate.api.nv
    `id`, used by a provider with that `type` **and that name**: the
    governance interceptor matches a sandbox's providers by profile id, so a
    governed provider is always named after its type (the installer refuses
-   anything else).
+   anything else). The `build` ID is reserved for the `nvidia` alias. For
+   every keyed deployment-owned inference provider, set `inference.baseUrl`
+   to a `secretKeyRef` for that provider's credential Secret and its `url` key.
 
 2. **Egress.** A host outside the cluster must be allowed by the VM
    firewall: `egress.extraAllow` under `defaults.openshellSaw` (or one

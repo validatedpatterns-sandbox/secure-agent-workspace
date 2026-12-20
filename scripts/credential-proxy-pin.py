@@ -119,6 +119,13 @@ def source_changed(*refs):
     return git("diff", "--quiet", *refs, "--", SOURCE, allow_difference=True).returncode == 1
 
 
+def deployment_changed(base_ref):
+    return git("diff", "--quiet", base_ref, "HEAD", "--", ".",
+               ":(exclude)docs/", ":(exclude)tests/", ":(exclude)scripts/ci/",
+               ":(exclude)scripts/credential-proxy-pin.py",
+               allow_difference=True).returncode == 1
+
+
 def check(base_ref=None, offline=False):
     _, pin = parse_pin()
     commit, image = pin[1], pin[2]
@@ -137,7 +144,10 @@ def check(base_ref=None, offline=False):
         print(f"::warning::credential-proxy/ changed in {latest}; publication cannot be checked offline; "
               + UPDATE_HINT)
     elif base_ref and manifest("sha-" + latest) is not None:
-        raise PinError(f"stale pin: credential-proxy/ changed in {latest}; {UPDATE_HINT}")
+        if deployment_changed(base_ref):
+            raise PinError(f"stale pin: credential-proxy/ changed in {latest}; {UPDATE_HINT}")
+        print(f"::warning::credential-proxy/ changed in {latest}; deployment inputs unchanged from {base_ref}; "
+              + UPDATE_HINT)
     else:
         print(f"::warning::credential-proxy/ changed in {latest}; after the main build is published, "
               + UPDATE_HINT)

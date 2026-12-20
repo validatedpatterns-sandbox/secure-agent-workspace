@@ -319,10 +319,12 @@ both linux/amd64 and linux/arm64.
 
 The **proxy-image-pin** job checks publication, both platforms, the digest,
 and source freshness. After a source merge, `main` warns; once the new build
-is published, later PRs that do not themselves change `credential-proxy/`
-fail until the pin is updated. A PR changing proxy source warns to make the
-follow-up pin PR after its main build. `make credential-proxy-pin-check`
-runs the same online check locally. Static lint stays offline.
+is published, later PRs changing deployment inputs fail until the pin is
+updated. PRs changing only CI scripts, the pin checker, tests, or docs warn on
+staleness but still verify the inherited pin's publication, digest, and both
+platforms. A PR changing proxy source warns to make the follow-up pin PR after
+its main build. `make credential-proxy-pin-check` runs the same online check
+locally. Static lint stays offline.
 
 For disconnected clusters, mirror the selected source tag:
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -15,12 +16,32 @@ from typing import Any
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
+def ref_creation_error_details(error: urllib.error.HTTPError, token: str) -> str:
+    request_id = error.headers.get("X-GitHub-Request-Id") if error.headers else None
+    try:
+        with error:
+            body = json.loads(error.read(8192))
+    except (http.client.HTTPException, OSError, ValueError, RecursionError):
+        body = None
+    message = body.get("message") if isinstance(body, dict) else None
+    details = []
+    for key, value in (("request_id", request_id), ("message", message)):
+        if not isinstance(value, str) or not value:
+            continue
+        if token:
+            value = value.replace(token, "[redacted]")
+        literal = json.dumps(value[:500]).replace("##[", r"\u0023\u0023[").replace("::", r"\u003a\u003a")
+        details.append(f"{key}={literal}")
+    return " ".join(details)
+
+
 def api(method: str, path: str, payload: dict | None = None) -> Any:
+    token = os.environ["GH_TOKEN"]
     request = urllib.request.Request(
         "https://api.github.com" + path,
         data=json.dumps(payload).encode() if payload is not None else None,
         method=method,
-        headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+        headers={"Authorization": "Bearer " + token,
                  "Accept": "application/vnd.github+json",
                  "X-GitHub-Api-Version": "2022-11-28",
                  "Content-Type": "application/json"},
@@ -30,7 +51,12 @@ def api(method: str, path: str, payload: dict | None = None) -> Any:
             body = response.read()
         return json.loads(body) if body else {}
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"GitHub API {method} {path} returned HTTP {exc.code}") from exc
+        failure = f"GitHub API {method} {path} returned HTTP {exc.code}"
+        if method == "POST" and path.endswith("/git/refs"):
+            details = ref_creation_error_details(exc, token)
+            if details:
+                failure += f" ({details})"
+        raise RuntimeError(failure) from exc
 
 
 def status(repo: str, sha: str, state: str, description: str) -> None:

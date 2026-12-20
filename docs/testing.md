@@ -73,8 +73,10 @@ Use `--collect-only` with either marker selection to inspect membership.
 
 The separate `proxy-image-pin` CI job checks the published credential proxy
 index against the chart pin with a full-history checkout. PRs pass their base
-ref so a published source change blocks unrelated PRs until the follow-up pin
-lands; a source-changing PR and the main push warn. See the
+ref so a published source change blocks PRs changing deployment inputs until
+the follow-up pin lands. PRs changing only CI scripts, the pin checker, tests,
+or docs warn on staleness but still verify the pinned index. Source-changing
+PRs and main pushes also warn. See the
 [release flow](container-images.md#releasing-a-credential-proxy-change).
 `uv run --locked scripts/credential-proxy-pin.py check --offline` checks local
 pin syntax and history without contacting GHCR; it cannot verify publication.

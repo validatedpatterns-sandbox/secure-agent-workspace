@@ -1,0 +1,73 @@
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- range $suffix := list "-sandbox" "-reconciler" "-bootstrap" "-pki" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $gateway }}{{ $suffix }}
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-4"}
+automountServiceAccountToken: false
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $gateway }}-pki
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+rules:
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames: [{{ $gateway }}-ca-signing, {{ $gateway }}-client-trust, {{ $gateway }}-reconciler-tls, {{ $gateway }}-public-ca]
+  - {apiGroups: [""], resources: [configmaps], verbs: [create]}
+  - {apiGroups: [""], resources: [configmaps], verbs: [get], resourceNames: [{{ $gateway }}-apf-jwt-public]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $gateway }}-bootstrap
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+rules:
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames: [{{ $gateway }}-public-ca, {{ $gateway }}-kek]
+{{- range $name := list (printf "%s-bootstrap" $gateway) (printf "%s-pki" $gateway) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $ns }}}]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $ns }}-{{ $gateway }}
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+rules:
+  - {apiGroups: [authentication.k8s.io], resources: [tokenreviews], verbs: [create]}
+  # Keep the driver's GPU-capacity lookup, without node GET or WATCH.
+  - {apiGroups: [""], resources: [nodes], verbs: [list]}
+  - {apiGroups: [""], resources: [namespaces], resourceNames: [{{ $ns }}], verbs: [get]}
+  {{- if eq .Values.workspace.mode "kata" }}
+  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [saw-kata], verbs: [get]}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $ns }}-{{ $gateway }}
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $ns }}-{{ $gateway }}}
+subjects: [{kind: ServiceAccount, name: {{ $gateway }}, namespace: {{ $ns }}}]

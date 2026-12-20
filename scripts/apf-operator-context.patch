@@ -1,0 +1,174 @@
+diff --git a/crates/apf-openshell-interceptor/src/context.rs b/crates/apf-openshell-interceptor/src/context.rs
+--- a/crates/apf-openshell-interceptor/src/context.rs
++++ b/crates/apf-openshell-interceptor/src/context.rs
+@@ -69,19 +69,40 @@
+     })
+ }
+
++const GATEWAY_OPERATOR_ROLE: &str = "saw:gateway-operator";
++
+ /// Roles the gateway authenticated for the caller.
+ ///
+-/// The gateway populates `principal["roles"]` with a comma-joined list derived
+-/// from verified auth (OIDC claims or the mTLS client-cert subject OU). These
+-/// are the only trustworthy roles — a request body field must never be used.
+-#[must_use]
+-pub fn principal_roles(eval: &InterceptorEvaluation) -> Vec<String> {
+-    eval.principal
++/// The ODH gateway emits a distinct operator principal after verifying the
++/// client's certificate. That principal has no role list. Only a gateway
++/// authenticated by the extension verifier can supply this identity to APF.
++/// Reserve the policy role so a user's OIDC roles cannot grant it.
++#[must_use]
++pub fn principal_roles(eval: &InterceptorEvaluation, authenticated_gateway: bool) -> Vec<String> {
++    let principal = &eval.principal;
++    if authenticated_gateway
++        && principal.get("kind").is_some_and(|kind| kind == "operator")
++        && principal
++            .get("provider")
++            .is_some_and(|provider| provider == "mtls")
++        && principal
++            .get("subject")
++            .is_some_and(|subject| !subject.is_empty())
++        && principal.get("certificate_sha256").is_some_and(|digest| {
++            digest.len() == 64
++                && digest
++                    .bytes()
++                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
++        })
++    {
++        return vec![GATEWAY_OPERATOR_ROLE.to_owned()];
++    }
++    principal
+         .get("roles")
+         .map(|csv| {
+             csv.split(',')
+                 .map(str::trim)
+-                .filter(|r| !r.is_empty())
++                .filter(|r| !r.is_empty() && *r != GATEWAY_OPERATOR_ROLE)
+                 .map(String::from)
+                 .collect()
+         })
+@@ -217,6 +238,44 @@
+         }
+     }
+
++    #[test]
++    fn gateway_operator_roles_require_authenticated_operator_context() {
++        let mut eval = InterceptorEvaluation::default();
++        eval.principal.extend([
++            ("kind".to_owned(), "operator".to_owned()),
++            ("provider".to_owned(), "mtls".to_owned()),
++            ("subject".to_owned(), "saw-alice-reconciler".to_owned()),
++            ("certificate_sha256".to_owned(), "ab".repeat(32)),
++        ]);
++        assert_eq!(principal_roles(&eval, true), [GATEWAY_OPERATOR_ROLE]);
++        assert!(principal_roles(&eval, false).is_empty());
++        for key in ["kind", "provider", "subject", "certificate_sha256"] {
++            let mut incomplete = eval.clone();
++            incomplete.principal.remove(key);
++            assert!(principal_roles(&incomplete, true).is_empty(), "{key}");
++        }
++        eval.principal
++            .insert("certificate_sha256".to_owned(), "x".repeat(64));
++        assert!(principal_roles(&eval, true).is_empty());
++    }
++
++    #[test]
++    fn gateway_operator_roles_cannot_be_claimed_by_users() {
++        let mut eval = eval_with_operation(Struct::default());
++        eval.principal
++            .insert("provider".to_owned(), "oidc".to_owned());
++        eval.principal
++            .insert("certificate_sha256".to_owned(), "ab".repeat(32));
++        eval.principal.insert(
++            "roles".to_owned(),
++            "openshell-user, saw:gateway-operator, openshell-admin".to_owned(),
++        );
++        assert_eq!(
++            principal_roles(&eval, true),
++            ["openshell-user", "openshell-admin"]
++        );
++    }
++
+     fn sandbox_operation(name: &str, agent_type: Option<&str>) -> Struct {
+         let mut label_fields = vec![];
+         if let Some(at) = agent_type {
+diff --git a/crates/apf-openshell-interceptor/src/server.rs b/crates/apf-openshell-interceptor/src/server.rs
+--- a/crates/apf-openshell-interceptor/src/server.rs
++++ b/crates/apf-openshell-interceptor/src/server.rs
+@@ -141,13 +141,13 @@
+         Ok(profiles.into_iter().map(|p| (p.id.clone(), p)).collect())
+     }
+
+-    fn authorize<T>(&self, request: &Request<T>) -> Result<(), AuthorizationFailure> {
++    fn authorize<T>(&self, request: &Request<T>) -> Result<bool, AuthorizationFailure> {
+         // Every GatewayInterceptor RPC is called exclusively by the OpenShell
+         // gateway at admission time — there is no supervisor caller on this surface.
+         let outcome = self
+             .authentication
+             .authorize(request, &[ExtensionCallerKind::Gateway])
+-            .map(|_| ());
++            .map(|caller| caller.is_some());
+         if let Err(failure) = outcome {
+             // The caller kind only exists on the not-allowed branch; on the
+             // unauthenticated one nothing was established to name.
+@@ -869,6 +869,7 @@
+     async fn handle_sandbox_verify(
+         &self,
+         eval: InterceptorEvaluation,
++        authenticated_gateway: bool,
+     ) -> Result<Response<InterceptorResult>, Status> {
+         const REASON: &str = "sandbox policy integrity check failed";
+
+@@ -979,7 +980,7 @@
+             driver_rule.as_ref(),
+             &driver_cfg,
+             context::is_template_based(&op_json),
+-            &context::principal_roles(&eval),
++            &context::principal_roles(&eval, authenticated_gateway),
+             &self.config.gateway_compute_driver,
+         );
+         if !driver_decision.allowed {
+@@ -1044,6 +1045,7 @@
+     async fn handle_sandbox_template_verify(
+         &self,
+         eval: InterceptorEvaluation,
++        authenticated_gateway: bool,
+     ) -> Result<Response<InterceptorResult>, Status> {
+         let op_json =
+             context::operation_struct(&eval).map_or(serde_json::Value::Null, util::struct_to_json);
+@@ -1091,7 +1093,7 @@
+             rule.as_ref(),
+             &driver_cfg,
+             false,
+-            &context::principal_roles(&eval),
++            &context::principal_roles(&eval, authenticated_gateway),
+             &self.config.gateway_compute_driver,
+         );
+
+@@ -2386,7 +2388,8 @@
+         &self,
+         request: Request<InterceptorEvaluation>,
+     ) -> Result<Response<InterceptorResult>, Status> {
+-        self.authorize(&request)
++        let authenticated_gateway = self
++            .authorize(&request)
+             .map_err(AuthorizationFailure::into_status)?;
+         use interceptor_evaluation::Phase;
+         let r = request.into_inner();
+@@ -2394,9 +2397,12 @@
+             ("CreateSandbox", Some(Phase::ModifyOperation(_))) => {
+                 self.handle_sandbox_inject(r).await
+             }
+-            ("CreateSandbox", Some(Phase::Validate(_))) => self.handle_sandbox_verify(r).await,
++            ("CreateSandbox", Some(Phase::Validate(_))) => {
++                self.handle_sandbox_verify(r, authenticated_gateway).await
++            }
+             ("CreateSandboxTemplate", Some(Phase::Validate(_))) => {
+-                self.handle_sandbox_template_verify(r).await
++                self.handle_sandbox_template_verify(r, authenticated_gateway)
++                    .await
+             }
+             ("UpdateConfig", Some(Phase::ModifyOperation(_))) => {
+                 self.handle_config_refresh(r).await

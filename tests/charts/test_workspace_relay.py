@@ -1,4 +1,5 @@
 import shutil
+from base64 import b64encode
 from hashlib import sha256
 from runpy import run_path
 import socket
@@ -9,122 +10,133 @@ from pathlib import Path
 
 import pytest
 import yaml
-from helm_cache import run_helm
 
 CHART = Path(__file__).resolve().parents[2] / "charts/saw-workspace-relay"
 pytestmark = [pytest.mark.ci_external, pytest.mark.skipif(not shutil.which("helm"), reason="Helm required")]
 
 
-def test_public_identity_binding_is_scoped_to_the_registration_and_owner():
-    check = run_path(str(CHART / "files/identity.py"))["valid_publication"]
-    registration = "0123456789abcdef"
-    legacy = "saw-ctl-" + registration
-    stable = "saw-ctl-" + sha256(b"alice").hexdigest()[:20]
-    client = "saw-portal-" + registration
-    name = "saw-portal-relay-subject"
-    assert check(legacy, name, client, "saw-alice")
-    assert check(stable, name, client, "saw-alice", registration)
-    assert not check(stable, name, client, "saw-alice")
-    assert not check(stable, name, client, "saw-bob", registration)
-    assert not check(stable, name, client, "saw-alice", "fedcba9876543210")
+def workspace_relay(ca_bundle=""):
+    namespace = "saw-alice"
+    suffix = sha256(f"{namespace}/default/openclaw".encode()).hexdigest()[:16]
+    values = {
+        "enabled": True, "clientID": f"saw-relay-{suffix}",
+        "keycloakNamespace": "kc", "keycloakProvisionerSecret": "kc-admin",
+        "issuer": "https://kc.example.test/realms/openshell", "gateway": f"{namespace}-gateway",
+        "gatewayEndpoint": f"https://{namespace}-gateway.{namespace}.svc.cluster.local:8080",
+        "workspace": "default", "sandbox": "openclaw", "host": "alice.apps.example.test",
+        "caBundle": ca_bundle,
+        "egress": [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kc"}}}],
+                    "ports": [{"port": 443}]}],
+    }
+    return namespace, "ui-" + suffix, values
+
+
+def render_relay(name, namespace, values):
+    output = subprocess.run(["helm", "template", name, str(CHART), "-n", namespace, "-f", "-"],
+                            input=yaml.safe_dump(values), capture_output=True, text=True, check=True).stdout
+    return list(yaml.safe_load_all(output))
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_workspace_removal_verifies_and_retires_the_exact_relay_receipt(monkeypatch, tmp_path, foreign):
+    main = run_path(str(CHART / "files/identity.py"))["main"]
+    workspace = "saw-alice"
+    slot = "default/openclaw"
+    namespace_uid = "12345678-abcd-abcd-abcd-0123456789ab"
+    suffix = sha256(f"{workspace}/{slot}".encode()).hexdigest()[:16]
+    client = f"saw-relay-{suffix}"
+    issuer = "https://kc.example.test/realms/openshell"
+    for key, value in {
+        "ISSUER": issuer, "CLIENT_ID": client,
+        "WORKSPACE": "default", "SANDBOX": "openclaw", "RUNTIME_NAMESPACE": workspace,
+        "UI_NAMESPACE": workspace, "RELAY_CREDENTIALS_SECRET": "relay-secret",
+        "PROVISIONER_NAMESPACE": "keycloak", "REGISTRATION_STATE": "relay-registration-state",
+        "DELETE_BOUND_CLIENT": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "token").write_text("synthetic-kubernetes-token")
+    calls = []
+    receipt = {"metadata": {"labels": {"saw.redhat.com/runtime-owner": workspace},
+                            "resourceVersion": "1", "uid": "receipt-uid"},
+               "data": {name: b64encode(value.encode()).decode() for name, value in {
+                   "registration-token": "synthetic-client-token", "issuer": issuer,
+                   "attempt": client, "namespace-uid": namespace_uid,
+               }.items()}}
+    keycloak = f"{issuer}/clients-registrations/default/{client}"
+
+    def api(url, *, method="GET", token, body=None, **_):
+        calls.append((method, url, token, body))
+        if url == keycloak:
+            return {"clientId": client, "attributes": {"saw.scope": "foreign" if foreign else f"{namespace_uid}/{slot}"}}
+        if method == "PATCH":
+            assert body["metadata"]["resourceVersion"] == "1"
+            assert body["stringData"] == {"deleting": "true"}
+            receipt["metadata"]["resourceVersion"] = "2"
+        return receipt
+
+    monkeypatch.setitem(main.__globals__, "Path", lambda _: tmp_path)
+    monkeypatch.setitem(main.__globals__, "api", api)
+    if foreign:
+        with pytest.raises(RuntimeError, match="no longer matches"):
+            main()
+        assert all(method != "DELETE" for method, *_ in calls)
+    else:
+        main()
+        assert calls[-2] == ("DELETE", keycloak, "synthetic-client-token", None)
+        assert calls[-1][0] == "DELETE"
+        assert calls[-1][3]["preconditions"] == {"uid": "receipt-uid", "resourceVersion": "2"}
+
+
+@pytest.mark.parametrize("status, message", [
+    ("unknown", "owner pilot has no Keycloak account; run make keycloak-add-users, then sync the workspace"),
+    ("subject-mismatch", "owner pilot's account subject does not match ownerSubject or the workspace's bound owner"),
+    ("binding-mismatch", "relay owner binding is unresolved or foreign"),
+    ("disabled", "relay owner binding is unresolved or foreign"),
+])
+def test_relay_names_a_missing_owner_account(monkeypatch, status, message):
+    validate_owner = run_path(str(CHART / "files/identity.py"))["validate_owner"]
+    uid = "11111111-2222-3333-4444-555555555555"
+
+    def api(url, **_):
+        if url.endswith("/saw-owner-subject"):
+            return {"metadata": {"annotations": {"saw.redhat.com/owner-resolution": status}}, "data": {}}
+        return {"metadata": {"uid": uid}}
+
+    monkeypatch.setitem(validate_owner.__globals__, "api", api)
+    monkeypatch.setitem(validate_owner.__globals__, "relay_slot", lambda *_: "abc")
+    with pytest.raises(RuntimeError, match=message):
+        validate_owner({}, "https://issuer/realms/openshell", "saw-pilot", "default", "openclaw",
+                       "saw-relay-subject-abc", "client")
 
 
 @pytest.mark.parametrize("ca_bundle", ["", "public-issuer-ca-pem"])
-@pytest.mark.parametrize("namespace", ["ui", "trusted"])
-def test_secret_and_membership_boundaries(tmp_path, namespace, ca_bundle):
-    values = dict(enabled=True, clientID="site-agent", keycloakNamespace="kc", keycloakProvisionerSecret="kc-admin",
-                  issuer="https://kc.example/realms/openshell", trustedNamespace="trusted", gatewayNamespace="runtime",
-                  installationID="installation", gateway="gateway", workspace="agent", workspaceID="old-id",
-                  sandbox="assistant", ownerLogin="alice", ownerSubject="owner", subject="relay",
-                  imageBuildNamespace="build", sdkImage="example/sdk@sha256:"+"f"*64,
-                  host="alice.apps.example", egress=[{"ports":[{"port":443}]}])
-    values["caBundle"] = ca_bundle
-    path = tmp_path / "values.yaml"
-    path.write_text(yaml.safe_dump(values))
-    output = run_helm(["helm","template","relay",str(CHART),"-n",namespace,"-f",str(path)],
-                      capture_output=True,text=True)
-    assert output.returncode == 0, output.stderr
-    resources = list(yaml.safe_load_all(output.stdout))
-    deployment = next(d for d in resources if d["kind"] == "Deployment")
+def test_relay_projects_only_workspace_bound_credentials(ca_bundle):
+    namespace, release, values = workspace_relay(ca_bundle)
+    resources = render_relay(release, namespace, values)
+    deployment = next(doc for doc in resources if doc["kind"] == "Deployment")
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
-    secret_name = "relay-credentials"
-    assert {v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v} == {secret_name}
-    containers = {c["name"]:c for c in pod["containers"]}
+    secret_name = f"{release}-credentials"
+    assert {v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v} == {secret_name, f"{namespace}-gateway-public-ca"}
+    containers = {c["name"]: c for c in pod["containers"]}
     assert "credential" not in {v["name"] for v in containers["forward"]["volumeMounts"]}
     assert "--local 127.0.0.1:28789" in containers["forward"]["args"][0]
-    assert containers["transport"]["command"] == ["python3", "-I", "/config/saw_ui_limit.py", "18789", "28789", "16", "--connect-only"]
-    assert {m["name"] for m in containers["transport"]["volumeMounts"]} == {"config", "proof"}
     assert "--oidc-email-claim=sub" in containers["browser-login"]["args"]
-    assert containers["transport"]["securityContext"] == containers["forward"]["securityContext"]
+    assert "--authenticated-emails-file=/owner/subject" in containers["browser-login"]["args"]
+    config = next(doc for doc in resources if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == release)
     canonical = CHART.parent / "openshell-saw/files/installer/saw_ui_limit.py"
-    assert (CHART / "files/saw_ui_limit.py").read_bytes() == canonical.read_bytes()
-    config = next(d for d in resources if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "relay")
     assert config["data"]["saw_ui_limit.py"] == canonical.read_text()
-    token_containers = [pod["initContainers"][0], containers["token-refresh"]]
-    identity_job = next(d for d in resources if d["kind"] == "Job"
-                        and d["metadata"].get("namespace") == "kc")
-    identity_pod = identity_job["spec"]["template"]["spec"]
-    identity_config = next(d for d in resources if d["kind"] == "ConfigMap"
-                           and d["metadata"]["name"] == identity_pod["volumes"][0]["configMap"]["name"])
-    if ca_bundle:
-        assert config["data"]["issuer-ca.crt"] == ca_bundle + "\n"
-        assert identity_config["data"]["issuer-ca.crt"] == ca_bundle + "\n"
-        for c in token_containers:
-            assert {e["name"]: e.get("value") for e in c["env"]}["SSL_CERT_FILE"] == "/config/issuer-ca.crt"
-        assert {e["name"]: e.get("value") for e in identity_pod["containers"][0]["env"]}["SSL_CERT_FILE"] == "/scripts/issuer-ca.crt"
-        assert "--provider-ca-file=/config/issuer-ca.crt" in containers["browser-login"]["args"]
-        assert "--use-system-trust-store=true" in containers["browser-login"]["args"]
-    else:
-        assert "issuer-ca.crt" not in config["data"]
-        assert "issuer-ca.crt" not in identity_config["data"]
-        assert all("SSL_CERT_FILE" not in {e["name"] for e in c.get("env", [])} for c in token_containers)
-        assert not any(a.startswith("--provider-ca-file=") for a in containers["browser-login"]["args"])
-    assert "--authenticated-emails-file=/config/users" in containers["browser-login"]["args"]
-    jobs = {d["metadata"]["namespace"]:d["spec"]["template"]["spec"] for d in resources if d["kind"]=="Job"}
-    assert jobs["trusted"]["automountServiceAccountToken"] is False
-    assert not any("secret" in v for v in jobs["trusted"]["volumes"])
-    volumes = {v["name"]: v for v in jobs["trusted"]["volumes"]}
-    assert volumes["identity"]["configMap"]["name"] == "gateway-gateway-ca"
-    assert volumes["admin-session"]["emptyDir"] == {"medium": "Memory", "sizeLimit": "4Mi"}
-    runtime_role = next(d for d in resources if d["kind"] == "Role" and d["metadata"]["name"] == "relay-admin-session")
-    assert runtime_role["rules"] == [{"apiGroups": [""], "resources": ["secrets"],
-                                     "resourceNames": ["gateway-client-ca"], "verbs": ["get", "update"]}]
-    binding = next(d for d in resources if d["kind"] == "RoleBinding" and d["metadata"]["name"] == "relay-admin-session")
-    bind_account = "relay-bind" if namespace == "trusted" else "relay"
-    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": bind_account, "namespace": "trusted"}]
-    assert jobs["trusted"]["serviceAccountName"] == bind_account
-    assert pod["serviceAccountName"] == "relay"
-    assert [v["secret"]["secretName"] for v in jobs["kc"]["volumes"] if "secret" in v] == ["kc-admin"]
-    role = next(d for d in resources if d["kind"] == "Role" and d["metadata"]["name"] == "relay-identity")
-    assert role["rules"] == [{"apiGroups":[""],"resources":["secrets"],"resourceNames":[secret_name],"verbs":["get","patch"]}]
-    identity_env = {v["name"]: v["value"] for v in jobs["kc"]["containers"][0]["env"]}
-    assert identity_env["RELAY_CREDENTIALS_SECRET"] == secret_name
-    pull = next(d for d in resources if d["kind"] == "RoleBinding" and d["metadata"]["name"] == "relay-pull")
-    assert {(s["namespace"], s["name"]) for s in pull["subjects"]} == {(namespace, "relay"), ("trusted", bind_account)}
-    if namespace == "trusted":
-        peer = run_helm(["helm", "template", "peer", str(CHART), "-n", namespace, "-f", str(path)],
-                        capture_output=True, text=True)
-        assert peer.returncode == 0, peer.stderr
-        resources += list(yaml.safe_load_all(peer.stdout))
-        keys = [(d["kind"], d["metadata"].get("namespace", namespace), d["metadata"]["name"]) for d in resources]
-        assert len(keys) == len(set(keys))
-        assert {d["spec"]["podSelector"]["matchLabels"]["role"] for d in resources
-                if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].startswith("relay-")
-                and "Egress" in d["spec"]["policyTypes"]} == {"bind", "relay"}
+    assert config["data"].get("issuer-ca.crt", "").strip() == ca_bundle
+    create = next(doc for doc in resources if doc["kind"] == "Job" and "-create-" in doc["metadata"]["name"])
+    create_pod = create["spec"]["template"]["spec"]
+    assert {v["secret"]["secretName"] for v in create_pod["volumes"] if "secret" in v} == {"kc-admin"}
+    assert create["metadata"]["namespace"] == "kc"
 
 
 def test_rendered_transport_starts_beside_projected_token_module(tmp_path):
-    values = dict(enabled=True, clientID="site-agent", keycloakNamespace="kc", keycloakProvisionerSecret="kc-admin",
-                  issuer="https://kc.example/realms/openshell", trustedNamespace="trusted", gatewayNamespace="runtime",
-                  installationID="installation", gateway="gateway", workspace="agent", workspaceID="workspace-id",
-                  sandbox="assistant", ownerLogin="alice", ownerSubject="owner", subject="relay",
-                  imageBuildNamespace="build", sdkImage="example/sdk@sha256:"+"f"*64,
-                  host="alice.apps.example", egress=[{"ports":[{"port":443}]}])
-    rendered = subprocess.run(["helm", "template", "relay", str(CHART), "-n", "ui", "-f", "-"],
-                              input=yaml.safe_dump(values), capture_output=True, text=True, check=True)
-    docs = list(yaml.safe_load_all(rendered.stdout))
-    config = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "relay")
+    namespace, release, values = workspace_relay()
+    docs = render_relay(release, namespace, values)
+    config = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == release)
     pod = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
     command = list(next(c for c in pod["containers"] if c["name"] == "transport")["command"])
     script = tmp_path / "saw_ui_limit.py"
@@ -161,16 +173,10 @@ def test_rendered_transport_starts_beside_projected_token_module(tmp_path):
 
 
 def test_relay_jobs_change_with_images_and_mount_their_exact_scripts():
-    values = dict(enabled=True, clientID="site-agent", keycloakNamespace="kc", keycloakProvisionerSecret="kc-admin",
-                  issuer="https://kc.example/realms/openshell", trustedNamespace="trusted", gatewayNamespace="runtime",
-                  installationID="installation", gateway="gateway", workspace="agent", workspaceID="workspace-id",
-                  sandbox="assistant", ownerLogin="alice", ownerSubject="owner", subject="relay",
-                  imageBuildNamespace="build", sdkImage="example/sdk@sha256:"+"f"*64,
-                  host="alice.apps.example", egress=[{"ports":[{"port":443}]}])
+    namespace, release, values = workspace_relay()
+
     def jobs(v):
-        result = subprocess.run(["helm", "template", "relay", str(CHART), "-n", "ui", "-f", "-"],
-                          input=yaml.safe_dump(v), capture_output=True, text=True, check=True)
-        docs = list(yaml.safe_load_all(result.stdout))
+        docs = render_relay(release, namespace, v)
         configs = {(o["metadata"].get("namespace", "ui"), o["metadata"]["name"]): o
                    for o in docs if o["kind"] == "ConfigMap"}
         names = set()
@@ -181,8 +187,7 @@ def test_relay_jobs_change_with_images_and_mount_their_exact_scripts():
         return names
     initial = jobs(values)
     assert jobs(values) == initial
-    changed = jobs({**values, "sdkImage": "example/sdk@sha256:"+"a"*64,
-                    "pythonImage": "example/python@sha256:"+"a"*64})
+    changed = jobs({**values, "pythonImage": "example/python@sha256:"+"a"*64})
     assert initial.isdisjoint(changed)
 
 
@@ -217,3 +222,29 @@ def test_identity_creation_waits_for_its_registrar_secret():
     from pathlib import Path
     source = (Path(__file__).resolve().parents[2] / "charts/saw-workspace-relay/templates/identity.yaml").read_text()
     assert re.search(r'activeDeadlineSeconds: \{\{ if eq \$action "delete" \}\}300\{\{ else \}\}1800\{\{ end \}\}', source)
+
+
+def test_relay_uses_owner_uid_fenced_subject_and_no_admin_binding():
+    namespace, release, values = workspace_relay()
+    suffix = release.removeprefix("ui-")
+    docs = {(doc["kind"], doc["metadata"]["name"]): doc for doc in render_relay(release, namespace, values)}
+    slot_map = f"saw-relay-subject-{suffix}"
+    assert ("ConfigMap", slot_map) in docs
+    role = docs["Role", f"ui-{suffix}-public-subject"]
+    assert role["rules"] == [
+        {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": [slot_map], "verbs": ["get", "patch"]},
+        {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["saw-owner-subject"], "verbs": ["get"]},
+    ]
+    assert all("-admin-session" not in name and "-bind" not in name for _, name in docs)
+    receipt = docs["Secret", f"ui-{suffix}-registration-state"]
+    assert receipt["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false"
+    delete = next(doc for (kind, name), doc in docs.items() if kind == "Job" and "-delete-identity-" in name)
+    assert delete["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "PostDelete"
+    assert delete["metadata"]["namespace"] == "kc"
+    volumes = delete["spec"]["template"]["spec"]["volumes"]
+    assert all("secret" not in volume for volume in volumes)
+    pod = docs["Deployment", f"ui-{suffix}"]["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert {"name": "gateway-ca", "secret": {
+        "secretName": f"{namespace}-gateway-public-ca", "items": [{"key": "ca.crt", "path": "ca.crt"}],
+    }} in pod["volumes"]

@@ -4,7 +4,6 @@ workspace limited to one GitHub repository."""
 
 import base64
 import copy
-import importlib.util
 import json
 import os
 import shutil
@@ -32,11 +31,6 @@ def render(chart, values, *args):
     return [d for d in yaml.safe_load_all(result.stdout) if d]
 
 
-def load(path, name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 # -- personal assistant (VM) ---------------------------------------------------
@@ -113,55 +107,6 @@ def test_demo_source_auth_is_optional_and_from_a_secret(chart):
 
 # -- opencode (container) -------------------------------------------------------
 
-def test_generic_sandboxes_get_no_tool_gate_target():
-    workspace = load("charts/saw-users/files/workspace.py", "saw_workspace")
-    catalog = json.loads((ROOT / "charts/saw-users/files/profile-catalog.json").read_text())["profiles"]
-    developer = workspace.sandbox_targets("bob", "a" * 16, catalog["demo-developer"])
-    assert developer["default/coder"]["toolGate"] is False
-    assistant = workspace.sandbox_targets("alice", "b" * 16, catalog["data-science"])
-    assert all("toolGate" not in t for t in assistant.values())
-
-
-def enrolled(target, slot):
-    site = copy.deepcopy(yaml.safe_load((ROOT / "tests/fixtures/container-site.yaml").read_text())
-                         ["portal"]["containerSites"]["alice"])
-    site["targets"] = {"default/coder": target}
-    site["selectedDigest"] = "a" * 64
-    site["enrollment"] = dict(
-        registration="a8cb6cbd0eb62f31", image="ghcr.io/example/runtime@sha256:" + "b" * 64,
-        buildNamespace="builds", revision="1" * 40, approved={},
-        intent={"profileRef": {"name": "saw-bom-profiles"}, "bindings": {
-            "ownerID": "802fe583-9329-54b6-b5b4-7be58ec171f3", "ownerSubject": site["subject"],
-            "namespace": "saw-alice", "namespaceUID": "uid", "mode": "container",
-            "bindings": {"default/coder": slot}}})
-    return helm("charts/saw-portal-container", dict(
-        site=site, owner="alice", ownerSubject=site["subject"], registration="a8cb6cbd0eb62f31",
-        installationID="802fe583-9329-54b6-b5b4-7be58ec171f3", intentGeneration=1,
-        vaultPrefix="secret/data/hub/saw-alice", **{"global": GLOBAL}),
-        "--namespace", "saw-alice", "--api-versions", "agents.x-k8s.io/v1beta1",
-        "--api-versions", "policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy",
-        "--api-versions", "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")
-
-
-def test_generic_slot_enrolls_without_gate_preparation():
-    target = {"workspace": "default", "sandbox": "coder", "ui": False, "image": "x", "base": "alice",
-              "relayID": "a8cb6cbd0eb62f31", "subjectMap": "saw-portal-relay-subject", "toolGate": False}
-    result = enrolled(target, {"workspace": {"claimName": "workspace-alice"}})
-    assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
-    assert not [d for d in docs if d["kind"] == "Job" and d["metadata"]["name"].startswith("saw-gate-preparation")]
-    gated = enrolled(target, {"workspace": {"claimName": "workspace-alice"},
-                              "toolGate": {"trusted": {"claimName": "saw-gate-alice"},
-                                           "audit": {"claimName": "saw-audit-alice"},
-                                           "ownerLogin": "alice", "localAudit": True}})
-    assert gated.returncode != 0 and "takes no tool gate" in gated.stderr
-
-
-def test_agent_slot_still_requires_its_gate():
-    target = {"workspace": "default", "sandbox": "coder", "ui": False, "image": "x", "base": "alice",
-              "relayID": "a8cb6cbd0eb62f31", "subjectMap": "saw-portal-relay-subject"}
-    result = enrolled(target, {"workspace": {"claimName": "workspace-alice"}})
-    assert result.returncode != 0 and "invalid storage binding" in result.stderr
 
 
 def test_github_profile_reaches_one_repository_without_graphql_merge_or_delete():

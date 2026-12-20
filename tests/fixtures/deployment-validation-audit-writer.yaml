@@ -1,0 +1,12 @@
+# Render the optional standalone receipt writer without a workspace deployment.
+enabled: true
+trustedNamespace: saw-ci-audit
+runtimeNamespace: saw-ci-runtime
+image: ghcr.io/openclaw/openclaw@sha256:0a5ff5e682e62afa19149df126aa50063bf65ef885b5c94713ce32dc0eb12e15
+exchangeStorageClass: shared-filesystem
+ownerID: 802fe583-9329-54b6-b5b4-7be58ec171f3
+identity:
+  subject: 11111111-1111-4111-8111-111111111111
+  username: ciowner
+  workspace: default
+  sandbox: notebook

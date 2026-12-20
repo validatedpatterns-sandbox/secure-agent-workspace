@@ -6,53 +6,59 @@ get namespace `saw-<user>` with the profile's OpenShell sandboxes and
 routes to the sandbox web UIs. Nothing goes into Git: the keys go to Vault,
 and the workspace is an entry in an in-cluster registry that Argo CD builds.
 
-VM remains the default. Container and Kata modes use the same forms,
-registration, provider inputs and lifecycle pipelines. Container mode uses a
-Kubernetes runtime adapter. Kata mode applies an approved RuntimeClass to the
-OpenShell workers. An operator enables the deployment mode and supplies an
-approved owner site. Backend selection is recorded in the registration and
-cannot silently migrate an existing workspace.
-
-Container and Kata browser relays run alongside the control components.
-New workspaces use a control namespace named for the owner. Sandboxes run in
-`saw-<user>`. Existing workspaces can adopt the new layout through the
-[re-registration procedure](container-installation.md#re-register-a-workspace-with-separate-ui-namespaces).
-
-Owner sites can come from chart values or from a Kubernetes Secret. Use
-`portal.containerSitesSecretName` when the pattern repository is public or the
-site includes owner or cluster identifiers. The Secret must be in
-`portal.namespace` and contain the JSON map under the `container-sites.json`
-key. Git stores only the Secret name. With this source, the form shows catalog
-profiles for enabled modes; the create pipeline still checks the signed-in
-owner, RuntimeClass and approved profile against the Secret.
-See [container installation](container-installation.md#pattern-and-rhdh-enablement)
-and [architecture](container-workspaces.md). The VM-specific flow below describes
-the default backend; container component ownership and data paths are in those guides.
-
-The step-by-step walkthrough and manual test is in [rhdh-user-guide.md](rhdh-user-guide.md).
-
-This replaces the Helm-install flow of PR #33 (RHDH portal, by @pmatouse) with
-the pattern's current way of creating a workspace, the `saw-users` chart.
+VM remains the default. Container and Kata use the standard OpenShell
+workspace chart and the same Developer Hub create and delete forms. The
+operator enables modes in `portal.deploymentModes`, configures approved
+profiles in the shared `openshellWorkspace` settings, and prepares the Kata
+worker pool where applicable. The form offers only profiles configured for
+the selected mode. Use the workspace page to check readiness, open the
+sandbox UI, or stop and start a Container or Kata workspace.
+[Installation and placement](container-installation.md#pattern-and-rhdh-enablement) ·
+[Developer Hub walkthrough](rhdh-user-guide.md)
 
 ## Components
 
 | Component | Where | What it does |
 |---|---|---|
-| Red Hat Developer Hub | namespace `rhdh`, `Backstage` CR `developer-hub` (RHDH operator) | The portal. Shows the two templates (create, delete) and one catalog entry per workspace. Users sign in with Keycloak. |
+| Red Hat Developer Hub | namespace `rhdh`, `Backstage` CR `developer-hub` (RHDH operator) | The portal. Shows workspace actions and one catalog entry per workspace. Users sign in with Keycloak. |
 | Keycloak realm `openshell` | namespace `saw-keycloak` | One identity for RHDH, the OpenShell gateway and the sandbox UIs. No self-registration; an admin adds users with generated passwords. Client `rhdh` (confidential) for RHDH, `openshell-dashboard` (public, PKCE) for the web UIs. |
 | Request API | RHDH proxy endpoints `/saw-requests`, `/saw-pipelineruns` | The only cluster changes the templates make: create a request Secret, start a pipeline. They use RHDH's service account `rhdh-portal`, which can only *create* those two kinds in `saw-portal`. A third endpoint, `/saw-status` (GET), reads progress from the generator. |
 | Portal pipelines | namespace `saw-portal`, Tekton `saw-workspace-create` / `saw-workspace-delete` | Run `portal.py` as service account `saw-portal-provisioner`. The first task verifies who the request is for and writes the keys and the registry entry (or marks it for deletion and deletes the Application); each later task waits for one stage of what Argo CD does, so a workspace's whole life shows as one pipeline. |
 | Tekton tab | RHDH Kubernetes and Tekton plugins, service account `rhdh-kubernetes-reader` | Each workspace's catalog page shows its create and delete pipeline runs (label `backstage.io/kubernetes-id: saw-<user>`) as a graph with each task's log. Reads only `saw-portal`. |
-| Admission policies | `ValidatingAdmissionPolicy` `saw-portal-*` | Pin what `rhdh-portal` may create (Secrets `saw-req-*`, PipelineRuns of the two pipelines with one parameter) and which Argo CD applications the provisioner may delete (`portal-ws-*`, labelled as the portal's). |
+| Admission policies | `ValidatingAdmissionPolicy` `saw-portal-*` | Restrict the request Secrets and PipelineRuns the portal can create. The workspace writer's policy restricts the OpenShell resources the generator can publish or delete. The VM delete path checks portal ownership of `portal-ws-*`. |
 | Workspace registry | ConfigMaps `saw-ws-<user>` in `saw-portal` (label `saw.redhat.com/workspace=true`) | One entry per workspace: user name, profile, values for the `saw-users` chart. |
 | Generator | Deployment `saw-workspaces-generator` in `saw-portal` | Reads the registry (a malformed entry is skipped and logged). Serves the Argo CD ApplicationSet plugin API (token), the RHDH catalog with each workspace's status (`/catalog.yaml`, no token) and the progress the create template follows (`/status`, the user's Backstage token, through the RHDH proxy endpoint `/saw-status`); a NetworkPolicy admits only RHDH and Argo CD. |
-| ApplicationSet `saw-portal-workspaces` | Argo CD namespace (`vp-gitops`) | One Application `portal-ws-<user>` per registry entry, rendering `charts/saw-users` for that one user. Creates and updates only; deleting is done by the delete pipeline. |
+| ApplicationSet `saw-portal-workspaces` | Argo CD namespace (`vp-gitops`) | Creates and updates `portal-ws-<user>` for VM workspaces. Its generated Application renders `charts/saw-users` for the user. The delete pipeline handles retirement. |
+| Container and Kata workspace Applications | Argo CD namespace (`vp-gitops`) | The portal generator reconciles the registry into `saw-<user>`, `saw-<user>-gateway` and `saw-<user>-bom` using the operator-approved rendered templates. Argo CD syncs the three Applications. |
 | `saw-users` -> `openshell-saw` | namespace `saw-<user>` | The same charts as a Git-declared user in `overrides/saw-users.yaml`: External Secrets for the user's keys, the BOM, the VM, the gateway and UI routes. |
-| Vault | `secret/data/hub/saw-<user>/<generation>/<secret>` | The user's keys, under the registration's generation (a new one per registration, so a deleted workspace's cleanup never reaches a replacement's keys). The provisioner writes them through the `hub` Kubernetes auth mount with role `saw-portal-writer`, whose policy covers only `secret/*/hub/saw-*` (every portal user's path: the token check in `portal.py` keeps a request to its own). |
+| Vault | `secret/data/hub/saw-<user>/<secret>` (Container and Kata) | The portal tracks credential versions by registry UID. VM credentials use a generation subpath. Both modes use role `saw-portal-writer` through the `hub` Kubernetes auth mount. [Key handling](#keys) |
 | In-VM installer | `apply_bom.py` in the VM | Creates the sandboxes, starts OpenClaw, and runs one OAuth proxy and one port forward per sandbox UI. |
 | Cleanup | CronJob `saw-portal-cleanup` | Deletes request Secrets that no pipeline handled. |
 
-## How it works
+## Container and Kata lifecycle
+
+The portal verifies the Backstage caller and resolves the workspace owner's
+Keycloak subject. It rejects a name already held by Git or a different
+provisioning path. A create request selects a site-approved template for
+the chosen mode and profile, writes credentials to Vault, and records
+desired state and public model inputs in ConfigMap `saw-ws-<user>`. The
+portal generator applies the three Argo Applications, and Argo reconciles
+them to the workspace namespace.
+
+Watch the create run, the three Applications and `saw-runtime-status` in
+`saw-<user>`. The workspace's page offers **Stop or start my Container or
+Kata workspace**. A stop drains the workload and supervisor Pods while
+retaining sandbox and PVC identities. Check the status acknowledgement
+before starting it again. A new profile or deployment mode requires a
+separately qualified replacement.
+
+The delete pipeline waits for the workspace Applications and namespace to
+disappear. It then cleans up authorized Vault versions and removes the
+registry entry. Also verify the external relay receipts and Keycloak clients
+because a failed Argo cleanup hook can leave them behind.
+[Retirement verification](container-installation.md#retire-a-workspace)
+
+## How the VM path works
 
 ```
 RHDH  "Create or update my agent workspace" (charts/openshell-rhdh)
@@ -158,7 +164,7 @@ generator fills a portal entry's `ownerSubject` with the user's Keycloak id,
 and the installer adds that subject to each workspace),
 each sandbox web UI, and the delete template.
 
-### Progress
+### VM provisioning progress
 
 Each pipeline is the whole life of the request, one task per stage (Argo CD
 still does the building and the removing; the tasks after the first only
@@ -210,8 +216,10 @@ answers about another user's workspace for administrators only). The user
 must exist in Keycloak to sign in (`make -f Makefile-quickstart
 keycloak-add-users`).
 
-Create is also update: for a user who has a workspace, it rewrites the
-registry entry and the keys in Vault, and Argo CD applies the new profile.
+For VM workspaces, an update can change the profile. For Container and
+Kata, updates preserve the deployment mode and profile and can change
+credentials or approved model settings. Admin actions for another Container
+or Kata owner require a verified subject in `portal.adminSubjects`.
 
 RHDH RBAC (`rhdh.rbac.enabled`, on) shows each user what applies to them:
 
@@ -219,7 +227,7 @@ RHDH RBAC (`rhdh.rbac.enabled`, on) shows each user what applies to them:
 |---|---|---|
 | every user | `saw-user` (Keycloak `saw-users`) | their own workspace; **Create or update my agent workspace** (templates without an audience label) |
 | users without a workspace | `saw-new` (`saw-without-workspace`) | the **Get started** card (label `saw.redhat.com/new-users`) |
-| users with a workspace | `saw-owner` (`saw-workspace-owners`) | **Delete my agent workspace** (label `saw.redhat.com/owners`) |
+| users with a workspace | `saw-owner` (`saw-workspace-owners`) | **Delete my agent workspace** plus **Stop or start my Container or Kata workspace** in an enabled site (label `saw.redhat.com/owners`) |
 | `portal.admins` | `saw-admin` (by user) | every entity but templates, and the admin templates (label `saw.redhat.com/admin`) |
 
 The generator publishes the two workspace groups in its catalog (it reads the
@@ -333,14 +341,13 @@ for another service) and fills a field's default (a profile's model).
 
 ### Keys
 
-A portal workspace's `vaultPrefix` is `secret/data/hub/saw-<user>/<generation>`.
-The generation is a random ID given to each new registration (a create with no
-registry entry); updates keep it, so the keys stay where they are for as long
-as the entry lives. It sits under the hub prefix, so the existing
-`vault-backend` store already reads it. Entries from before generations keep
-`secret/data/hub/saw-<user>`.
-`pattern-secrets` syncs only the Secrets the user's profiles read, and the
-SSH key always from the shared `secret/data/hub/ssh`.
+A Container or Kata workspace uses `secret/data/hub/saw-<user>`.
+The portal stores each Vault credential version's owning registry UID.
+The workspace's ExternalSecrets read the named profile inputs through
+`vault-backend`. VM entries use
+`secret/data/hub/saw-<user>/<generation>`; early VM entries can still use
+the original unsuffixed path. VM workspaces also use the shared SSH value
+at `secret/data/hub/ssh`.
 
 To write there, the pipeline logs in to Vault as its service account
 (`saw-portal-provisioner`) through the `hub` Kubernetes auth mount, with the
@@ -355,11 +362,10 @@ with the pattern's root token (`ansible/playbooks/saw-portal-vault.yaml`).
 Without the imperative framework, run
 `make portal-vault-setup` once as a cluster admin.
 
-Deleting a workspace also deletes its keys (`portal.deleteVaultSecrets`): the
-keys of the entry's generation only. A delete's cleanup can be overtaken after
-it has checked that the entry is still its own (a later delete takes over and
-finishes, then a create registers a replacement); the replacement has a new
-generation, so the older cleanup cannot destroy its keys.
+When `portal.deleteVaultSecrets` is enabled, Container and Kata retirement
+destroys only the named versions owned by that workspace's registry UID
+after the workspace resources are gone. VM retirement cleans up only its
+entry's generation.
 
 ## TLS
 
@@ -534,7 +540,9 @@ characters (they name the VM).
 
 | Value | Default | |
 |---|---|---|
-| `portal.pruneOnRemove` | `true` | deleting a workspace deletes its VM and namespace |
+| `portal.pruneOnRemove` | `true` | deleting a VM workspace deletes its VM and namespace. Container and Kata retirement prunes their workspace resources. |
+| `portal.deploymentModes` | `[vm, container, kata]` | include `container` or `kata` to offer configured OpenShell profiles in the form |
+| `openshellWorkspace` | shared site values | Container and Kata profiles, trust, egress, storage and runtime placement |
 | `portal.deleteVaultSecrets` | `true` | deleting a workspace deletes its keys |
 | `portal.generator.networkPolicy` | `true` | only RHDH and Argo CD may reach the generator |
 | `rhdh.rbac.enabled` | `true` | Backstage RBAC: users see the user actions and their own workspace; admins everything (needs RHDH's Keycloak catalog provider, `rhdh.rbac.keycloakCatalogPlugin`) |
@@ -554,9 +562,11 @@ characters (they name the VM).
 |---|---|
 | Namespace | `saw-<user>` (label `saw.redhat.com/portal=true`) |
 | VM | `<user>` |
-| Argo CD applications | `portal-ws-<user>` -> `saw-<user>-secrets`, `saw-<user>-bom`, `saw-<user>` |
+| VM Applications | `portal-ws-<user>` -> `saw-<user>-secrets`, `saw-<user>-bom`, `saw-<user>` |
 | Registry entry | ConfigMap `saw-ws-<user>` in `saw-portal` |
-| Keys | `secret/data/hub/saw-<user>/<generation>/<secret>` (e.g. `inference`, `web-search`); the entry's `vaultPrefix` names the generation |
+| Container and Kata Applications | `saw-<user>`, `saw-<user>-gateway`, `saw-<user>-bom` |
+| Container and Kata keys | `secret/data/hub/saw-<user>/<secret>` |
+| VM keys | `secret/data/hub/saw-<user>/<generation>/<secret>` |
 | OpenShell web UI | `https://<user>-webui-saw-<user>.apps.<domain>` |
 | Sandbox UI | `https://<user>-<workspace>-<sandbox>-ui.apps.<domain>` |
 | RHDH | `https://backstage-developer-hub-rhdh.apps.<domain>` |

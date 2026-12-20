@@ -1,0 +1,42 @@
+{{- with .Values.ownerResolver }}
+{{- $ns := $.Release.Namespace }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: saw-owner-subject
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+    saw.redhat.com/owner-issuer: {{ required "workspace owner issuer required" .issuer | quote }}
+    {{- with .expectedSubject }}
+    {{- if not (regexMatch "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" .) }}{{ fail "invalid expected directory subject" }}{{ end }}
+    saw.redhat.com/expected-owner-subject: {{ . | quote }}
+    {{- end }}
+    {{- with .externalSubject }}
+    saw.redhat.com/verified-external-subject: {{ . | quote }}
+    {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: saw-owner-resolver
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-8"}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [saw-owner-subject]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: saw-owner-resolver
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-8"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: saw-owner-resolver}
+subjects:
+  - kind: ServiceAccount
+    name: {{ required "workspace owner resolver account required" .serviceAccount }}
+    namespace: {{ required "workspace owner resolver namespace required" .namespace }}
+{{- end }}

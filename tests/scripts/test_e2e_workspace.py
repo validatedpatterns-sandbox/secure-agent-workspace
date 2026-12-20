@@ -32,7 +32,15 @@ args = sys.argv[1:]
 with open(os.environ["CLUSTER_CALLS"], "a") as stream:
     stream.write(json.dumps([Path(sys.argv[0]).name, *args]) + "\n")
 if "exec" in args:
-    if args[-1].startswith("wc -l"):
+    if "tail" in args:
+        calls = Path(os.environ["TEST_CALLS"]).read_text().splitlines()
+        agent = next(json.loads(line) for line in calls if json.loads(line)[0] == "agent")
+        marker = agent[agent.index("--message") + 1].split("printf ")[1].split(".")[0]
+        print(json.dumps({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                          "user": {"username": "alice"}, "workspace": "qa",
+                          "sandbox": os.environ["TEST_SANDBOX"], "tool": "exec", "decision": "deny",
+                          "summary": "exec printf " + marker, "argsDigest": "sha256:" + "a"*64}))
+    elif args[-1].startswith("wc -l"):
         print(0)
     else:
         command = args[args.index("--") + 1:]
@@ -47,11 +55,19 @@ elif args[0] == "logs":
              "device": {"container": {"uid": "test-sandbox"}}}
     print("LogRecord #0\nBody: Str(" + json.dumps(event) + ")\n-> openshell.sandbox.id: Str(test-sandbox)")
 elif args[:2] == ["get", "namespace"]:
-    if "-o" in args:
-        print("test-registration")
+    labels = {} if os.environ["TEST_BACKEND"] == "vm" else {
+        "saw.redhat.com/workspace-backend": "upstream", "saw.redhat.com/workspace-mode": os.environ["TEST_BACKEND"],
+        "saw.redhat.com/runtime-owner": "saw-alice"}
+    print(json.dumps({"metadata": {"name": "saw-alice", "labels": labels}}))
 elif args[:2] == ["get", "applications.argoproj.io"]:
-    print(json.dumps({"items": [{"metadata": {"name": "saw-alice"},
-        "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}}]}))
+    names = ["saw-alice", "saw-alice-bom"]
+    if os.environ["TEST_BACKEND"] != "vm":
+        names.append("saw-alice-gateway")
+    print(json.dumps({"items": [{"metadata": {"name": name, "labels": {
+        "saw.redhat.com/workspace-backend": "upstream", "openshell.pattern/owner": "alice"}},
+        "spec": {"destination": {"namespace": "saw-alice"}, "source": {"path": ".",
+        "repoURL": "oci://quay.io/ai-openshell/charts/openshell", "targetRevision": "sha256:" + "a"*64}},
+        "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}} for name in names]}))
 elif args[:2] == ["get", "vmi"]:
     print("Running")
 elif args[:2] == ["get", "sandboxes.agents.x-k8s.io"]:
@@ -83,6 +99,7 @@ else:
     (bin_dir / "openshell").symlink_to(service)
     monkeypatch.setenv("CLUSTER_CALLS", str(runtime.parent / "cluster-calls"))
     monkeypatch.setenv("TEST_HOME", str(runtime))
+    monkeypatch.setenv("TEST_BACKEND", mode)
     monkeypatch.setenv("TEST_MODE", result)
     monkeypatch.setenv("TEST_SANDBOX", sandbox)
     monkeypatch.setenv("TEST_COLLECTOR_STATE", collector_state)

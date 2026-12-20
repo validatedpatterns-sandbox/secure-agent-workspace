@@ -10,15 +10,14 @@
 #     enable it (unsupported override), never a failure;
 #   - the AdminNetworkPolicy API (workspace network isolation, all modes);
 #   - for container or Kata users: OVN-Kubernetes,
-#     ValidatingAdmissionPolicy and a pullable runtime image; with auditReceipts,
-#     also a shared-filesystem (ReadWriteMany) StorageClass (offers to create one);
+#     ValidatingAdmissionPolicy and a pullable runtime image; profiles with gate
+#     slots also require a ReadWriteMany StorageClass;
 #   - StorageClass saw-shared, a copy of the shared-filesystem class: the fixed
 #     name the container charts use, so no class name goes into Git.
 #
 # Env: SAW_USERS_VALUES_FILE (default overrides/saw-users.yaml),
 #      SAW_CONTAINER_DEFAULTS_FILE (default overrides/saw-container.yaml),
 #      SAW_INIT_NAMESPACE (namespace for the short-lived image check Pod, default),
-#      DEPLOYMENT_MODE=container|kata with OPENSHELL_SAW_NAME (quickstart),
 #      SAW_INIT_SKIP_MIRROR=1, SAW_INIT_SKIP_IMAGE_CHECK=1,
 #      SAW_STORAGE_ASSUME_YES=1 (unattended).
 set -euo pipefail
@@ -45,40 +44,53 @@ fi
 # Users and the runtime image from the same files the pattern reads.
 # SAW_USERS_VALUES_FILE may name either file, so read users and defaults from
 # all of them.
-read -r container_users vm_needed image receipts < <(python3 - "$users_file" "${root}/overrides/saw-users.yaml" "$defaults_file" <<'EOF'
+read -r container_users vm_needed reconciler_image shared_class < <(python3 - \
+    "${root}/charts/saw-users/values.yaml" "${root}/charts/saw-container-workspace/values.yaml" \
+    "$defaults_file" "${root}/overrides/saw-users.yaml" "$users_file" <<'EOF'
 import sys, yaml
-names, image, seen, users, vm, receipts = [], "", set(), 0, False, False
-for path in sys.argv[1:]:
-    if path in seen:
-        continue
-    seen.add(path)
+
+def read_values(path):
     try:
-        doc = yaml.safe_load(open(path)) or {}
+        with open(path) as source:
+            return yaml.safe_load(source) or {}
     except FileNotFoundError:
-        continue
-    for u in doc.get("users") or []:
-        users += 1
-        mode = ((u.get("values") or {}).get("deployment") or {}).get("mode")
-        if mode in ("container", "kata"):
-            if u.get("name") not in names:
-                names.append(u.get("name", "?"))
-        else:
-            vm = True
-    image = image or ((doc.get("containerDefaults") or {}).get("automaticEnrollment") or {}).get("image", "")
-    sites = [doc.get("containerDefaults") or {}] + list((doc.get("containerSites") or {}).values())
-    receipts = receipts or any(isinstance(s, dict) and s.get("auditReceipts") is True for s in sites)
-print(",".join(names) or "-", "yes" if vm or not users else "no", image or "-", "yes" if receipts else "no")
+        return {}
+
+def merge_values(base, override):
+    result = dict(base)
+    for key, value in override.items():
+        previous = result.get(key)
+        result[key] = merge_values(previous, value) if isinstance(previous, dict) and isinstance(value, dict) else value
+    return result
+
+chart_file, companion_file, *overrides = sys.argv[1:]
+chart = read_values(chart_file)
+site = chart.get("openshellWorkspace") or {}
+defaults = chart.get("defaults") or {}
+users = []
+for path in dict.fromkeys(overrides):
+    values = read_values(path)
+    if "openshellWorkspace" in values:
+        site = merge_values(site, values["openshellWorkspace"] or {})
+    if "defaults" in values:
+        defaults = merge_values(defaults, values["defaults"] or {})
+    if "users" in values and values["users"]:
+        users = values["users"]
+
+container_users = [u for u in users if ((u.get("values") or {}).get("deployment") or {}).get("mode") in ("container", "kata")]
+profile_names = {p for user in container_users for p in user.get("profiles", defaults.get("profiles", []))}
+profiles = site.get("profiles") or {}
+shared_class = ""
+for name in profile_names:
+    slots = (profiles.get(name) or {}).get("slots") or {}
+    # The companion chart enables a gate unless toString(toolGate) is "false".
+    if any(slot.get("toolGate") is not False and slot.get("toolGate") != "false" for slot in slots.values()):
+        shared_class = (site.get("storage") or {}).get("sharedClass") or "saw-shared"
+        break
+print(",".join(u["name"] for u in container_users) or "-", "yes" if not users or len(container_users) != len(users) else "no",
+      site.get("reconcilerImage") or read_values(companion_file).get("bootstrapImage") or "-", shared_class)
 EOF
 )
-
-# Quickstart (make saw-create) names its one user with DEPLOYMENT_MODE.
-case "${DEPLOYMENT_MODE:-}" in
-  container|kata)
-    if [ "$container_users" = "-" ]; then
-      container_users="${OPENSHELL_SAW_NAME:-${DEPLOYMENT_MODE}}"
-      vm_needed=no
-    fi ;;
-esac
 
 cd "$root"
 "${script_dir}/generate-keys.sh" >/dev/null && ok "SSH keys and ~/values-secret.yaml" \
@@ -109,7 +121,7 @@ if [ "$vm_needed" != no ]; then
 fi
 
 # Every workspace keeps off other pods with an AdminNetworkPolicy (VM and
-# container alike), and the workspace projector reaches the API through one.
+# container alike).
 oc get crd adminnetworkpolicies.policy.networking.k8s.io >/dev/null 2>&1 \
   && ok "AdminNetworkPolicy API" || fail "AdminNetworkPolicy API is missing (OVN-Kubernetes on OpenShift 4.14+)"
 
@@ -123,6 +135,22 @@ if [ "$container_users" = "-" ]; then
   exit 0
 fi
 echo "SAW init: container workspaces for ${container_users//,/, }"
+
+# Keycloak only exists after the install, so Git-listed owners have no account
+# on a fresh install. Their relays fail until make keycloak-add-users runs.
+unresolved="" mismatched=""
+for user in ${container_users//,/ }; do
+  state="$(oc get configmap saw-owner-subject -n "saw-${user}" \
+    -o jsonpath='{.metadata.annotations.saw\.redhat\.com/owner-resolution}' 2>/dev/null || true)"
+  case "$state" in
+    resolved) ;;
+    subject-mismatch) mismatched="${mismatched:+${mismatched}, }${user}" ;;
+    *) unresolved="${unresolved:+${unresolved}, }${user}" ;;
+  esac
+done
+[ -n "$unresolved" ] && warn "no Keycloak account yet for ${unresolved}: after install, run make keycloak-add-users, then sync their workspaces"
+[ -n "$mismatched" ] && warn "owner subject mismatch for ${mismatched}: the account does not match ownerSubject or the workspace's bound owner"
+[ -z "$unresolved$mismatched" ] && ok "Keycloak accounts exist for the workspace owners"
 
 network="$(oc get network.config.openshift.io cluster -o jsonpath='{.status.networkType}' 2>/dev/null || true)"
 [ "$network" = OVNKubernetes ] && ok "network: OVN-Kubernetes" \
@@ -139,18 +167,26 @@ oc api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
   | grep -q '^validatingadmissionpolicies' \
   && ok "ValidatingAdmissionPolicy API" || fail "ValidatingAdmissionPolicy API is missing"
 
-# A shared filesystem is only needed for signed audit receipts (auditReceipts).
-if [ "$receipts" = yes ]; then
-  if "${script_dir}/shared-storage.sh"; then :; else failed=1; fi
+if [ -n "$shared_class" ]; then
+  "${script_dir}/shared-storage.sh" --require-class "$shared_class" || failed=1
 else
   "${script_dir}/shared-storage.sh" --classes-only || true
 fi
 
-if [ "${SAW_INIT_SKIP_IMAGE_CHECK:-0}" = 1 ]; then
-  warn "runtime image check skipped"
-elif [ "$image" = "-" ] || [[ "$image" != *@sha256:* ]]; then
-  fail "containerDefaults.automaticEnrollment.image must be a pinned image (…@sha256:…) in ${defaults_file#${root}/}"
-else
+# Pattern install creates the controller on a fresh cluster.
+oc api-resources --api-group=agents.x-k8s.io -o name 2>/dev/null | grep -q '^sandboxes' \
+  && ok "Agent Sandbox API" || warn "Agent Sandbox API unavailable; wait for the pattern's Agent Sandbox controller before creating workspaces"
+
+check_image() {
+  local role="$1" image="$2" value_path="$3" probe result
+  if [[ ! "$image" =~ ^[^[:space:]@]+@sha256:[a-f0-9]{64}$ ]]; then
+    fail "${value_path} must name an immutable ${role} image in ${defaults_file#${root}/}"
+    return
+  fi
+  if [ "${SAW_INIT_SKIP_IMAGE_CHECK:-0}" = 1 ]; then
+    warn "${role} registry check skipped"
+    return
+  fi
   # Anonymous registry v2 handshake from a short-lived Pod: what the nodes see
   # without a pull secret for that registry.
   probe='img=$1; host=${img%%/*}; rest=${img#*/}; repo=${rest%@*}; ref=${rest#*@}
@@ -170,12 +206,13 @@ echo "image-check:$code"'
       --image=registry.access.redhat.com/ubi9/ubi-minimal --command -- sh -c "$probe" sh "$image" 2>/dev/null \
     | sed -n 's/^image-check://p' | tail -n1)"
   case "$result" in
-    200) ok "runtime image pullable from the cluster" ;;
-    401|403) fail "runtime image is not anonymously pullable (HTTP ${result}): make the package public or add a pull secret: ${image}" ;;
-    404) fail "runtime image not found: ${image}" ;;
-    *) warn "could not check the runtime image from inside the cluster (${result:-no result}); set SAW_INIT_SKIP_IMAGE_CHECK=1 to skip" ;;
+    200) ok "${role} image pullable from the cluster" ;;
+    401|403) fail "${role} image is not anonymously pullable (HTTP ${result}): make the package public or add a pull secret: ${image}" ;;
+    404) fail "${role} image not found: ${image}" ;;
+    *) fail "could not verify the ${role} image from inside the cluster (${result:-no result})" ;;
   esac
-fi
+}
+check_image 'mounted-certificate reconciler' "$reconciler_image" openshellWorkspace.reconcilerImage
 
 echo
 if [ "$failed" != 0 ]; then

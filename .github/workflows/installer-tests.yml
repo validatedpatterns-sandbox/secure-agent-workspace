@@ -82,8 +82,17 @@ jobs:
             tests/charts/test_governance_interceptor_image.py::test_exact_embedded_guard_behavior
       - name: External tool and static asset tests
         run: |
+          set -euo pipefail
+          read -r repository version expected_digest < <(PYTHONPATH=tests/charts python -c \
+            'from openshell_chart import CHART_OCI, CHART_VERSION, MANIFEST_DIGEST; print(CHART_OCI, CHART_VERSION, MANIFEST_DIGEST)')
+          pull_output=$(helm pull "$repository" --version "$version" --destination "$RUNNER_TEMP" 2>&1) || {
+            printf '%s\n' "$pull_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$pull_output"
+          test "$(awk '/^Digest: / {print $2}' <<< "$pull_output")" = "$expected_digest"
+          export SAW_UPSTREAM_OPENSHELL_CHART="$RUNNER_TEMP/openshell-$version.tgz"
           mkdir -p test-results
-          set -o pipefail
           make test PYTHON=python PYTEST_ARGS='-m ci_external -n 2 --dist=load --durations=40 -ra --junitxml=test-results/external.xml' 2>&1 | tee test-results/external.log
       - uses: actions/upload-artifact@v7
         if: always()

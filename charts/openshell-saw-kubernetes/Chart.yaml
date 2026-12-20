@@ -1,6 +1,0 @@
-apiVersion: v2
-name: openshell-saw-kubernetes
-description: Experimental SAW integration for the stock OpenShell Kubernetes driver
-type: application
-version: 0.1.0
-appVersion: "0.1.10-rhaiv.0"

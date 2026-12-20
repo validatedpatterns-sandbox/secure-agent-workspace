@@ -1,0 +1,178 @@
+{{- $ws := .Values.workspace -}}
+{{- $ns := .Release.Namespace -}}
+{{- $gateway := include "saw-container-workspace.gateway" . -}}
+{{- $owner := trimPrefix "saw-" $ns -}}
+{{- if or $ws.confidential $ws.auditReceipts -}}
+{{- fail "the named workspace backend requires ordinary runtime and local audit" -}}
+{{- end -}}
+{{- if not (has $ws.mode (list "container" "kata")) -}}{{ fail "workspace.mode must be container or kata" }}{{- end -}}
+{{- if not $ws.slots -}}{{ fail "workspace requires explicit approved slots" }}{{- end -}}
+{{- $bases := dict -}}
+{{- range $name, $slot := $ws.slots }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$" $name) -}}{{ fail "slot keys are workspace/sandbox" }}{{- end -}}
+{{- $path := splitList "/" $name -}}
+{{- $workspace := first $path -}}
+{{- $sandbox := last $path -}}
+{{- $base := required "approved slot PVC base required" $slot.base -}}
+{{- if or (hasKey $bases $base) (not (regexMatch "^[a-z0-9][-a-z0-9]{0,39}$" $base)) (not (regexMatch "^.+@sha256:[a-f0-9]{64}$" (default "" $slot.image))) -}}
+{{- fail "slot bases must be unique DNS names and slot images digest pinned" -}}
+{{- end -}}
+{{- $_ := set $bases $base true -}}
+{{- $hash := printf "%s/%s" $ns $name | sha256sum | trunc 16 -}}
+{{- $gated := ne (toString $slot.toolGate) "false" -}}
+{{- if and (not $gated) $slot.ui -}}{{ fail "browser relay requires an approved gate slot" }}{{- end -}}
+{{- $claims := list (printf "workspace-%s" $base) -}}
+{{- if $gated }}{{ $claims = append (append $claims (printf "saw-gate-%s" $base)) (printf "saw-audit-%s" $base) }}{{ end }}
+{{- range $claim := $claims }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  namespace: {{ $ns }}
+  annotations:
+    # Gate preparation and dynamic Sandbox Pods can be the first PVC consumers.
+    # The earlier relay identity and reconciler must start before Argo waits here.
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: 'Prune=false,Delete=false'
+  labels:
+    openshell.ai/sandbox-attachable: "true"
+    openshell.ai/sandbox-attachable-workspace: {{ $workspace | quote }}
+    saw.redhat.com/runtime-owner: {{ $ns }}
+spec:
+  {{- if hasPrefix "saw-gate-" $claim }}
+  accessModes: [ReadWriteMany]
+  storageClassName: {{ required "gated slots require a shared storage class" $ws.sharedStorageClass | quote }}
+  {{- else }}
+  accessModes: [ReadWriteOnce]
+  {{- with $ws.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  resources: {requests: {storage: 1Gi}}
+{{- end }}
+{{- if $gated }}
+{{- $job := ternary "saw-gate-preparation" (printf "gate-%s" $hash) (eq (len $ws.slots) 1) }}
+{{- $key := list $slot $.Values.bootstrapImage $name | toJson | sha256sum | trunc 10 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $job }}-{{ $key }}
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 1800
+  template:
+    spec:
+      serviceAccountName: saw-gate-preparation
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: prep
+          image: {{ $.Values.bootstrapImage | quote }}
+          command:
+            - python3
+            - -m
+            - saw_kubernetes.prepare_gate
+            - --owner
+            - {{ $owner | quote }}
+            - --subject
+            - $(SAW_OWNER_SUBJECT)
+            - --workspace
+            - {{ $workspace | quote }}
+            - --sandbox
+            - {{ $sandbox | quote }}
+            {{- if $slot.ui }}
+            - --browser-proof
+            - /proof/relay-proof
+            {{- end }}
+            {{- if $slot.harness }}
+            - --harness
+            - {{ required "harness name required" $slot.harness.name | quote }}
+            - {{ required "harness digest required" $slot.harness.digest | quote }}
+            {{- end }}
+            {{- if $slot.modelSelector }}
+            - --allow-model-selector
+            {{- end }}
+          env:
+            - name: SAW_OWNER_SUBJECT
+              valueFrom: {configMapKeyRef: {name: saw-owner-subject, key: subject}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: gate, mountPath: /volume}
+            {{- if $slot.ui }}
+            - {name: proof, mountPath: /proof, readOnly: true}
+            {{- end }}
+            {{- if $slot.harness }}
+            - {name: bom, mountPath: /bom, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: gate, persistentVolumeClaim: {claimName: saw-gate-{{ $base }}}}
+        {{- if $slot.ui }}
+        - {name: proof, secret: {secretName: ui-{{ $hash }}-browser-proof, items: [{key: relay-proof, path: relay-proof}]}}
+        {{- end }}
+        {{- if $slot.harness }}
+        - {name: bom, configMap: {name: saw-bom-profiles}}
+        {{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: saw-gate-preparation
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+automountServiceAccountToken: false
+{{- if $ws.credentialBindings }}
+{{- $prefix := required "namespace-bound Vault prefix required" $ws.vaultPrefix -}}
+{{- if not (regexMatch (printf "^[a-zA-Z0-9_-]+/data/([a-zA-Z0-9_-]+/)*%s$" (regexQuoteMeta $ns)) $prefix) -}}
+{{- fail "the Vault prefix must end in the workspace namespace" -}}
+{{- end -}}
+{{- $secrets := dict -}}
+{{- $customName := "" -}}
+{{- range $binding := $ws.credentialBindings -}}
+{{- $name := required "credential Secret is required" $binding.secret -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $name)) (hasPrefix (printf "%s-" $gateway) $name) (hasPrefix "ui-" $name) (hasPrefix "os-" $name) (hasPrefix "openshell-" $name) (hasPrefix "kube-" $name) -}}{{ fail "provider Secret cannot use reserved workspace identity names" }}{{- end -}}
+{{- $keys := default list (get $secrets $name) -}}
+{{- if $binding.refresh -}}
+{{- $keys = concat $keys (list "client_id" "client_secret" "refresh_token") -}}
+{{- else -}}
+{{- $keys = append $keys (required "provider credential key is required" $binding.key) -}}
+{{- end -}}
+{{- if eq $binding.type "custom-inference" -}}
+{{- $customName = $name -}}
+{{- end -}}
+{{- $_ := set $secrets $name ($keys | uniq | sortAlpha) -}}
+{{- end }}
+{{- range $name, $keys := $secrets }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  refreshInterval: 1m
+  secretStoreRef: {kind: ClusterSecretStore, name: {{ $ws.secretStore | quote }}}
+  target:
+    name: {{ $name }}
+    creationPolicy: Owner
+    {{- if eq $name $customName }}
+    template:
+      engineVersion: v2
+      mergePolicy: Merge
+      data:
+        url: {{ required "approved custom inference URL required" $ws.customInferenceURL | quote }}
+    {{- end }}
+  data:
+    {{- range $key := $keys }}
+    - secretKey: {{ $key | quote }}
+      remoteRef: {key: {{ printf "%s/%s" $prefix $name | quote }}, property: {{ $key | quote }}}
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -32,18 +32,23 @@ def openclaw_sandboxes():
 
 @pytest.mark.ci_external
 def test_openclaw_sandboxes_use_the_prepared_aipcc_image():
+    profiles_root = ROOT / "charts/saw-bom/profiles"
+    settings = yaml.safe_load((ROOT / "overrides/saw-container.yaml").read_text())
+    workspace_profiles = settings["openshellWorkspace"]["profiles"]
     found = list(openclaw_sandboxes())
     assert found
+    checked_workspace_profiles = set()
     for path, sb in found:
-        if path.relative_to(ROOT / "charts/saw-bom/profiles").parts[0] == "audited-openclaw":
+        profile, workspace, _ = path.relative_to(profiles_root).parts
+        if profile == "audited-openclaw":
             assert sb["image"] == "ghcr.io/openclaw/openclaw@sha256:0a5ff5e682e62afa19149df126aa50063bf65ef885b5c94713ce32dc0eb12e15"
         else:
             assert sb["image"].startswith(PREPARED_OPENCLAW), f"{path}: {sb['image']}"
-            defaults = yaml.safe_load((ROOT / "overrides/saw-container.yaml").read_text())
-            overrides = defaults["containerDefaults"]["profileImageOverrides"]
-            profile = path.relative_to(ROOT / "charts/saw-bom/profiles").parts[0]
-            if profile in overrides:
-                assert sb["image"] == overrides[profile][sb["name"]]
+            if profile in workspace_profiles:
+                slot = workspace_profiles[profile]["slots"][f"{workspace}/{sb['name']}"]
+                assert sb["image"] == slot["image"]
+                checked_workspace_profiles.add(profile)
+    assert {"data-science", "custom-inference"} <= checked_workspace_profiles
 
 
 @pytest.mark.ci_external

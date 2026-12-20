@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/6858c0b1-239a-4a6a-b0e4-5872796dcc32
     - [VM workspace](#vm-workspace)
     - [Container workspace](#container-workspace)
     - [Kata workspace](#kata-workspace)
-    - [Remove a user or start over](#remove-a-user-or-start-over)
+    - [Stop or remove a workspace](#stop-or-remove-a-workspace)
   - [Use your workspace](#use-your-workspace)
   - [Inference providers](#inference-providers)
     - [Supported inference providers](#supported-inference-providers)
@@ -104,8 +104,8 @@ More detail: [deployment guide](docs/deployment-guide.md),
   endpoint.
 - Kata workspaces also need OpenShift sandboxed containers
   ([Kata guide](docs/kata-workspaces.md)).
-  The pattern installs its operator; Kata registration requires its installed
-  CSV to be `Succeeded`, in addition to runtime and worker readiness.
+  The pattern installs its operator. Verify that its CSV is `Succeeded`
+  and the runtime and workers are ready before creating Kata workspaces.
 - Optional Red Hat build of Trustee installation is controlled by
   `global.confidential.enabled` ([Trustee setup](docs/trustee.md)). It defaults
   to false and does not activate confidential workspaces by itself.
@@ -209,16 +209,14 @@ refused API calls, network decisions) to an OpenTelemetry collector the pattern
 installs in `openshell-agents`. Its log shows them
 (`oc -n openshell-agents logs deploy/saw-ocsf-collector`); point it at your
 SIEM in `charts/saw-telemetry/values.yaml`. The agent's tool gate also keeps a
-log of tool calls in the workspace. For signed, fail-closed receipts with
-history kept outside the workspace, see
-[Audit receipts](docs/container-installation.md#audit-receipts) (advanced).
+log of tool calls in the workspace. Signed receipts and externally retained
+audit history use the [earlier qualified chart](docs/container-installation.md#audit-receipts).
 
-1. Create the Keycloak account and get its subject (this example uses `bob`,
-   so it does not collide with the VM example's `alice`):
+1. Create the Keycloak account. The platform resolves its verified subject
+   from the workspace name.
 
    ```bash
    make keycloak-add-user KC_USER=bob
-   make keycloak-user-info KC_USER=bob
    ```
 
 2. Create `~/values-secret-bob.yaml` for the user's inference key. Secret
@@ -248,50 +246,28 @@ history kept outside the workspace, see
    `vaultPrefixes` (for example, `[hub, hub/saw-bob]`) and load the installation's
    secrets file. One entry writes the same fields to every listed prefix.
 
-3. Add the inference host to the `custom-inference` profile (see
-   [Custom inference provider](#custom-inference-provider)).
-
-4. Add the entry:
+3. Add the entry to `overrides/saw-users.yaml`:
 
    ```yaml
    users:
      - name: bob
-       ownerSubject: <subject from step 1>
-       profiles: [custom-inference]
-       vaultPrefix: secret/data/hub      # base path; the keys are read from secret/data/hub/saw-bob
-       customInferenceURL: https://<inference host>/v1
-       modelInputs:
-         inference.model: <model name>
+       profiles: [data-science]
        values:
          deployment: {mode: container}
    ```
 
-5. Push and check:
+4. Push and check the three Applications and workspace status:
 
    ```bash
-   git add overrides/
+   git add overrides/saw-users.yaml
    git commit -m "Add bob (container)"
    git push
-   oc -n vp-gitops get applications.argoproj.io | grep -E 'saw-bob|saw-c-'
+   oc -n vp-gitops get applications.argoproj.io saw-bob saw-bob-gateway saw-bob-bom
+   oc -n saw-bob get configmap saw-runtime-status
    ```
 
-> [!IMPORTANT]
-> **Container and Kata workspaces are approved automatically by default.**
-> `automaticEnrollment.enabled` and `autoApprove` are `true` in
-> `overrides/saw-container.yaml`, which every install loads (`values-prod.yaml`
-> is the pattern's only cluster group, not a production-only file). So:
->
-> - a new workspace starts without an operator reviewing its boundary;
-> - its charts follow the pattern's Git branch (`global.targetRevision`), as VM
->   workspaces do: whatever is merged to that branch reaches running workspaces
->   at the next sync. Protect and review that branch, since it is the review
->   point.
->
-> **In production, set both to `false`** in `overrides/saw-container.yaml`.
-> Each new workspace then waits (`AwaitingApproval`) for an operator to review
-> its boundary, and its charts are pinned to reviewed commits. For the review
-> flow and all entry fields, see
-> [Installing container workspaces](docs/container-installation.md#minimal-static-entries).
+Developer Hub also offers Container workspaces through the agent workspace
+creation form.
 
 ### Kata workspace
 
@@ -322,16 +298,15 @@ virtualization).
 
 Details: [Kata workspaces](docs/kata-workspaces.md).
 
-### Remove a user or start over
+### Stop or remove a workspace
 
-- **Remove:** delete the entry and push. Container and Kata workspaces are
-  removed with it (with audit receipts, their history namespace is kept). A VM entry only
-  removes its Argo CD applications and leaves the VM running. To delete the VM
-  too, first set `pruneOnRemove: true` on the entry and push, then remove the
-  entry.
-- **Start over (container and Kata):** remove the entry and push. Wait until
-  Argo CD has deleted `saw-<name>`, then add the entry back with a higher
-  `generation:` (for example `generation: 2`) and push.
+- **Stop or start:** set `desiredState: Stopped` or `desiredState: Running`
+  in the Container or Kata user entry and push. Use the workspace actions
+  in Developer Hub for self-service workspaces.
+- **Remove:** delete the entry and push. Argo prunes Container and Kata
+  workspace resources by default. Removing a VM entry leaves its VM running.
+  To delete the VM too, first set `pruneOnRemove: true` on the entry and push,
+  then remove the entry.
 - **Self-service:** users can create and delete their own workspaces in Red Hat
   Developer Hub. See the [Developer Hub user guide](docs/rhdh-user-guide.md)
   and [self-service portal](docs/self-service-portal.md).
@@ -518,9 +493,11 @@ create a `HyperConverged` resource. See
    openshell sandbox list
    ```
 
-For container or Kata workspaces, add `DEPLOYMENT_MODE=container` or
-`DEPLOYMENT_MODE=kata` to `saw-init` and `saw-create`. See
-[Standalone installation](docs/container-installation.md#standalone-installation-and-first-site-approval).
+Use the Validated Pattern to create [Container](#container-workspace) and
+[Kata](#kata-workspace) workspaces from `overrides/saw-users.yaml` or through
+Developer Hub. Check Git-managed workspaces through their Argo CD Applications
+and remove them by removing their user entry. For Developer Hub workspaces,
+use the workspace page to check status or delete the workspace.
 
 ## Uninstall
 
@@ -529,7 +506,7 @@ running:
 
 - portal workspaces: use **Delete my agent workspace** in Developer Hub;
 - Git users: remove the entries (with `pruneOnRemove: true` for VM users);
-- quickstart workspaces: run `make saw-delete`.
+- quickstart VM workspaces: run `make saw-delete`.
 
 Then remove the platform:
 
@@ -566,6 +543,11 @@ job and requires a nonzero exit with `cron.add` and the refusal marker
 a valid job listing with no test job, and an absent canary. It removes its
 test files and any job accepted in error. Use `--workspace` and `--sandbox` with
 `scripts/e2e-workspace.sh` to select another sandbox.
+
+Container and Kata checks require the three ready workspace Applications,
+a fresh denied tool action correlated to the model turn, and a fresh
+OCSF event for the sandbox. The VM check requires the VM workspace and BOM
+Applications to be ready.
 
 See [Testing](docs/testing.md), and the
 [live deployment test](docs/deployment-guide.md#live-deployment-test) for a

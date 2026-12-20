@@ -10,10 +10,9 @@
 # release with engine=apf to provision NVIDIA APF.
 engine: interceptor
 
-# NVIDIA/OpenShell v0.1.10 interceptor with the SAW extension that admits the
-# container runtime's mTLS operator (118b4cfa). Main build 8523ed5c
-# (build-governance-interceptor.yml, linux/amd64 + linux/arm64).
-image: "ghcr.io/validatedpatterns-sandbox/governance-interceptor@sha256:66a46b49880443651d78eca3a2a927019e7a2a74129964f1a65279c59be8c6ae"
+# OpenShell v0.1.10 with SAW operator mTLS and read-only Notebook harness support.
+# Build 6a915cce (build-governance-interceptor.yml, linux/amd64 + linux/arm64).
+image: "ghcr.io/validatedpatterns-sandbox/governance-interceptor@sha256:4d6b482319882d6466aa65b6832c25216ab48434aac853111a0052adaf511c9f"
 # gRPC listen port
 port: 18081
 # Interceptor-to-gateway connection (for hot-reload push)
@@ -41,7 +40,7 @@ sawNamespaceLabel:
 # This enables network reachability, not policy or driver-config authorization.
 kubernetesGateways: []
 
-# A separate release per VM workspace. These three artifacts are built
+# A separate release per workspace. These three artifacts are built
 # from NVIDIA/agent-policy-fabric at 5bc7544054b2f23c9fce9c477b2f2bef4d61a18f.
 apf:
   chart:
@@ -56,8 +55,10 @@ apf:
       name: vault-backend
       kind: ClusterSecretStore
   workspace: ""
+  runtimeMode: vm
   bundleConfigMap: governance-apf-bundle
   trustConfigMap: governance-apf-trust
+  expectedBundleSHA256: ""
   # Bump after replacing externally managed runtime inputs (never use secret
   # contents as values). Signed bundle changes also trigger a rollout.
   runtimeRevision: "1"
@@ -77,8 +78,7 @@ apf:
           enabled: true
           port: 9099
           tlsSecret: saw-apf-egress
-      extraArgs:
-        - --openshell-compute-driver=podman
+      extraArgs: []
     policyService:
       image:
         registry: ghcr.io

@@ -1,14 +1,11 @@
-{{- if and .Values.enabled .Values.subject }}
+{{- if .Values.enabled }}
 {{- $v := .Values }}{{- $n := .Release.Name }}
 {{- $credentials := include "relay.credentialsSecret" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: {{ $n }}}
 data:
-  relay.json: {{ pick $v "issuer" "clientID" "subject" "audience" "gatewayEndpoint" | toJson | quote }}
-  users: {{ printf "%s\n" $v.ownerSubject | quote }}
-  ca.crt: |
-{{ $v.gatewayCA | indent 4 }}
+  relay.json: {{ pick $v "issuer" "clientID" "audience" "gatewayEndpoint" | toJson | quote }}
   {{- with $v.caBundle }}
   issuer-ca.crt: |
 {{ . | indent 4 }}
@@ -39,7 +36,7 @@ spec:
   selector: {matchLabels: {app: {{ $n }}, role: relay}}
   template:
     metadata:
-      labels: {app: {{ $n }}, role: relay, saw.redhat.com/kubernetes-api: allow}
+      labels: {app: {{ $n }}, role: relay}
       annotations: {checksum/config: {{ printf "%s%s%s" ($v | toJson) (.Files.Get "files/token.py") (.Files.Get "files/saw_ui_limit.py") | sha256sum }}}
     spec:
       serviceAccountName: {{ $n }}
@@ -57,6 +54,8 @@ spec:
         - {name: config, mountPath: /config, readOnly: true}
         - {name: credential, mountPath: /credential, readOnly: true}
         - {name: session, mountPath: /session}
+        - {name: gateway-ca, mountPath: /gateway-ca, readOnly: true}
+        - {name: relay-subject, mountPath: /relay-subject, readOnly: true}
       containers:
       - name: token-refresh
         image: {{ $v.pythonImage }}
@@ -92,7 +91,7 @@ spec:
         command: [python3, -I, /config/saw_ui_limit.py, '18789', '28789', '16', --connect-only]
         securityContext: *restricted
         env:
-        - {name: SAW_BROWSER_OWNER_SUBJECT, value: {{ $v.ownerSubject | quote }}}
+        - {name: SAW_BROWSER_OWNER_SUBJECT, valueFrom: {configMapKeyRef: {name: saw-owner-subject, key: subject}}}
         - {name: SAW_BROWSER_RELAY_PROOF_FILE, value: /proof/relay-proof}
         volumeMounts:
         - {name: config, mountPath: /config, readOnly: true}
@@ -114,7 +113,7 @@ spec:
         - --redirect-url=https://{{ $v.host }}/oauth2/callback
         - --scope=openid email profile
         - --oidc-email-claim=sub
-        - --authenticated-emails-file=/config/users
+        - --authenticated-emails-file=/owner/subject
         - --insecure-oidc-allow-unverified-email=true
         - --pass-user-headers=true
         - --skip-provider-button=true
@@ -129,10 +128,15 @@ spec:
         ports: [{name: http, containerPort: 4180}]
         readinessProbe: {httpGet: {path: /ping, port: http}}
         securityContext: *restricted
-        volumeMounts: [{name: config, mountPath: /config, readOnly: true}]
+        volumeMounts:
+        - {name: config, mountPath: /config, readOnly: true}
+        - {name: owner, mountPath: /owner, readOnly: true}
       volumes:
       - {name: session, emptyDir: {medium: Memory, sizeLimit: 2Mi}}
       - {name: config, configMap: {name: {{ $n }}}}
+      - {name: gateway-ca, secret: {secretName: {{ $v.gateway }}-public-ca, items: [{key: ca.crt, path: ca.crt}]}}
+      - {name: relay-subject, configMap: {name: saw-relay-subject-{{ include "relay.slotID" . }}, items: [{key: subject, path: subject}]}}
+      - {name: owner, configMap: {name: saw-owner-subject, items: [{key: subject, path: subject}]}}
       - name: proof
         secret: {secretName: {{ $credentials }}, items: [{key: relay-proof, path: relay-proof}]}
       - name: credential

@@ -1,0 +1,103 @@
+"""Publish the shared OpenShell chart manifests for one authenticated portal workspace."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+
+OWNER_TEMPLATE = "sawprototypeowner"
+REGISTRY_UID = "saw.redhat.com/workspace-registry-uid"
+TEMPLATES = Path("/etc/saw-workspace-templates")
+
+
+class WorkspaceError(ValueError):
+    pass
+
+
+def template(mode, profile, files=None):
+    if mode not in ("container", "kata") or not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
+        raise WorkspaceError("Select a configured OpenShell workspace profile.")
+    name = f"{mode}-{profile}.json"
+    try:
+        return json.loads(files[name] if files is not None else (TEMPLATES / name).read_text())
+    except (KeyError, FileNotFoundError):
+        raise WorkspaceError("Select a configured OpenShell workspace profile.") from None
+
+
+def names(user):
+    workspace = f"saw-{user}"
+    return (workspace, workspace + "-gateway", workspace + "-bom")
+
+
+def companion_values(blueprint):
+    return next(source["helm"]["valuesObject"]
+                for doc in blueprint["resources"] if doc["kind"] == "Application"
+                for source in doc["spec"].get("sources", ())
+                if source["path"] == "charts/saw-container-workspace")
+
+
+def desired(entry):
+    return {"schemaVersion": 1, "desiredState": entry["desiredState"], "profile": entry["profiles"][0],
+            "restartGeneration": entry.get("restartGeneration", 0), "modelInputs": entry.get("modelInputs", {})}
+
+
+def owned(obj, user, uid, allow_deleting=False):
+    meta = obj["metadata"]
+    labels = meta.get("labels", {})
+    return ((allow_deleting or not meta.get("deletionTimestamp")) and
+            labels.get("saw.redhat.com/workspace-intake") == "portal" and
+            labels.get("saw.redhat.com/workspace-backend") == "upstream" and
+            labels.get("openshell.pattern/owner") == user and
+            meta.get("annotations", {}).get(REGISTRY_UID) == uid)
+
+
+def resources(blueprint, user, uid, subject, desired):
+    substitutions = {OWNER_TEMPLATE: user}
+    for slot in blueprint["slots"]:
+        def relay_id(owner):
+            return sha256(f"saw-{owner}/{slot}".encode()).hexdigest()[:16]
+        substitutions[relay_id(OWNER_TEMPLATE)] = relay_id(user)
+    tokens = re.compile("|".join(map(re.escape, substitutions)))
+    docs = json.loads(tokens.sub(lambda match: substitutions[match.group()], json.dumps(blueprint["resources"])))
+    for obj in docs:
+        obj["metadata"].setdefault("annotations", {})[REGISTRY_UID] = uid
+        if obj["kind"] == "ConfigMap":
+            obj["data"]["workspace.json"] = json.dumps(desired, separators=(",", ":"), sort_keys=True)
+        if obj["kind"] == "Application":
+            for source in obj["spec"].get("sources", ()):
+                if source["path"] == "charts/saw-container-workspace":
+                    source["helm"]["valuesObject"]["ownerResolver"]["expectedSubject"] = subject
+    return docs
+
+
+def publish(k8s, argo, user, uid, docs, still_current):
+    workspace = f"saw-{user}"
+    collections = {
+        "Namespace": "/api/v1/namespaces",
+        "NetworkPolicy": f"/apis/networking.k8s.io/v1/namespaces/{workspace}/networkpolicies",
+        "ConfigMap": f"/api/v1/namespaces/{workspace}/configmaps",
+        "Application": f"/apis/argoproj.io/v1alpha1/namespaces/{argo}/applications",
+    }
+    for doc in docs:
+        kind = doc["kind"]
+        collection = collections[kind]
+        path = f"{collection}/{doc['metadata']['name']}"
+        current = k8s.call("GET", path, ok404=True)
+        if current and not owned(current, user, uid):
+            raise WorkspaceError("A workspace resource already belongs to another workspace.")
+        if not still_current():
+            raise WorkspaceError("The portal registry changed before publishing the workspace.")
+        if current is None:
+            k8s.call("POST", collection, doc)
+        elif kind == "ConfigMap" and current["data"] != doc["data"]:
+            current["data"] = doc["data"]
+            k8s.call("PUT", path, current)
+
+
+def delete(k8s, path, obj, user, uid):
+    if not owned(obj, user, uid, allow_deleting=True):
+        raise WorkspaceError("A workspace resource belongs to another workspace and was left in place.")
+    if not obj["metadata"].get("deletionTimestamp"):
+        k8s.call("DELETE", path, {"apiVersion": "v1", "kind": "DeleteOptions",
+                                 "preconditions": {"uid": obj["metadata"]["uid"]}}, ok404=True)

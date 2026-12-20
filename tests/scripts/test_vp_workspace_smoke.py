@@ -128,11 +128,19 @@ def test_guest_rereads_stale_failed_status_after_service_recovers(tmp_path):
 @pytest.mark.parametrize("exit_code,expected", [(0, 0), (9, 1)])
 def test_workspace_marker_on_failed_turn_is_not_success(tmp_path, exit_code, expected):
     oc = tmp_path / "oc"
-    apps = {"items": [{"metadata": {"name": "saw-alice"},
+    namespace = {"metadata": {"name": "saw-alice", "labels": {
+        "openshell.pattern/saw": "true",
+        "openshell.pattern/owner": "alice",
+        "argocd.argoproj.io/managed-by": "vp-gitops",
+    }}}
+    apps = {"items": [{"metadata": {"name": name},
+                       "spec": {"destination": {"namespace": "saw-alice"}},
                        "status": {"sync": {"status": "Synced"},
-                                  "health": {"status": "Healthy"}}}]}
+                                  "health": {"status": "Healthy"}}}
+                      for name in ("saw-alice", "saw-alice-bom", "saw-alice-secrets")]}
     oc.write_text("#!/usr/bin/env python3\nimport sys\na=sys.argv[1:]\n"
                   f"if 'applications.argoproj.io' in a: print({json.dumps(apps)!r})\n"
+                  f"elif 'namespace' in a: print({json.dumps(namespace)!r})\n"
                   "elif 'vmi' in a: print('Running')\n")
     oc.chmod(0o755)
     cli = tmp_path / "openshell"
@@ -141,7 +149,7 @@ def test_workspace_marker_on_failed_turn_is_not_success(tmp_path, exit_code, exp
                    "if 'exec' in sys.argv:\n"
                    " if 'saw_host_exec_canary' in sys.argv[sys.argv.index('-c')+1]:\n"
                    "  print('verdict: host-exec-refused'); sys.exit(0)\n"
-                   f" print(sys.argv[-1]); sys.exit({exit_code})\n"
+                   f" print(sys.argv[-2]); sys.exit({exit_code})\n"
                    "print('openclaw')\n")
     cli.chmod(0o755)
     directory = tmp_path / "runner"
@@ -151,7 +159,7 @@ def test_workspace_marker_on_failed_turn_is_not_success(tmp_path, exit_code, exp
                       WORKSPACE="/long/VP/checkout/path/that/is/not/an/openshell/workspace")
     runner.login = lambda user: None
     if expected:
-        with pytest.raises(RuntimeError, match="no nonce in the reply"):
+        with pytest.raises(RuntimeError, match="reply did not finish with the expected nonce"):
             runner.check_workspace("alice")
     else:
         runner.check_workspace("alice")

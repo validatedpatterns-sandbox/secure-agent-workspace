@@ -1058,16 +1058,35 @@ def test_pattern_puts_keycloak_and_each_saw_in_their_own_namespaces():
     assert users_app["extraValueFiles"] == ["/overrides/saw-container.yaml",
                                             "/overrides/saw-users.yaml"]
     assert not (ROOT / "overrides/saw-container-demo.yaml").exists()
-    defaults = yaml.safe_load((ROOT / "overrides/saw-container.yaml").read_text())
-    enrollment = defaults["containerDefaults"]["automaticEnrollment"]
-    # Container workspaces enroll without an operator review by default; a
-    # production install turns both off (documented in the file).
-    assert enrollment["autoApprove"] is True and enrollment["enabled"] is True
     assert users_app["syncPolicy"]["automated"]["prune"] is True
     listed = yaml.safe_load((ROOT / "overrides/saw-users.yaml").read_text())["users"]
     assert listed == []
     for app in ("governance-interceptor", "governance-policy"):
         assert apps[app]["namespace"] == "openshell-agents", app
+
+    users = [{"name": "alice"},
+             {"name": "bob", "values": {"deployment": {"mode": "container"}}},
+             {"name": "carol", "values": {"deployment": {"mode": "kata"}}}]
+    value_files = [flag for file in users_app["extraValueFiles"]
+                   for flag in ("-f", str(ROOT / file.lstrip("/")))]
+    result = helm_template(ROOT / users_app["path"], *value_files,
+                           "--set-json", f"users={json.dumps(users)}",
+                           release="saw-users", namespace=users_app["namespace"])
+    assert result.returncode == 0, result.stderr
+    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    assert {doc["metadata"]["name"] for doc in docs if doc["kind"] == "Namespace"} == {
+        "saw-alice", "saw-bob", "saw-carol",
+    }
+    user_apps = {doc["metadata"]["name"]: doc["spec"] for doc in docs if doc["kind"] == "Application"}
+    assert user_apps["saw-alice"]["source"]["path"] == "charts/openshell-saw"
+    for user, runtime_class in (("bob", ""), ("carol", "saw-kata")):
+        namespace = f"saw-{user}"
+        assert {name for name, spec in user_apps.items() if spec["destination"]["namespace"] == namespace} == {
+            namespace, f"{namespace}-gateway", f"{namespace}-bom",
+        }
+        source = user_apps[f"{namespace}-gateway"]["source"]
+        assert source["repoURL"] == "oci://quay.io/ai-openshell/charts/openshell"
+        assert source["helm"]["valuesObject"]["server"].get("defaultRuntimeClassName", "") == runtime_class
 
 
 @pytest.mark.ci_external

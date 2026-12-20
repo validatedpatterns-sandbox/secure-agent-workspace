@@ -1,10 +1,13 @@
 """Failure paths for the manual cluster workflow."""
 
 import base64
+import io
 import json
 import os
 import subprocess
 import sys
+import urllib.error
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1387,6 +1390,61 @@ def test_workflow_finish_retains_source_ref_until_cleanup_is_verified(
     assert not any(method == "DELETE" for method, _, _ in calls)
     assert any(method == "POST" and path.endswith("/statuses/" + sha)
                and payload["state"] == "failure" for method, path, payload in calls)
+
+
+@pytest.fixture
+def github_api_denial(monkeypatch):
+    token = "fake-workflow-token"
+    monkeypatch.setenv("GH_TOKEN", token)
+
+    def set_response(body):
+        headers = Message()
+        headers["X-GitHub-Request-Id"] = "ABCD:1234:FF00"
+        headers["Set-Cookie"] = "response-cookie"
+
+        def deny(request, **_kwargs):
+            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", headers, io.BytesIO(body))
+
+        monkeypatch.setattr(e2e_control.urllib.request, "urlopen", deny)
+
+    return set_response, token
+
+
+def test_ref_creation_failure_reports_safe_github_details(github_api_denial):
+    respond, token = github_api_denial
+    respond(json.dumps({
+        "message": f"Ref creation denied for {token}\r\n::error::##[warning] " + "x" * 500 + "too-long",
+        "errors": ["unlogged-response-field"],
+    }).encode())
+
+    with pytest.raises(RuntimeError, match="HTTP 403") as failure:
+        e2e_control.api("POST", "/repos/example/repo/git/refs", {"ref": "refs/heads/ci/pattern-e2e/123-1"})
+
+    output = str(failure.value)
+    assert 'request_id="ABCD:1234:FF00"' in output
+    assert 'message="Ref creation denied for [redacted]' in output
+    assert len(output.splitlines()) == 1
+    for excluded in (token, "::", "##[", "too-long", "response-cookie", "unlogged-response-field"):
+        assert excluded not in output
+
+
+@pytest.mark.parametrize("body", [b"gateway error", b'[{"message":"unlogged"}]', b'{"message":false}'])
+def test_ref_creation_failure_preserves_request_id_without_a_message(github_api_denial, body):
+    respond, _ = github_api_denial
+    respond(body)
+
+    with pytest.raises(RuntimeError, match="HTTP 403") as failure:
+        e2e_control.api("POST", "/repos/example/repo/git/refs", {})
+
+    assert str(failure.value).endswith('(request_id="ABCD:1234:FF00")')
+
+
+def test_other_github_failures_do_not_include_response_details(github_api_denial):
+    respond, _ = github_api_denial
+    respond(b'{"message":"unlogged"}')
+
+    with pytest.raises(RuntimeError, match=r"returned HTTP 403$"):
+        e2e_control.api("POST", "/repos/example/repo/statuses/sha", {})
 
 
 def test_prepare_rejects_closed_pr(monkeypatch):

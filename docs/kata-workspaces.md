@@ -81,7 +81,21 @@ installation, see [Trustee setup](trustee.md).
 The `saw-kata` application (`charts/saw-kata`) creates the KataConfig below
 when enabled, selecting plain workers only (never control-plane nodes, even
 where they are schedulable). It is off by default because it reboots the
-selected nodes. The switch is `global.kata.enabled`. On a running install:
+selected nodes. The switch is `global.kata.enabled`.
+
+On a fresh cluster, leave `global.kata.enabled` off and defer confidential
+hardware selection until `./pattern.sh make install` completes. The installer
+applies the Pattern before it loads Vault secrets. Creating the KataConfig
+during that window can drain the worker running `vault-0` and interrupt Vault
+configuration. With the stock Vault backend, check that the `vault-0` Pod is
+Ready and that the Vault bootstrap CronJob has a successful run:
+
+```bash
+oc -n vault get pod vault-0
+oc -n imperative get cronjob unsealvault-cronjob -o jsonpath='{.status.lastSuccessfulTime}{"\n"}'
+```
+
+Finish any remaining secret loading before enabling Kata on the running install:
 
 ```bash
 make kata-enable          # asks for confirmation; YES=1 skips the prompt
@@ -103,7 +117,7 @@ cluster-admin. On a single-node cluster, name the node:
 `KATA_SINGLE_NODE=<node> make kata-enable`, and see
 [Single-node clusters](#single-node-clusters). For a custom worker pool (the chart's `poolSelector` overridden), check it
 with `make kata-worker-check` and `KATA_NODE_SELECTOR` (above) and set the
-switch in Git instead. A later
+switch in Git after the initial install. A later
 `./pattern.sh make install` re-applies `extraParameters` and drops it, so run
 `make kata-enable` again after a re-install, or set it in Git instead:
 

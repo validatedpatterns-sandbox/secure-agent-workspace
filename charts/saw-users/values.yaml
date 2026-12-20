@@ -122,6 +122,8 @@ argo:
   project: default
   destinationName: in-cluster
   retryLimit: 20
+  # Vault credentials and Keycloak owners can be provisioned after Git sync.
+  companionRetryLimit: -1
   finalizer: resources-finalizer.argocd.argoproj.io/foreground
 
 # global.* values passed on to openshell-saw (the ones its templates read).

@@ -107,6 +107,11 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
     assert [d["metadata"]["name"] for d in by_kind(docs, "Namespace")] == ["saw-pilot"]
     applications = {d["metadata"]["name"]: d for d in by_kind(docs, "Application")}
     assert set(applications) == {"saw-pilot", "saw-pilot-gateway", "saw-pilot-bom"}
+    assert {name: app["spec"]["syncPolicy"]["retry"] for name, app in applications.items()} == {
+        "saw-pilot": {"limit": -1, "refresh": True},
+        "saw-pilot-gateway": {"limit": 20},
+        "saw-pilot-bom": {"limit": 20},
+    }
     for application in applications.values():
         assert application["spec"]["destination"]["namespace"] == "saw-pilot"
         assert application["metadata"]["labels"]["saw.redhat.com/workspace-intake"] == "git"

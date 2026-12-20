@@ -143,6 +143,8 @@ def test_gitops_companion_config_compiles_shipped_bom(tmp_path, mode):
         return int(doc["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", "0"))
 
     assert all(wave(doc) == 2 for doc in (reconciler, ledger, gate, gate_claim))
+    assert gate["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync"
+    assert gate["metadata"]["annotations"]["argocd.argoproj.io/hook-delete-policy"] == "HookFailed"
     assert "--harness" in gate["spec"]["template"]["spec"]["containers"][0]["command"]
     # WaitForFirstConsumer slot PVCs must not delay their first consumers.
     slot_claims = [doc for (kind, name), doc in by_kind_name.items()

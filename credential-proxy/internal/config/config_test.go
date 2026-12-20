@@ -98,6 +98,29 @@ func TestSnapshotFollowsSecretRotation(t *testing.T) {
 	}
 }
 
+func TestDeploymentProfilesBindOnlyToSecretURL(t *testing.T) {
+	catalogHosts := []string{"catalog.example.test", "second-catalog.example.test"}
+	store, write := newStore(t, Policy{AllowHosts: catalogHosts, Bindings: []Binding{
+		{Secret: "inference", Key: "api_key", Providers: []string{"custom-inference", "another-inference"}},
+	}})
+	deployment := Profile{DeploymentOwned: true, Hosts: catalogHosts}
+	store.SetCatalog("initial", map[string]Profile{"custom-inference": deployment, "another-inference": deployment})
+	write("inference/api_key", "test-key")
+	for _, provider := range []string{"custom-inference", "another-inference", ""} {
+		write("inference/provider", provider)
+		write("inference/url", "https://secret-url.example.test:443/v1")
+		_, bindings, err := store.Snapshot()
+		if err != nil || len(bindings) != 1 || !slices.Equal(bindings[0].Hosts, []string{"secret-url.example.test"}) ||
+			bindings[0].SecretURLHost != "secret-url.example.test" {
+			t.Fatalf("provider %q did not bind only to the Secret URL: %v %v", provider, bindings, err)
+		}
+		write("inference/url", "")
+		if _, bindings, err := store.Snapshot(); err == nil || len(bindings) != 0 {
+			t.Fatalf("provider %q bound without the Secret URL", provider)
+		}
+	}
+}
+
 func TestKeylessHTTPDoesNotRequireAnInterceptBinding(t *testing.T) {
 	store, write := newStore(t, Policy{Bindings: []Binding{{Secret: "inference", Key: "api_key", Providers: []string{"custom-inference"}}}})
 	store.SetCatalog("initial", nil)
@@ -201,6 +224,21 @@ func TestRefreshBindingValidationAndMetadataOnlySnapshot(t *testing.T) {
 		if validRefresh(Policy{AllowHosts: []string{"oauth2.googleapis.com"}}, invalid) {
 			t.Error("accepted invalid material key")
 		}
+	}
+	write("gmail/url", "https://gmail.googleapis.com/v1")
+	store.SetCatalog("deployment", map[string]Profile{"gmail": {
+		DeploymentOwned: true, Refresh: map[string]oauth.Refresh{"access_token": spec},
+	}})
+	if _, bindings, err := store.Snapshot(); err == nil || len(bindings) != 0 {
+		t.Fatal("deployment refresh accepted a different issuer host, despite the Secret URL")
+	}
+	sameHost := spec
+	sameHost.TokenURL = "https://gmail.googleapis.com/token"
+	store.SetCatalog("same-host", map[string]Profile{"gmail": {
+		DeploymentOwned: true, Refresh: map[string]oauth.Refresh{"access_token": sameHost},
+	}})
+	if _, bindings, err := store.Snapshot(); err != nil || len(bindings) != 1 || bindings[0].Token == nil {
+		t.Fatalf("deployment refresh rejected its allowed Secret URL host: %v", err)
 	}
 	for _, limits := range [][2]int{{-1, 3600}, {3600, 3600}, {0, 86401}, {0, 0}} {
 		invalid := spec

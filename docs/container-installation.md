@@ -88,12 +88,22 @@ The gateway source is `oci://quay.io/ai-openshell/charts/openshell` version
 `sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94`
 as `targetRevision`. The Helm content layer has a separate digest,
 `sha256:fd73cb6ddf84e15ac0be05831f9f405408b0d8c92d9ce2f96cf34197b633e7fb`.
-The OCI pin fixes the upstream templates. The Open Data Hub gateway and
-supervisor images and the SAW sandbox images each have their own digest pin.
-The chart suite verifies the content layer and the effective gateway, companion
-and relay manifests for both modes.
+Container and Kata intentionally use chart `0.1.12`, the earliest published
+chart version, with Open Data Hub gateway and supervisor binaries
+`0.1.10-rhaiv.0`. Their image digests match the VM installer BOM. SAW sandbox
+images have their own digest pins. Use only chart settings supported by the
+`0.1.10-rhaiv.0` gateway. The chart suite verifies the content layer and the
+effective gateway, companion and relay manifests for both modes. It also checks
+that both Open Data Hub image digests and the compiler's `gatewayVersion` agree
+with the VM BOM, whose versions the VM installer checks against the installed
+binaries.
 [Argo CD native OCI format](https://argo-cd.readthedocs.io/en/release-3.1/user-guide/oci/) ·
 [Pinned chart checks](../tests/charts/test_upstream_openshell_helm.py)
+
+When adopting a newer Open Data Hub build, update the gateway and supervisor
+image digests, compiler `gatewayVersion`, governance interceptor build, and
+upstream chart pin if required in the same change. Run the VM, Container, and
+Kata end-to-end suites before qualifying the new pins.
 
 Fetch the chart with Helm 3 and compare the printed OCI manifest digest with
 the pin above. Run the regular chart tests against that archive. The suite

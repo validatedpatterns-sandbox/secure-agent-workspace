@@ -141,6 +141,25 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
         int(app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) for app in applications.values())
 
 
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_stock_workspace_openshell_pins_match_vm_bom(tmp_path, mode):
+    vm_values = yaml.safe_load((ROOT / "charts/openshell-saw/values.yaml").read_text())
+    vm_openshell = vm_values["bom"]["spec"]["openshell"]
+
+    docs = docs_from(render_file(tmp_path, [workspace("pilot", mode)], upstream_config(mode=mode)))
+    gateway = one(docs, "Application", "saw-pilot-gateway")["spec"]["source"]
+    gateway_values = gateway["helm"]["valuesObject"]
+    sources = one(docs, "Application", "saw-pilot")["spec"]["sources"]
+    companion = next(source for source in sources if source["path"] == "charts/saw-container-workspace")
+    compiler = companion["helm"]["valuesObject"]["reconciler"]["compiler"]
+
+    # The VM installer checks each binary's reported version against its BOM entry.
+    for component in ("gateway", "supervisor"):
+        image = gateway_values[component]["image"]
+        assert "{registry}/{repository}@{digest}".format(**image) == vm_openshell[component]["image"], component
+        assert compiler["gatewayVersion"] == vm_openshell[component]["version"], component
+
+
 def test_pattern_uses_gateway_owned_pki_without_cert_manager():
     spec = yaml.safe_load((ROOT / "values-prod.yaml").read_text())["clusterGroup"]
     assert "cert-manager" not in spec["subscriptions"]

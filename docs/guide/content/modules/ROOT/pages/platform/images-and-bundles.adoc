@@ -37,8 +37,8 @@
 // saw:scripts/images-mirror.sh:4-7
 // saw:scripts/images-mirror.sh:74-78
 // saw:scripts/harness-bundle.sh:13-53
-// saw:scripts/credential-proxy-pin.py:125-145
-// saw:scripts/credential-proxy-pin.py:147-154
+// saw:scripts/credential-proxy-pin.py:122-154
+// saw:scripts/credential-proxy-pin.py:157-164
 // saw:scripts/e2e-harness.sh:1-21
 // saw:scripts/e2e-harness.sh:44-51
 // saw:scripts/e2e-harness.sh:60-63
@@ -199,7 +199,8 @@ To roll back, select a previous `sha-<commit>` tag or GHCR digest and recreate t
 
 The chart default for the credential proxy is the published multi-arch index pinned in `charts/openshell-saw/values.yaml`.
 After a change under `credential-proxy/` merges, update that pin so deployments run the new build.
-The **proxy-image-pin** CI job fails later pull requests once the new build is published and the pin is stale.
+Once the new build is published, the **proxy-image-pin** CI job fails pull requests that change deployment inputs if the pin is still stale.
+Pull requests that change only CI scripts, the pin checker, tests, or documentation warn on staleness but still verify the published index and digest.
 
 . Wait until the **Credential proxy** workflow on `main` is green for the merged change.
 

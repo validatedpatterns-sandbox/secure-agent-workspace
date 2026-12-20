@@ -60,11 +60,19 @@ def repo(tmp_path, monkeypatch):
         git("commit", "-m", "Change proxy source")
         return git("rev-parse", "HEAD")
 
+    def commit_file(path, text):
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        git("add", path)
+        git("commit", "-m", f"Change {path}")
+
     monkeypatch.setattr(pin, "ROOT", tmp_path)
     monkeypatch.setattr(pin, "VALUES", values)
     monkeypatch.setattr(pin, "manifest", manifest)
     return SimpleNamespace(git=git, values=values, text=text, commit=commit,
-                           tags=tags, calls=calls, change_source=change_source)
+                           tags=tags, calls=calls, change_source=change_source,
+                           commit_file=commit_file)
 
 
 def test_consistent_pin_passes(repo, capsys):
@@ -106,12 +114,33 @@ def test_bad_publication_fails(repo, capsys, publication, message):
     assert "make credential-proxy-pin" in error
 
 
-def test_pr_with_published_base_source_requires_new_pin(repo, capsys):
+@pytest.mark.parametrize("path", ["charts/openshell-saw/values.yaml", "values-prod.yaml", "scripts/deploy.sh"])
+def test_deployment_pr_with_published_base_source_requires_new_pin(repo, capsys, path):
     latest = repo.change_source()
     repo.tags["sha-" + latest] = index(NEW_DIGEST)
     repo.git("checkout", "-b", "topic")
+    repo.commit_file(path, repo.text + "\n# changed deployment input\n")
     assert pin.main(["check", "--base-ref", "main"]) == 1
     assert f"stale pin: credential-proxy/ changed in {latest}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pinned_index", [index(), index(NEW_DIGEST)])
+def test_ci_only_pr_checks_inherited_pin_without_requiring_cutover(repo, capsys, pinned_index):
+    latest = repo.change_source()
+    repo.tags["sha-" + latest] = index(NEW_DIGEST)
+    repo.tags["sha-" + repo.commit] = pinned_index
+    repo.git("checkout", "-b", "topic")
+    repo.commit_file("scripts/ci/e2e_control.py", "diagnostics\n")
+    repo.commit_file("scripts/credential-proxy-pin.py", "pin check\n")
+
+    if pinned_index[0] == DIGEST:
+        assert pin.main(["check", "--base-ref", "main"]) == 0
+        assert "deployment inputs unchanged from main" in capsys.readouterr().out
+        assert repo.calls == ["sha-" + repo.commit, "sha-" + latest]
+    else:
+        assert pin.main(["check", "--base-ref", "main"]) == 1
+        assert "pinned digest does not match" in capsys.readouterr().err
+        assert repo.calls == ["sha-" + repo.commit]
 
 
 def test_pr_changing_proxy_source_warns_until_merged(repo, capsys):

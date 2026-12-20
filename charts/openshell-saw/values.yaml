@@ -458,7 +458,8 @@ egress:
 # instead: [{cidrSelector: 192.0.2.10/32}]. The workspace's NetworkPolicy then
 # excludes that address, so only the hooks reach it even when the API port is
 # also an outside port (443). A dnsName works only on a port the workspace
-# can't use otherwise.
+# can't use otherwise. With proxy NetworkPolicy and egress.enabled=false,
+# list the API Service IP and backend IPs as /32 cidrSelector entries.
 kubernetesApi:
   port: 6443
   to:

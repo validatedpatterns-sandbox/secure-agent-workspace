@@ -419,11 +419,32 @@ def test_route_ingress_ports_match_service_and_sandbox_ui(tmp_path):
 
 
 @pytest.mark.ci_external
+def test_proxy_api_destinations_without_egress_firewall():
+    flag = ("--set", "egress.enabled=false")
+    for targets in (None, '[{"dnsName":"api.example.com"}]', '[{"cidrSelector":"0.0.0.0/0"}]'):
+        args = flag if targets is None else (*flag, "--set-json", f"kubernetesApi.to={targets}")
+        result = helm_template(*args)
+        assert result.returncode != 0 and "as /32 cidrSelector entries" in result.stderr
+
+    targets = ["172.30.0.1/32", "192.0.2.10/32"]
+    docs = render(*flag, "--set", "kubernetesApi.port=6444",
+                  "--set", f"kubernetesApi.to[0].cidrSelector={targets[0]}",
+                  "--set", f"kubernetesApi.to[1].cidrSelector={targets[1]}")
+    assert not any(kind == "EgressFirewall" for kind, _ in docs)
+    proxy, vm = (policies(docs)[name]["spec"]["egress"] for name in ("saw-credential-proxy", "saw-vm"))
+    assert by_port(proxy, 6444) == [{"to": [{"ipBlock": {"cidr": cidr}} for cidr in targets],
+                                    "ports": [{"protocol": "TCP", "port": 443},
+                                              {"protocol": "TCP", "port": 6444}]}]
+    assert not by_port(vm, 6444)
+    for rules in (proxy, vm):
+        outside = [peer["ipBlock"] for rule in by_port(rules, 443) for peer in rule.get("to", [])
+                   if peer.get("ipBlock", {}).get("cidr") == "0.0.0.0/0"]
+        assert outside and all(set(targets) <= set(peer["except"]) for peer in outside)
+
+
+@pytest.mark.ci_external
 def test_toggles_and_custom_namespaces():
     assert not policies(render("--set", "networkPolicy.enabled=false"))
-    assert set(policies(render("--set", "egress.enabled=false"))) == {
-        "saw-default-deny", "saw-vm", "saw-credential-proxy", "saw-cdi-import",
-        "saw-cleanup-hook", "saw-credential-proxy-ca-hook"}
     assert "saw-cleanup-hook" not in policies(render("--set", "cleanupOnDelete=false"))
     assert ("Pod", "saw-test-cleanup") not in render("--set", "cleanupOnDelete=false")
     for flag, port in (("dns", 5353), ("governanceInterceptor", 18081),

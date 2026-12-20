@@ -539,16 +539,40 @@ stays reachable only by the hooks (kubernetesApiEgress uses the base list). */}}
 {{- $raw -}}
 {{- end }}
 
+{{- define "openshell-sandbox.kubernetesApiNetworkPolicyPorts" -}}
+{{- $ports := list (dict "protocol" "TCP" "port" 443) -}}
+{{- $apiPort := int (include "openshell-sandbox.kubernetesApiPort" .) -}}
+{{- if ne $apiPort 443 -}}{{- $ports = append $ports (dict "protocol" "TCP" "port" $apiPort) -}}{{- end -}}
+{{- toJson $ports -}}
+{{- end }}
+
 {{/* NetworkPolicy egress for the hooks that call the Kubernetes API through
 KUBERNETES_SERVICE_HOST: the Service port (443) and the API port, to any
 address. The EgressFirewall limits this to kubernetesApi.to, and the
 AdminNetworkPolicy keeps it off other pods. */}}
 {{- define "openshell-sandbox.kubernetesApiEgress" -}}
 {{- $except := include "openshell-sandbox.networkPolicyExcept" . | fromJsonArray -}}
-{{- $ports := list (dict "protocol" "TCP" "port" 443) -}}
-{{- $apiPort := int (include "openshell-sandbox.kubernetesApiPort" .) -}}
-{{- if ne $apiPort 443 -}}{{- $ports = append $ports (dict "protocol" "TCP" "port" $apiPort) -}}{{- end -}}
+{{- $ports := include "openshell-sandbox.kubernetesApiNetworkPolicyPorts" . | fromJsonArray -}}
 {{- toYaml (list (dict "to" (list (dict "ipBlock" (dict "cidr" "0.0.0.0/0" "except" $except))) "ports" $ports)) -}}
+{{- end }}
+
+{{- define "openshell-sandbox.credentialProxyApiEgress" -}}
+{{- if .Values.egress.enabled -}}
+{{- include "openshell-sandbox.kubernetesApiEgress" . -}}
+{{- else -}}
+{{- $targets := (.Values.kubernetesApi | default dict).to | default list -}}
+{{- $error := "credential proxy with egress.enabled=false requires kubernetesApi.to to list the API IPv4 addresses as /32 cidrSelector entries" -}}
+{{- if or (not (kindIs "slice" $targets)) (not $targets) -}}{{- fail $error -}}{{- end -}}
+{{- $peers := list -}}
+{{- range $targets -}}
+  {{- if or (not (kindIs "map" .)) (ne (len .) 1) (not (hasKey . "cidrSelector")) -}}{{- fail $error -}}{{- end -}}
+  {{- include "openshell-sandbox.validateNetworkPolicyCIDR" .cidrSelector -}}
+  {{- if not (hasSuffix "/32" .cidrSelector) -}}{{- fail $error -}}{{- end -}}
+  {{- $peers = append $peers (dict "ipBlock" (dict "cidr" .cidrSelector)) -}}
+{{- end -}}
+{{- $ports := include "openshell-sandbox.kubernetesApiNetworkPolicyPorts" . | fromJsonArray -}}
+{{- toYaml (list (dict "to" $peers "ports" $ports)) -}}
+{{- end -}}
 {{- end }}
 
 {{/* External host/port actually contacted by CDI for the selected disk

@@ -344,6 +344,7 @@ def test_selected_refresh_egress_respects_egress_firewall(mode, egress_enabled, 
                        '--set-json', 'additionalProviderSecrets=["mail-credentials"]',
                        '--set-json', 'credentialProxy.secrets=[{"name":"mail-credentials","key":"access_token","providers":["gmail"],"refresh":true}]',
                        '--set', 'egress.enabled=' + str(egress_enabled).lower(),
+                       '--set', 'kubernetesApi.to[0].cidrSelector=192.0.2.10/32',
                        '--set-json', 'egress.allow=' + json.dumps(allowed),
                        '--set-json', 'egress.extraAllow=' + json.dumps(extra)],
                       capture_output=True, text=True)

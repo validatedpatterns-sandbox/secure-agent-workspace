@@ -775,7 +775,7 @@ def test_egress_custom_allow_list_cannot_drop_the_deny():
 
 @pytest.mark.ci_external
 def test_egress_firewall_can_be_disabled():
-    docs = render("--set", "egress.enabled=false")
+    docs = render("--set", "egress.enabled=false", "--set", "kubernetesApi.to[0].cidrSelector=192.0.2.10/32")
     assert not any(kind == "EgressFirewall" for kind, _ in docs)
     assert any(kind == "VirtualMachine" for kind, _ in docs)
 

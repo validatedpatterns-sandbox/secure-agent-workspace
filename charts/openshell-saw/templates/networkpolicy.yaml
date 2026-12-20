@@ -142,7 +142,7 @@ spec:
         - {protocol: TCP, port: 8081}
   egress:
 {{ include "openshell-sandbox.commonEgressRules" (list . (list 443)) | indent 4 }}
-{{ include "openshell-sandbox.kubernetesApiEgress" . | indent 4 }}
+{{ include "openshell-sandbox.credentialProxyApiEgress" . | indent 4 }}
     {{- range $np.extraEgress }}
     - {{ toYaml . | nindent 6 | trim }}
     {{- end }}

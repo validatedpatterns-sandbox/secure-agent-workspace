@@ -86,7 +86,7 @@ def test_custom_inference_endpoint_must_come_from_credential_secret_url(ab, tmp_
         (tmp_path / name / "url").write_text("https://models.example.test/v1")
     profiles = [ab.Profile(name="test", workspaces=[ab.Workspace(
         name="default", providers=[p], sandboxes=[sb])])]
-    with pytest.raises(ab.InstallerError, match="custom-inference baseUrl must reference"):
+    with pytest.raises(ab.InstallerError, match="baseUrl must reference the credential Secret 'inference' key 'url'"):
         resolve(ab, profiles, tmp_path)
 
 

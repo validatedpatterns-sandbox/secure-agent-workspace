@@ -218,6 +218,9 @@ clusterGroup:
         - name: enabled
           value: '{{ .Values.global.kata.enabled }}'
           forceString: true
+        - name: installDeferred
+          value: '{{ .Values.global.kata.installDeferred | default false }}'
+          forceString: true
     # Collector for the OCSF events container gateways and their supervisors
     # export (best-effort audit). Point its exporters at your SIEM or log store.
     saw-telemetry:

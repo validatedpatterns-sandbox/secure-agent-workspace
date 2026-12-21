@@ -2,6 +2,7 @@
 # reboots them one machine config pool at a time. Off by default: enable it on
 # clusters that run Kata workspaces (docs/kata-workspaces.md).
 enabled: false
+installDeferred: false
 global:
   confidential:
     enabled: false

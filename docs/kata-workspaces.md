@@ -83,11 +83,14 @@ when enabled, selecting plain workers only (never control-plane nodes, even
 where they are schedulable). It is off by default because it reboots the
 selected nodes. The switch is `global.kata.enabled`.
 
-On a fresh cluster, leave `global.kata.enabled` off and defer confidential
-hardware selection until `./pattern.sh make install` completes. The installer
-applies the Pattern before it loads Vault secrets. Creating the KataConfig
-during that window can drain the worker running `vault-0` and interrupt Vault
-configuration. With the stock Vault backend, check that the `vault-0` Pod is
+On a fresh cluster with the stock Vault loader enabled, `./pattern.sh make install`
+defers the Kata and confidential MachineConfig changes until Vault secret loading
+succeeds. If that step fails, correct the failure and rerun the installer. The
+workers stay on their original runtime until the retry finishes.
+
+For a split install with `make operator-deploy` and manual secret loading, leave
+Kata and confidential hardware selection off until Vault setup completes.
+With the stock Vault backend, check that the `vault-0` Pod is
 Ready and that the Vault bootstrap CronJob has a successful run:
 
 ```bash

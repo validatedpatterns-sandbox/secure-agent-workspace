@@ -73,7 +73,7 @@ The chart pins the published APF gateway image with Kubernetes operator support.
 
 ## Approve a Developer Hub Container or Kata workspace for APF
 
-An operator can approve a new workspace before its owner creates it in Developer Hub. Prepare a listener CA for that workspace and keep its private key offline. Under `portal.apfWorkspaces.<owner>` in the Developer Hub chart's site values, set `mode` to `container` or `kata`, `profile` to the approved profile, and `caBundle` to the public CA PEM. Set the site's signed bundle hash as above. Developer Hub uses APF when that owner selects the approved runtime and profile. Existing workspaces keep their provisioning settings.
+An operator can approve a new workspace before its owner creates it in Developer Hub. Prepare a listener CA for that workspace and keep its private key offline. Under `portal.apfWorkspaces.<owner>` in the Developer Hub chart's site values, set `mode` to `container` or `kata`, `profile` to the approved profile, and `caBundle` to the public CA PEM. Set `openshellWorkspace.apf.policyBundleSHA256` in the site values shared by `saw-users` and Developer Hub so the Argo project permits the APF chart from the first sync. Developer Hub uses APF when that owner selects the approved runtime and profile. Existing workspaces keep their provisioning settings.
 
 After the owner creates the workspace, wait for its `<gateway>-apf-jwt-public` ConfigMap. Generate the listener credentials with the same CA, then load the generated Vault inputs.
 

@@ -19,7 +19,7 @@ operator-deploy operator-upgrade: ## Installs/updates the pattern on a cluster (
 
 .PHONY: install
 install: ## Installs the pattern onto a cluster (Loads secrets as well if configured)
-	@$(ANSIBLE_RUN) rhvp.cluster_utils.install
+	@$(ANSIBLE_RUN) ansible/playbooks/saw-install.yaml
 
 .PHONY: uninstall
 uninstall: ## (EXPERIMENTAL) See https://validatedpatterns.io/blog/2026-02-16-pattern-uninstall/.

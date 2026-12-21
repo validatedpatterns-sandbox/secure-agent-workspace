@@ -1,0 +1,165 @@
+---
+- name: Plan the fresh Vault installation
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kata_hold_parameter: global.kata.installDeferred
+  roles:
+    - rhvp.cluster_utils.pattern_settings
+    - rhvp.cluster_utils.install_settings
+    - rhvp.cluster_utils.pattern_install_template
+  tasks:
+    - name: Find the Pattern in the standard installation render
+      ansible.builtin.set_fact:
+        saw_install_pattern: >-
+          {{ pattern_install_rendered_yaml | from_yaml_all | select('mapping')
+             | selectattr('kind', 'defined') | selectattr('kind', 'equalto', 'Pattern') | first | default({}) }}
+
+    - name: Plan the Kata hold for this Pattern
+      when: saw_install_pattern | length > 0
+      vars:
+        pattern_parameters: "{{ saw_install_pattern.spec.extraParameters | default([]) }}"
+        next_parameter: "{{ pattern_parameters | length }}"
+        kata_hold_options: >-
+          --set-string 'main.extraParameters[{{ next_parameter }}].name={{ kata_hold_parameter }}'
+          --set-string 'main.extraParameters[{{ next_parameter }}].value=true'
+        vault_loader_enabled: >-
+          {{ not (values_global.global.secretLoader.disabled | default(false) | bool)
+             and (values_global.global.secretStore.backend | default('vault')) == 'vault' }}
+        existing_holds: >-
+          {{ (saw_existing_pattern.resources | first | default({})).get('spec', {}).get('extraParameters', [])
+             | selectattr('name', 'equalto', kata_hold_parameter) | list }}
+      block:
+        - name: Reserve the temporary parameter for the installer
+          ansible.builtin.assert:
+            that: pattern_parameters | selectattr('name', 'equalto', kata_hold_parameter) | list | length == 0
+            fail_msg: "{{ kata_hold_parameter }} is managed by the installer."
+
+        - name: Read the existing Pattern, if installed
+          kubernetes.core.k8s_info:
+            api_version: gitops.hybrid-cloud-patterns.io/v1alpha1
+            kind: Pattern
+            name: "{{ saw_install_pattern.metadata.name }}"
+            namespace: "{{ saw_install_pattern.metadata.namespace }}"
+          register: saw_existing_pattern
+
+        - name: Reject an ambiguous or invalid existing hold
+          ansible.builtin.assert:
+            that:
+              - existing_holds | length <= 1
+              - existing_holds | length == 0 or existing_holds[0].value == 'true'
+            fail_msg: "The Pattern must have at most one valid {{ kata_hold_parameter }} hold."
+
+        - name: Identify a retry of the late Vault phase
+          ansible.builtin.set_fact:
+            saw_resume_install: "{{ existing_holds | length == 1 }}"
+            saw_fresh_kata_hold: "{{ not saw_existing_pattern.resources and vault_loader_enabled }}"
+
+        - name: Require Vault loading when resuming a held install
+          ansible.builtin.assert:
+            that: vault_loader_enabled
+            fail_msg: "Kata is still held for Vault setup. Re-enable the Vault loader and retry the installation."
+          when: saw_resume_install
+
+        - name: Preserve the installed Pattern and application parameters when resuming
+          ansible.builtin.assert:
+            that: saw_existing_pattern.resources[0].spec.gitSpec == saw_install_pattern.spec.gitSpec
+            fail_msg: "The unfinished install targets a different Git revision. Retry it with its original Git settings."
+          when: saw_resume_install
+
+        - name: Append the hold without replacing configured parameters
+          ansible.builtin.set_fact:
+            extra_helm_opts: "{{ extra_helm_opts }} {{ kata_hold_options }}"
+          when: saw_fresh_kata_hold
+
+        - name: Check that the install takes the temporary Helm options
+          ansible.builtin.assert:
+            that: kata_hold_options in extra_helm_opts
+            fail_msg: "Use EXTRA_HELM_OPTS for Helm options so the installer can append the Kata hold."
+          when: saw_fresh_kata_hold
+
+- name: Load bootstrap secrets
+  ansible.builtin.import_playbook: rhvp.cluster_utils.load_bootstrap_secrets
+  when: not (saw_resume_install | default(false))
+
+- name: Install the Pattern
+  ansible.builtin.import_playbook: rhvp.cluster_utils.operator_deploy
+  when: not (saw_resume_install | default(false))
+
+- name: Record the held Pattern before loading Vault
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Verify the temporary hold reached the API server
+      when: (saw_fresh_kata_hold | default(false)) or (saw_resume_install | default(false))
+      block:
+        - name: Read the installed Pattern
+          kubernetes.core.k8s_info:
+            api_version: gitops.hybrid-cloud-patterns.io/v1alpha1
+            kind: Pattern
+            name: "{{ saw_install_pattern.metadata.name }}"
+            namespace: "{{ saw_install_pattern.metadata.namespace }}"
+          register: saw_held_pattern
+
+        - name: Require exactly one active hold
+          vars:
+            holds: >-
+              {{ saw_held_pattern.resources[0].spec.extraParameters | default([])
+                 | selectattr('name', 'equalto', 'global.kata.installDeferred') | list }}
+          ansible.builtin.assert:
+            that:
+              - saw_held_pattern.resources | length == 1
+              - "holds == [{'name': 'global.kata.installDeferred', 'value': 'true'}]"
+
+- name: Load late-phase secrets
+  ansible.builtin.import_playbook: rhvp.cluster_utils.load_secrets
+
+- name: Release the Kata hold after Vault setup
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kata_hold: {name: global.kata.installDeferred, value: "true"}
+  tasks:
+    - name: Restore Kata from the site settings
+      when: (saw_fresh_kata_hold | default(false)) or (saw_resume_install | default(false))
+      block:
+        - name: Read the current Pattern
+          kubernetes.core.k8s_info:
+            api_version: gitops.hybrid-cloud-patterns.io/v1alpha1
+            kind: Pattern
+            name: "{{ saw_install_pattern.metadata.name }}"
+            namespace: "{{ saw_install_pattern.metadata.namespace }}"
+          register: saw_current_pattern
+
+        - name: Require the current hold before removing it
+          ansible.builtin.assert:
+            that:
+              - saw_current_pattern.resources | length == 1
+              - >-
+                saw_current_pattern.resources[0].spec.extraParameters | default([])
+                | selectattr('name', 'equalto', kata_hold.name) | list == [kata_hold]
+
+        - name: Remove only the temporary hold from the same Pattern
+          kubernetes.core.k8s_json_patch:
+            api_version: gitops.hybrid-cloud-patterns.io/v1alpha1
+            kind: Pattern
+            name: "{{ saw_install_pattern.metadata.name }}"
+            namespace: "{{ saw_install_pattern.metadata.namespace }}"
+            patch:
+              - {op: test, path: /metadata/uid, value: "{{ saw_held_pattern.resources[0].metadata.uid }}"}
+              - {op: test, path: /metadata/resourceVersion, value: "{{ current.metadata.resourceVersion }}"}
+              - {op: test, path: /spec/gitSpec, value: "{{ saw_held_pattern.resources[0].spec.gitSpec }}"}
+              - {op: test, path: "/spec/extraParameters/{{ hold_index }}", value: "{{ kata_hold }}"}
+              - {op: remove, path: "/spec/extraParameters/{{ hold_index }}"}
+          vars:
+            current: "{{ saw_current_pattern.resources[0] }}"
+            hold_index: "{{ current.spec.extraParameters.index(kata_hold) }}"
+
+- name: Wait for Argo applications to be healthy and synced
+  ansible.builtin.import_playbook: rhvp.cluster_utils.argo_healthcheck
+  vars:
+    with_retries: true
+  when: not (lookup('env', 'VP_SKIP_ARGO_HEALTHCHECK') | default('false', true) | bool)

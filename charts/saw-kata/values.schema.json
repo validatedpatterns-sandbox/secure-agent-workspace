@@ -9,6 +9,13 @@
         {"type": "string", "enum": ["true", "false"]}
       ]
     },
+    "installDeferred": {
+      "description": "Temporary installation hold until the Vault loader succeeds",
+      "oneOf": [
+        {"type": "boolean"},
+        {"type": "string", "enum": ["true", "false"]}
+      ]
+    },
     "global": {
       "type": "object",
       "properties": {

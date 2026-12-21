@@ -775,7 +775,7 @@ def test_egress_custom_allow_list_cannot_drop_the_deny():
 
 @pytest.mark.ci_external
 def test_egress_firewall_can_be_disabled():
-    docs = render("--set", "egress.enabled=false")
+    docs = render("--set", "egress.enabled=false", "--set", "kubernetesApi.to[0].cidrSelector=192.0.2.10/32")
     assert not any(kind == "EgressFirewall" for kind, _ in docs)
     assert any(kind == "VirtualMachine" for kind, _ in docs)
 
@@ -826,11 +826,6 @@ def test_installer_configmap_ships_the_real_files(default_docs, ab):
         assert source.count(marker) == 1
         source = source.replace(marker, field+' = "'+base64.b64encode(shared).decode("ascii")+'"')
         assert "saw_"+name+".py" not in data
-    # The credential-proxy profile ids, embedded the same way (PR #202 review, 3).
-    marker = '_CREDENTIAL_PROXY_PROFILES_JSON = "__CREDENTIAL_PROXY_PROFILES_JSON__"'
-    assert source.count(marker) == 1
-    ids = sorted(p.stem for p in (CHART / "files/provider-profiles").glob("*.yaml"))
-    source = source.replace(marker, "_CREDENTIAL_PROXY_PROFILES_JSON = " + json.dumps(json.dumps(ids, separators=(",", ":"))))
     assert data["apply_bom.py"] == source
     assert data["setup-dashboard.sh"] == (CHART / "files" / "installer" / "setup-dashboard.sh").read_text()
     bom = yaml.safe_load(data["installer-bom.yaml"])
@@ -942,20 +937,23 @@ def test_the_root_disk_is_imported_from_the_golden_image_by_default():
         "url": "docker://image-registry.openshift-image-registry.svc:5000/openshell-agents/openshell-gateway:latest",
         "pullMethod": "node"}}
     shared = [d for d in docs if d["metadata"].get("namespace") == "openshell-agents"]
-    assert [(d["kind"], d["metadata"]["name"]) for d in shared] == [
-        ("RoleBinding", "saw-test-saw-alice-golden-image-puller")]
-    assert shared[0]["roleRef"]["name"] == "system:image-puller"
-    assert shared[0]["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group",
-                                      "name": "system:serviceaccounts:saw-alice"}]
+    assert {(d["kind"], d["roleRef"]["name"]) for d in shared} == {
+        ("RoleBinding", "system:image-puller"), ("RoleBinding", "governance-provider-profile-reader")}
+    puller = next(d for d in shared if d["roleRef"]["name"] == "system:image-puller")
+    assert puller["metadata"]["name"] == "saw-test-saw-alice-golden-image-puller"
+    assert puller["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group",
+                                   "name": "system:serviceaccounts:saw-alice"}]
 
 
 @pytest.mark.ci_external
-def test_a_registry_image_needs_nothing_in_the_shared_namespace():
+def test_a_registry_image_needs_no_disk_resources_in_the_shared_namespace():
     docs = all_docs("--set", "source.registryURL=docker://quay.io/x/disk@sha256:" + "a" * 64,
                     "--set", "source.pullMethod=pod")
     assert root_source(docs)["source"]["registry"] == {"url": "docker://quay.io/x/disk@sha256:" + "a" * 64,
                                                        "pullMethod": "pod"}
-    assert not [d for d in docs if d["metadata"].get("namespace") == "openshell-agents"]
+    shared = [d for d in docs if d["metadata"].get("namespace") == "openshell-agents"]
+    assert [(d["kind"], d["roleRef"]["name"]) for d in shared] == [
+        ("RoleBinding", "governance-provider-profile-reader")]
     docs = all_docs("--set", "source.goldenImageURL=docker://quay.io/x/old:1")
     assert root_source(docs)["source"]["registry"]["url"] == "docker://quay.io/x/old:1"
 
@@ -1140,10 +1138,9 @@ def test_pattern_uses_the_on_demand_ssh_key_secret():
     assert "data" not in docs[("Secret", "saw-test-ssh-pubkey")]
 
 
-# -- provider profiles (governance-policy and the installer's copies) ---------
+# -- provider profiles (governance-policy) ------------------------------------
 
 GOVERNANCE_PROFILES = ROOT / "charts" / "governance-policy" / "profiles"
-SAW_PROFILES = CHART / "files" / "provider-profiles"
 
 
 @pytest.mark.ci_external
@@ -1161,7 +1158,7 @@ def test_governance_profiles_carry_their_id():
 def test_every_profile_names_its_binaries():
     """OpenShell 0.1.x: a profile whose endpoints list no binaries allows
     nothing, and removed fields (provider_type) must not linger."""
-    for path in sorted(GOVERNANCE_PROFILES.glob("*.yaml")) + sorted(SAW_PROFILES.glob("*.yaml")):
+    for path in sorted(GOVERNANCE_PROFILES.glob("*.yaml")):
         doc = yaml.safe_load(path.read_text())
         assert "provider_type" not in doc, path.name
         if doc.get("endpoints"):
@@ -1196,22 +1193,6 @@ def test_governance_policy_configmap_ships_tool_actions():
     assert policy["data"]["tool-actions.yaml"] == (
         ROOT / "charts" / "governance-policy" / "tool-actions.yaml").read_text()
     assert "policy.yaml" in policy["data"]
-
-
-def test_the_signed_installer_embeds_the_credential_proxy_profile_ids(default_docs):
-    """The installer reads every profile from the gateway (the interceptor's
-    catalog). The ids the credential proxy binds by host are embedded in the
-    signed apply_bom.py, not shipped as a new file: golden images' verifier
-    checks a fixed set of files (PR #202 review, 3)."""
-    import ast
-    data = installer_data(default_docs)
-    assert not any(key.startswith("provider-profile-") for key in data)
-    assert "credential-proxy-profiles.json" not in data
-    tree = ast.parse(data["apply_bom.py"])
-    embedded, = [node.value.value for node in tree.body if isinstance(node, ast.Assign)
-                 and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["_CREDENTIAL_PROXY_PROFILES_JSON"]]
-    shipped = {p.stem for p in (ROOT / "charts/governance-policy/profiles").glob("*.yaml")}
-    assert set(json.loads(embedded)) == shipped
 
 
 def test_the_installer_manifest_set_is_what_golden_images_verify(default_docs):

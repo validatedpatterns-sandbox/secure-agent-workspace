@@ -341,8 +341,8 @@ allowDriverConfig: false
 # The governance interceptor is always on: it vends every provider profile
 # (the governance-policy chart) and checks the gateway's RPCs.
 governance:
-  # Shared namespace where the governance-interceptor chart runs. SAWs live in
-  # their own namespaces, so the default endpoint points here.
+  # Namespace of the governance-policy chart (catalog and reader Role) for
+  # both engines. Also used for the default shared-interceptor endpoint.
   namespace: "openshell-agents"
   endpoint: ""
   port: 18081
@@ -458,7 +458,8 @@ egress:
 # instead: [{cidrSelector: 192.0.2.10/32}]. The workspace's NetworkPolicy then
 # excludes that address, so only the hooks reach it even when the API port is
 # also an outside port (443). A dnsName works only on a port the workspace
-# can't use otherwise.
+# can't use otherwise. With proxy NetworkPolicy and egress.enabled=false,
+# list the API Service IP and backend IPs as /32 cidrSelector entries.
 kubernetesApi:
   port: 6443
   to:

@@ -1,5 +1,6 @@
 """Keep the shipped governance profiles and the VM's hostname allowlist aligned."""
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,7 +11,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = ROOT / "charts/governance-policy/profiles"
-SAW_COPIES = ROOT / "charts/openshell-saw/files/provider-profiles"
 SAW_VALUES = ROOT / "charts/openshell-saw/values.yaml"
 POLICY_CHART = ROOT / "charts/governance-policy"
 SAW_CHART = ROOT / "charts/openshell-saw"
@@ -99,21 +99,6 @@ def test_allowlist_has_no_unexplained_reverse_drift():
 
 
 @pytest.mark.ci_external
-def test_installer_profile_copies_mirror_governance_policy():
-    """The credential proxy's copy of every shipped profile (the hosts it binds
-    each key to at render time), as exact copies kept by scripts/saw-profile-catalog.py
-    (`make catalog`; the pre-commit hook and the Profile catalog workflow run
-    it). A hand-maintained subset left github and web-search out (found in
-    review)."""
-    copies = {p.name: p.read_text() for p in SAW_COPIES.glob("*.yaml")}
-    shipped = {p.name: p.read_text() for p in PROFILES.glob("*.yaml")}
-    assert set(copies) == set(shipped), "run `make catalog`"
-    for name, text in shipped.items():
-        assert copies[name] == text, f"run `make catalog` ({name} differs)"
-    assert not (SAW_COPIES / "examples").exists()
-
-
-@pytest.mark.ci_external
 @pytest.mark.skipif(not HELM, reason="helm is not installed")
 def test_one_configmap_serves_the_shipped_and_the_deployment_profiles():
     """The governance-policy chart is the only place a profile is defined:
@@ -128,6 +113,8 @@ def test_one_configmap_serves_the_shipped_and_the_deployment_profiles():
     expected = ({path.name for path in PROFILES.glob("*.yaml")}
                 | {f"{pid}.yaml" for pid in values["deploymentProfiles"]})
     assert set(config["data"]) == expected
+    assert json.loads(config["metadata"]["annotations"]["saw.redhat.com/shipped-provider-profiles"]) == \
+        sorted(path.stem for path in PROFILES.glob("*.yaml"))
     served = yaml.safe_load(config["data"]["custom-inference.yaml"])
     assert served == values["deploymentProfiles"]["custom-inference"]
 
@@ -155,6 +142,7 @@ def test_deployment_profiles_are_complete_and_do_not_shadow_shipped_ones():
 @pytest.mark.parametrize("args, error", [
     (["--set", "deploymentProfiles.slack.id=slack",
       "--set", "deploymentProfiles.slack.endpoints[0].host=x"], "a shipped profile has this id"),
+    (["--set", "deploymentProfiles.build.id=build"], "build is reserved as an alias for nvidia"),
     (["--set", "deploymentProfiles.mine.id=other",
       "--set", "deploymentProfiles.mine.endpoints[0].host=x"], 'its id must be "mine"'),
     (["--set", "deploymentProfiles.mine.id=mine"], "endpoints are required"),

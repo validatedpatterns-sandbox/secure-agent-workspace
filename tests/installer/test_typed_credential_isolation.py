@@ -77,7 +77,7 @@ def test_typed_custom_endpoint_requires_supported_port(ab, tmp_path, port):
 
 @pytest.mark.parametrize("src", ["https://models.example.test/v1",
                                {"secretKeyRef": {"name": "elsewhere", "key": "url"}}])
-def test_deployment_profile_endpoint_must_come_from_credential_secret_url(ab, tmp_path, src):
+def test_custom_inference_endpoint_must_come_from_credential_secret_url(ab, tmp_path, src):
     p = ab.Provider(name="custom-inference", type="custom-inference", credential_secret="inference")
     sb = ab.Sandbox(name="chat", type="openclaw", providers=[p.name], inference={
         "providerRef": p.name, "protocol": "openai", "model": "model", "baseUrl": src})
@@ -86,7 +86,7 @@ def test_deployment_profile_endpoint_must_come_from_credential_secret_url(ab, tm
         (tmp_path / name / "url").write_text("https://models.example.test/v1")
     profiles = [ab.Profile(name="test", workspaces=[ab.Workspace(
         name="default", providers=[p], sandboxes=[sb])])]
-    with pytest.raises(ab.InstallerError, match="no shipped proxy host profile"):
+    with pytest.raises(ab.InstallerError, match="baseUrl must reference the credential Secret 'inference' key 'url'"):
         resolve(ab, profiles, tmp_path)
 
 

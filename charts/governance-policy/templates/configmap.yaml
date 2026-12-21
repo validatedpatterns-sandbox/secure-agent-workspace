@@ -11,17 +11,22 @@ data:
   tool-actions.yaml: |
 {{ .Files.Get "tool-actions.yaml" | indent 4 }}
 ---
+{{- $shipped := dict }}
+{{- $shippedFiles := .Files.Glob "profiles/*.yaml" }}
+{{- range $path, $_ := $shippedFiles }}
+{{- $_ := set $shipped (trimSuffix ".yaml" (base $path)) true }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: governance-interceptor-profiles
+  annotations:
+    saw.redhat.com/shipped-provider-profiles: {{ keys $shipped | sortAlpha | toJson | quote }}
   labels:
     app.kubernetes.io/name: governance-policy
     app.kubernetes.io/instance: {{ .Release.Name }}
 data:
-{{- $shipped := dict }}
-{{- range $path, $_ := .Files.Glob "profiles/*.yaml" }}
-{{- $_ := set $shipped (trimSuffix ".yaml" (base $path)) true }}
+{{- range $path, $_ := $shippedFiles }}
   {{ base $path }}: |
 {{ $.Files.Get $path | indent 4 }}
 {{- end }}
@@ -39,6 +44,9 @@ data:
 {{- end }}
 {{- if hasKey $shipped $id }}
 {{- fail (printf "deploymentProfiles.%s: a shipped profile has this id; pick another id" $id) }}
+{{- end }}
+{{- if eq $id "build" }}
+{{- fail "deploymentProfiles.build: build is reserved as an alias for nvidia; pick another id" }}
 {{- end }}
 {{- if ne ($profile.id | default "") $id }}
 {{- fail (printf "deploymentProfiles.%s: its id must be %q" $id $id) }}

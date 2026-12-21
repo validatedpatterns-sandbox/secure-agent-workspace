@@ -15,17 +15,6 @@ Helm chart can only read its own files:
   charts/openshell-rhdh/files/delete-workspace.yaml the delete template (the
                                                    same pipeline steps)
 
-It also mirrors the shipped governance profiles for the credential proxy:
-
-  charts/openshell-saw/files/provider-profiles/*.yaml  exact copies of
-                                                   charts/governance-policy/profiles/*.yaml
-                                                   (the hosts the namespace
-                                                   credential proxy binds each
-                                                   key to, at render time; Helm
-                                                   cannot read another chart's
-                                                   files. A file no longer
-                                                   shipped is removed.)
-
 Canonical workspace projection and Keycloak bootstrap helpers are mirrored
 into the independently installable RHDH chart by the same generation/check.
 
@@ -47,7 +36,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = ROOT / "charts" / "saw-bom" / "profiles"
 GOVERNANCE_PROFILES = ROOT / "charts" / "governance-policy" / "profiles"
-INSTALLER_PROFILES = ROOT / "charts" / "openshell-saw" / "files" / "provider-profiles"
 CATALOG_OUTPUTS = [ROOT / "charts" / "saw-users" / "files" / "profile-catalog.json",
                    ROOT / "charts" / "openshell-rhdh" / "files" / "profile-catalog.json"]
 TEMPLATE_OUTPUT = ROOT / "charts" / "openshell-rhdh" / "files" / "create-workspace.yaml"
@@ -576,11 +564,6 @@ def main(argv=None):
     parser.add_argument("--list", action="store_true",
                         help="print the files this script writes, one per line, and exit")
     args = parser.parse_args(argv)
-    # The installer's provider-profile mirror: every shipped governance
-    # profile (profiles/*.yaml, not the examples/ templates), byte for byte.
-    mirror = {INSTALLER_PROFILES / src.name: src.read_text(encoding="utf-8")
-              for src in sorted(GOVERNANCE_PROFILES.glob("*.yaml"))}
-    extra = [p for p in sorted(INSTALLER_PROFILES.glob("*.yaml")) if p not in mirror]
     lifecycle = TEMPLATE_OUTPUT.with_name("set-workspace-state.yaml")
     policy_outputs = [
         (ROOT / "charts/openshell-rhdh/files/saw_keycloak_admin.py",
@@ -590,11 +573,8 @@ def main(argv=None):
         (ROOT / "charts/openshell-rhdh/files/workspace.py",
          (ROOT / "charts/saw-users/files/workspace.py").read_text())]
     if args.list:
-        # Every path this script owns: the generated files, each mirror, and
-        # the mirror directory itself, so `git add -A -- <list>` (the hook,
-        # the workflow) also stages a mirror this run removed.
         for path in (*CATALOG_OUTPUTS, TEMPLATE_OUTPUT, lifecycle, DELETE_TEMPLATE,
-                     ADMIN_TEMPLATE_OUTPUT, ADMIN_DELETE_TEMPLATE, *(p for p, _ in policy_outputs), *mirror, INSTALLER_PROFILES):
+                     ADMIN_TEMPLATE_OUTPUT, ADMIN_DELETE_TEMPLATE, *(p for p, _ in policy_outputs)):
             print(path.relative_to(ROOT))
         return 0
     try:
@@ -609,14 +589,7 @@ def main(argv=None):
     outputs.append((ADMIN_TEMPLATE_OUTPUT, render_template(json.loads(text), for_user=True)))
     outputs.append((ADMIN_DELETE_TEMPLATE, render_delete_template(for_user=True)))
     outputs += policy_outputs
-    outputs += sorted(mirror.items())
     stale = []
-    for path in extra:
-        if args.check:
-            stale.append(f"{path.relative_to(ROOT)} (no longer a governance profile)")
-        else:
-            path.unlink()
-            print(f"removed {path.relative_to(ROOT)}")
     for path, text in outputs:
         current = path.read_text(encoding="utf-8") if path.exists() else ""
         if current == text:

@@ -75,6 +75,7 @@ func TestCatalogRequestIdentityAndRotation(t *testing.T) {
 		}
 		result := object{Kind: "ConfigMap", APIVersion: "v1", Metadata: metadata{
 			Namespace: "governance", Name: catalogName, ResourceVersion: "1",
+			Annotations: map[string]string{shippedProfilesAnnotation: `["gmail"]`},
 		}, Data: map[string]string{"gmail.yaml": "id: gmail"}}
 		switch r.Header.Get("Authorization") {
 		case "Bearer initial":
@@ -116,13 +117,14 @@ func TestCatalogRequestIdentityAndRotation(t *testing.T) {
 		{"missing-revision", ""}, {"forbidden", ""}, {"redirect", ""},
 	} {
 		writeFile(t, filepath.Join(serviceAccount, "token"), []byte(test.token+"\n"))
-		revision, data, err := reader(context.Background())
+		snapshot, err := reader(context.Background())
 		if test.revision == "" {
-			if err == nil || revision != "" || data != nil {
+			if err == nil || snapshot.Revision != "" || snapshot.Data != nil {
 				t.Fatalf("invalid response accepted for %s", test.token)
 			}
-		} else if err != nil || revision != test.revision || data["gmail.yaml"] != "id: gmail" {
-			t.Fatalf("valid response refused for %s: %s %v", test.token, revision, err)
+		} else if err != nil || snapshot.Revision != test.revision || snapshot.Data["gmail.yaml"] != "id: gmail" ||
+			snapshot.Shipped != `["gmail"]` {
+			t.Fatalf("valid response refused for %s: %s %v", test.token, snapshot.Revision, err)
 		}
 	}
 	otherCA, _, err := ca.Generate()
@@ -134,7 +136,7 @@ func TestCatalogRequestIdentityAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := reader(context.Background()); err == nil {
+	if _, err := reader(context.Background()); err == nil {
 		t.Fatal("untrusted API certificate accepted")
 	}
 }

@@ -54,29 +54,37 @@ deny = policies['saw-default-deny']['spec']
 assert deny == {'podSelector': {}, 'policyTypes': ['Ingress', 'Egress']}, deny
 vm = policies['saw-vm']['spec']
 assert vm['podSelector']['matchLabels'] == {'openshell.pattern/role': 'gateway'}
+assert policies['saw-credential-proxy']['spec']['podSelector'] == {
+    'matchLabels': {'openshell.pattern/role': 'credential-proxy'},
+}
 assert policies['saw-cdi-import']['spec']['podSelector']['matchLabels'] == {'app': 'containerized-data-importer'}
 assert policies['saw-cleanup-hook']['spec']['podSelector']['matchLabels'] == {'openshell.pattern/role': 'cleanup'}
-assert policies['saw-cleanup-hook']['spec']['egress'] == [
-    {'to': [{'ipBlock': {'cidr': '0.0.0.0/0', 'except': ['169.254.0.0/16']}}],
-     'ports': [{'protocol': 'TCP', 'port': 443}, {'protocol': 'TCP', 'port': 6443}]},
-]
+api_egress = {'to': [{'ipBlock': {'cidr': '0.0.0.0/0', 'except': ['169.254.0.0/16']}}],
+              'ports': [{'protocol': 'TCP', 'port': 443}, {'protocol': 'TCP', 'port': 6443}]}
+assert policies['saw-cleanup-hook']['spec']['egress'] == [api_egress]
 anp = next(d for d in docs if d['kind'] == 'AdminNetworkPolicy')['spec']
 assert anp['subject'] == {'namespaces': {'matchLabels': {'kubernetes.io/metadata.name': sys.argv[2]}}}, anp
 assert anp['egress'][-1] == {'name': 'other-pods', 'action': 'Deny', 'to': [{'namespaces': {}}]}
 assert next(d for d in docs if d['kind'] == 'Pod' and d['metadata']['name'] == 'saw-test-cleanup')['metadata']['labels']['openshell.pattern/role'] == 'cleanup'
+proxy_api_rules = []
 for name in ('saw-vm', 'saw-credential-proxy', 'saw-cdi-import'):
     spec = policies[name]['spec']
     for direction, key in [('ingress', 'from'), ('egress', 'to')]:
         for rule in spec.get(direction) or []:
             assert rule.get(key), (name, direction, rule)
             assert all(rule[key]), (name, direction, rule)
-            assert all(port['port'] != 6443 for port in rule.get('ports', []))
+            if direction == 'egress':
+                assert rule.get('ports'), (name, direction, rule)
+            if any(port['port'] == 6443 for port in rule.get('ports', [])):
+                assert name == 'saw-credential-proxy' and direction == 'egress', (name, direction, rule)
+                proxy_api_rules.append(rule)
             for peer in rule[key]:
                 assert peer.get('namespaceSelector') != {}
                 if 'ipBlock' in peer:
                     block = peer['ipBlock']
                     assert block['cidr'] == '0.0.0.0/0' and block['except']
                     assert '169.254.0.0/16' in block['except']
+assert proxy_api_rules == [api_egress], proxy_api_rules
 dns = next(r for r in vm['egress'] if {'protocol': 'UDP', 'port': 5353} in r.get('ports', []))
 assert {'protocol': 'TCP', 'port': 5353} in dns['ports']
 assert dns['to'][0]['namespaceSelector']['matchLabels']['kubernetes.io/metadata.name'] == 'openshift-dns'

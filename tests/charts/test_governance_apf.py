@@ -357,6 +357,7 @@ def test_interceptor_engine_keeps_its_four_bindings():
 APF_FLAGS = (
     "--namespace", "saw-saw-test",
     "--set", "governance.engine=apf", "--set", "networkPolicy.enabled=true",
+    "--set", "credentialProxy.enabled=false",
     "--set-string", "governance.apf.caBundle=-----BEGIN CERTIFICATE-----fixture",
 )
 

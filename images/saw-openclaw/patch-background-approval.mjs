@@ -68,7 +68,7 @@ patch("agent-tools.before-tool-call.wrapper-Dh3maIc2.mjs", "de74aaa6dfba2a259e59
 \t\t\tlet D;
 \t\t\ttry {
 \t\t\t\tp?.throwIfAborted();`],
-  ["\t\t\t\t\t\t\treturn r(...a);", "\t\t\t\t\t\t\tE.sawApproval?.commit(D);\n\t\t\t\t\t\t\treturn r(...a);"],
+  ["\t\t\t\t\t\t\treturn r(...a);", "\t\t\t\t\t\t\tif (E.sawApproval) return E.sawApproval.dispatch(D, () => r(...a));\n\t\t\t\t\t\t\treturn r(...a);"],
   ["\t\t\t\treturn E.loopWarning ? appendToolLoopWarning(t, E.loopWarning) : t;", `\t\t\t\tconst result = E.sawApproval ? E.sawApproval.annotate(t) : t;
 \t\t\t\treturn E.loopWarning ? appendToolLoopWarning(result, E.loopWarning) : result;`],
   ["\t\t\t\tj?.close(N);\n\t\t\t}\n\t\t}\n\t};", `\t\t\t\tj?.close(N);

@@ -452,19 +452,21 @@ export function evaluateToolCall(input) {
       };
     }
   }
-  let backgroundSettled = false;
+  const appendBackgroundRecord = record => {
+    try {
+      if (!append) return false;
+      append(record);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let backgroundResolution;
   const resolve = (resolution) => {
     if (input.backgroundApproval) {
-      if (backgroundSettled) return false;
-      backgroundSettled = true;
-      const record = resolutionRecord(decided.record, resolution);
-      try {
-        if (!append) return false;
-        append(record);
-        return true;
-      } catch {
-        return false;
-      }
+      if (backgroundResolution !== undefined) return false;
+      backgroundResolution = resolution;
+      return appendBackgroundRecord(resolutionRecord(decided.record, resolution));
     }
     const remember = () => {
       if (resolution === "allow-always" && decided.rememberKey) remembered.add(decided.rememberKey);
@@ -485,5 +487,16 @@ export function evaluateToolCall(input) {
     }
   };
   const hook = hookResult(decided, resolve);
-  return { record: decided.record, hook };
+  let releaseRecorded = false;
+  const recordRelease = (outcome, reason) => {
+    if (backgroundResolution !== "allow-once" || releaseRecorded) return false;
+    releaseRecorded = true;
+    return appendBackgroundRecord({
+      ...decided.record,
+      time: new Date().toISOString(),
+      decision: outcome === "released" ? "allow" : "deny",
+      backgroundRelease: { outcome, ...(reason && { reason }) },
+    });
+  };
+  return { record: decided.record, hook, recordRelease };
 }

@@ -431,20 +431,29 @@ test("background approval requires a separate acknowledged audit record", () => 
   assert.equal(evaluateToolCall(input).record.decision, "allow");
 
   const source = { id: "approval-1", trigger: "cron", jobId: "job-1", runId: "run-1" };
-  const { hook } = evaluateToolCall({ ...input, backgroundApproval: source });
+  const { hook, recordRelease } = evaluateToolCall({ ...input, backgroundApproval: source });
   assert.deepEqual(hook.requireApproval.allowedDecisions, ["allow-once", "deny"]);
+  assert.equal(recordRelease("released"), false);
   assert.equal(hook.requireApproval.onResolution("allow-once"), true);
   assert.equal(hook.requireApproval.onResolution("allow-once"), false);
-  assert.deepEqual(records.slice(-2).map(record => record.decision), ["approval_required", "approved"]);
-  for (const record of records.slice(-2)) {
+  assert.equal(recordRelease("released"), true);
+  assert.equal(recordRelease("released"), false);
+  assert.deepEqual(records.slice(-3).map(record => record.decision), ["approval_required", "approved", "allow"]);
+  assert.deepEqual(records.at(-1).backgroundRelease, { outcome: "released" });
+  for (const record of records.slice(-3)) {
     assert.deepEqual(record.backgroundApproval, source);
     assert.equal(record.summary, "openclaw cron edit (exec-openclaw-automation-change)");
   }
 
   const blocked = evaluateToolCall({ ...input, backgroundApproval: source, appendRecord(record) {
     if (record.decision === "approved") throw new Error("fixture audit failure");
+    records.push(record);
   } });
   assert.equal(blocked.hook.requireApproval.onResolution("allow-once"), false);
+  assert.equal(blocked.recordRelease("blocked", "approval-audit-unavailable"), true);
+  assert.deepEqual(records.at(-1).backgroundApproval, source);
+  assert.equal(records.at(-1).decision, "deny");
+  assert.deepEqual(records.at(-1).backgroundRelease, { outcome: "blocked", reason: "approval-audit-unavailable" });
 });
 
 test("the audit line redacts api keys and tokens and keeps the schema", () => {

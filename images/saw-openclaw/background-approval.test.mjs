@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { backgroundApprovalVisible, requestBackgroundApproval, takeBackgroundApprovalOutcome } from "./background-approval.mjs";
 
-function fixture({ trigger = "cron", route = true, audit = true } = {}) {
+function fixture({ trigger = "cron", route = true, audit = true, duringResolution } = {}) {
   const resolutions = [];
+  const releases = [];
   const abort = new AbortController();
   const run = { runId: "run-1" };
   const owner = { username: "fixture-owner", subject: "subject-1" };
@@ -47,8 +48,20 @@ function fixture({ trigger = "cron", route = true, audit = true } = {}) {
   const options = {
     approval: {
       pluginId: "saw-tool-gate",
-      sawBackground: { owner, operation: "fixture (increment)", isCurrent: () => current },
-      onResolution: value => { resolutions.push(value); return audit; },
+      sawBackground: {
+        owner,
+        operation: "fixture (increment)",
+        isCurrent: () => current,
+        recordRelease(outcome, reason) {
+          releases.push({ outcome, reason });
+          return true;
+        },
+      },
+      onResolution(value) {
+        resolutions.push(value);
+        duringResolution?.(value);
+        return audit;
+      },
     },
     baseParams: { first: 1, second: 2 },
     toolName: "fixture",
@@ -72,7 +85,7 @@ function fixture({ trigger = "cron", route = true, audit = true } = {}) {
     },
   });
   return {
-    start, registered: registered.promise, client, config, resolutions, options, abort,
+    start, registered: registered.promise, client, config, resolutions, releases, options, abort,
     get record() { return record; },
     get deliveries() { return deliveries; },
     changePolicy: () => { current = false; },
@@ -103,9 +116,18 @@ test("a disconnected owner can reconnect and release exactly the held call", asy
   const approved = await result;
   assert.equal(approved.blocked, false);
   assert.deepEqual(probe.resolutions, ["duplicate"]);
-  approved.sawApproval.commit(approved.params);
-  assert.throws(() => approved.sawApproval.commit(approved.params), /already used/);
+  let calls = 0;
+  const invoke = () => {
+    assert.equal(probe.resolutions.at(-1), "allow-once");
+    assert.deepEqual(probe.releases, []);
+    calls += 1;
+    return "tool result";
+  };
+  assert.equal(approved.sawApproval.dispatch(approved.params, invoke), "tool result");
+  assert.throws(() => approved.sawApproval.dispatch(approved.params, invoke), /already used/);
+  assert.equal(calls, 1);
   assert.deepEqual(probe.resolutions, ["duplicate", "allow-once"]);
+  assert.deepEqual(probe.releases, [{ outcome: "released", reason: undefined }]);
   assert.equal(takeBackgroundApprovalOutcome("job-1", "session-1").blocked, false);
   assert.equal(backgroundApprovalVisible(record, probe.client), false);
 });
@@ -166,8 +188,10 @@ for (const [name, change, expected] of [
     probe.resolve("allow-once");
     const approved = await result;
     change(probe, approved);
-    assert.throws(() => approved.sawApproval.commit(approved.params), expected);
+    const invoke = () => assert.fail("A blocked call must not run");
+    assert.throws(() => approved.sawApproval.dispatch(approved.params, invoke), expected);
     assert.deepEqual(probe.resolutions, ["cancelled"]);
+    assert.deepEqual(probe.releases, []);
   });
 }
 
@@ -177,7 +201,30 @@ test("the approved audit record must succeed before dispatch", async () => {
   await probe.registered;
   probe.resolve("allow-once");
   const approved = await result;
-  assert.throws(() => approved.sawApproval.commit(approved.params), /audit could not be written/);
-  assert.throws(() => approved.sawApproval.commit(approved.params), /already used/);
+  const invoke = () => assert.fail("A call without an approved audit receipt must not run");
+  assert.throws(() => approved.sawApproval.dispatch(approved.params, invoke), /audit could not be written/);
+  assert.throws(() => approved.sawApproval.dispatch(approved.params, invoke), /already used/);
   assert.deepEqual(probe.resolutions, ["allow-once"]);
+  assert.deepEqual(probe.releases, [{ outcome: "blocked", reason: "approval-audit-unavailable" }]);
 });
+
+for (const [reason, change, expected] of [
+  ["cancelled", probe => probe.abort.abort(new Error("cancelled")), /cancelled/],
+  ["authority-changed", probe => probe.changePolicy(), /changed/],
+  ["timeout", (_probe, clock) => clock.mockImplementation(() => Infinity), /expired/],
+]) {
+  test(`dispatch records ${reason} during the approved audit write`, async t => {
+    const clock = t.mock.method(performance, "now", performance.now.bind(performance));
+    const probe = fixture({ duringResolution: () => change(probe, clock.mock) });
+    const result = probe.start();
+    await probe.registered;
+    probe.resolve("allow-once");
+    const approved = await result;
+    const invoke = () => assert.fail("A blocked call must not run");
+    assert.throws(() => approved.sawApproval.dispatch(approved.params, invoke), expected);
+    assert.throws(() => approved.sawApproval.dispatch(approved.params, invoke), /already used/);
+    assert.deepEqual(probe.resolutions, ["allow-once"]);
+    assert.deepEqual(probe.releases, [{ outcome: "blocked", reason }]);
+    assert.equal(takeBackgroundApprovalOutcome("job-1", "session-1").blocked, true);
+  });
+}

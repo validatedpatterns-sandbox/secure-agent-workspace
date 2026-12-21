@@ -87,6 +87,7 @@ export function handleBeforeToolCall(event, ctx) {
       owner: { subject: identity.subject, username: identity.username },
       operation: result.record.summary,
       isCurrent: () => readText(POLICY_PATH) === policyText && isDeepStrictEqual(readJson(IDENTITY_PATH), identity),
+      recordRelease: result.recordRelease,
     };
   }
   return result.hook;

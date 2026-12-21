@@ -256,9 +256,13 @@ interactive turn to request the operation again.
 
 The Gateway records the approval result in the scheduled run history or the
 event session. The tool-action log uses `backgroundApproval.id` to link the
-approval requirement and its resolution. An approved audit record means that
-the Gateway released the call for execution. Check the tool result for the
-operation's outcome.
+approval request, decision, and release outcome. The `approved` record captures
+the owner's decision. After the audit writer acknowledges it, the Gateway
+checks the run, owner, policy, and deadline again. The `backgroundRelease`
+field reports `released` when the Gateway invokes the tool. It reports
+`blocked` with the reason when the call stops at this stage. If the release
+record cannot be written, the Gateway logs a warning. Check the tool result for
+the operation's outcome.
 
 Confinement repair stops the agent before changing its mounted policy. If guest exec cannot confirm the stop, the installer stops the workload on the host and saves a durable confinement hold. Later applies preserve that sandbox and its files instead of treating `Completed` as a reason to delete it. Recover and start the existing sandbox in place, then reapply; successful verification and agent startup clear the hold. A repaired, previously configured agent is resumed even without a usable provider, keeping its existing model and credentials. See [the release guide](openshell-016-release.md#installer-and-tool-permissions) for the stop-record location.
 

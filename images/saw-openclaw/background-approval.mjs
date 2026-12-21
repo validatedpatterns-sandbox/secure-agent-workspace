@@ -76,7 +76,7 @@ export async function requestBackgroundApproval(options, { run, assertRun, getCo
   const { approval, baseParams, toolName, toolCallId, signal, ctx } = options;
   const source = backgroundSource(ctx, run);
   if (approval.pluginId !== PLUGIN || !approval.sawBackground || !source) return;
-  const { owner, operation, isCurrent } = approval.sawBackground;
+  const { owner, operation, isCurrent, recordRelease } = approval.sawBackground;
   const context = getContext?.();
   const getConfig = () => getContext?.()?.getRuntimeConfig();
   const manager = context?.pluginApprovalManager;
@@ -95,7 +95,7 @@ export async function requestBackgroundApproval(options, { run, assertRun, getCo
     return failed(reason, message, baseParams);
   };
   if (ctx.sawCanCommit !== true || !manager || context.localEmbedded || !assertRun ||
-      !toolCallId || !signal || !ownerRoute) {
+      !toolCallId || !signal || !ownerRoute || typeof recordRelease !== "function") {
     return settle("unavailable", fallback, "plugin-approval-unavailable");
   }
 
@@ -178,15 +178,25 @@ export async function requestBackgroundApproval(options, { run, assertRun, getCo
       return complete("unavailable", fallback);
     }
     entry.status = "The owner approved the original call. Its execution is pending.";
-    let dispatched = false;
+    let used = false;
+    const reportRelease = (outcome, reason) => {
+      if (!recordRelease(outcome, reason)) {
+        context.logGateway?.warn?.("Could not record a background tool release outcome.");
+      }
+    };
+    const blockRelease = (reason, status) => {
+      entry.status = status;
+      rememberOutcome(source.jobId, ctx.sessionId, { summary: `${label}. ${operation}. ${status}`, blocked: true });
+      reportRelease("blocked", reason);
+    };
     return {
       blocked: false,
       params: structuredClone(params),
       approvalResolution: "allow-once",
       sawApproval: {
-        commit(finalParams) {
-          if (dispatched) throw new Error("The background approval was already used");
-          dispatched = true;
+        dispatch(finalParams, invoke) {
+          if (used) throw new Error("The background approval was already used");
+          used = true;
           try {
             assertCurrent();
             if (!isDeepStrictEqual(params, finalParams)) {
@@ -201,28 +211,35 @@ export async function requestBackgroundApproval(options, { run, assertRun, getCo
             throw new Error("The background approval expired before execution");
           }
           if (approval.onResolution("allow-once") !== true) {
-            entry.status = "The approval audit could not be written. The operation was blocked.";
-            rememberOutcome(source.jobId, ctx.sessionId, { summary: `${label}. ${operation}. ${entry.status}`, blocked: true });
+            blockRelease("approval-audit-unavailable", "The approval audit could not be written. The operation was blocked.");
             throw new Error(entry.status);
           }
           try {
             assertCurrent();
-            if (performance.now() >= deadline) throw new Error("The background approval expired before execution");
           } catch (error) {
-            entry.status = "The approval window or run ended before execution. The operation was blocked.";
-            rememberOutcome(source.jobId, ctx.sessionId, { summary: `${label}. ${operation}. ${entry.status}`, blocked: true });
+            blockRelease(signal.aborted ? "cancelled" : "authority-changed",
+              "The approval authority changed or the run ended. The operation was blocked.");
             throw error;
           }
-          entry.status = "The original call was released and cannot run again in this turn.";
-          rememberOutcome(source.jobId, ctx.sessionId, { summary: `${label}. ${operation}. The owner allowed this call once.`, blocked: false });
+          if (performance.now() >= deadline) {
+            blockRelease("timeout", "The approval expired before execution.");
+            throw new Error("The background approval expired before execution");
+          }
+          try {
+            return invoke();
+          } finally {
+            entry.status = "The original call was released and cannot run again in this turn.";
+            rememberOutcome(source.jobId, ctx.sessionId, { summary: `${label}. ${operation}. The owner allowed this call once.`, blocked: false });
+            reportRelease("released");
+          }
         },
         annotate(result) {
           if (!result || typeof result !== "object" || !Array.isArray(result.content)) return result;
           return { ...result, details: { ...result.details, sawApproval: "The owner allowed this call once." } };
         },
         cancel() {
-          if (!dispatched) {
-            dispatched = true;
+          if (!used) {
+            used = true;
             complete("cancelled", "The run stopped before the approved operation could execute.");
           }
         },

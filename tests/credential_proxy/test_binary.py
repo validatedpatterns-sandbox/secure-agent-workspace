@@ -83,8 +83,11 @@ def catalog_endpoint(tmp_path):
                 return
             body = json.dumps({
                 "kind": "ConfigMap", "apiVersion": "v1",
-                "metadata": {"name": "governance-interceptor-profiles",
-                             "namespace": "governance", "resourceVersion": "smoke-test"},
+                "metadata": {
+                    "name": "governance-interceptor-profiles",
+                    "namespace": "governance", "resourceVersion": "smoke-test",
+                    "annotations": {"saw.redhat.com/shipped-provider-profiles": json.dumps(["nvidia"])},
+                },
                 "data": {"nvidia.yaml": "id: nvidia\ncredentials: [{name: api_key}]\n"
                                         "endpoints: [{host: api.example.test, port: 443}]\n"},
             }).encode()

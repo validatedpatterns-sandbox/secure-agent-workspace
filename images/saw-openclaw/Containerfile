@@ -6,6 +6,7 @@ ARG OPENCLAW_VERSION=2026.11.8
 ARG IMAGE_USER=sandbox:sandbox
 USER 0
 COPY package.json package-lock.json patch-temp-ancestors.mjs /opt/openclaw/
+COPY background-approval.mjs patch-background-approval.mjs /opt/openclaw/
 # patch-temp-ancestors.mjs (SAW carry): accept the Kubernetes fsGroup volume
 # root as a temp-path ancestor; it fails the build if the OpenClaw sources
 # change. /sandbox loses group write (the workspace process is not in its
@@ -13,6 +14,8 @@ COPY package.json package-lock.json patch-temp-ancestors.mjs /opt/openclaw/
 RUN cd /opt/openclaw && npm ci --omit=dev --strict-allow-scripts \
     && npm cache clean --force \
     && test "$(node -p 'require("./node_modules/openclaw/package.json").version')" = "${OPENCLAW_VERSION}" \
+    && node patch-background-approval.mjs /opt/openclaw/node_modules/openclaw \
+    && rm background-approval.mjs patch-background-approval.mjs \
     && node patch-temp-ancestors.mjs /opt/openclaw/node_modules && rm patch-temp-ancestors.mjs \
     && test -d /sandbox && chmod o+x,g-w /sandbox \
     && rm -rf /sandbox/.npm /sandbox/.openclaw/state/node-compile-cache

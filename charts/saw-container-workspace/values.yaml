@@ -1,7 +1,7 @@
 # By default the Gateway Application release is <namespace>-gateway.
 gatewayRelease: ""
 routeHost: ""
-bootstrapImage: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:7e6ce2624eaee20126872403a974e8e3f54ab337cd243e8a1e8fab4b2b253127
+bootstrapImage: ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:230c0c6aee18bba867f4f92445f760d146424dc66923a67b74ca670489c9ba56
 certgenImage: quay.io/opendatahub/odh-openshell-gateway@sha256:e4b89770ef55238cc45d9880614eda64b8ab9a76be5e6c81c63a350889eb0717
 apfImages: {}
 sandboxControllerUsername: system:serviceaccount:agent-sandbox-system:agent-sandbox-controller

@@ -7,7 +7,7 @@ spec:
       type: openclaw
       enabled: true
       # The same OpenClaw image as the custom-inference profile.
-      image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:06eb0e7985ecbd655befa8ce35c8b8e7746c9e609c4e28068403cadd7c956686
+      image: ghcr.io/validatedpatterns-sandbox/saw-openclaw@sha256:bb68048fd9f5513fe565f4c12213c8be79b1c7d0dc07290764ef6b0d6aeeec3b
       providers:
         - custom-inference
         - mailpit

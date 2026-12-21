@@ -199,8 +199,8 @@ credentialProxy:
   enabled: true
   # Increase only after rotating/revoking credentials exposed in direct mode.
   keyGeneration: 1
-  # credential-proxy source: 5d4e9d44003c3b20d2ab3990a88d894c13b5fe6f
-  image: ghcr.io/validatedpatterns-sandbox/saw-credential-proxy@sha256:fff54d2ecd721c9afaaac05fa3cd298c26d0594bbea1693903b5647b88182fc6
+  # credential-proxy source: 01176e2bd6513325ab48158ca4c209947a985e5e
+  image: ghcr.io/validatedpatterns-sandbox/saw-credential-proxy@sha256:06c85777c931ffda063209b2dc237ef3694ce5cda47b6f55e0b56746950b1f9f
   replicas: 1
   # secrets[].refresh: true mints the bound credential in this proxy from
   # the shipped provider profile. Material keys never get their own marker.

@@ -363,3 +363,45 @@ def test_mount_reads_each_projected_generation_coherently(tmp_path):
     with mounted.open():
         pass
     assert paths == [["..generation1"] * 3, "closed", ["..generation2"] * 3, "closed"]
+
+
+def test_operator_certificate_renewal_preserves_running_workspace(mounted, tmp_path):
+    controller, api, gateway = mounted
+    original_mount = controller.connection.directory
+    renewed_mount = tmp_path / "renewed-identity"
+    renewed_generation = renewed_mount / "..2026_02"
+    renewed_generation.mkdir(parents=True)
+    (renewed_mount / "..data").symlink_to(renewed_generation.name)
+
+    for generation, leaf in (((original_mount / "..data").resolve(), "old"), (renewed_generation, "new")):
+        (generation / "ca.crt").write_text("stock-ca")
+        (generation / "tls.crt").write_text(f"{leaf}-certificate")
+        (generation / "tls.key").write_text(f"{leaf}-key")
+
+    credentials = []
+
+    def connect(_endpoint, ca, certificate, key):
+        credentials.append((ca.read_text(), certificate.read_text(), key.read_text()))
+        return gateway
+
+    controller.connection.factory = connect
+    controller.run_once()
+    controller.run_once()
+    sandbox = gateway.sandboxes[("default", "toolbox")]
+    sandbox["status"]["phase"] = "SANDBOX_PHASE_READY"
+    ready = controller.run_once()
+    assert ready["phase"] == "GenericReady"
+    assert credentials[-1] == ("stock-ca", "old-certificate", "old-key")
+    workspace_state = controller.state.load()
+    sandbox_ledger = (controller.core_state / "state.json").read_bytes()
+    calls = len(gateway.calls)
+
+    # The replacement Pod gets a fresh identity mount and the existing state PVC.
+    restarted = MountedController(controller.config, api, tmp_path / "state", renewed_mount,
+                                  gateway_factory=connect, verify_boundary=lambda _: None)
+    assert restarted.run_once() == ready
+    assert credentials[-1] == ("stock-ca", "new-certificate", "new-key")
+    assert restarted.state.load() == workspace_state
+    assert (restarted.core_state / "state.json").read_bytes() == sandbox_ledger
+    assert gateway.sandboxes[("default", "toolbox")] is sandbox
+    assert all(method.startswith(("Get", "List")) for method, _ in gateway.calls[calls:])

@@ -429,7 +429,11 @@ egress:
     - vllm.example.net
 ```
 
-`egress.enabled: false` removes the firewall. Leave it on.
+`egress.enabled: false` removes the firewall. Leave it on. If it must be
+disabled while the credential proxy and NetworkPolicy are enabled, list the
+Kubernetes API Service IP and backend IPs as IPv4 `/32` `cidrSelector` entries
+in `kubernetesApi.to`. NetworkPolicy cannot use the default `nodeSelector`
+or a `dnsName` to identify the API.
 
 **Upgrading an existing sandbox.** The next sync turns this firewall on. A custom-inference URL that is outside the cluster lives only in Vault, so the chart cannot see it. Before upgrading, put that host in `egress.extraAllow`, or set `egress.enabled: false` on that user until you do. Calls to that URL time out. OpenShell does not report a policy denial.
 

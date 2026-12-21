@@ -76,6 +76,32 @@ def test_profile_is_valid_and_reads_url_and_model_from_the_secret(ab, profiles, 
     assert (ab.sandbox_endpoint(sb, custom), ab.sandbox_model(sb, custom)) == (URL, MODEL)
 
 
+@pytest.mark.parametrize("provider_type", ["custom-inference", "another-inference"])
+def test_keyed_deployment_inference_requires_its_own_secret_url(ab, profiles, custom_secrets, provider_type):
+    workspace = profiles[0].workspaces[0]
+    sandbox = notebook(profiles)
+    provider = next(p for p in workspace.providers if p.name == "custom-inference")
+    provider.name = provider.type = sandbox.inference["providerRef"] = provider_type
+    secret_input = {"secretKeyRef": {"name": "inference", "key": "url"}}
+    sandbox.inference["baseUrl"] = secret_input
+    assert ab.resolve_sandbox_inference(workspace, sandbox, custom_secrets)["baseUrl"] == URL
+
+    other = custom_secrets / "other"
+    other.mkdir()
+    (other / "url").write_text(URL)
+    (custom_secrets / "inference" / "other-url").write_text(URL)
+    for base_url in (URL, {"secretKeyRef": {"name": "other", "key": "url"}},
+                     {"secretKeyRef": {"name": "inference", "key": "other-url"}}):
+        sandbox.inference["baseUrl"] = base_url
+        with pytest.raises(ab.InstallerError, match="must reference the credential Secret 'inference' key 'url'"):
+            ab.resolve_sandbox_inference(workspace, sandbox, custom_secrets)
+
+    (custom_secrets / "inference" / "url").unlink()
+    sandbox.inference["baseUrl"] = {**secret_input, "default": URL}
+    with pytest.raises(ab.InstallerError, match="must reference the credential Secret 'inference' key 'url'"):
+        ab.resolve_sandbox_inference(workspace, sandbox, custom_secrets)
+
+
 def test_apply_creates_the_provider_from_the_governed_profile_and_onboards_on_its_endpoint(
         ab, fake_env, config, profiles, custom_secrets, governed_catalog):
     creds = resolve(ab, profiles, custom_secrets)

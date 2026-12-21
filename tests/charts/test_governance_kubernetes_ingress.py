@@ -19,7 +19,7 @@ def peers(output):
     return obj['spec']['ingress'][0]['from']
 
 
-def test_default_stays_vm_only_and_opt_in_adds_exact_combined_selector():
+def test_vm_and_opt_in_kubernetes_gateway_ingress_is_scoped():
     baseline = render()
     assert baseline.returncode == 0, baseline.stderr
     old = peers(baseline.stdout)

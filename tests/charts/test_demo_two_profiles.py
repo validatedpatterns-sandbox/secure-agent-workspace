@@ -114,7 +114,6 @@ def test_github_profile_reaches_one_repository_without_graphql_merge_or_delete()
     # Published by the deployment (a deploymentProfiles entry of the
     # governance-policy chart), not shipped: the container runtime accepts it
     # without a new image.
-    assert not (ROOT / "charts/openshell-saw/files/provider-profiles/github-demo.yaml").exists()
     assert not (ROOT / "charts/governance-policy/profiles/github-demo.yaml").exists()
     assert profile["id"] == "github-demo"
     assert len(profile["credentials"]) == 1 and profile["credentials"][0]["env_vars"][0] == "GH_TOKEN"

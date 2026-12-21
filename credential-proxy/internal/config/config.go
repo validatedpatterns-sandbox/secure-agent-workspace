@@ -34,8 +34,9 @@ type Binding struct {
 }
 
 type Profile struct {
-	Hosts   []string
-	Refresh map[string]oauth.Refresh
+	Hosts           []string
+	Refresh         map[string]oauth.Refresh
+	DeploymentOwned bool
 }
 
 type CatalogStatus struct {
@@ -197,7 +198,11 @@ func (s *Store) resolve(policy Policy, profiles map[string]Profile, binding Bind
 		Secret: binding.Secret, Key: binding.Key}
 	seen := map[string]bool{}
 	for _, provider := range providers {
-		for _, host := range profiles[canonicalType(provider)].Hosts {
+		profile := profiles[canonicalType(provider)]
+		if profile.DeploymentOwned {
+			continue
+		}
+		for _, host := range profile.Hosts {
 			if !seen[host] {
 				resolved.Hosts = append(resolved.Hosts, host)
 				seen[host] = true
@@ -243,9 +248,16 @@ func (s *Store) resolve(policy Policy, profiles map[string]Profile, binding Bind
 	if len(resolved.Hosts) == 0 {
 		return nil, errors.New("no bound hosts")
 	}
-	spec, exists := profiles[canonicalType(providers[0])].Refresh[binding.Key]
+	profile := profiles[canonicalType(providers[0])]
+	spec, exists := profile.Refresh[binding.Key]
 	if !exists || !validRefresh(policy, spec) {
 		return nil, errors.New("invalid or disallowed refresh specification")
+	}
+	if profile.DeploymentOwned {
+		issuer, _ := url.Parse(spec.TokenURL)
+		if !strings.EqualFold(issuer.Hostname(), resolved.SecretURLHost) {
+			return nil, errors.New("refresh issuer is not bound to the credential Secret url")
+		}
 	}
 	if _, err := oauth.ReadMaterial(spec, base); err != nil {
 		return nil, errors.New("refresh material unavailable")

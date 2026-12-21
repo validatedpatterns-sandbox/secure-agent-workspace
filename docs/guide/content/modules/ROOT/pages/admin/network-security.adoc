@@ -96,6 +96,8 @@ It needs a `networkPolicy.extraEgress` rule instead (see <<add-a-networkpolicy-r
 === Disable the EgressFirewall
 
 Set `egress.enabled: false` to remove the firewall from a namespace.
+If the credential proxy and NetworkPolicy remain enabled, list the Kubernetes API Service IP and backend IPs as IPv4 `/32` `cidrSelector` entries in `kubernetesApi.to`.
+NetworkPolicy cannot use a node label or DNS name to identify the API.
 
 [CAUTION]
 ====

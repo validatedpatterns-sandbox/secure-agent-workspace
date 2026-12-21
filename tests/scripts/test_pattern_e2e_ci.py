@@ -750,7 +750,7 @@ def test_build_waits_for_terminal_phase_before_digest(runner, monkeypatch):
     runner.build()
     assert waited == ["governance-interceptor build terminal phase"]
     assert runner.report["image_digests"]["governance-interceptor"] == digest
-    assert "saw-credential-proxy" not in runner.report["image_digests"]
+    assert runner.report["image_digests"]["saw-credential-proxy"] == digest
 
 
 def test_image_build_retries_http_5xx_then_passes(runner, monkeypatch, capsys):
@@ -826,7 +826,7 @@ def test_install_options_use_guest_registry_and_base64_public_ca(runner, tmp_pat
     digest = "sha256:" + "a" * 64
     runner.report["image_digests"] = {name: digest for name in (
         "nemoclaw-sandbox", "nemoclaw-cli", "openshell-gateway",
-        "governance-interceptor")}
+        "governance-interceptor", "saw-credential-proxy")}
     runner.home = tmp_path / "home"
     runner.home.mkdir()
     pem = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
@@ -834,7 +834,8 @@ def test_install_options_use_guest_registry_and_base64_public_ca(runner, tmp_pat
     options = runner.install_options()
     assert f"{pattern_e2e.REGISTRY_HOST}/{pattern_e2e.NAMESPACE}/nemoclaw-cli@{digest}" in options
     assert f"{pattern_e2e.REGISTRY_HOST}/{pattern_e2e.NAMESPACE}/nemoclaw-sandbox@{digest}" in options
-    assert "defaults.openshellSaw.credentialProxy.image" not in options
+    assert "defaults.openshellSaw.credentialProxy.image" in options
+    assert f"/saw-credential-proxy@{digest}" in options
     assert "defaults.openshellSaw.registry.authSecret" in options
     assert "defaults.openshellSaw.registry.caBundleBase64" in options
     assert base64.b64encode(pem).decode("ascii") in options
@@ -1557,7 +1558,8 @@ def test_prepare_rejects_pr_targeting_another_repository(monkeypatch):
 
 def test_verify_images_refuses_a_stale_credential_proxy(runner, monkeypatch):
     digest = "sha256:" + "a" * 64
-    runner.report["image_digests"] = {"governance-interceptor": digest}
+    runner.report["image_digests"] = {name: digest for name in (
+        "governance-interceptor", "saw-credential-proxy")}
     registry = f"image-registry.openshift-image-registry.svc:5000/{pattern_e2e.NAMESPACE}"
     def fake_oc_json(*args):
         if args[1] == "configmap":
@@ -1566,8 +1568,26 @@ def test_verify_images_refuses_a_stale_credential_proxy(runner, monkeypatch):
                  else f"{registry}/saw-credential-proxy:old")
         return {"spec": {"template": {"spec": {"containers": [{"image": image}]}}}}
     monkeypatch.setattr(runner, "oc_json", fake_oc_json)
-    with pytest.raises(pattern_e2e.E2EError, match="credential proxy does not use the chart image pin"):
+    with pytest.raises(pattern_e2e.E2EError, match="credential proxy does not use the new build digest"):
         runner.verify_images()
+
+
+@pytest.mark.parametrize("probe_path", ["/readyz", "/healthz"])
+def test_verify_credential_proxy_requires_catalog_readiness(runner, monkeypatch, probe_path):
+    image = "registry.example/saw-credential-proxy@sha256:" + "a" * 64
+    container = {"image": image, "readinessProbe": {"httpGet": {"path": probe_path, "port": "health"}}}
+    deployment = {"spec": {"template": {"spec": {"containers": [container]}}}}
+    calls = []
+    monkeypatch.setattr(runner, "oc_json", lambda *_: deployment)
+    monkeypatch.setattr(runner, "call", lambda args, **kwargs: calls.append(args))
+    if probe_path == "/healthz":
+        with pytest.raises(pattern_e2e.E2EError, match="readiness must require a usable catalog"):
+            runner.verify_credential_proxy("alice", image)
+        assert not calls
+    else:
+        runner.verify_credential_proxy("alice", image)
+        assert calls == [["oc", "rollout", "status", "deployment/alice-credential-proxy",
+                          "-n", "saw-alice", "--timeout=5m"]]
 
 
 @pytest.mark.parametrize("status,output,passes", [

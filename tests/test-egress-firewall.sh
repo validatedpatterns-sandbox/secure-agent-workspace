@@ -116,7 +116,9 @@ reject "wildcard hostname is rejected" "*.quay.io"
 reject "IP address is rejected" "1.2.3.4"
 reject "URL is rejected" "https://example.com/v1"
 
-if render --set egress.enabled=false 2>/dev/null | grep -q "kind: EgressFirewall"; then
+if ! manifest="$(render --set egress.enabled=false --set 'kubernetesApi.to[0].cidrSelector=192.0.2.10/32')"; then
+  fail "egress.enabled=false with an explicit API address should render"
+elif grep -q "kind: EgressFirewall" <<<"${manifest}"; then
   fail "egress.enabled=false still renders a firewall"
 else
   pass "egress.enabled=false renders no firewall"

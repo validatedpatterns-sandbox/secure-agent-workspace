@@ -35,13 +35,21 @@ type object struct {
 }
 
 type metadata struct {
-	Name            string `json:"name"`
-	Namespace       string `json:"namespace,omitempty"`
-	ResourceVersion string `json:"resourceVersion,omitempty"`
+	Name            string            `json:"name"`
+	Namespace       string            `json:"namespace,omitempty"`
+	ResourceVersion string            `json:"resourceVersion,omitempty"`
+	Annotations     map[string]string `json:"annotations,omitempty"`
 }
 
 const ServiceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount"
 const catalogName = "governance-interceptor-profiles"
+const shippedProfilesAnnotation = "saw.redhat.com/shipped-provider-profiles"
+
+type CatalogSnapshot struct {
+	Revision string
+	Data     map[string]string
+	Shipped  string
+}
 
 var namespacePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -114,7 +122,7 @@ func (c *client) callContext(ctx context.Context, method, path string, body *obj
 	return resp.StatusCode, result, nil
 }
 
-func NewCatalogReader(namespace, sa string) (func(context.Context) (string, map[string]string, error), error) {
+func NewCatalogReader(namespace, sa string) (func(context.Context) (CatalogSnapshot, error), error) {
 	if !namespacePattern.MatchString(namespace) {
 		return nil, errors.New("SAW_GOVERNANCE_NAMESPACE must name a Kubernetes namespace")
 	}
@@ -123,19 +131,20 @@ func NewCatalogReader(namespace, sa string) (func(context.Context) (string, map[
 		return nil, err
 	}
 	path := "/api/v1/namespaces/" + namespace + "/configmaps/" + catalogName
-	return func(ctx context.Context) (string, map[string]string, error) {
+	return func(ctx context.Context) (CatalogSnapshot, error) {
 		status, result, err := c.callContext(ctx, http.MethodGet, path, nil)
 		if err != nil {
-			return "", nil, err
+			return CatalogSnapshot{}, err
 		}
 		if status != http.StatusOK {
-			return "", nil, fmt.Errorf("read governance catalog: HTTP %d", status)
+			return CatalogSnapshot{}, fmt.Errorf("read governance catalog: HTTP %d", status)
 		}
 		if result.Kind != "ConfigMap" || result.APIVersion != "v1" || result.Metadata.Namespace != namespace ||
 			result.Metadata.Name != catalogName || strings.TrimSpace(result.Metadata.ResourceVersion) == "" {
-			return "", nil, errors.New("unexpected governance catalog identity or revision")
+			return CatalogSnapshot{}, errors.New("unexpected governance catalog identity or revision")
 		}
-		return result.Metadata.ResourceVersion, result.Data, nil
+		return CatalogSnapshot{Revision: result.Metadata.ResourceVersion, Data: result.Data,
+			Shipped: result.Metadata.Annotations[shippedProfilesAnnotation]}, nil
 	}, nil
 }
 

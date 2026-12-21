@@ -129,8 +129,9 @@ oc get deploy,pod,svc -n saw-<name> -l openshell.pattern/role=credential-proxy
 ----
 +
 An `unknown or unbound credential marker` 502 means the marker, Secret provider type, and profile endpoint do not agree.
-A missing mounted key makes the proxy's `/healthz` endpoint fail.
-Inspect the `saw-credential-proxy` NetworkPolicy for DNS, HTTPS, and scoped in-cluster peers.
+A missing mounted key or expired catalog makes the proxy's `/readyz` endpoint fail.
+The `/healthz` endpoint checks only the proxy CA.
+Inspect the `saw-credential-proxy` NetworkPolicy for DNS, HTTPS, and Kubernetes API egress.
 +
 See xref:admin/credentials.adoc[Credential management].
 

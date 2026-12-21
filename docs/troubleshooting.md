@@ -24,13 +24,13 @@ Compare it with a known allowed destination from the same VM. A `000` HTTP code 
 ## Provider call fails through the credential proxy
 
 Check `oc get deploy,pod,svc -n saw-<name> -l openshell.pattern/role=credential-proxy`
-and the proxy's `/healthz` Service port 8081. Inspect `saw-credential-proxy`
-NetworkPolicy for DNS, HTTPS and any scoped in-cluster peers; the CA hook has
-a separate API-egress policy during PreSync. Its logs report host, binding,
+and the proxy's `/readyz` on Service port 8081. Inspect the `saw-credential-proxy`
+NetworkPolicy for DNS, HTTPS, and Kubernetes API egress; the CA hook has a
+separate API-egress policy during PreSync. Proxy logs report host, binding,
 and status without keys. An `unknown or unbound credential marker` 502 means
 the marker, Secret provider type, and profile endpoint do not agree. A missing
-mounted key makes `/healthz` fail. A proxy outage cannot cause a key fallback
-in the VM; restore the Deployment or Secret and retry the request.
+mounted key or expired catalog makes `/readyz` fail; `/healthz` only checks the
+proxy CA. A proxy outage cannot cause a key fallback in the VM.
 
 ## Installer reports a credential key on a VM disk
 

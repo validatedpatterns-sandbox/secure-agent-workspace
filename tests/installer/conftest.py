@@ -475,11 +475,6 @@ def inputs_dir(tmp_path, bom, config, shipped_profile_files, secrets_dir, fake_e
     (installer / "saw_core.py").write_text((SCRIPT.parent / "saw_core.py").read_text())
     (installer / "saw_admin.py").write_text((SCRIPT.parent / "saw_admin.py").read_text())
     (installer / "saw_ui_limit.py").write_text((SCRIPT.parent / "saw_ui_limit.py").read_text())
-    # Match the installer disk: the ids whose hosts the credential proxy
-    # binds; typed endpoint validation tells built-in and deployment-owned
-    # profiles apart with it.
-    (installer / "credential-proxy-profiles.json").write_text(json.dumps(
-        sorted(p.stem for p in (CHART / "files/provider-profiles").glob("*.yaml"))))
     for name in ("tool-actions.yaml", "tool-gate.mjs", "tool-gate-plugin.mjs"):
         (installer / name).write_text((SCRIPT.parent / name).read_text())
     for name in ("saw-gateway-pki", "openshell-gateway-pki.conf"):

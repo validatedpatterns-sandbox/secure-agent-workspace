@@ -38,7 +38,7 @@ jobs:
     outputs:
       bundles: ${{ steps.list.outputs.bundles }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: list
         run: |
           bundles=$(find harness-bundles -mindepth 2 -maxdepth 2 -name harness.yaml \
@@ -54,7 +54,7 @@ jobs:
       matrix:
         bundle: ${{ fromJson(needs.list.outputs.bundles) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Image name and version
         id: meta

@@ -59,7 +59,7 @@ jobs:
             dockerfile: openshell-gateway-carry/Dockerfile
     runs-on: ${{ matrix.runner }}
     steps: &build_steps
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install the pinned Rust toolchain
         if: matrix.component == 'supervisor'
         run: rustup toolchain install 1.95.0 --profile minimal
@@ -96,7 +96,7 @@ jobs:
       matrix:
         image_name: [saw-openshell-supervisor, saw-openshell-gateway-confidential]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/merge-image
         with:
           image_name: ${{ matrix.image_name }}

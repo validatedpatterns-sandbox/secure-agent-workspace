@@ -48,7 +48,7 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps: &build_steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Resolve the stock image and its user
         id: source
         env:
@@ -92,7 +92,7 @@ jobs:
     if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || inputs.publish
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Source tag
         id: source
         run: |

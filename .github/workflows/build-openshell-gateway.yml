@@ -37,7 +37,7 @@ jobs:
         platform: [linux/amd64, linux/arm64]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Enable KVM
         if: matrix.platform == 'linux/amd64'
@@ -358,7 +358,7 @@ jobs:
       matrix:
         image_name: [openshell-gateway]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/merge-image
         with:

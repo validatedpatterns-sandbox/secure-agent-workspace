@@ -379,6 +379,10 @@ creation form to select Container or Kata and a profile. For an authorized
 create-for-user request, choose the verified owner through the form. Follow
 the workspace page for readiness, browser links and lifecycle actions.
 
+The new Argo retry policy applies to Git-managed workspaces and newly created
+Developer Hub workspaces. Existing Developer Hub Applications keep their
+original retry settings.
+
 ## Workspace updates
 
 Use the same Git entry or Developer Hub workspace page to stop and start a

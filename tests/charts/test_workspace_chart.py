@@ -100,6 +100,7 @@ def test_upstream_runtime_image_defaults_and_can_be_overridden(tmp_path, overrid
     assert values["charts/saw-runtime-policies"]["preparationImage"] == expected
 
 
+@pytest.mark.ci_external
 @pytest.mark.parametrize("mode", ["container", "kata"])
 def test_reconciler_image_upgrade_preserves_workspace_identity_and_storage(tmp_path, mode):
     namespace = "saw-pilot"
@@ -184,6 +185,7 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
         int(app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) for app in applications.values())
 
 
+@pytest.mark.ci_external
 @pytest.mark.parametrize("mode", ["container", "kata"])
 def test_stock_workspace_openshell_pins_match_vm_bom(tmp_path, mode):
     vm_values = yaml.safe_load((ROOT / "charts/openshell-saw/values.yaml").read_text())

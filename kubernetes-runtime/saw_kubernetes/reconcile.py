@@ -28,7 +28,6 @@ from .adapters import (ApiError, DNS_SUBDOMAIN, GrpcGateway, InputError, Kuberne
 from .core import shared
 
 from .compiler import ContractError, MANAGED, OWNER, REVISION, SOURCE_REVISION, compile_profile_files, digest, request_id
-from .prepare_gate import publish_model
 
 
 class MissingSandboxReceipt(ContractError):
@@ -926,6 +925,9 @@ class MountedController:
         return plan
 
     def _publish_models(self, selection, identity, restart, *, before_write=None):
+        # Avoid importing prepare_gate before the Job runs it with python -m.
+        from .prepare_gate import publish_model
+
         for slot, choice in selection.items():
             binding = self.config["compiler"]["bindings"][slot]
             gate = binding["toolGate"]

@@ -100,6 +100,44 @@ def test_upstream_runtime_image_defaults_and_can_be_overridden(tmp_path, overrid
     assert values["charts/saw-runtime-policies"]["preparationImage"] == expected
 
 
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_reconciler_image_upgrade_preserves_workspace_identity_and_storage(tmp_path, mode):
+    namespace = "saw-pilot"
+    reconciler = f"{namespace}-gateway-reconciler"
+    inputs = upstream_config(mode=mode)
+    site = inputs["openshellWorkspace"]
+    original_image = site["reconcilerImage"]
+    new_image = "ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:" + "b" * 64
+    assert new_image != original_image
+    api_versions = ("policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy",
+                    "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")
+
+    def render_upgrade(image):
+        site["reconcilerImage"] = image
+        parent = docs_from(render_file(tmp_path, [workspace("pilot", mode)], inputs))
+        app = one(parent, "Application", namespace)
+        source = next(s for s in app["spec"]["sources"] if s["path"] == "charts/saw-container-workspace")
+        companion = docs_from(render_source(source, namespace, tmp_path / "companion.json", api_versions=api_versions))
+        return [doc for doc in parent if doc is not app], companion
+
+    original_parent, original = render_upgrade(original_image)
+    new_parent, upgraded = render_upgrade(new_image)
+
+    # The workspace, desired state, gateway and BOM Applications retain their identities.
+    assert new_parent == original_parent
+    claims = by_kind(original, "PersistentVolumeClaim")
+    assert {claim["metadata"]["name"] for claim in claims} >= {f"{reconciler}-state", "workspace-notebook"}
+    assert by_kind(upgraded, "PersistentVolumeClaim") == claims
+    for name in (f"{reconciler}-config", "saw-runtime-status"):
+        assert one(upgraded, "ConfigMap", name) == one(original, "ConfigMap", name)
+
+    original_deployment = one(original, "Deployment", reconciler)
+    container = original_deployment["spec"]["template"]["spec"]["containers"][0]
+    assert container["image"] == original_image
+    container["image"] = new_image
+    assert one(upgraded, "Deployment", reconciler) == original_deployment
+
+
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
 def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_path, mode):

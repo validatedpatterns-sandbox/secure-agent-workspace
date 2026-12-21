@@ -168,3 +168,27 @@ def test_kubernetes_identity_rejects_invalid_projection(projected_gateway, chang
     change(projected_gateway)
     with pytest.raises(SystemExit):
         inputs.kubernetes_gateway_identity("alice")
+
+
+def test_uses_operator_issued_listener_ca(monkeypatch, tmp_path):
+    key = ec.generate_private_key(ec.SECP256R1())
+    cert = inputs.certificate("APF test CA", key, None, key, True)
+    ca_path = tmp_path / "ca.pem"
+    ca_path.write_bytes(cert)
+    key_path = tmp_path / "ca-key.pem"
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                         serialization.NoEncryption()))
+    pem = public_pem(ed25519.Ed25519PrivateKey.generate())
+    monkeypatch.setattr(inputs, "kubernetes_gateway_identity", lambda workspace: ("gateway-1", pem))
+    output = tmp_path / "inputs"
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "alice", str(output), "--runtime", "kubernetes",
+                                      "--listener-ca-cert", str(ca_path), "--listener-ca-key", str(key_path)])
+    previous_mask = os.umask(0o077)
+    try:
+        inputs.main()
+    finally:
+        os.umask(previous_mask)
+    assert (output / "ca.pem").read_bytes() == cert
+    leaf = x509.load_pem_x509_certificate((output / "admission_cert").read_bytes())
+    leaf.verify_directly_issued_by(x509.load_pem_x509_certificate(cert))
+    assert not (output / key_path.name).exists()

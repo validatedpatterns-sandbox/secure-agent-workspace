@@ -1562,12 +1562,16 @@ def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
     mode = entry_deployment_mode(retained) if retained else request_deployment_mode(data)
     profile = retained["profiles"][0] if retained else data.get("profile")
     blueprint = None
+    apf = retained.get("governanceEngine") == "apf"
     if action == "create":
         if cm and is_deleting(cm):
             raise PortalError("Wait for the workspace deletion to finish.")
         templates = k8s.call("GET",
             f"/api/v1/namespaces/{env('WORKSPACE_TEMPLATES_NAMESPACE')}/configmaps/{env('WORKSPACE_TEMPLATES_NAME')}")
-        blueprint = _project_openshell(_openshell.template, mode, profile, templates["data"])
+        if not retained:
+            apf = _openshell.apf_template_name(mode, profile, user) in templates["data"]
+        blueprint = _project_openshell(_openshell.template, mode, profile, templates["data"],
+                                       apf_owner=user if apf else None)
     issuer = retained["ownerIssuer"] if retained else blueprint["issuer"]
     if caller != user:
         pins = json.loads(os.environ.get("SAW_PORTAL_ADMIN_SUBJECTS", "{}"))
@@ -1612,6 +1616,8 @@ def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
              "ownerSubject": subject, "desiredState": retained.get("desiredState", "Running"),
              "pruneOnRemove": True, "modelInputs": models, "restartGeneration": previous.get("restartGeneration", 0),
              "vaultNames": sorted(set(retained.get("vaultNames", [])) | set(secrets))}
+    if apf:
+        entry["governanceEngine"] = "apf"
     if previous and models != previous.get("modelInputs", {}):
         bindings = companion["reconciler"]["compiler"]["bindings"]
         previous_models = previous.get("modelInputs", {})
@@ -1634,9 +1640,9 @@ def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
                   resource_version=marker["metadata"]["resourceVersion"], deployment_mode=mode)
 
 
-def _project_openshell(function, *args):
+def _project_openshell(function, *args, **kwargs):
     try:
-        return function(*args)
+        return function(*args, **kwargs)
     except _openshell.WorkspaceError as exc:
         raise PortalError(str(exc)) from exc
 
@@ -1680,7 +1686,9 @@ def reconcile_direct_workspace(k8s, ns, cm):
         return
     if len(entry["profiles"]) != 1:
         raise PortalError("The OpenShell registry must identify one profile.")
-    blueprint = _project_openshell(_openshell.template, entry_deployment_mode(entry), entry["profiles"][0])
+    apf_owner = user if entry.get("governanceEngine") == "apf" else None
+    blueprint = _project_openshell(_openshell.template, entry_deployment_mode(entry), entry["profiles"][0],
+                                   apf_owner=apf_owner)
     issuer = blueprint["issuer"]
     if entry["ownerIssuer"] != issuer or current_owner_subject(user, issuer) != entry["ownerSubject"]:
         raise PortalError("The OpenShell registry's owner changed.")

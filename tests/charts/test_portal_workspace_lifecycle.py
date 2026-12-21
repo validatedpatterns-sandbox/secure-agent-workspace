@@ -5,23 +5,34 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import yaml
 
 from test_saw_users_chart import ROOT, by_kind, docs_from, helm
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
-def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("apf", [False, True])
+def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monkeypatch, mode, apf):
     root = ROOT / "charts/openshell-rhdh"
-    docs = docs_from(helm("template", "saw-portal", str(root), "-f", str(ROOT / "overrides/saw-container.yaml")))
+    pilot = "alice"
+    ca = "-----BEGIN CERTIFICATE-----\nY2VydA==\n-----END CERTIFICATE-----\n"
+    site = tmp_path / "site.yaml"
+    site.write_text(yaml.safe_dump({
+        "portal": {"apfWorkspaces": {pilot: {"mode": mode, "profile": "data-science", "caBundle": ca}}},
+        "openshellWorkspace": {"apf": {"gatewayImageDigest": "sha256:" + "1" * 64,
+                                      "policyBundleSHA256": "2" * 64}},
+    } if apf else {}))
+    docs = docs_from(helm("template", "saw-portal", str(root), "-f", str(ROOT / "overrides/saw-container.yaml"),
+                          "-f", str(site)))
     manifest = next(obj for obj in by_kind(docs, "ConfigMap")
                     if obj["metadata"]["name"].startswith("saw-openshell-workspace-templates-"))
     template_name = manifest["metadata"]["name"]
     assert manifest["immutable"] is True
     templates = manifest["data"]
-    (tmp_path / f"{mode}-data-science.json").write_text(templates[f"{mode}-data-science.json"])
+    for name, body in templates.items():
+        (tmp_path / name).write_text(body)
     methods = run_path(root / "files/portal.py")
     direct = methods["direct_workspace"]
-    pilot = "alice"
     subject = "c7bcaed0-dcd3-4180-8d66-bdf798e32cdb"
     vault_ops = []
     fail_vault_once = mode == "container"
@@ -89,7 +100,8 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
     monkeypatch.setenv("PIPELINE_RUN", "saw-create-alice")
     registry = "/api/v1/namespaces/saw-portal/configmaps/saw-ws-alice"
     desired = "/api/v1/namespaces/saw-alice/configmaps/saw-workspace-desired"
-    data = {"profile": "data-science", "deploymentMode": mode, "repoURL": "https://untrusted.example"}
+    data = {"profile": "data-science", "deploymentMode": mode, "repoURL": "https://untrusted.example",
+            "governance": {"engine": "interceptor" if apf else "apf", "apf": {"caBundle": "untrusted"}}}
     with monkeypatch.context() as invalid_endpoint:
         invalid_endpoint.setitem(module, "approved_endpoint", lambda profile, secrets: "https://untrusted.example")
         with pytest.raises(module["PortalError"], match="inference endpoint"):
@@ -109,6 +121,7 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
         direct(store, "saw-portal", pilot, "create", data, None, catalog, pilot)
     entry = store.call("GET", registry)
     uid = entry["metadata"]["uid"]
+    assert methods["read_entry"](entry).get("governanceEngine") == ("apf" if apf else None)
     assert all("/namespaces/saw-portal/configmaps" in path for _, path in store.writes)
     assert all(obj.get("kind") != "Application" for obj in store.objects.values())
     reconcile = methods["reconcile_direct_workspace"]
@@ -119,8 +132,23 @@ def test_portal_creates_operates_and_removes_the_same_three_apps(tmp_path, monke
     reconcile(store, "saw-portal", entry)
     applications = [obj for obj in store.objects.values() if obj.get("kind") == "Application"]
     assert {obj["metadata"]["name"] for obj in applications} == {"saw-alice", "saw-alice-gateway", "saw-alice-bom"}
-    companion = next(obj for obj in applications if obj["metadata"]["name"] == "saw-alice")["spec"]["sources"][0]
+    sources = next(obj for obj in applications if obj["metadata"]["name"] == "saw-alice")["spec"]["sources"]
+    companion = sources[0]
     values = companion["helm"]["valuesObject"]
+    if apf:
+        assert values["trustConfigMaps"]["saw-apf-listener-ca"] == {"ca.crt": ca}
+        inputs, runtime = (next(source for source in sources if source["helm"]["releaseName"] == release)
+                           for release in ("saw-apf-inputs", "saw-apf"))
+        assert json.loads(inputs["helm"]["values"])["apf"]["externalSecrets"]["vaultPrefix"] == "secret/data/hub/saw-alice"
+        assert json.loads(runtime["helm"]["values"])["policyGateway"]["image"]["digest"] == "sha256:" + "1" * 64
+        writer = next(obj for obj in by_kind(docs, "ValidatingAdmissionPolicy")
+                      if obj["metadata"]["name"] == "saw-openshell-workspace-writer")
+        expected = next(var["expression"] for var in writer["spec"]["variables"] if var["name"] == "apfHelmValues")
+        assert json.loads(expected) == {"alice": {"saw-apf": runtime["helm"]["values"],
+                                                  "saw-apf-inputs": inputs["helm"]["values"]}}
+        ordinary = json.loads(templates[f"{mode}-data-science.json"])["resources"]
+        assert all(source["helm"]["releaseName"] != "saw-apf" for obj in ordinary
+                   if obj["kind"] == "Application" for source in obj["spec"].get("sources", []))
     assert values["ownerResolver"]["expectedSubject"] == subject
     assert values["workspace"]["vaultPrefix"] == "secret/data/hub/saw-alice"
     assert values["workspace"]["mode"] == mode

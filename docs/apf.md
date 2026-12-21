@@ -2,7 +2,7 @@
 
 NVIDIA Agent Policy Fabric (APF) supplies a signed policy and provider catalog to OpenShell. The gateway calls APF for sandbox admission and policy changes. Sandboxes send requests to APF's supervisor middleware for the hosts selected in the signed policy. OpenShell still enforces the sandbox policy, including host and filesystem restrictions.
 
-`governance.engine: interceptor` selects the shared OpenShell interceptor and is the default. Each APF workspace has its own APF release because the pinned APF chart trusts one OpenShell gateway signing key per listener. The current APF image works with the VM installer. Container and Kata use the shared interceptor until a compatible APF image is published and pinned.
+`governance.engine: interceptor` selects the shared OpenShell interceptor and is the default. Each APF workspace has its own APF release because the pinned APF chart trusts one OpenShell gateway signing key per listener. Container and Kata have a separate APF gateway image pin for the Kubernetes operator identity.
 
 SAW builds the two images and packages the Helm chart from the same [NVIDIA APF source commit](https://github.com/NVIDIA/agent-policy-fabric/tree/5bc7544054b2f23c9fce9c477b2f2bef4d61a18f). Both install paths use public project artifacts pinned by digest. See the [publishing workflow](../.github/workflows/build-apf.yml) for the signing identity and verification job.
 
@@ -63,13 +63,26 @@ Keep the rest of the user's settings. Use `apf.runtimeRevision` to roll APF afte
 
 ## Install with Pattern on Container or Kata
 
-This procedure requires a published APF gateway image with the Kubernetes operator support. The stock site values leave the image and policy hash unset, so requesting APF without both inputs fails at render time. Portal self-service uses the site interceptor.
+The chart pins the published APF gateway image with Kubernetes operator support. APF still requires the site's signed policy bundle hash and the workspace's public listener CA.
 
 1. Start the workspace with `governance.engine: interceptor`. Its PKI job publishes the key ID and public Ed25519 PEM in the immutable `<gateway>-apf-jwt-public` ConfigMap.
 2. Run `uv run --locked python scripts/apf-workspace-inputs.py alice <input-directory> --runtime kubernetes` using the workspace cluster's `oc` context. Load the generated `values-secret.yaml` with the Pattern Vault loader. The listener trust is pinned to `openshell-gateway:saw-alice-gateway` and its separate interceptor and middleware audiences.
-3. Build a signed bundle using `uv run --locked python scripts/apf-bundle.py build --include-kubernetes`, then run `make apf-bundle-check`. Commit the bundle and public trust key to the deployment branch. Set `openshellWorkspace.apf.policyBundleSHA256` to the archive's SHA-256 and `openshellWorkspace.apf.gatewayImageDigest` to the qualified APF gateway image digest.
+3. Build a signed bundle using `uv run --locked python scripts/apf-bundle.py build --include-kubernetes`, then run `make apf-bundle-check`. Commit the bundle and public trust key to the deployment branch. Set `openshellWorkspace.apf.policyBundleSHA256` to the archive's SHA-256.
 4. Set `values.governance.engine: apf` and add the public listener CA from `<input-directory>/ca.pem` as `values.governance.apf.caBundle`. Leave `values.deployment.mode` as `container` or `kata`. Sync the Pattern. The existing workspace Applications deliver the APF resources, gateway interceptor, and supervisor middleware.
 5. Verify that the reconciler provisions a sandbox, the gateway and supervisor use their own authenticated APF listeners, and the signed middleware policy records both allowed and denied requests for the selected hosts. For Kata, verify the placement of both the workload and supervisor.
+
+## Approve a Developer Hub Container or Kata workspace for APF
+
+An operator can approve a new workspace before its owner creates it in Developer Hub. Prepare a listener CA for that workspace and keep its private key offline. Under `portal.apfWorkspaces.<owner>` in the Developer Hub chart's site values, set `mode` to `container` or `kata`, `profile` to the approved profile, and `caBundle` to the public CA PEM. Set the site's signed bundle hash as above. Developer Hub uses APF when that owner selects the approved runtime and profile. Existing workspaces keep their provisioning settings.
+
+After the owner creates the workspace, wait for its `<gateway>-apf-jwt-public` ConfigMap. Generate the listener credentials with the same CA, then load the generated Vault inputs.
+
+```sh
+uv run --locked python scripts/apf-workspace-inputs.py alice <input-directory> --runtime kubernetes \
+  --listener-ca-cert <public-ca.pem> --listener-ca-key <offline-ca-key.pem>
+```
+
+The gateway uses APF from its first start and waits for the signed policy and credentials. The offline CA key stays out of Git and Vault.
 
 ## Install with quickstart
 

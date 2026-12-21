@@ -15,14 +15,21 @@ class WorkspaceError(ValueError):
     pass
 
 
-def template(mode, profile, files=None):
+def apf_template_name(mode, profile, owner):
+    return f"{mode}.{profile}.{owner}.apf.json"
+
+
+def template(mode, profile, files=None, *, apf_owner=None):
     if mode not in ("container", "kata") or not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
         raise WorkspaceError("Select a configured OpenShell workspace profile.")
-    name = f"{mode}-{profile}.json"
+    name = apf_template_name(mode, profile, apf_owner) if apf_owner else f"{mode}-{profile}.json"
     try:
-        return json.loads(files[name] if files is not None else (TEMPLATES / name).read_text())
+        blueprint = json.loads(files[name] if files is not None else (TEMPLATES / name).read_text())
     except (KeyError, FileNotFoundError):
         raise WorkspaceError("Select a configured OpenShell workspace profile.") from None
+    if blueprint.get("owner") != apf_owner:
+        raise WorkspaceError("The workspace template does not match the approved APF owner.")
+    return blueprint
 
 
 def names(user):
@@ -53,13 +60,16 @@ def owned(obj, user, uid, allow_deleting=False):
 
 
 def resources(blueprint, user, uid, subject, desired):
-    substitutions = {OWNER_TEMPLATE: user}
-    for slot in blueprint["slots"]:
+    substitutions = {} if blueprint.get("owner") else {OWNER_TEMPLATE: user}
+    for slot in blueprint["slots"] if substitutions else ():
         def relay_id(owner):
             return sha256(f"saw-{owner}/{slot}".encode()).hexdigest()[:16]
         substitutions[relay_id(OWNER_TEMPLATE)] = relay_id(user)
-    tokens = re.compile("|".join(map(re.escape, substitutions)))
-    docs = json.loads(tokens.sub(lambda match: substitutions[match.group()], json.dumps(blueprint["resources"])))
+    rendered = json.dumps(blueprint["resources"])
+    if substitutions:
+        tokens = re.compile("|".join(map(re.escape, substitutions)))
+        rendered = tokens.sub(lambda match: substitutions[match.group()], rendered)
+    docs = json.loads(rendered)
     for obj in docs:
         obj["metadata"].setdefault("annotations", {})[REGISTRY_UID] = uid
         if obj["kind"] == "ConfigMap":

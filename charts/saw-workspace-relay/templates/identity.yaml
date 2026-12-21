@@ -174,7 +174,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: '1'
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookFailed
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookFailed
   {{- end }}
 spec:
   backoffLimit: 2

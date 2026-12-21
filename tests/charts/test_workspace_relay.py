@@ -215,7 +215,7 @@ def test_relay_replaces_spoofed_headers_and_requires_authenticated_subject(tmp_p
             asyncio.run(request(headers))
 
 
-def test_failed_identity_creation_can_be_retried():
+def test_identity_creation_can_be_repeated_and_retried():
     namespace, release, values = workspace_relay()
     create, = [doc for doc in render_relay(release, namespace, values)
                if doc["kind"] == "Job" and "-create-identity-" in doc["metadata"]["name"]]
@@ -223,7 +223,7 @@ def test_failed_identity_creation_can_be_retried():
     assert create["metadata"]["annotations"] == {
         "argocd.argoproj.io/sync-wave": "1",
         "argocd.argoproj.io/hook": "Sync",
-        "argocd.argoproj.io/hook-delete-policy": "HookFailed",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookFailed",
     }
 
 

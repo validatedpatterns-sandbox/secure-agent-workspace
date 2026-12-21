@@ -344,7 +344,11 @@ def test_workspace_keeps_raw_vault_key_and_uses_projected_owner(objects):
     prep_jobs = [doc for (kind, name), doc in objects.items() if kind == "Job" and name.startswith("gate-")]
     assert len(prep_jobs) == 2
     for prep in prep_jobs:
-        assert prep["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
+        assert prep["metadata"]["annotations"] == {
+            "argocd.argoproj.io/sync-wave": "2",
+            "argocd.argoproj.io/hook": "Sync",
+            "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookFailed",
+        }
         assert prep["spec"]["template"]["spec"]["containers"][0]["env"] == [{
             "name": "SAW_OWNER_SUBJECT", "valueFrom": {"configMapKeyRef": {"name": "saw-owner-subject", "key": "subject"}},
         }]

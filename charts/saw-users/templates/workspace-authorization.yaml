@@ -1,4 +1,4 @@
-{{- $upstream := .Values.openshellWorkspace -}}
+{{- $openshell := .Values.openshellWorkspace -}}
 {{- if ne (toString (index .Values.namespaceLabels "saw.redhat.com/portal")) "true" }}
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -10,17 +10,17 @@ spec:
   sourceRepos:
     - {{ .Values.global.repoURL | quote }}
     - oci://quay.io/ai-openshell/charts/openshell
-    {{- if and $upstream.apf.gatewayImageDigest $upstream.apf.policyBundleSHA256 }}
+    {{- if and $openshell.apf.gatewayImageDigest $openshell.apf.policyBundleSHA256 }}
     - oci://ghcr.io/validatedpatterns-sandbox/charts/apf
     {{- end }}
   destinations:
     - name: {{ $.Values.argo.destinationName }}
       namespace: 'saw-*'
-    {{- with $upstream.governanceNamespace }}
+    {{- with $openshell.governanceNamespace }}
     - name: {{ $.Values.argo.destinationName }}
       namespace: {{ . }}
     {{- end }}
-    {{- with (dig "relay" "keycloakNamespace" "" $upstream) }}
+    {{- with (dig "relay" "keycloakNamespace" "" $openshell) }}
     - name: {{ $.Values.argo.destinationName }}
       namespace: {{ . }}
     {{- end }}

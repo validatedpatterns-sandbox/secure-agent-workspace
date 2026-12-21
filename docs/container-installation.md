@@ -98,7 +98,7 @@ that both Open Data Hub image digests and the compiler's `gatewayVersion` agree
 with the VM BOM, whose versions the VM installer checks against the installed
 binaries.
 [Argo CD native OCI format](https://argo-cd.readthedocs.io/en/release-3.1/user-guide/oci/) ·
-[Pinned chart checks](../tests/charts/test_upstream_openshell_helm.py)
+[Pinned chart checks](../tests/charts/test_openshell_helm_chart.py)
 
 When adopting a newer Open Data Hub build, update the gateway and supervisor
 image digests, compiler `gatewayVersion`, governance interceptor build, and
@@ -112,7 +112,7 @@ workspace modes.
 
 ```sh
 helm pull oci://quay.io/ai-openshell/charts/openshell --version 0.1.12 --destination /tmp
-SAW_UPSTREAM_OPENSHELL_CHART=/tmp/openshell-0.1.12.tgz uv run --locked pytest -q tests/charts/test_upstream_openshell_helm.py
+SAW_UPSTREAM_OPENSHELL_CHART=/tmp/openshell-0.1.12.tgz uv run --locked pytest -q tests/charts/test_openshell_helm_chart.py
 ```
 
 Confirm that the target Argo repo-server can render the normal gateway
@@ -272,7 +272,7 @@ network policies and fail-closed admission before it starts or modifies a
 workspace. These checks protect the independently synced Applications.
 Verify placement for both Kata guests, workload restart and PVC retention.
 Repeated syncs and operator renewal should preserve the public CA fingerprint,
-JWT and KEK. [Runtime boundary checks](../kubernetes-runtime/saw_kubernetes/mounted_reconciler.py)
+JWT and KEK. [Runtime boundary checks](../kubernetes-runtime/saw_kubernetes/reconcile.py)
 
 ```sh
 make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container

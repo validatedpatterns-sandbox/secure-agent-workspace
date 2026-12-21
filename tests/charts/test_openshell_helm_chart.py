@@ -7,7 +7,7 @@ import tomllib
 import pytest
 
 from openshell_chart import SANDBOX_API, pinned_archive, render_source
-from test_saw_upstream_workspaces import upstream_config, workspace
+from test_workspace_chart import upstream_config, workspace
 from test_saw_users_chart import app, docs_from, render_file
 
 pytestmark = pytest.mark.ci_external

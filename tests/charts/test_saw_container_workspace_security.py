@@ -121,7 +121,7 @@ def test_operator_signer_is_separate_from_stock_certgen(objects):
 @pytest.mark.parametrize("mode,route", [("container", False), ("kata", True)])
 def test_pinned_certgen_job_matches_companion_admission(tmp_path, mode, route):
     from openshell_chart import pinned_archive, render_source
-    from test_saw_upstream_workspaces import docs_from, render_file, upstream_config, workspace
+    from test_workspace_chart import docs_from, render_file, upstream_config, workspace
 
     chart = pinned_archive()
     if not chart:

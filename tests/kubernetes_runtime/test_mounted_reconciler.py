@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from saw_kubernetes.compiler import OWNER
-from saw_kubernetes.mounted_reconciler import MountedController, MountedGateway, fail, relay_configmap
+from saw_kubernetes.reconcile import MountedController, MountedGateway, fail, relay_configmap
 from .test_runtime import FakeGateway, flat_profile, source
 
 

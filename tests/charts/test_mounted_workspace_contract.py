@@ -12,7 +12,7 @@ from test_saw_users_chart import ROOT, docs_from, helm
 
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "kubernetes-runtime"))
-from saw_kubernetes.mounted_reconciler import MountedController
+from saw_kubernetes.reconcile import MountedController
 from saw_kubernetes.compiler import digest
 from saw_kubernetes.core import shared
 

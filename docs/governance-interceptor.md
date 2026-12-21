@@ -244,6 +244,22 @@ OpenClaw loads `saw-tool-gate` from `/sandbox/.saw/trusted/plugin` through `plug
 - `approval` pauses the tool (`requireApproval`) until the signed-in user approves in the session. Timeout and cancel are recorded as rejected and the tool does not run.
 - A missing policy, either missing identity field, a missing session, or a failed audit append blocks the call. Missing owner or subject also fails the installer apply before the OpenClaw gateway starts.
 
+### Review an approval from a background turn
+
+The SAW OpenClaw image with the background approval patch can hold an embedded
+tool call from a scheduled or event-initiated turn for up to 120 seconds. Open
+**Approvals** in the workspace Control UI to
+review the job or event, operation, and deadline. **Allow once** releases the
+held call. **Deny**, expiry, and cancelling the run close the request. A Gateway
+restart closes pending requests. If the owner route is unavailable, start an
+interactive turn to request the operation again.
+
+The Gateway records the approval result in the scheduled run history or the
+event session. The tool-action log uses `backgroundApproval.id` to link the
+approval requirement and its resolution. An approved audit record means that
+the Gateway released the call for execution. Check the tool result for the
+operation's outcome.
+
 Confinement repair stops the agent before changing its mounted policy. If guest exec cannot confirm the stop, the installer stops the workload on the host and saves a durable confinement hold. Later applies preserve that sandbox and its files instead of treating `Completed` as a reason to delete it. Recover and start the existing sandbox in place, then reapply; successful verification and agent startup clear the hold. A repaired, previously configured agent is resumed even without a usable provider, keeping its existing model and credentials. See [the release guide](openshell-016-release.md#installer-and-tool-permissions) for the stop-record location.
 
 The mounted plugin and policy are read-only to the agent. The installer recreates an existing agent sandbox missing its gate or audit mount, archiving and verifying its `/sandbox` files before deletion and restoring them into the replacement. If archiving fails, it keeps the existing sandbox and reports the error. The writable `openclaw.json` can still be changed between applies; the next apply checks the loaded plugin again. This is not a cluster OCSF pipeline.

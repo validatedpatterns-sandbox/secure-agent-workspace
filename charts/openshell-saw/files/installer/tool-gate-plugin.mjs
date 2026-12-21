@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import {createHash, createPublicKey, randomUUID, verify} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
 // OpenClaw before_tool_call hook. Consequential tools come from
 // tool-actions.yaml. This file does not list MCP servers or probe them.
 import {
@@ -55,21 +56,39 @@ const receiptKey = "__SAW_AUDIT_KEY__";
 
 export function handleBeforeToolCall(event, ctx) {
   const taskFile = readJson(TASK_PATH);
+  const policyText = readText(POLICY_PATH);
+  const identity = readJson(IDENTITY_PATH);
+  const source = ctx?.sawBackgroundSource;
+  const backgroundApproval = source && {
+    id: randomUUID(),
+    trigger: source.trigger,
+    runId: source.runId,
+    ...(source.jobId ? { jobId: source.jobId } : {}),
+    ...(ctx.toolCallId ? { toolCallId: ctx.toolCallId } : {}),
+  };
   const result = evaluateToolCall({
-    policyText: readText(POLICY_PATH),
+    policyText,
     expectedPolicyHash: EXPECTED_POLICY_HASH,
-    identity: readJson(IDENTITY_PATH),
+    identity,
     taskTitle: taskFile && typeof taskFile.title === "string" ? taskFile.title : "",
     toolName: event && event.toolName,
     params: event && event.params,
     sessionKey: (ctx && ctx.sessionKey) || (event && event.sessionKey) || "",
     sessionId: (ctx && ctx.sessionId) || (event && event.sessionId) || "",
+    backgroundApproval,
     auditFile: AUDIT_PATH,
     // OpenClaw catches callback exceptions and then permits the tool. End this
     // executor synchronously before it can act on an unacknowledged approval.
     unacknowledgedApproval: receiptKey.startsWith("MCowBQYDK2VwAyEA") ? () => process.exit(75) : undefined,
     appendRecord: receiptKey.startsWith("MCowBQYDK2VwAyEA") ? record => submitAuditRecord(receiptKey, record) : undefined,
   });
+  if (backgroundApproval && result.hook?.requireApproval) {
+    result.hook.requireApproval.sawBackground = {
+      owner: { subject: identity.subject, username: identity.username },
+      operation: result.record.summary,
+      isCurrent: () => readText(POLICY_PATH) === policyText && isDeepStrictEqual(readJson(IDENTITY_PATH), identity),
+    };
+  }
   return result.hook;
 }
 

@@ -286,7 +286,11 @@ function blocked(input, rule, reason, task = { id: null, title: null }) {
 function ruleMatches(rule, tool, command) {
   if (rule.tool !== tool) return false;
   if (!rule.whenCommandMatches) return true;
-  return rule.whenCommandMatches.some((needle) => {
+  return Boolean(matchedCommand(rule, command));
+}
+
+function matchedCommand(rule, command) {
+  return rule?.whenCommandMatches?.find((needle) => {
     const normalized = needle.toLowerCase().replace(/\s+/g, " ").trim();
     return command === normalized || command.startsWith(`${normalized} `);
   });
@@ -328,7 +332,7 @@ export function decide(input) {
   // "Allow always" on an allowAlways rule lets later matching calls run
   // without asking while this gateway runs. Keyed by the policy hash, so a
   // policy change asks again. Every call is still audited.
-  const rememberKey = rule && rule.allowAlways ? `${policyHash}:${ruleId}` : null;
+  const rememberKey = rule && rule.allowAlways && !input.backgroundApproval ? `${policyHash}:${ruleId}` : null;
   if (rememberKey && input.remembered && input.remembered.has(rememberKey)) {
     return {
       record: { ...baseRecord(input, { task, rule: ruleId, policyHash, decision: "allow" }),
@@ -341,6 +345,9 @@ export function decide(input) {
     effect: effectFor(action, tool, ruleId, Boolean(rememberKey),
       exec && !rule ? sameFamily(policy, command) : ""),
     rememberKey,
+    ...(input.backgroundApproval && action === "approval"
+      ? { operation: matchedCommand(rule, command) || tool }
+      : {}),
   };
 }
 
@@ -426,7 +433,12 @@ export function evaluateToolCall(input) {
     sessionId: input.sessionId,
     now: input.now,
     remembered,
+    backgroundApproval: input.backgroundApproval,
   });
+  if (input.backgroundApproval && decided.effect.kind === "approval") {
+    decided.record.backgroundApproval = input.backgroundApproval;
+    decided.record.summary = `${decided.operation} (${decided.record.rule})`;
+  }
   const append = input.appendRecord || (input.auditFile && (record => appendAudit(input.auditFile, record)));
   if (append) {
     try {
@@ -440,7 +452,20 @@ export function evaluateToolCall(input) {
       };
     }
   }
-  const hook = hookResult(decided, (resolution) => {
+  let backgroundSettled = false;
+  const resolve = (resolution) => {
+    if (input.backgroundApproval) {
+      if (backgroundSettled) return false;
+      backgroundSettled = true;
+      const record = resolutionRecord(decided.record, resolution);
+      try {
+        if (!append) return false;
+        append(record);
+        return true;
+      } catch {
+        return false;
+      }
+    }
     const remember = () => {
       if (resolution === "allow-always" && decided.rememberKey) remembered.add(decided.rememberKey);
     };
@@ -458,6 +483,7 @@ export function evaluateToolCall(input) {
         input.unacknowledgedApproval();
       }
     }
-  });
+  };
+  const hook = hookResult(decided, resolve);
   return { record: decided.record, hook };
 }

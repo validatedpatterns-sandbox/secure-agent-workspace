@@ -143,7 +143,8 @@ def test_missing_gate_mount_recreates_the_agent_sandbox(
 def test_tool_gate_decisions():
     node = shutil.which("node")
     assert node, "node is required to test the tool-action gate"
-    result = subprocess.run([node, "--test", str(GATE / "tool-gate.test.mjs")],
+    result = subprocess.run([node, "--test", str(GATE / "tool-gate.test.mjs"),
+                             str(ROOT / "images/saw-openclaw/background-approval.test.mjs")],
                             cwd=GATE, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
 

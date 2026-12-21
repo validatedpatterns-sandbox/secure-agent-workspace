@@ -192,6 +192,16 @@ public key and ID. [Operator signer](../charts/saw-container-workspace/templates
 and [admission policies](../charts/saw-container-workspace/templates/admission.yaml)
 define these restrictions.
 
+Keep the separate operator identity for the current reconciler. Its gRPC
+client authenticates with mTLS for workspace, provider and sandbox operations.
+The dedicated CA lets the companion issue the operator certificate using only
+public material from stock certgen.
+For APF, the Kubernetes driver rules require `saw:gateway-operator`, which APF
+derives from the authenticated gateway's operator principal. A Keycloak
+service account with `openshell-admin` would need bearer-token support in the
+reconciler and validation of its RPC permissions and governance policies with
+both the interceptor and APF before replacing the certificate.
+
 Renew before the operator leaf's `NotAfter`. During a maintenance window,
 delete only Secret `saw-<name>-gateway-reconciler-tls` in `saw-<name>` and
 fully sync the `saw-<name>` Application. After recreation restart Deployment

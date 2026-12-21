@@ -60,7 +60,10 @@ kind: Job
 metadata:
   name: {{ $job }}-{{ $key }}
   namespace: {{ $ns }}
-  annotations: {argocd.argoproj.io/sync-wave: "2"}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookFailed
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: 1800

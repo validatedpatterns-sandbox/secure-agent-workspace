@@ -171,13 +171,16 @@ metadata:
   {{- if $cleanup }}
   annotations: {{ $cleanupHook | toJson }}
   {{- else }}
-  annotations: {argocd.argoproj.io/sync-wave: '1'}
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookFailed
   {{- end }}
 spec:
   backoffLimit: 2
   # Creation waits in ContainerCreating until the Keycloak chart's
-  # saw-relay-provisioner Secret exists; Argo never recreates a failed Job,
-  # so a short deadline turned a slow dependency into a manual cleanup.
+  # saw-relay-provisioner Secret exists. If it times out, Argo removes the
+  # failed hook so the next sync attempt can create a replacement.
   activeDeadlineSeconds: {{ if eq $action "delete" }}300{{ else }}1800{{ end }}
   template:
     spec:

@@ -6,7 +6,7 @@ import pytest
 
 from openshell_chart import ROOT, SANDBOX_API, render_source
 from test_saw_users_chart import docs_from, helm
-from test_upstream_openshell_helm import GATEWAY, NAMESPACE, chart, gateway_source
+from test_openshell_helm_chart import GATEWAY, NAMESPACE, chart, gateway_source
 
 
 @pytest.mark.ci_external

@@ -416,9 +416,13 @@ and lets OpenShift restricted-v2 assign the workspace UID and fsGroup. */ -}}
 {{- if $prune -}}
 {{- $_ := set $meta "finalizers" (list "resources-finalizer.argocd.argoproj.io") -}}
 {{- end -}}
+{{- $retry := dict "limit" $root.Values.argo.retryLimit -}}
+{{- if eq $name $ns -}}
+{{- $retry = dict "limit" $root.Values.argo.companionRetryLimit "refresh" true -}}
+{{- end -}}
 {{- $spec := dict "project" (include "saw-users.workspaceProject" $root) "destination" (dict "name" $root.Values.argo.destinationName "namespace" $ns)
       "syncPolicy" (dict "automated" (dict "selfHeal" true "prune" true)
-      "syncOptions" (list "ServerSideApply=true") "retry" (dict "limit" $root.Values.argo.retryLimit)) -}}
+      "syncOptions" (list "ServerSideApply=true") "retry" $retry) -}}
 {{- if eq $name $ns -}}
 {{- $_ := set $spec "sources" $companionSources -}}
 {{- else -}}

@@ -215,13 +215,16 @@ def test_relay_replaces_spoofed_headers_and_requires_authenticated_subject(tmp_p
             asyncio.run(request(headers))
 
 
-def test_identity_creation_waits_for_its_registrar_secret():
-    """A failed Job is never recreated by Argo; creation must outlast a
-    Keycloak chart that is still bringing up the registrar credential."""
-    import re
-    from pathlib import Path
-    source = (Path(__file__).resolve().parents[2] / "charts/saw-workspace-relay/templates/identity.yaml").read_text()
-    assert re.search(r'activeDeadlineSeconds: \{\{ if eq \$action "delete" \}\}300\{\{ else \}\}1800\{\{ end \}\}', source)
+def test_identity_creation_can_be_repeated_and_retried():
+    namespace, release, values = workspace_relay()
+    create, = [doc for doc in render_relay(release, namespace, values)
+               if doc["kind"] == "Job" and "-create-identity-" in doc["metadata"]["name"]]
+    assert create["spec"]["activeDeadlineSeconds"] == 1800
+    assert create["metadata"]["annotations"] == {
+        "argocd.argoproj.io/sync-wave": "1",
+        "argocd.argoproj.io/hook": "Sync",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookFailed",
+    }
 
 
 def test_relay_uses_owner_uid_fenced_subject_and_no_admin_binding():

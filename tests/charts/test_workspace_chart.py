@@ -100,6 +100,45 @@ def test_upstream_runtime_image_defaults_and_can_be_overridden(tmp_path, overrid
     assert values["charts/saw-runtime-policies"]["preparationImage"] == expected
 
 
+@pytest.mark.ci_external
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_reconciler_image_upgrade_preserves_workspace_identity_and_storage(tmp_path, mode):
+    namespace = "saw-pilot"
+    reconciler = f"{namespace}-gateway-reconciler"
+    inputs = upstream_config(mode=mode)
+    site = inputs["openshellWorkspace"]
+    original_image = site["reconcilerImage"]
+    new_image = "ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime@sha256:" + "b" * 64
+    assert new_image != original_image
+    api_versions = ("policy.networking.k8s.io/v1alpha1/AdminNetworkPolicy",
+                    "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")
+
+    def render_upgrade(image):
+        site["reconcilerImage"] = image
+        parent = docs_from(render_file(tmp_path, [workspace("pilot", mode)], inputs))
+        app = one(parent, "Application", namespace)
+        source = next(s for s in app["spec"]["sources"] if s["path"] == "charts/saw-container-workspace")
+        companion = docs_from(render_source(source, namespace, tmp_path / "companion.json", api_versions=api_versions))
+        return [doc for doc in parent if doc is not app], companion
+
+    original_parent, original = render_upgrade(original_image)
+    new_parent, upgraded = render_upgrade(new_image)
+
+    # The workspace, desired state, gateway and BOM Applications retain their identities.
+    assert new_parent == original_parent
+    claims = by_kind(original, "PersistentVolumeClaim")
+    assert {claim["metadata"]["name"] for claim in claims} >= {f"{reconciler}-state", "workspace-notebook"}
+    assert by_kind(upgraded, "PersistentVolumeClaim") == claims
+    for name in (f"{reconciler}-config", "saw-runtime-status"):
+        assert one(upgraded, "ConfigMap", name) == one(original, "ConfigMap", name)
+
+    original_deployment = one(original, "Deployment", reconciler)
+    container = original_deployment["spec"]["template"]["spec"]["containers"][0]
+    assert container["image"] == original_image
+    container["image"] = new_image
+    assert one(upgraded, "Deployment", reconciler) == original_deployment
+
+
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
 def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_path, mode):
@@ -107,6 +146,11 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
     assert [d["metadata"]["name"] for d in by_kind(docs, "Namespace")] == ["saw-pilot"]
     applications = {d["metadata"]["name"]: d for d in by_kind(docs, "Application")}
     assert set(applications) == {"saw-pilot", "saw-pilot-gateway", "saw-pilot-bom"}
+    assert {name: app["spec"]["syncPolicy"]["retry"] for name, app in applications.items()} == {
+        "saw-pilot": {"limit": -1, "refresh": True},
+        "saw-pilot-gateway": {"limit": 20},
+        "saw-pilot-bom": {"limit": 20},
+    }
     for application in applications.values():
         assert application["spec"]["destination"]["namespace"] == "saw-pilot"
         assert application["metadata"]["labels"]["saw.redhat.com/workspace-intake"] == "git"
@@ -139,6 +183,26 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
     }
     assert int(deny["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < min(
         int(app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) for app in applications.values())
+
+
+@pytest.mark.ci_external
+@pytest.mark.parametrize("mode", ["container", "kata"])
+def test_stock_workspace_openshell_pins_match_vm_bom(tmp_path, mode):
+    vm_values = yaml.safe_load((ROOT / "charts/openshell-saw/values.yaml").read_text())
+    vm_openshell = vm_values["bom"]["spec"]["openshell"]
+
+    docs = docs_from(render_file(tmp_path, [workspace("pilot", mode)], upstream_config(mode=mode)))
+    gateway = one(docs, "Application", "saw-pilot-gateway")["spec"]["source"]
+    gateway_values = gateway["helm"]["valuesObject"]
+    sources = one(docs, "Application", "saw-pilot")["spec"]["sources"]
+    companion = next(source for source in sources if source["path"] == "charts/saw-container-workspace")
+    compiler = companion["helm"]["valuesObject"]["reconciler"]["compiler"]
+
+    # The VM installer checks each binary's reported version against its BOM entry.
+    for component in ("gateway", "supervisor"):
+        image = gateway_values[component]["image"]
+        assert "{registry}/{repository}@{digest}".format(**image) == vm_openshell[component]["image"], component
+        assert compiler["gatewayVersion"] == vm_openshell[component]["version"], component
 
 
 def test_pattern_uses_gateway_owned_pki_without_cert_manager():

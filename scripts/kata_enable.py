@@ -219,6 +219,15 @@ def main():
     if not patch:
         print(f"Kata is already {'on' if enable else 'off'}.")
         return
+    patch_args = ("patch", PATTERNS, PATTERN, "-n", PATTERN_NS, "--type", "json", "--patch-file", "/dev/stdin")
+    try:
+        oc(*patch_args, "--dry-run=server", body=patch)
+    except RuntimeError as exc:
+        if "patterns-cr-creation" in str(exc):
+            raise SystemExit(f"{exc}\nUse oc auth whoami to check the groups in your current session. "
+                             "Ask your platform administrator to make this change with an identity accepted "
+                             "by the Patterns operator, or use the Git-managed switch in docs/kata-workspaces.md.") from exc
+        raise
     server = oc("whoami", "--show-server").strip()
     if enable:
         check = Path(__file__).with_name("check-sandboxed-operator.py")
@@ -236,8 +245,7 @@ def main():
             oc("get", "nodes", "--selector", selector(), "-o", "json"))["items"])
     if not args.yes and not confirm(enable, server, nodes):
         raise SystemExit("Cancelled; nothing changed.")
-    oc("patch", PATTERNS, PATTERN, "-n", PATTERN_NS, "--type", "json", "--patch-file", "/dev/stdin",
-       body=patch)
+    oc(*patch_args, body=patch)
     if enable:
         print("Kata is turning on. Waiting for the installation to start (up to 5 minutes)...")
         warning = wait_for_start()

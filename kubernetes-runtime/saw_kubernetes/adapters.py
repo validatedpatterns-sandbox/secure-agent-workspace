@@ -11,7 +11,6 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from .compiler import ContractError, OWNER, canonical, digest
-from .reconcile import RpcError
 
 MAX_BODY = 2 * 1024 * 1024
 # Kubernetes DNS subdomains require every dot-separated label, not only the
@@ -23,6 +22,16 @@ RPC_METHODS = {
     "CreateProvider", "UpdateProvider", "ConfigureProviderRefresh", "RotateProviderCredential",
     "GetProviderRefreshStatus", "GetSandbox", "CreateSandbox", "StartSandbox", "StopSandbox",
 }
+
+
+class RpcError(Exception):
+    def __init__(self, code):
+        # Do not persist arbitrary gateway errors that could contain credentials.
+        self.code = code if code in {
+            "NOT_FOUND", "ALREADY_EXISTS", "UNAVAILABLE", "DEADLINE_EXCEEDED",
+            "ABORTED", "RESOURCE_EXHAUSTED", "PERMISSION_DENIED", "UNAUTHENTICATED",
+            "INVALID_ARGUMENT", "FAILED_PRECONDITION", "UNKNOWN"} else "UNKNOWN"
+        super().__init__(self.code)
 
 
 class GrpcGateway:

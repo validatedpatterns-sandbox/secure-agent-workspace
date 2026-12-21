@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from test_openshell_rhdh_chart import one, render
-from test_saw_upstream_workspaces import ROOT
+from test_workspace_chart import ROOT
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])

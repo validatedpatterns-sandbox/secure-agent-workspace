@@ -64,6 +64,8 @@ def test_workers_without_kvm_stop_before_any_change(monkeypatch, capsys):
             return "https://api.example:6443\n"
         if args[0] == "get":
             return '{"metadata": {"uid": "u-1"}, "spec": {}}'
+        if args[0] == "patch" and "--dry-run=server" in args:
+            return ""
         raise AssertionError(f"unexpected oc call {args}")
     monkeypatch.setattr(kata_enable, "oc", oc)
     monkeypatch.setattr(kata_enable.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
@@ -74,7 +76,54 @@ def test_workers_without_kvm_stop_before_any_change(monkeypatch, capsys):
     monkeypatch.setattr(kata_enable.sys, "argv", ["kata_enable.py", "--yes"])
     with pytest.raises(SystemExit, match="missing-KVM"):
         kata_enable.main()
-    assert not [c for c in calls if c[0] == "patch"]
+    assert all("--dry-run=server" in c for c in calls if c[0] == "patch")
+
+
+def test_pattern_admission_denial_stops_before_worker_checks(monkeypatch):
+    denial = ("Error from server (Forbidden): ValidatingAdmissionPolicy 'patterns-cr-creation' "
+              "denied request: Pattern resources can only be managed by cluster administrators")
+
+    def oc(*args, body=None):
+        if args[:2] == ("get", kata_enable.PATTERNS):
+            return '{"metadata": {"uid": "u-1"}, "spec": {}}'
+        if args[0] == "patch" and "--dry-run=server" in args:
+            raise RuntimeError(denial)
+        pytest.fail(f"unexpected oc call after admission denial: {args}")
+
+    monkeypatch.setattr(kata_enable, "oc", oc)
+    monkeypatch.setattr(kata_enable, "kvm_workers", lambda server: pytest.fail("probed workers"))
+    monkeypatch.setattr(kata_enable.sys, "argv", ["kata_enable.py", "--yes"])
+    with pytest.raises(SystemExit, match="oc auth whoami") as exc:
+        kata_enable.main()
+    assert denial in str(exc.value)
+
+
+def test_authorized_pattern_update_applies_after_confirmation(monkeypatch):
+    changes = []
+
+    def oc(*args, body=None):
+        if args[:2] == ("get", kata_enable.PATTERNS):
+            return '{"metadata": {"uid": "u-1"}, "spec": {}}'
+        if args[:2] == ("whoami", "--show-server"):
+            return "https://api.example:6443\n"
+        if args[:2] == ("get", "nodes"):
+            return '{"items": [{"metadata": {"name": "worker-1"}}]}'
+        if args[0] == "patch":
+            changes.append(("--dry-run=server" in args, body))
+            return ""
+        pytest.fail(f"unexpected oc call: {args}")
+
+    def confirm(enable, server, nodes):
+        assert not enable and server == "https://api.example:6443" and nodes == ["worker-1"]
+        assert changes == [(True, kata_enable.edits(pattern(), "false"))]
+        return True
+
+    monkeypatch.setattr(kata_enable, "oc", oc)
+    monkeypatch.setattr(kata_enable, "confirm", confirm)
+    monkeypatch.setattr(kata_enable.sys, "argv", ["kata_enable.py", "--disable"])
+    kata_enable.main()
+    patch = kata_enable.edits(pattern(), "false")
+    assert changes == [(True, patch), (False, patch)]
 
 
 def test_a_degraded_mco_is_reported():
@@ -128,6 +177,8 @@ def test_enable_refuses_when_the_mco_is_degraded(monkeypatch):
             return '{"metadata": {"uid": "u-1"}, "spec": {}}'
         if args[:3] == ("get", "clusteroperator", "machine-config"):
             return '{"status": {"conditions": [{"type": "Degraded", "status": "True", "message": "stuck"}]}}'
+        if args[0] == "patch" and "--dry-run=server" in args:
+            return ""
         raise AssertionError(f"unexpected oc call {args}")
     monkeypatch.setattr(kata_enable, "oc", oc)
     monkeypatch.setattr(kata_enable.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
@@ -135,7 +186,7 @@ def test_enable_refuses_when_the_mco_is_degraded(monkeypatch):
     monkeypatch.setattr(kata_enable.sys, "argv", ["kata_enable.py", "--yes"])
     with pytest.raises(SystemExit, match="Machine Config Operator is degraded"):
         kata_enable.main()
-    assert not [c for c in calls if c[0] == "patch"]
+    assert all("--dry-run=server" in c for c in calls if c[0] == "patch")
 
 
 def test_single_node_uses_the_named_node(monkeypatch):

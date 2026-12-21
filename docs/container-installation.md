@@ -88,12 +88,22 @@ The gateway source is `oci://quay.io/ai-openshell/charts/openshell` version
 `sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94`
 as `targetRevision`. The Helm content layer has a separate digest,
 `sha256:fd73cb6ddf84e15ac0be05831f9f405408b0d8c92d9ce2f96cf34197b633e7fb`.
-The OCI pin fixes the upstream templates. The Open Data Hub gateway and
-supervisor images and the SAW sandbox images each have their own digest pin.
-The chart suite verifies the content layer and the effective gateway, companion
-and relay manifests for both modes.
+Container and Kata intentionally use chart `0.1.12`, the earliest published
+chart version, with Open Data Hub gateway and supervisor binaries
+`0.1.10-rhaiv.0`. Their image digests match the VM installer BOM. SAW sandbox
+images have their own digest pins. Use only chart settings supported by the
+`0.1.10-rhaiv.0` gateway. The chart suite verifies the content layer and the
+effective gateway, companion and relay manifests for both modes. It also checks
+that both Open Data Hub image digests and the compiler's `gatewayVersion` agree
+with the VM BOM, whose versions the VM installer checks against the installed
+binaries.
 [Argo CD native OCI format](https://argo-cd.readthedocs.io/en/release-3.1/user-guide/oci/) ·
-[Pinned chart checks](../tests/charts/test_upstream_openshell_helm.py)
+[Pinned chart checks](../tests/charts/test_openshell_helm_chart.py)
+
+When adopting a newer Open Data Hub build, update the gateway and supervisor
+image digests, compiler `gatewayVersion`, governance interceptor build, and
+upstream chart pin if required in the same change. Run the VM, Container, and
+Kata end-to-end suites before qualifying the new pins.
 
 Fetch the chart with Helm 3 and compare the printed OCI manifest digest with
 the pin above. Run the regular chart tests against that archive. The suite
@@ -102,7 +112,7 @@ workspace modes.
 
 ```sh
 helm pull oci://quay.io/ai-openshell/charts/openshell --version 0.1.12 --destination /tmp
-SAW_UPSTREAM_OPENSHELL_CHART=/tmp/openshell-0.1.12.tgz uv run --locked pytest -q tests/charts/test_upstream_openshell_helm.py
+SAW_UPSTREAM_OPENSHELL_CHART=/tmp/openshell-0.1.12.tgz uv run --locked pytest -q tests/charts/test_openshell_helm_chart.py
 ```
 
 Confirm that the target Argo repo-server can render the normal gateway
@@ -181,6 +191,16 @@ mounts it. The signer receives only public stock certificates and the JWT
 public key and ID. [Operator signer](../charts/saw-container-workspace/templates/pki.yaml)
 and [admission policies](../charts/saw-container-workspace/templates/admission.yaml)
 define these restrictions.
+
+Keep the separate operator identity for the current reconciler. Its gRPC
+client authenticates with mTLS for workspace, provider and sandbox operations.
+The dedicated CA lets the companion issue the operator certificate using only
+public material from stock certgen.
+For APF, the Kubernetes driver rules require `saw:gateway-operator`, which APF
+derives from the authenticated gateway's operator principal. A Keycloak
+service account with `openshell-admin` would need bearer-token support in the
+reconciler and validation of its RPC permissions and governance policies with
+both the interceptor and APF before replacing the certificate.
 
 Renew before the operator leaf's `NotAfter`. During a maintenance window,
 delete only Secret `saw-<name>-gateway-reconciler-tls` in `saw-<name>` and
@@ -262,7 +282,7 @@ network policies and fail-closed admission before it starts or modifies a
 workspace. These checks protect the independently synced Applications.
 Verify placement for both Kata guests, workload restart and PVC retention.
 Repeated syncs and operator renewal should preserve the public CA fingerprint,
-JWT and KEK. [Runtime boundary checks](../kubernetes-runtime/saw_kubernetes/mounted_reconciler.py)
+JWT and KEK. [Runtime boundary checks](../kubernetes-runtime/saw_kubernetes/reconcile.py)
 
 ```sh
 make e2e-workspace OPENSHELL_SAW_NAME=alice DEPLOYMENT_MODE=container
@@ -358,6 +378,10 @@ installation's Vault writer configuration. Sign in and use the workspace
 creation form to select Container or Kata and a profile. For an authorized
 create-for-user request, choose the verified owner through the form. Follow
 the workspace page for readiness, browser links and lifecycle actions.
+
+The new Argo retry policy applies to Git-managed workspaces and newly created
+Developer Hub workspaces. Existing Developer Hub Applications keep their
+original retry settings.
 
 ## Workspace updates
 

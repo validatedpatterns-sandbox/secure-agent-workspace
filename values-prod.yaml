@@ -87,6 +87,16 @@ clusterGroup:
       name: sandboxed-containers-operator
       namespace: openshift-sandboxed-containers-operator
       channel: stable
+      # The 256Mi limit was exhausted on clusters running CNV, RHOAI, and ODF (#240).
+      # OLM replaces the resource settings, so include the controller's CPU values.
+      config:
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 200m
+            memory: 512Mi
     opentelemetry:
       name: opentelemetry-product
       namespace: openshift-opentelemetry-operator

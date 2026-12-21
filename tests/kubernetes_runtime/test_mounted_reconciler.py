@@ -1,3 +1,4 @@
+import base64
 import copy
 import json
 from pathlib import Path
@@ -5,9 +6,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from saw_kubernetes.adapters import ApiError
 from saw_kubernetes.compiler import OWNER
-from saw_kubernetes.mounted_reconciler import MountedController, MountedGateway, fail, relay_configmap
-from .test_runtime import FakeGateway, flat_profile, source
+from saw_kubernetes.reconcile import MountedController, MountedGateway, fail, relay_configmap
+from .test_runtime import FakeGateway, flat_profile, mutate, sandbox, source
 
 
 NAMESPACE = "saw-alice"
@@ -94,6 +96,56 @@ def test_real_compiler_and_core_apply_without_enrollment(mounted):
     assert sum(method == "CreateSandbox" for method, _ in gateway.calls) == 1
     status = api.objects[api.base + "/configmaps/saw-runtime-status"]["data"]
     assert "observedGeneration" not in status["status.json"]
+
+
+def test_reconciler_recovers_when_provider_secret_appears(mounted, source, tmp_path):
+    initial, api, gateway = mounted
+    mutate(source, "providers.yaml", lambda doc: doc["spec"]["providers"].append(
+        {"name": "openai", "type": "openai", "credentialSecret": "inference"}))
+    sandbox(source, lambda spec: spec.update(providers=["openai"]))
+    api.objects[api.base + "/configmaps/saw-bom-profiles"]["data"] = flat_profile(source)
+    config = copy.deepcopy(initial.config)
+    config["compiler"]["credentialBindings"] = [{"type": "openai", "secret": "inference", "key": "api_key"}]
+    secret_path = api.base + "/secrets/inference"
+    original_request = api.request
+    original_call = gateway.call
+
+    def request(method, path, body=None):
+        if method == "GET" and path == secret_path and path not in api.objects:
+            raise ApiError(404)
+        return original_request(method, path, body)
+
+    def call(method, payload):
+        if method == "GetProviderProfile":
+            return {"profile": {"id": "openai", "credentials": [{"env_vars": ["OPENAI_API_KEY"]}]}}
+        response = original_call(method, payload)
+        if method == "CreateProvider":
+            provider = response["provider"]
+            assert provider["credentials"] == {"OPENAI_API_KEY": "test-token"}
+            provider["metadata"]["resource_version"] = "one"
+            provider["credentials"] = {"OPENAI_API_KEY": "REDACTED"}
+        return response
+
+    api.request, gateway.call = request, call
+    controller = MountedController(config, api, tmp_path / "state", initial.connection.directory,
+                                   gateway_factory=lambda *_: gateway, verify_boundary=lambda _: None)
+    desired_path = api.base + "/configmaps/saw-workspace-desired"
+    desired = copy.deepcopy(api.objects[desired_path])
+
+    assert controller.run_once()["phase"] == "Pending"
+    assert controller.run_once() == {"phase": "Pending", "reason": "DependencyPending"}
+    assert not gateway.providers and not gateway.sandboxes
+    revision = controller.state.load()["revision"]
+
+    api.objects[secret_path] = resource("inference", "provider-secret",
+                                        data={"api_key": base64.b64encode(b"test-token").decode()})
+    assert controller.run_once()["phase"] == "Pending"  # provider creation
+    assert controller.run_once()["phase"] == "Pending"  # sandbox creation
+    gateway.sandboxes[("default", "toolbox")]["status"]["phase"] = "SANDBOX_PHASE_READY"
+    assert controller.run_once()["phase"] == "GenericReady"
+    assert controller.state.load()["revision"] == revision
+    assert api.objects[desired_path] == desired
+    assert [method for method, _ in gateway.calls if method.startswith("Create")] == ["CreateProvider", "CreateSandbox"]
 
 
 def test_subject_replacement_blocks_mutations(mounted):
@@ -363,3 +415,45 @@ def test_mount_reads_each_projected_generation_coherently(tmp_path):
     with mounted.open():
         pass
     assert paths == [["..generation1"] * 3, "closed", ["..generation2"] * 3, "closed"]
+
+
+def test_operator_certificate_renewal_preserves_running_workspace(mounted, tmp_path):
+    controller, api, gateway = mounted
+    original_mount = controller.connection.directory
+    renewed_mount = tmp_path / "renewed-identity"
+    renewed_generation = renewed_mount / "..2026_02"
+    renewed_generation.mkdir(parents=True)
+    (renewed_mount / "..data").symlink_to(renewed_generation.name)
+
+    for generation, leaf in (((original_mount / "..data").resolve(), "old"), (renewed_generation, "new")):
+        (generation / "ca.crt").write_text("stock-ca")
+        (generation / "tls.crt").write_text(f"{leaf}-certificate")
+        (generation / "tls.key").write_text(f"{leaf}-key")
+
+    credentials = []
+
+    def connect(_endpoint, ca, certificate, key):
+        credentials.append((ca.read_text(), certificate.read_text(), key.read_text()))
+        return gateway
+
+    controller.connection.factory = connect
+    controller.run_once()
+    controller.run_once()
+    sandbox = gateway.sandboxes[("default", "toolbox")]
+    sandbox["status"]["phase"] = "SANDBOX_PHASE_READY"
+    ready = controller.run_once()
+    assert ready["phase"] == "GenericReady"
+    assert credentials[-1] == ("stock-ca", "old-certificate", "old-key")
+    workspace_state = controller.state.load()
+    sandbox_ledger = (controller.core_state / "state.json").read_bytes()
+    calls = len(gateway.calls)
+
+    # The replacement Pod gets a fresh identity mount and the existing state PVC.
+    restarted = MountedController(controller.config, api, tmp_path / "state", renewed_mount,
+                                  gateway_factory=connect, verify_boundary=lambda _: None)
+    assert restarted.run_once() == ready
+    assert credentials[-1] == ("stock-ca", "new-certificate", "new-key")
+    assert restarted.state.load() == workspace_state
+    assert (restarted.core_state / "state.json").read_bytes() == sandbox_ledger
+    assert gateway.sandboxes[("default", "toolbox")] is sandbox
+    assert all(method.startswith(("Get", "List")) for method, _ in gateway.calls[calls:])

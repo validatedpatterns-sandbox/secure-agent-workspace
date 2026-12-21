@@ -66,7 +66,11 @@ def check(chart, directory):
                         "global.repoURL=https://github.com/example/secure-agent-workspace.git",
                         "--set", "global.targetRevision=main")
             subscriptions = [x for x in docs if x["kind"] == "Subscription"]
-            assert any(x["spec"]["name"] == "sandboxed-containers-operator" for x in subscriptions)
+            osc, = [x for x in subscriptions if x["spec"]["name"] == "sandboxed-containers-operator"]
+            assert osc["spec"].get("config", {}).get("resources") == {
+                "requests": {"cpu": "100m", "memory": "256Mi"},
+                "limits": {"cpu": "200m", "memory": "512Mi"},
+            }
             trustee = [x for x in subscriptions if x["spec"]["name"] == "trustee-operator"]
             apps = [x for x in docs if x["kind"] == "Application" and x["metadata"]["name"] == "saw-trustee"]
             namespaces = [x for x in docs if x["kind"] == "Namespace" and x["metadata"]["name"] == "trustee-operator-system"]
@@ -76,7 +80,6 @@ def check(chart, directory):
                 continue
             assert len(trustee) == len(apps) == len(namespaces) == len(groups) == 1
             assert trustee[0]["spec"]["installPlanApproval"] == "Manual"
-            osc, = [x for x in subscriptions if x["spec"]["name"] == "sandboxed-containers-operator"]
             assert osc["spec"]["installPlanApproval"] == "Manual"
             spec = apps[0]["spec"]
             assert ("sources" in spec) == (multi == "true")

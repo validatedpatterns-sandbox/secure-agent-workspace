@@ -146,7 +146,7 @@ jobs:
           file: deploy/docker/${{ matrix.image }}/Dockerfile
           target: runtime
           platforms: linux/${{ matrix.platform.arch }}
-          tags: ${{ steps.image.outputs.ref }}
+          tags: ${{ env.APF_REGISTRY }}/${{ matrix.image }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.APF_SHA }}

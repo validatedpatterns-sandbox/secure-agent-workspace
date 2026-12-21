@@ -1,12 +1,14 @@
 {{- /* One site-wide render per profile and deployment mode. Only the dedicated
 writer fills in the authenticated owner and checked desired state. */ -}}
-{{- define "openshell-rhdh.workspaceTemplates" -}}
+{{- define "openshell-rhdh.workspaceBlueprints" -}}
 {{- $chart := .Files.Get "files/workspace-chart-defaults.yaml" | fromYaml -}}
 {{- $site := mergeOverwrite $chart.openshellWorkspace (.Values.openshellWorkspace | default dict | deepCopy) -}}
 {{- $direct := and $site.profiles (not (dig "confidential" "enabled" false .Values.global)) -}}
 {{- if and .Values.portal.apfWorkspaces (not $direct) -}}
 {{- fail "portal APF approvals require ordinary Container or Kata workspaces" -}}
 {{- end -}}
+{{- $templates := dict -}}
+{{- $apfHelmValues := dict -}}
 {{- if $direct -}}
 {{- $siteOidc := merge $site.oidc (dict "issuer" (include "openshell-rhdh.issuer" .)) -}}
 {{- $_ := set $site "oidc" $siteOidc -}}
@@ -34,7 +36,6 @@ writer fills in the authenticated owner and checked desired state. */ -}}
 {{- end -}}
 {{- $plans = append $plans (dict "owner" $name "mode" $apf.mode "profile" $apf.profile "apf" $apf) -}}
 {{- end -}}
-{{- $templates := dict -}}
 {{- range $plan := $plans -}}
 {{- $profileConfig := index $site.profiles $plan.profile -}}
 {{- $fields := index $catalog $plan.profile -}}
@@ -51,24 +52,30 @@ writer fills in the authenticated owner and checked desired state. */ -}}
       "customInferenceURL" ($profileConfig.customInferenceURL | default "") -}}
 {{- if $plan.apf -}}
 {{- $_ := set $blueprint "owner" $plan.owner -}}
+{{- $helmValues := dict -}}
 {{- range $doc := $docs -}}
 {{- if eq $doc.kind "Application" -}}
 {{- range $source := $doc.spec.sources -}}
 {{- if has $source.helm.releaseName (list "saw-apf" "saw-apf-inputs") -}}
 {{- /* CEL compares the exact operator-rendered APF values as a string. */ -}}
-{{- $_ := set $source.helm "values" ($source.helm.valuesObject | toJson) -}}
+{{- $valuesJSON := $source.helm.valuesObject | toJson -}}
+{{- $_ := set $source.helm "values" $valuesJSON -}}
 {{- $_ := unset $source.helm "valuesObject" -}}
+{{- $_ := set $helmValues $source.helm.releaseName $valuesJSON -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $_ := set $apfHelmValues $plan.owner $helmValues -}}
 {{- end -}}
 {{- $_ := set $templates $name ($blueprint | toJson) -}}
 {{- end -}}
-{{- $templates | toJson -}}
-{{- else -}}
-{}
 {{- end -}}
+{{- dict "templates" $templates "apfHelmValues" $apfHelmValues | toJson -}}
+{{- end -}}
+
+{{- define "openshell-rhdh.workspaceTemplates" -}}
+{{- (include "openshell-rhdh.workspaceBlueprints" . | fromJson).templates | toJson -}}
 {{- end -}}
 
 {{- define "openshell-rhdh.workspaceTemplateName" -}}
@@ -86,24 +93,3 @@ immutable: true
 data:
 {{ include "openshell-rhdh.workspaceTemplates" . | fromJson | toYaml | indent 2 }}
 {{- end }}
-
-{{- define "openshell-rhdh.workspaceAPFHelmValues" -}}
-{{- $values := dict -}}
-{{- range $entry := include "openshell-rhdh.workspaceTemplates" . | fromJson -}}
-{{- $blueprint := $entry | fromJson -}}
-{{- if $blueprint.owner -}}
-{{- $sources := dict -}}
-{{- range $doc := $blueprint.resources -}}
-{{- if eq $doc.kind "Application" -}}
-{{- range $source := $doc.spec.sources -}}
-{{- if has $source.helm.releaseName (list "saw-apf" "saw-apf-inputs") -}}
-{{- $_ := set $sources $source.helm.releaseName $source.helm.values -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- $_ := set $values $blueprint.owner $sources -}}
-{{- end -}}
-{{- end -}}
-{{- $values | toJson -}}
-{{- end -}}

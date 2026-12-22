@@ -102,7 +102,7 @@ oc adm groups new cluster-admins <admin-user>
 ----
 +
 If the group exists, use `oc adm groups add-users cluster-admins <admin-user>`.
-Check the effective groups with `oc auth whoami`. Some OAuth sessions omit the OpenShift group even after it is assigned. If the session still lacks an accepted group, use `kubeadmin` if available or ask the platform administrator to run the operation with an admitted identity.
+Sign in again after changing group membership and use `oc auth whoami` to confirm the new session carries an accepted group. If it still lacks an accepted group, use `kubeadmin` if available or ask the platform administrator to run the operation with an admitted identity.
 +
 Check: Argo CD reports the applications as healthy and synced.
 +

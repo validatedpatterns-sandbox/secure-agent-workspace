@@ -8,6 +8,7 @@ on:
       - charts/governance-interceptor/**
       - charts/openshell-rhdh/**
       - charts/openshell-saw/**
+      - charts/saw-container-workspace/**
       - charts/saw-users/**
       - overrides/saw-container.yaml
       - scripts/apf-*.py

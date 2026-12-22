@@ -741,6 +741,34 @@ def test_kata_reuses_container_workload_requests(source):
     assert ordinary["runtimeClass"] == {"name": "", "uid": ""}
 
 
+def test_kata_recovers_retained_sandbox_after_provisioning_cleanup(source, tmp_path):
+    source[1].update(mode="kata", workloadRuntimeClass="saw-kata",
+                     workloadRuntimeClassUID=str(uuid.uuid4()), workloadRuntimeClassDigest="a" * 64)
+    plan = compile_profile(*source)
+    gateway = FakeGateway()
+    core = Reconciler(gateway, tmp_path / "state", lambda _: None)
+    for _ in range(2):
+        assert core.reconcile(plan, generation=1)["phase"] == "Pending"
+    retained = gateway.sandboxes["default", "toolbox"]
+    sandbox_id = retained["metadata"]["id"]
+    status = {"phase": "SANDBOX_PHASE_ERROR"}
+    retained["status"] = status
+    with pytest.raises(ContractError, match="sandbox reports an error"):
+        core.reconcile(plan, generation=1)
+
+    status["provisioning"] = {"timeout_time": "2026-12-20T12:15:00Z"}
+    assert core.reconcile(plan, generation=1)["phase"] == "Pending"
+    assert all(method != "StartSandbox" for method, _ in gateway.calls)
+    status["provisioning"]["cleanup_completed_time"] = "2026-12-20T12:16:00Z"
+    assert core.reconcile(plan, generation=1)["phase"] == "Pending"
+    assert [method for method, _ in gateway.calls if method in {"CreateSandbox", "StartSandbox"}] == [
+        "CreateSandbox", "StartSandbox",
+    ]
+    retained["status"] = {"phase": "SANDBOX_PHASE_READY"}
+    assert core.reconcile(plan, generation=1)["phase"] == "GenericReady"
+    assert core.store.load()["objectIDs"]["sandbox/default/toolbox"] == sandbox_id
+
+
 @pytest.mark.parametrize("bad", [
     {"workloadRuntimeClass": ""}, {"workloadRuntimeClassUID": ""},
     {"workloadRuntimeClassUID": str(uuid.UUID(int=0))}, {"workloadRuntimeClassDigest": "bad"},

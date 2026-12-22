@@ -79,14 +79,13 @@ elif phase == "health":
     assert module.params["with_retries"]
 elif module.params["patch"]:
     current = state["pattern"]
-    uid, version, git, hold, remove = module.params["patch"]
+    uid, git, parameters, remove = module.params["patch"]
     assert uid["value"] == current["metadata"]["uid"]
-    assert version["value"] == current["metadata"]["resourceVersion"]
     assert git["value"] == current["spec"]["gitSpec"]
-    assert hold["path"] == remove["path"]
     extras = current["spec"]["extraParameters"]
-    index = int(hold["path"].rsplit("/", 1)[-1])
-    assert extras[index] == hold["value"]
+    assert parameters == {"op": "test", "path": "/spec/extraParameters", "value": extras}
+    index = int(remove["path"].rsplit("/", 1)[-1])
+    assert extras[index] == {"name": "global.kata.installDeferred", "value": "true"}
     extras.pop(index)
     phase = "release"
 

@@ -46,13 +46,16 @@ def test_vm_specific_commands_fail_before_acting_on_container_workspace(target):
     assert "This command operates on VMs" in result.stderr
 
 
-def test_pattern_install_stays_the_plain_framework_install():
-    """install runs SAW's prerequisites; pattern-install is the framework
-    install with none of them, for when the install recipe is overridden."""
+def test_install_targets_share_vault_sequencing():
     plain = run_make("-n", "pattern-install")
     assert plain.returncode == 0, plain.stderr
-    assert "rhvp.cluster_utils.install" in plain.stdout
+    assert "ansible/playbooks/saw-install.yaml" in plain.stdout
     assert "saw-init.sh" not in plain.stdout and "saw-gitops-bootstrap" not in plain.stdout
+
+    full = run_make("-n", "install")
+    assert full.returncode == 0, full.stderr
+    assert "saw-init.sh" in full.stdout and "saw-gitops-bootstrap" in full.stdout
+    assert "ansible/playbooks/saw-install.yaml" in full.stdout
 
 
 def test_help_lists_public_targets_once_without_make_warnings():

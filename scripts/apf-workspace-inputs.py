@@ -37,8 +37,8 @@ def certificate(name, key, issuer, issuer_key, is_ca):
         x509.CertificateBuilder().subject_name(subject)
         .issuer_name(issuer.subject if issuer else subject)
         .public_key(key.public_key()).serial_number(x509.random_serial_number())
-               .not_valid_before(valid_from)
-               .not_valid_after(valid_until)
+        .not_valid_before(valid_from)
+        .not_valid_after(valid_until)
         .add_extension(x509.BasicConstraints(ca=is_ca, path_length=0 if is_ca else None), critical=True)
     )
     if not is_ca:

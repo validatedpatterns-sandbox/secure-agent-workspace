@@ -150,9 +150,8 @@
             namespace: "{{ saw_install_pattern.metadata.namespace }}"
             patch:
               - {op: test, path: /metadata/uid, value: "{{ saw_held_pattern.resources[0].metadata.uid }}"}
-              - {op: test, path: /metadata/resourceVersion, value: "{{ current.metadata.resourceVersion }}"}
               - {op: test, path: /spec/gitSpec, value: "{{ saw_held_pattern.resources[0].spec.gitSpec }}"}
-              - {op: test, path: "/spec/extraParameters/{{ hold_index }}", value: "{{ kata_hold }}"}
+              - {op: test, path: /spec/extraParameters, value: "{{ current.spec.extraParameters }}"}
               - {op: remove, path: "/spec/extraParameters/{{ hold_index }}"}
           vars:
             current: "{{ saw_current_pattern.resources[0] }}"

@@ -619,8 +619,25 @@ class Reconciler:
             pending.append(ref)
             return False
         self._verify_sandbox(existing, sandbox)
+        status = existing.get("status", {})
+        phase = status.get("phase")
+        provisioning = status.get("provisioning", {})
+        timeout = provisioning.get("timeout_time")
+        recover = (desired_state == "Running" and plan["mode"] == "kata"
+                   and phase == "SANDBOX_PHASE_ERROR" and timeout)
+        if recover and ref not in state.get("objectIDs", {}):
+            raise ContractError("timed-out sandbox has no recorded identity",
+                                safe_reason="SandboxStateMismatch")
         self._identity("sandbox", ws["name"], sname, existing, plan, state)
-        phase = existing.get("status", {}).get("phase")
+        if recover:
+            # StartSandbox can recreate missing compute under the retained ID
+            # once the gateway has reclaimed the timed-out attempt.
+            if provisioning.get("cleanup_completed_time") and not provisioning.get("driver_operation_pending"):
+                body = {**scope, "name": sname}
+                self._mutate("StartSandbox", body, plan, generation,
+                             identity={**body, "timeout": timeout})
+            pending.append(ref)
+            return False
         if phase == "SANDBOX_PHASE_ERROR":
             raise ContractError("sandbox reports an error; inspect through authorized diagnostics",
                                 safe_reason="SandboxRejected")

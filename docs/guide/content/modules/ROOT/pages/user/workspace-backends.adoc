@@ -63,7 +63,7 @@ The pattern's `saw-kata` application creates it as a copy of the `kata` class fr
 The pattern installs that operator, but installing it does not turn on the Kata runtime on the workers.
 An administrator turns Kata on once per cluster, which reboots each worker once; see xref:platform/kata-confidential.adoc[Kata and confidential workspaces].
 Kata workspaces need workers with KVM (bare metal or nested virtualization).
-Kata is under private qualification, and the self-service portal's Kata path is not yet covered by it.
+Kata is under private qualification.
 
 The workspace BOM, images, storage, credential routing, relay, and audit flows are shared with Container workspaces.
 Kata startup can take longer than ordinary containers.
@@ -107,8 +107,6 @@ When your administrator turns automatic approval off, a new workspace waits in `
 | No virtualization available, or faster starts needed
 | Container workspaces with VM-backed pod isolation
 |===
-
-The shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only.
 
 For self-service workspace creation through Red Hat Developer Hub, see xref:user/self-service.adoc[Self-service portal].
 The portal offers Kata only when the platform administrator enables the mode.

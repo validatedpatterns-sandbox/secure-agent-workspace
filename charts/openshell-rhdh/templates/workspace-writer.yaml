@@ -165,7 +165,8 @@ spec:
       expression: "'saw-' + variables.owner"
     {{- if .Values.portal.apfWorkspaces }}
     - name: apfHelmValues
-      expression: {{ (include "openshell-rhdh.workspaceBlueprints" . | fromJson).apfHelmValues | toJson | quote }}
+      expression: >-
+        {{ (include "openshell-rhdh.workspaceBlueprints" . | fromJson).apfHelmValues | toJson }}
     {{- end }}
   validations:
     - expression: >-

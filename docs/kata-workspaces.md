@@ -36,6 +36,9 @@ Subsequent checks covered stop/start and signed APF allow and deny decisions.
 See [#226 qualification](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/pull/226)
 and [#245 APF verification](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/pull/245).
 
+Qualification remains open for network denial and secret isolation, persistence
+across a Pod restart, two Kata owners on one worker, and VM-mode regression.
+
 ## Check worker KVM access before installing OSC
 
 Run this from a platform administrator's existing OpenShift login. Supply the

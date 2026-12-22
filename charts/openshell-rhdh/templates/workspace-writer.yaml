@@ -163,6 +163,10 @@ spec:
       expression: "variables.labels['openshell.pattern/owner']"
     - name: workspace
       expression: "'saw-' + variables.owner"
+    {{- if .Values.portal.apfWorkspaces }}
+    - name: apfHelmValues
+      expression: {{ (include "openshell-rhdh.workspaceBlueprints" . | fromJson).apfHelmValues | toJson | quote }}
+    {{- end }}
   validations:
     - expression: >-
         variables.owner.matches('^[a-z0-9]([-a-z0-9]{0,17}[a-z0-9])?$') &&
@@ -212,10 +216,27 @@ spec:
               object.spec.source.path == 'charts/saw-bom') :
              (object.metadata.name == variables.workspace && !has(object.spec.source) &&
               size(object.spec.sources) >= 2 && object.spec.sources.all(source,
-                source.repoURL == {{ .Values.global.repoURL | toJson }} &&
-                source.targetRevision == {{ .Values.global.targetRevision | toJson }} &&
-                source.path in ['charts/saw-container-workspace','charts/saw-runtime-policies','charts/saw-workspace-relay'] &&
-                !has(source.plugin) && !has(source.kustomize) && !has(source.directory)))))
+                !has(source.plugin) && !has(source.kustomize) && !has(source.directory) &&
+                ((source.repoURL == {{ .Values.global.repoURL | toJson }} &&
+                  source.targetRevision == {{ .Values.global.targetRevision | toJson }} &&
+                  source.path in ['charts/saw-container-workspace','charts/saw-runtime-policies','charts/saw-workspace-relay'])
+                 {{- if .Values.portal.apfWorkspaces }}
+                 {{- $apf := (.Files.Get "files/apf-defaults.yaml" | fromYaml).apf }}
+                 || (variables.owner in variables.apfHelmValues && has(source.helm) &&
+                   !has(source.chart) && !has(source.ref) &&
+                   !has(source.helm.valueFiles) && !has(source.helm.valuesObject) &&
+                   !has(source.helm.parameters) && !has(source.helm.fileParameters) &&
+                   ((source.helm.releaseName == 'saw-apf-inputs' &&
+                     source.repoURL == {{ .Values.global.repoURL | toJson }} &&
+                     source.targetRevision == {{ .Values.global.targetRevision | toJson }} &&
+                     source.path == 'charts/governance-interceptor') ||
+                    (source.helm.releaseName == 'saw-apf' &&
+                     source.repoURL == {{ $apf.chart.repoURL | toJson }} &&
+                     source.targetRevision == {{ $apf.chart.digest | toJson }} &&
+                     source.path == '.')) &&
+                   source.helm.values == variables.apfHelmValues[variables.owner][source.helm.releaseName])
+                 {{- end }}
+                )))))
       message: The portal can publish only the workspace namespace, desired state, deny policy and three OpenShell applications.
 ---
 apiVersion: admissionregistration.k8s.io/v1

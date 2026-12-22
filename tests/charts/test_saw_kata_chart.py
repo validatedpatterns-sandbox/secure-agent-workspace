@@ -30,6 +30,16 @@ def test_string_values_from_the_global_switch():
     assert result.returncode != 0
 
 
+def test_install_hold_defers_kata_and_confidential_machine_configs():
+    flags = ("--set-string", "enabled=true", "--set", "global.confidential.enabled=true",
+             "--set-string", "global.confidential.hardware=intel-tdx")
+    for hold in ("true", "false"):
+        result, docs = render(*flags, "--set-string", f"installDeferred={hold}")
+        assert result.returncode == 0, result.stderr
+        changes = {"KataConfig", "RuntimeClass", "MachineConfig"} & {doc["kind"] for doc in docs}
+        assert changes == (set() if hold == "true" else {"KataConfig", "RuntimeClass", "MachineConfig"})
+
+
 def test_enabled_selects_plain_workers_only():
     result, docs = render("--set", "enabled=true")
     assert result.returncode == 0, result.stderr
@@ -77,6 +87,9 @@ def test_the_pattern_installs_the_operator_and_leaves_the_pool_off():
     # the shared default. The only switch is global.kata.enabled, off.
     enabled = [o for o in app.get("overrides", []) if o["name"] == "enabled"]
     assert enabled == [{"name": "enabled", "value": "{{ .Values.global.kata.enabled }}", "forceString": True}]
+    hold = [o for o in app.get("overrides", []) if o["name"] == "installDeferred"]
+    assert hold == [{"name": "installDeferred", "value": "{{ .Values.global.kata.installDeferred | default false }}",
+                     "forceString": True}]
     global_values = yaml.safe_load((ROOT / "values-global.yaml").read_text())["global"]
     assert global_values["kata"]["enabled"] is False
 

@@ -95,15 +95,13 @@ The Validated Pattern deploys operators, Vault, External Secrets, Keycloak, a go
 | In default proxy mode, provider keys stay outside the sandbox
 
 | Governance
-| OpenShell governance interceptor (default); NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only
+| OpenShell governance interceptor (default) or NVIDIA Agent Policy Fabric (APF) for VM, Container, and Kata workspaces
 | Fail-closed evaluation of bound control-plane RPCs
 
 | GitOps
 | Argo CD (Validated Patterns)
 | Everything, including users, comes from Git
 |===
-
-The shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only.
 
 OpenShell can run as a standalone runtime or in a Kubernetes deployment, with gateway authentication and policy controls.
 SAW packages OpenShell into an OpenShift Validated Pattern with per-user workspaces, Keycloak sign-in, Vault-backed secrets, governance, and GitOps.

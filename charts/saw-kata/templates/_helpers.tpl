@@ -6,10 +6,11 @@
 {{- if and .Values.peerPods.enabled (or (not $c.enabled) (ne $c.hardware "azure-peerpods")) -}}
 {{- fail "peerPods requires global.confidential.enabled=true and hardware=azure-peerpods" -}}
 {{- end -}}
-{{- and $c.enabled (ne $c.hardware "") -}}
+{{- and (ne (toString .Values.installDeferred) "true") $c.enabled (ne $c.hardware "") -}}
 {{- end -}}
 {{- define "saw-kata.enabled" -}}
 {{- /* The pattern forwards global.kata.enabled as a string ("true"/"false"),
 and a non-empty string is truthy in a template, so compare explicitly. */ -}}
-{{- or (eq (toString .Values.enabled) "true") (eq (include "saw-kata.confidential" .) "true") -}}
+{{- and (ne (toString .Values.installDeferred) "true")
+        (or (eq (toString .Values.enabled) "true") (eq (include "saw-kata.confidential" .) "true")) -}}
 {{- end -}}

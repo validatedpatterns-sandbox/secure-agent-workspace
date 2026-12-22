@@ -40,8 +40,6 @@ Its gateway is the control plane: it manages the lifecycle of sandboxes and conn
 SAW implements NVIDIA's Secure Agent Workspace reference design as a Red Hat Validated Pattern.
 It adds the services around OpenShell: Keycloak for OIDC sign-in, Vault and External Secrets for provider keys, and a fail-closed governance service that approves gateway operations.
 SAW runs each workspace on one of three backends: an OpenShift Virtualization VM (the default), pods in per-user namespaces, or pods in OpenShift sandboxed containers (Kata).
-The shared OpenShell governance interceptor governs all workspaces by default, and container and Kata workspaces always use it.
-NVIDIA Agent Policy Fabric (APF) is available for VM workspaces only.
 
 == Why SAW instead of OpenShell alone
 

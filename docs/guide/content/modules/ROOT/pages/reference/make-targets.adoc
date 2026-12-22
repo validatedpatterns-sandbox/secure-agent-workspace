@@ -55,13 +55,13 @@ Targets that prepare the cluster and install the pattern.
 | Display the Ansible template that `make install` would apply.
 
 | `make install`
-| Install the pattern onto the cluster (loads secrets if configured). Calls `make pattern-install`.
+| Run `make saw-init` and `make prepare-gitops`, then install the pattern and load secrets if configured.
 
 | `make pattern-install`
-| Install the Validated Pattern through the framework. Runs `make saw-init` and `make prepare-gitops` first.
+| Run the same installer on a prepared cluster. Both install targets wait for the stock Vault loader before activating Kata on a fresh cluster.
 
 | `make prepare-gitops`
-| Bootstrap stock GitOps before the framework selects its Argo CD namespace. `make pattern-install` and `make operator-deploy` run it first.
+| Bootstrap stock GitOps before the framework selects its Argo CD namespace. `make install` and `make operator-deploy` run it first.
 
 | `make operator-deploy`
 | Install the pattern operator without loading secrets.
@@ -304,8 +304,6 @@ Targets for deploying the governance layer and managing provider profiles.
 | `make governance-apf`
 | Stage APF for the quickstart workspace named by `OPENSHELL_SAW_NAME`.
 |===
-
-The shared governance interceptor governs all workspaces by default; container and Kata workspaces always use it, and APF is available for VM workspaces only.
 
 See xref:admin/governance.adoc[Governance].
 

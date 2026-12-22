@@ -101,6 +101,9 @@ portal:
   # The form offers these modes with the shared OpenShell site profiles.
   # Existing workspace mode is immutable.
   deploymentModes: [vm, container, kata]
+  # Optional APF approvals by workspace owner. Each entry specifies an approved
+  # mode, profile, and public caBundle. The site provisions private inputs separately.
+  apfWorkspaces: {}
   namespace: saw-portal
   provisionerServiceAccount: saw-portal-provisioner
   # Python 3 with the standard library is all portal.py needs.

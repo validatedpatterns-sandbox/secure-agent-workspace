@@ -32,10 +32,9 @@ endpoint; the tool gate denying and recording an `exec`; and OCSF events at
 the pattern's collector. Removing and recreating both workspaces through GitOps
 also worked.
 
-Not yet covered: network denial and secret isolation tests, persistence across
-a Pod restart, stop/start, VM-mode regression, two simultaneous Kata owners on
-one worker, and the self-service portal's Kata path (it still needs an
-explicit RuntimeClass binding).
+Subsequent checks covered stop/start and signed APF allow and deny decisions.
+See [#226 qualification](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/pull/226)
+and [#245 APF verification](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/pull/245).
 
 ## Check worker KVM access before installing OSC
 
@@ -83,11 +82,17 @@ when enabled, selecting plain workers only (never control-plane nodes, even
 where they are schedulable). It is off by default because it reboots the
 selected nodes. The switch is `global.kata.enabled`.
 
-On a fresh cluster, leave `global.kata.enabled` off and defer confidential
-hardware selection until `./pattern.sh make install` completes. The installer
-applies the Pattern before it loads Vault secrets. Creating the KataConfig
-during that window can drain the worker running `vault-0` and interrupt Vault
-configuration. With the stock Vault backend, check that the `vault-0` Pod is
+On a fresh cluster with the stock Vault loader enabled, `./pattern.sh make install`
+defers the Kata and confidential MachineConfig changes until Vault secret loading
+succeeds. If that step fails, correct the failure and rerun the installer. The
+workers stay on their original runtime until the retry finishes.
+Use an administrator session admitted by the Patterns operator for Pattern
+updates so the installer can release the hold. The same requirement applies to
+`make kata-enable`. Check the session's effective groups with `oc auth whoami`.
+
+For a split install with `make operator-deploy` and manual secret loading, leave
+Kata and confidential hardware selection off until Vault setup completes.
+With the stock Vault backend, check that the `vault-0` Pod is
 Ready and that the Vault bootstrap CronJob has a successful run:
 
 ```bash
@@ -230,8 +235,9 @@ qualified pool. Workspace owners select the profile and mode. The platform
 operator controls RuntimeClass placement.
 
 The Kata gateway uses 900-second provisioning repair, runtime bootstrap and
-sandbox attach windows to allow guest startup. Verify actual readiness after
-the workloads start.
+sandbox attach windows to allow guest startup. If provisioning times out before
+the worker runtime is ready, the reconciler waits for gateway cleanup and asks
+the gateway to start the recorded sandbox again. This preserves its ID and PVCs.
 
 ## Check prerequisites and deploy
 

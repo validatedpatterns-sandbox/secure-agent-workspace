@@ -20,8 +20,9 @@ openshellWorkspace:
   oidc: {}
   governanceNamespace: openshell-agents
   apf:
-    # Set both after qualifying an operator-compatible APF gateway and signing a Kubernetes bundle.
-    gatewayImageDigest: ""
+    # Operator-compatible gateway qualified on Container and Kata.
+    gatewayImageDigest: sha256:4b1b02821e6de93fb7cdb08bf972e75f9b1b5a88d5d2ddc5460efa756f52e261
+    # Set this to the site's signed Kubernetes bundle hash before enabling APF.
     policyBundleSHA256: ""
   relay:
     keycloakNamespace: saw-keycloak

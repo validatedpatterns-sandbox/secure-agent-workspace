@@ -1,9 +1,15 @@
 {{- /* One site-wide render per profile and deployment mode. Only the dedicated
 writer fills in the authenticated owner and checked desired state. */ -}}
-{{- define "openshell-rhdh.workspaceTemplates" -}}
+{{- define "openshell-rhdh.workspaceBlueprints" -}}
 {{- $chart := .Files.Get "files/workspace-chart-defaults.yaml" | fromYaml -}}
 {{- $site := mergeOverwrite $chart.openshellWorkspace (.Values.openshellWorkspace | default dict | deepCopy) -}}
-{{- if and $site.profiles (not (dig "confidential" "enabled" false .Values.global)) -}}
+{{- $direct := and $site.profiles (not (dig "confidential" "enabled" false .Values.global)) -}}
+{{- if and .Values.portal.apfWorkspaces (not $direct) -}}
+{{- fail "portal APF approvals require ordinary Container or Kata workspaces" -}}
+{{- end -}}
+{{- $templates := dict -}}
+{{- $apfHelmValues := dict -}}
+{{- if $direct -}}
 {{- $siteOidc := merge $site.oidc (dict "issuer" (include "openshell-rhdh.issuer" .)) -}}
 {{- $_ := set $site "oidc" $siteOidc -}}
 {{- $global := mergeOverwrite (deepCopy .Values.global) (dict "vpArgoNamespace" (include "openshell-rhdh.argoNamespace" .)) -}}
@@ -13,26 +19,63 @@ writer fills in the authenticated owner and checked desired state. */ -}}
 {{- $owner := "sawprototypeowner" -}}
 {{- $prefix := printf "%s/data/%s" .Values.vault.kvMount .Values.vault.prefixBase -}}
 {{- $catalog := (.Files.Get "files/profile-catalog.json" | fromJson).profiles -}}
-{{- $templates := dict -}}
-  {{- range $mode := .Values.portal.deploymentModes }}
-  {{- if has $mode (list "container" "kata") }}
-  {{- range $profile, $profileConfig := $site.profiles }}
-  {{- $fields := index $catalog $profile }}
-  {{- $user := dict "name" $owner "profiles" (list $profile)
-        "values" (dict "deployment" (dict "mode" $mode))
-        "vaultPrefix" $prefix
-        "webSearch" (dict "enabled" (not (hasKey $fields "dedicatedEndpointSecrets"))) }}
-  {{- $docs := include "saw-users.workspaceResources" (dict "root" $root "user" $user "intake" "portal") | fromJsonArray }}
-  {{- $_ := set $templates (printf "%s-%s.json" $mode $profile) (dict "resources" $docs
-        "slots" (keys $profileConfig.slots | sortAlpha) "issuer" $site.oidc.issuer
-        "customInferenceURL" ($profileConfig.customInferenceURL | default "") | toJson) }}
-  {{- end }}
-  {{- end }}
-  {{- end }}
-{{- $templates | toJson -}}
-{{- else -}}
-{}
+{{- $plans := list -}}
+{{- range $mode := .Values.portal.deploymentModes -}}
+{{- if has $mode (list "container" "kata") -}}
+{{- range $profile := keys $site.profiles -}}
+{{- $plans = append $plans (dict "owner" $owner "mode" $mode "profile" $profile) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $name, $apf := .Values.portal.apfWorkspaces -}}
+{{- if or (not (regexMatch "^[a-z]([-a-z0-9]{0,17}[a-z0-9])?$" $name)) (regexMatch "-(gateway|bom|secrets|apf)$" $name) -}}
+{{- fail (printf "invalid portal APF workspace owner %q" $name) -}}
+{{- end -}}
+{{- if not (and (has $apf.mode (list "container" "kata")) (has $apf.mode $.Values.portal.deploymentModes) (hasKey $site.profiles $apf.profile)) -}}
+{{- fail (printf "portal APF workspace %s requires a configured Container or Kata profile" $name) -}}
+{{- end -}}
+{{- $plans = append $plans (dict "owner" $name "mode" $apf.mode "profile" $apf.profile "apf" $apf) -}}
+{{- end -}}
+{{- range $plan := $plans -}}
+{{- $profileConfig := index $site.profiles $plan.profile -}}
+{{- $fields := index $catalog $plan.profile -}}
+{{- $values := dict "deployment" (dict "mode" $plan.mode) -}}
+{{- $name := printf "%s-%s.json" $plan.mode $plan.profile -}}
+{{- if $plan.apf -}}
+{{- $_ := set $values "governance" (dict "engine" "apf" "apf" (dict "caBundle" $plan.apf.caBundle)) -}}
+{{- $name = printf "%s.%s.%s.apf.json" $plan.mode $plan.profile $plan.owner -}}
+{{- end -}}
+{{- $user := dict "name" $plan.owner "profiles" (list $plan.profile) "values" $values "vaultPrefix" $prefix
+      "webSearch" (dict "enabled" (not (hasKey $fields "dedicatedEndpointSecrets"))) -}}
+{{- $docs := include "saw-users.workspaceResources" (dict "root" $root "user" $user "intake" "portal") | fromJsonArray -}}
+{{- $blueprint := dict "resources" $docs "slots" (keys $profileConfig.slots | sortAlpha) "issuer" $site.oidc.issuer
+      "customInferenceURL" ($profileConfig.customInferenceURL | default "") -}}
+{{- if $plan.apf -}}
+{{- $_ := set $blueprint "owner" $plan.owner -}}
+{{- $helmValues := dict -}}
+{{- range $doc := $docs -}}
+{{- if eq $doc.kind "Application" -}}
+{{- range $source := $doc.spec.sources -}}
+{{- if has $source.helm.releaseName (list "saw-apf" "saw-apf-inputs") -}}
+{{- /* CEL compares the exact operator-rendered APF values as a string. */ -}}
+{{- $valuesJSON := $source.helm.valuesObject | toJson -}}
+{{- $_ := set $source.helm "values" $valuesJSON -}}
+{{- $_ := unset $source.helm "valuesObject" -}}
+{{- $_ := set $helmValues $source.helm.releaseName $valuesJSON -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $apfHelmValues $plan.owner $helmValues -}}
+{{- end -}}
+{{- $_ := set $templates $name ($blueprint | toJson) -}}
+{{- end -}}
+{{- end -}}
+{{- dict "templates" $templates "apfHelmValues" $apfHelmValues | toJson -}}
+{{- end -}}
+
+{{- define "openshell-rhdh.workspaceTemplates" -}}
+{{- (include "openshell-rhdh.workspaceBlueprints" . | fromJson).templates | toJson -}}
 {{- end -}}
 
 {{- define "openshell-rhdh.workspaceTemplateName" -}}

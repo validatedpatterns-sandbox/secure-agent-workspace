@@ -160,7 +160,7 @@ For configuration and rotation procedures, see xref:admin/credentials.adoc[Crede
 The governance interceptor is a Kubernetes pod that evaluates gRPC calls from the OpenShell gateway before the gateway handles them.
 It runs with `failurePolicy: "fail_closed"`, meaning that if the governance service is unreachable or returns an error, the operation is rejected.
 Governance is always on.
-The shared governance interceptor governs all workspaces by default, container and Kata workspaces always use it, and APF is available for VM workspaces only.
+The shared interceptor is the default governance engine. See xref:admin/governance.adoc[Governance] for the APF option.
 A gateway that uses the shared interceptor takes every provider profile from it.
 
 The shared interceptor evaluates four RPCs:

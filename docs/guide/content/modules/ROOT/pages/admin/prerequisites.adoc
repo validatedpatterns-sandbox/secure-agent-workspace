@@ -94,7 +94,7 @@ The SAW requirements list gives a version only for `helm` and the `openshell` CL
 
 cluster-admin privileges::
 You need cluster-admin for the install.
-To run `make install` again later, or `make kata-enable`, you must also be `kubeadmin` or a member of a group named `cluster-admins` (see xref:admin/installation.adoc[Installation]).
+For a fresh install with the stock Vault loader, a reinstall, or `make kata-enable`, use a login that the Patterns operator admits for Pattern updates (see xref:admin/installation.adoc[Installation]).
 End users do not need cluster-admin.
 They only need their Keycloak account and the `openshell` CLI.
 

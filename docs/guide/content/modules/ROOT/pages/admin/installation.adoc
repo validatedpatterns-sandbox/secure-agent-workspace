@@ -92,8 +92,9 @@ Without a Brave key, pass `WEB_SEARCH_ENABLED=false` as a make variable, so that
 Argo CD follows the branch you install from, so keep it pushed.
 To use a branch other than the one checked out, set `TARGET_BRANCH` and `TARGET_ORIGIN`.
 +
-After the first install, the Patterns operator accepts changes to the pattern only from `kubeadmin` or a member of a group named `cluster-admins`.
-Before you run `make install` again (for example, with another `TARGET_BRANCH`) or `make kata-enable` as another cluster-admin user, add that user to the group:
+The Patterns operator admits Pattern updates from `kubeadmin` or sessions that carry the `cluster-admins` or `system:masters` group.
+A fresh install with the stock Vault loader updates the Pattern after loading secrets to release the Kata hold. A reinstall and `make kata-enable` also update the Pattern.
+To grant an existing cluster administrator group membership, have the platform administrator run the following command.
 +
 [source,bash]
 ----
@@ -101,6 +102,7 @@ oc adm groups new cluster-admins <admin-user>
 ----
 +
 If the group exists, use `oc adm groups add-users cluster-admins <admin-user>`.
+Sign in again after changing group membership and use `oc auth whoami` to confirm the new session carries an accepted group. If it still lacks an accepted group, use `kubeadmin` if available or ask the platform administrator to run the operation with an admitted identity.
 +
 Check: Argo CD reports the applications as healthy and synced.
 +

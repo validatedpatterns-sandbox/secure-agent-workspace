@@ -440,11 +440,11 @@ For more, including a second endpoint and in-cluster model servers, see
 ## Governance with APF (optional)
 
 The default governance engine is the OpenShell interceptor. An operator can
-enable NVIDIA Agent Policy Fabric (APF) for an individual VM. APF serves the
+enable NVIDIA Agent Policy Fabric (APF) for individual VM, Container, or Kata workspaces. APF serves the
 signed sandbox policy and provider catalog and evaluates outbound requests to
 selected hosts. SAW uses public project builds from the NVIDIA source.
 
-See [APF setup and rollback](docs/apf.md) for Pattern and quickstart.
+See [APF setup and rollback](docs/apf.md) for GitOps, Developer Hub, and VM quickstart.
 
 ## Quickstart without GitOps
 

@@ -167,8 +167,11 @@ def test_vm_user_selects_apf_through_governance_engine():
 
 
 @pytest.mark.parametrize("mode", ["container", "kata"])
-def test_kubernetes_user_cannot_select_apf_with_the_current_gateway_image(mode):
+def test_kubernetes_user_cannot_select_apf_with_the_vm_gateway_image(mode):
+    apf_values = yaml.safe_load((GOV_CHART / "values.yaml").read_text())["apf"]["values"]
+    vm_digest = apf_values["policyGateway"]["image"]["digest"]
     result = template(USERS_CHART, "-f", str(ROOT / "overrides/saw-container.yaml"),
+                      "--set-string", f"openshellWorkspace.apf.gatewayImageDigest={vm_digest}",
                       "--set", "users[0].name=alice", "--set", f"users[0].values.deployment.mode={mode}",
                       "--set", "users[0].values.governance.engine=apf")
     assert result.returncode != 0
@@ -232,8 +235,7 @@ def test_upstream_apf_uses_the_existing_companion_application(tmp_path, kubernet
     values.write_text(yaml.safe_dump({
         "users": [{"name": "alice", "values": {"deployment": {"mode": mode}, "governance": {
             "engine": "apf", "apf": {"caBundle": ca}}}}],
-        "openshellWorkspace": {"apf": {"gatewayImageDigest": "sha256:" + "1" * 64,
-                                       "policyBundleSHA256": bundle_hash}},
+        "openshellWorkspace": {"apf": {"policyBundleSHA256": bundle_hash}},
     }))
     rendered = docs(USERS_CHART, "-f", str(ROOT / "overrides/saw-container.yaml"), "-f", str(values))
     applications = {name: item["spec"] for (kind, name), item in rendered.items() if kind == "Application"}
@@ -255,6 +257,9 @@ def test_upstream_apf_uses_the_existing_companion_application(tmp_path, kubernet
     assert apf_runtime["repoURL"] == "oci://ghcr.io/validatedpatterns-sandbox/charts/apf"
     assert apf_runtime["targetRevision"].startswith("sha256:") and apf_runtime["path"] == "."
     assert apf_runtime["repoURL"] in rendered[("AppProject", "saw-upstream")]["spec"]["sourceRepos"]
+    chart_values = yaml.safe_load((USERS_CHART / "values.yaml").read_text())
+    published_digest = chart_values["openshellWorkspace"]["apf"]["gatewayImageDigest"]
+    assert apf_runtime["helm"]["valuesObject"]["policyGateway"]["image"]["digest"] == published_digest
     assert apf_runtime["helm"]["valuesObject"]["policyGateway"]["extraArgs"] == ["--openshell-compute-driver=kubernetes"]
     values.write_text(yaml.safe_dump(sources["saw-apf-inputs"]["helm"]["valuesObject"]))
     inputs = render_apf(kubernetes_apf_chart, "-f", str(values))

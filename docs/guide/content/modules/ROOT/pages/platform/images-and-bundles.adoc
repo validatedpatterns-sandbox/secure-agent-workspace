@@ -465,9 +465,6 @@ The signing layers on this page are independent, and each protects a different a
 |Keyless cosign in `.github/workflows/harness-bundles.yml`
 |===
 
-The shared governance interceptor governs all workspaces by default.
-Container and Kata workspaces always use it; APF is available for VM workspaces only.
-
 === Installer bundle and BOM components
 
 `signing.mode` is `off`, `warn`, or `enforce`, and the chart default is `warn`.

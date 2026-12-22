@@ -17,17 +17,14 @@ show: ## Shows the template that would be applied by the `make install` target
 operator-deploy operator-upgrade: ## Installs/updates the pattern on a cluster (DOES NOT load secrets)
 	@$(ANSIBLE_RUN) rhvp.cluster_utils.operator_deploy
 
-.PHONY: install
+.PHONY: install pattern-install
 install: ## Installs the pattern onto a cluster (Loads secrets as well if configured)
-	@$(ANSIBLE_RUN) rhvp.cluster_utils.install
+install pattern-install:
+	@$(ANSIBLE_RUN) ansible/playbooks/saw-install.yaml
 
 .PHONY: uninstall
 uninstall: ## (EXPERIMENTAL) See https://validatedpatterns.io/blog/2026-02-16-pattern-uninstall/.
 	@$(ANSIBLE_RUN) rhvp.cluster_utils.uninstall
-
-.PHONY: pattern-install
-pattern-install:
-	@$(ANSIBLE_RUN) rhvp.cluster_utils.install
 
 .PHONY: load-secrets
 load-secrets: ## Loads secrets onto the cluster (unless explicitly disabled in values-global.yaml)

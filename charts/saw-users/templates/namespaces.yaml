@@ -7,6 +7,9 @@ kind: Namespace
 metadata:
   name: {{ printf "saw-%s" $user.name }}
   labels:
+    {{- with $.Values.global.installerRunID }}
+    saw.redhat.com/owner-run-id: {{ . | quote }}
+    {{- end }}
     openshell.pattern/saw: "true"
     openshell.pattern/owner: {{ $user.name | quote }}
     argocd.argoproj.io/managed-by: {{ include "saw-users.argoNamespace" $ | quote }}

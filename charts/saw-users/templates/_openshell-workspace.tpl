@@ -117,6 +117,7 @@
 {{- $argo := include "saw-users.argoNamespace" $root -}}
 {{- $labels := dict "openshell.pattern/owner" $owner "saw.redhat.com/workspace-backend" "upstream"
       "saw.redhat.com/workspace-intake" (.intake | default "git") "saw.redhat.com/workspace-mode" $mode -}}
+{{- with $root.Values.global.installerRunID -}}{{- $_ := set $labels "saw.redhat.com/owner-run-id" . -}}{{- end -}}
 {{- if eq .intake "portal" -}}{{- $_ := set $labels "saw.redhat.com/portal" "true" -}}{{- end -}}
 {{- if $enrollment -}}{{- $_ := set $labels "saw.redhat.com/workspace-confidential" "true" -}}{{- end -}}
 {{- $prune := ternary $user.pruneOnRemove true (hasKey $user "pruneOnRemove") -}}

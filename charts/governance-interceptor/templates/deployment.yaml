@@ -4,6 +4,9 @@ kind: Deployment
 metadata:
   name: governance-interceptor
   labels:
+    {{- with dig "installerRunID" "" (.Values.global | default dict) }}
+    saw.redhat.com/owner-run-id: {{ . | quote }}
+    {{- end }}
     app.kubernetes.io/name: governance-interceptor
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:

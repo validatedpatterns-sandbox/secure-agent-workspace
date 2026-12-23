@@ -11,6 +11,33 @@ on:
         description: Branch name to test (in this repository)
         required: false
         type: string
+      release_candidate:
+        description: Test the package CI archive for a release candidate
+        required: false
+        default: false
+        type: boolean
+      candidate_sha:
+        description: Immutable candidate commit packaged for the selected weekly PR
+        required: false
+        type: string
+      package_run:
+        description: Successful SAW installer package workflow run ID
+        required: false
+        type: number
+      package_attempt:
+        description: Successful SAW installer package workflow attempt
+        required: false
+        type: number
+      package_artifact:
+        description: Exact SAW installer package artifact identifier
+        required: false
+        type: string
+      install_mode:
+        description: Installer mode for a release candidate
+        required: false
+        default: vm
+        type: choice
+        options: [vm, container, kata]
 
 concurrency:
   group: saw-pattern-e2e-cluster
@@ -26,12 +53,14 @@ jobs:
       contents: write
       pull-requests: read
       checks: read
+      actions: read
       statuses: write
     outputs:
       sha: ${{ steps.control.outputs.sha }}
       branch: ${{ steps.control.outputs.branch }}
       label: ${{ steps.control.outputs.label }}
       url: ${{ steps.control.outputs.url }}
+      package_id: ${{ steps.control.outputs.package_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +71,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_PR_NUMBER: ${{ inputs.pr_number }}
           CI_SOURCE_BRANCH: ${{ inputs.branch }}
+          CI_RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CI_PACKAGE_RUN: ${{ inputs.package_run }}
+          CI_PACKAGE_ATTEMPT: ${{ inputs.package_attempt }}
+          CI_PACKAGE_ARTIFACT: ${{ inputs.package_artifact }}
           CI_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python scripts/ci/e2e_control.py prepare
 
@@ -55,6 +90,7 @@ jobs:
       url: ${{ needs.prepare.outputs.url }}
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,6 +121,13 @@ jobs:
             openshell-checksums-sha256.txt | sha256sum -c -
           tar -xzf openshell-x86_64-unknown-linux-musl.tar.gz openshell
           sudo install -m 0755 openshell /usr/local/bin/openshell
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.release_candidate }}
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.package_id }}
+          run-id: ${{ inputs.package_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-candidate
       - name: Log in to the cluster
         env:
           CI_CLUSTER_API: ${{ vars.CI_CLUSTER_API }}
@@ -110,8 +153,34 @@ jobs:
             --certificate-authority="$CI_CA_FILE" \
             --kubeconfig="$CI_KUBECONFIG_FILE"
           chmod 600 "$CI_KUBECONFIG_FILE"
+      - name: Install the release candidate archive
+        id: release_install
+        if: ${{ inputs.release_candidate }}
+        env:
+          CI_HEAD_SHA: ${{ needs.prepare.outputs.sha }}
+          CI_TARGET_LABEL: ${{ needs.prepare.outputs.label }}
+          CI_TARGET_BRANCH: ${{ needs.prepare.outputs.branch }}
+          CI_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_KUBECONFIG_FILE: ${{ runner.temp }}/pattern-e2e-auth/config
+          CI_CA_B64: ${{ secrets.CI_CA_B64 }}
+          CI_CLUSTER_API: ${{ vars.CI_CLUSTER_API }}
+          CI_CLUSTER_UID: ${{ vars.CI_CLUSTER_UID }}
+          CI_STORAGE_CLASS: ${{ vars.CI_STORAGE_CLASS || 'ocs-external-storagecluster-ceph-rbd' }}
+          CI_PROVIDER: ${{ vars.CI_PROVIDER }}
+          CI_MODEL: ${{ vars.CI_MODEL }}
+          CI_INFERENCE_KEY: ${{ secrets.CI_INFERENCE_KEY }}
+          CI_CANDIDATE_DIR: ${{ runner.temp }}/release-candidate
+          CI_PACKAGE_RUN: ${{ inputs.package_run }}
+          CI_PACKAGE_ATTEMPT: ${{ inputs.package_attempt }}
+          CI_PACKAGE_ARTIFACT: ${{ inputs.package_artifact }}
+          CI_E2E_ARTIFACT: pattern-e2e-results-${{ github.run_attempt }}
+          CI_INSTALL_MODE: ${{ inputs.install_mode }}
+          CI_VERIFIED_MIRRORS: ${{ vars.CI_VERIFIED_MIRRORS || '{}' }}
+          CI_E2E_PHASE: release
+        run: uv run --locked python scripts/ci/pattern_e2e.py
       - name: Install Pattern for E2E
         id: install
+        if: ${{ !inputs.release_candidate }}
         env:
           CI_HEAD_SHA: ${{ needs.prepare.outputs.sha }}
           CI_TARGET_LABEL: ${{ needs.prepare.outputs.label }}
@@ -129,6 +198,7 @@ jobs:
         run: make test-pattern-e2e-install
       - name: Run live behavior checks
         id: live
+        if: ${{ !inputs.release_candidate }}
         env:
           CI_HEAD_SHA: ${{ needs.prepare.outputs.sha }}
           CI_TARGET_LABEL: ${{ needs.prepare.outputs.label }}
@@ -139,7 +209,7 @@ jobs:
           CI_MODEL: ${{ vars.CI_MODEL }}
         run: make test-pattern-e2e-live
       - name: Clean Pattern E2E resources
-        if: always() && steps.install.outcome != 'skipped'
+        if: always() && (steps.install.outcome != 'skipped' || steps.release_install.outcome != 'skipped')
         env:
           CI_RECOVERY_RUN_ID: ${{ github.run_id }}
           CI_KUBECONFIG_FILE: ${{ runner.temp }}/pattern-e2e-auth/config
@@ -155,7 +225,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pattern-e2e-results
+          name: pattern-e2e-results-${{ github.run_attempt }}
           path: pattern-e2e-results/
           if-no-files-found: warn
 
@@ -166,6 +236,7 @@ jobs:
     permissions:
       contents: write
       statuses: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -173,7 +244,7 @@ jobs:
       - uses: actions/download-artifact@v8
         if: always()
         with:
-          name: pattern-e2e-results
+          name: pattern-e2e-results-${{ github.run_attempt }}
           path: pattern-e2e-results
       - name: Remove the temporary ref and publish PR status
         if: always()
@@ -183,5 +254,9 @@ jobs:
           CI_TARGET_BRANCH: ${{ needs.prepare.outputs.branch }}
           CI_E2E_OUTCOME: ${{ needs.execute.result }}
           CI_E2E_RESULTS_PATH: pattern-e2e-results/results.json
+          CI_RELEASE_RESULT_PATH: pattern-e2e-results/release-candidate-result.json
           CI_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+          CI_PR_NUMBER: ${{ inputs.pr_number }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: python scripts/ci/e2e_control.py finish

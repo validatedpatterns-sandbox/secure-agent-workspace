@@ -401,6 +401,9 @@ metadata:
   labels:
     validatedpatterns.io/pattern: {{ $root.Values.global.pattern | default "secure-agent-workspace" | quote }}
     openshell.pattern/owner: {{ $user.name | quote }}
+    {{- with $root.Values.global.installerRunID }}
+    saw.redhat.com/owner-run-id: {{ . | quote }}
+    {{- end }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .wave | quote }}
     # With ServerSideApply (syncOptions below) there is no last-applied

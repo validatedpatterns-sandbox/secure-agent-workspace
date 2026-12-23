@@ -9,6 +9,9 @@ metadata:
   name: saw-{{ $workspace }}-apf-runtime
   namespace: {{ include "governance.argoNamespace" . }}
   labels:
+    {{- with dig "installerRunID" "" (.Values.global | default dict) }}
+    saw.redhat.com/owner-run-id: {{ . | quote }}
+    {{- end }}
     openshell.pattern/owner: {{ $workspace | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "1"

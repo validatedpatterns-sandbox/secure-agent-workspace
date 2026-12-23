@@ -1,8 +1,9 @@
 # Optional confidential supervisor credentials
 
-For the current named-workspace architecture on ARO, follow the separate
-[ARO enrollment and qualification runbook](aro-confidential-supervisor.md).
-Do not use this document's legacy enrollment or lifecycle commands for that path.
+For the current named-workspace architecture on ARO, see the separate
+[ARO foundation and qualification runbook](aro-confidential-supervisor.md).
+ARO enrollment is disabled pending qualification. Do not use this document's
+legacy enrollment or lifecycle commands for that path.
 
 This path is for the OpenShell **supervisor**. Agent workloads continue using
 `saw-kata`. It does not configure GPU attestation, GPU passthrough, confidential

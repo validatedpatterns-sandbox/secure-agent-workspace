@@ -1,8 +1,16 @@
 # ARO confidential supervisor: install, qualify, and recover
 
-**Status: not qualified on fresh ARO.** Local renders and tests do not establish
-Peer Pod placement, network reachability, initdata enforcement or key release.
-Keep enrollment off in production until the final artifacts pass this runbook.
+**Foundation only; ARO workspace enrollment is disabled.** Installing OSC,
+ordinary Kata, and Trustee does not enable confidential supervisors. Git and
+Developer Hub refuse pending and approved enrollments, and the companion and
+mounted reconciler refuse confidential launches. Do not stage a workspace
+provider value. A follow-up must qualify the supported measured launch and
+Trustee credential lifecycle before enabling enrollment.
+
+Before adopting this foundation from an experimental deployment, revoke and
+drain any confidential workspaces using the deployed release, then remove their
+active registrations from GitOps values. Preserve retained data and approval
+history. The foundation does not reconcile old confidential Portal blueprints.
 
 ## 1. Confirm the cluster and supported placements
 
@@ -481,6 +489,10 @@ with the same name must not inherit the old UID's approval.
    bootstrap. Confirm the agent sees a placeholder, not the KBS value or URI.
 
 ## 3. Reserve, bind, and stage
+
+This section specifies the procedure to validate in the enablement follow-up.
+It is not an enrollment procedure for the foundation release. Do not remove or
+bypass the release guards to use it.
 
 Use `overrides/saw-container.yaml` (loaded by both intake charts) to set the
 site endpoint in `openshellWorkspace.profiles.custom-inference.customInferenceURL`

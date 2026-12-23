@@ -79,6 +79,25 @@ def mounted(source, tmp_path):
     return controller, api, gateway
 
 
+@pytest.mark.parametrize("input_source", ["namespace", "compiler", "enrollment", "retained-plan"])
+def test_mounted_aro_launch_is_blocked_before_gateway_access(mounted, input_source, monkeypatch):
+    controller, api, _ = mounted
+    if input_source == "namespace":
+        api.objects[api.base]["metadata"]["labels"]["saw.redhat.com/workspace-confidential"] = "true"
+    elif input_source == "compiler":
+        controller.config["compiler"]["confidential"] = {}
+    elif input_source == "enrollment":
+        controller.config["confidentialEnrollment"] = {}
+    else:
+        identity, _, _ = controller._observe({})
+        controller.state.save({"identity": identity, "plan": {"confidential": {}}})
+    monkeypatch.setattr(controller.connection, "open", lambda: pytest.fail("connected to the gateway"))
+    retained = controller.state.load()
+
+    assert controller.run_once() == {"phase": "Pending", "reason": "ConfidentialEnrollmentDisabled"}
+    assert controller.state.load() == retained
+
+
 @pytest.mark.parametrize("changed", [None, "namespace", "subject", "registry", "runtime", "initdata", "endpoint",
                                      "policy-only", "wrong-kbs", "untrusted-transport", "inline-credentials", "invalid-ca"])
 def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, changed):

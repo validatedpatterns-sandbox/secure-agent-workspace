@@ -1549,7 +1549,12 @@ def target_user(action, data, caller):
     return check_user(asked)
 
 
+def require_aro_confidential_enrollment():
+    raise PortalError("ARO confidential supervisor enrollment is disabled pending live qualification.")
+
+
 def reserve_confidential_workspace(k8s, ns, user, data, cm, blueprint, issuer, subject, caller):
+    require_aro_confidential_enrollment()
     valid_fields = {"action", "token", "profile", "deploymentMode", "confidential", "workspaceVersion", "inference.model"}
     model = data.get("inference.model", "")
     if (caller != user or data.get("action") != "reserve-confidential"
@@ -1586,12 +1591,14 @@ def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
     meta = (cm or {}).get("metadata", {})
     if (data.get("workspaceVersion") or "") != meta.get("resourceVersion", ""):
         raise PortalError("The request does not match the current workspace version.")
+    confidential = data.get("confidential") == "true" or retained.get("confidential") is True
+    if action == "create" and (confidential or data.get("action") == "reserve-confidential"):
+        require_aro_confidential_enrollment()
     check_credential_writer(k8s, ns, cm)
     path = f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}"
     runtime_action = data.get("runtimeAction")
     mode = entry_deployment_mode(retained) if retained else request_deployment_mode(data)
     profile = retained["profiles"][0] if retained else data.get("profile")
-    confidential = data.get("confidential") == "true" or retained.get("confidential") is True
     blueprint = None
     apf = retained.get("governanceEngine") == "apf"
     if action == "create":
@@ -1693,6 +1700,8 @@ def _project_openshell(function, *args, **kwargs):
 
 
 def publish_direct_workspace(k8s, user, path, marker, entry, blueprint):
+    if entry.get("confidential") or blueprint.get("confidential"):
+        require_aro_confidential_enrollment()
     uid = marker["metadata"]["uid"]
     docs = _project_openshell(_openshell.resources, blueprint, user, uid, entry["ownerSubject"], _openshell.desired(entry))
     if blueprint.get("namespaceUID"):

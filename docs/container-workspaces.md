@@ -7,9 +7,10 @@ authenticated Developer Hub request to create it. VM workspaces use their
 existing path.
 [Install Container or Kata workspaces](container-installation.md#install-container-or-kata-workspaces)
 
-For the opt-in ARO path, the agent stays on ordinary Kata, the gateway stays
-outside the guest, and only an attested Peer Pod supervisor receives the
-provider credential. See the [fresh ARO runbook](aro-confidential-supervisor.md).
+The ARO foundation does not enable confidential workspace enrollment. The
+[fresh ARO runbook](aro-confidential-supervisor.md) describes the follow-up
+qualification required before an attested Peer Pod supervisor can receive a
+provider credential.
 
 ## Architecture and ownership
 

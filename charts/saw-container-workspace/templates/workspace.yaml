@@ -2,6 +2,10 @@
 {{- $ns := .Release.Namespace -}}
 {{- $gateway := include "saw-container-workspace.gateway" . -}}
 {{- $owner := trimPrefix "saw-" $ns -}}
+{{- if or (hasKey $ws "confidential") (hasKey (.Values.reconciler.compiler | default dict) "confidential")
+      (hasKey .Values.reconciler "confidentialEnrollment") -}}
+{{- fail "ARO confidential supervisor enrollment is disabled pending live qualification" -}}
+{{- end -}}
 {{- if $ws.auditReceipts -}}
 {{- fail "the named workspace backend requires local audit" -}}
 {{- end -}}

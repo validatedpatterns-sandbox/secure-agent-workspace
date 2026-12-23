@@ -1068,6 +1068,12 @@ class MountedController:
             state = self.state.load()
             identity, request, observations = self._observe(state)
             desired = request["desiredState"]
+            previous_plan = state.get("plan")
+            labels = observations[self.base]["metadata"].get("labels", {})
+            if desired == "Running" and ("saw.redhat.com/workspace-confidential" in labels
+                    or "confidential" in self.config["compiler"] or "confidentialEnrollment" in self.config
+                    or "confidential" in (previous_plan or {})):
+                fail("ConfidentialEnrollmentDisabled")
             restart = request.get("restartGeneration", 0)
             applied_restart = state.get("restartGeneration", 0)
             if restart < applied_restart:
@@ -1076,7 +1082,6 @@ class MountedController:
                 state["identity"] = identity
                 self.state.save(state)
             retained_state = copy.deepcopy(state)
-            previous_plan = state.get("plan")
             restarting = desired == "Running" and restart > applied_restart and previous_plan is not None
             desired_meta = observations[self._cm(DESIRED)]["metadata"]
             acknowledgement = {"namespaceUID": identity["namespace"], "ownerIssuer": identity["issuer"],

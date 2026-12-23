@@ -28,6 +28,10 @@
 {{- dict "registry" $registry "repository" (trimPrefix (printf "%s/" $registry) (first $parts)) "digest" (last $parts) | toJson -}}
 {{- end -}}
 
+{{- define "saw-users.requireAROConfidentialEnrollment" -}}
+{{- fail "ARO confidential supervisor enrollment is disabled pending live qualification" -}}
+{{- end -}}
+
 {{- define "saw-users.workspaceResources" -}}
 {{- $root := .root -}}
 {{- $user := .user -}}
@@ -53,6 +57,7 @@
 {{- if not (kindIs "map" $site.confidential) -}}{{ fail "confidential workspaces require site-owned registrations" }}{{- end -}}
 {{- $registrations := $site.confidential.registrations | default dict -}}
 {{- if hasKey $registrations $owner -}}
+{{- include "saw-users.requireAROConfidentialEnrollment" $root -}}
 {{- $enrollment = index $registrations $owner -}}
 {{- if or (not $enrollment) (ne $enrollment.intake $intake) -}}{{ fail "confidential enrollment belongs to another intake" }}{{- end -}}
 {{- end -}}

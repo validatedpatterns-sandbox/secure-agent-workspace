@@ -4,7 +4,9 @@
 concurrently in the lab. The Azure guest NIC cannot route to the KBS ClusterIP,
 but the approved subnet-restricted internal frontend carried guest attestation
 and an observed KBS policy denial. This was a credential-free canary, not the
-measured supervisor or an authorized release. Keep the Jira ticket open.
+measured supervisor or an authorized release. ARO workspace enrollment is
+disabled in the foundation release. Keep the Jira ticket open until the
+supported measured launch and Trustee credential lifecycle pass qualification.
 
 ## Tested inputs
 

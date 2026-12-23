@@ -225,14 +225,18 @@ true
 
 {{- define "openshell-rhdh.confidentialWorkspaces" -}}
 {{- $site := .Values.openshellWorkspace | default dict -}}
+{{- $enabled := false -}}
+{{- if kindIs "map" $site.confidential -}}
+{{- range $site.confidential.registrations -}}
+{{- if eq .intake "portal" -}}
+{{- include "saw-users.requireAROConfidentialEnrollment" $ -}}
+{{- $enabled = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and (include "openshell-rhdh.directWorkspaces" .) (has "kata" .Values.portal.deploymentModes)
       (dig "confidential" "enabled" false .Values.global) (eq (dig "confidential" "hardware" "" .Values.global) "azure-peerpods")
-      (kindIs "map" $site.confidential) -}}
-{{- $enabled := false -}}
-{{- range $site.confidential.registrations -}}
-{{- if eq .intake "portal" -}}{{- $enabled = true -}}{{- end -}}
-{{- end -}}
-{{- if $enabled -}}true{{- end -}}
+      $enabled -}}true
 {{- end -}}
 {{- end -}}
 

@@ -360,11 +360,13 @@ def test_workspace_keeps_raw_vault_key_and_uses_projected_owner(objects):
 
 
 @pytest.mark.parametrize(("setting", "message"), [
-    ("confidential", "confidential workspace and reconciler approval must be enabled together"),
-    ("auditReceipts", "requires local audit"),
+    ("workspace.confidential", "ARO confidential supervisor enrollment is disabled"),
+    ("reconciler.compiler.confidential.installationID", "ARO confidential supervisor enrollment is disabled"),
+    ("reconciler.confidentialEnrollment.namespaceUID", "ARO confidential supervisor enrollment is disabled"),
+    ("workspace.auditReceipts", "requires local audit"),
 ])
 def test_unapproved_workspace_modes_fail_closed(companion_command, setting, message):
-    rejected = subprocess.run(companion_command + ["--set", f"workspace.{setting}=true"],
+    rejected = subprocess.run(companion_command + ["--set-string", f"{setting}=true"],
                               capture_output=True, text=True)
     assert rejected.returncode != 0
     assert message in rejected.stderr

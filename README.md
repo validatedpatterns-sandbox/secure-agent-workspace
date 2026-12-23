@@ -113,6 +113,8 @@ More detail: [deployment guide](docs/deployment-guide.md),
   stages registration-specific Vault values without opening guest access.
   The [confidential supervisor guide](docs/confidential-supervisor.md) covers
   optional SNP, TDX and Azure profiles, measurement approval and qualification.
+  The [ARO foundation](docs/aro-confidential-supervisor.md) does not enable
+  confidential workspace enrollment.
 
 ## Installation
 

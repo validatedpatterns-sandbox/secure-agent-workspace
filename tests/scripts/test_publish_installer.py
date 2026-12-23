@@ -1,0 +1,224 @@
+import hashlib
+import json
+from pathlib import Path
+
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import scripts.ci.publish_installer as publisher
+
+
+SHA = "a" * 40
+MERGE_SHA = "b" * 40
+DIGEST = "sha256:" + "c" * 64
+ARCHIVE_BYTES = b"archive"
+CHECKSUM = "sha256:" + hashlib.sha256(ARCHIVE_BYTES).hexdigest()
+RUN_URL = "https://github.com/example/repo/actions/runs/789"
+
+
+def candidate():
+    return {
+        "schemaVersion": 1,
+        "installerVersion": "0.1.0",
+        "baseGitSha": SHA,
+        "candidateGitSha": SHA,
+        "packageWorkflowRun": 123,
+        "packageWorkflowAttempt": 1,
+        "artifactId": "saw-installer-candidate",
+        "archiveSha256": CHECKSUM,
+        "images": [{
+            "name": "example", "repository": "ghcr.io/example/example", "digest": DIGEST,
+        }],
+    }
+
+
+def e2e_result(**updates):
+    value = {
+        "schemaVersion": 1,
+        "candidateGitSha": SHA,
+        "archiveSha256": CHECKSUM,
+        "installerVersion": "0.1.0",
+        "baseGitSha": SHA,
+        "packageWorkflowRun": 123,
+        "packageWorkflowAttempt": 1,
+        "packageArtifactId": "saw-installer-candidate",
+        "e2eWorkflowRun": 789,
+        "e2eWorkflowAttempt": 1,
+        "e2eArtifactId": "pattern-e2e-results",
+        "e2eRunUrl": RUN_URL,
+        "passed": True,
+    }
+    value.update(updates)
+    return value
+
+
+class FakeGit:
+    def tree(self, sha):
+        return "release-tree"
+
+    def contains(self, ancestor, descendant):
+        return True
+
+
+class FakeGitHub:
+    def __init__(self, ref=None, release=None, asset_digest=None):
+        self.ref = ref
+        self.release = release
+        self.configured_asset_digest = asset_digest
+        self.created_ref = None
+        self.created_release = None
+        self.uploads = []
+        self.updated = []
+
+    def ref_object(self, tag):
+        return self.ref
+
+    def create_ref(self, tag, merge_sha):
+        self.created_ref = (f"refs/tags/{tag}", merge_sha)
+
+    def release_by_tag(self, tag):
+        return self.release
+
+    def create_release(self, tag, merge_sha, body, draft):
+        self.created_release = (tag, merge_sha, body, draft)
+        self.release = {"id": 1, "tag_name": tag, "draft": draft, "assets": []}
+        return self.release
+
+    def asset(self, release, name):
+        for item in release.get("assets", []):
+            if item["name"] == name:
+                return item
+        return None
+
+    def asset_digest(self, release, asset):
+        return self.configured_asset_digest or asset["digest"]
+
+    def upload_asset(self, release, path):
+        self.uploads.append((release["id"], path))
+        release.setdefault("assets", []).append({
+            "id": 3, "name": path.name,
+            "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+        })
+
+    def update_release(self, release, body, draft):
+        self.updated.append((release["id"], body, draft))
+
+
+def test_publication_blocks_until_a_matching_e2e_pass_and_tree_are_verified(tmp_path):
+    archive = tmp_path / "installer.tgz"
+    archive.write_bytes(ARCHIVE_BYTES)
+    job = publisher.Publisher(FakeGit(), FakeGitHub(), candidate(), archive, 1, "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    with pytest.raises(publisher.PublishError, match="E2E result is not a pass"):
+        job.publish(MERGE_SHA, e2e_result(passed=False), RUN_URL)
+    assert job.github.created_ref is None
+
+    class ChangedTree(FakeGit):
+        def tree(self, sha):
+            return f"tree-{sha}-changed" if sha == MERGE_SHA else f"tree-{sha}"
+
+    job = publisher.Publisher(ChangedTree(), FakeGitHub(), candidate(), archive, 1, "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    with pytest.raises(publisher.PublishError, match="merge changed the release inputs"):
+        job.publish(MERGE_SHA, e2e_result(), RUN_URL)
+    assert job.github.created_ref is None
+
+
+def test_publication_resumes_an_interrupted_draft_and_is_repeat_safe(tmp_path):
+    archive = tmp_path / "installer.tgz"
+    archive.write_bytes(ARCHIVE_BYTES)
+    github = FakeGitHub(release={"id": 1, "tag_name": "v0.1.0", "draft": True, "assets": []})
+    job = publisher.Publisher(FakeGit(), github, candidate(), archive, 1, "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    job.publish(MERGE_SHA, e2e_result(), RUN_URL)
+    assert github.created_ref == ("refs/tags/v0.1.0", MERGE_SHA)
+    assert github.uploads == [(1, archive)]
+    assert github.updated[-1][2] is False
+
+    job.publish(MERGE_SHA, e2e_result(), RUN_URL)
+    assert len(github.uploads) == 1
+
+
+def test_publication_stops_on_conflicting_tag_or_checksum(tmp_path):
+    archive = tmp_path / "installer.tgz"
+    archive.write_bytes(ARCHIVE_BYTES)
+    conflicting_tag = FakeGitHub(ref="c" * 40)
+    job = publisher.Publisher(FakeGit(), conflicting_tag, candidate(), archive, 1, "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    with pytest.raises(publisher.PublishError, match="tag v0.1.0 points to a different commit"):
+        job.publish(MERGE_SHA, e2e_result(), RUN_URL)
+
+    bad_asset = {
+        "id": 2, "name": "installer.tgz",
+        "digest": "sha256:" + "d" * 64,
+    }
+    bad_checksum = FakeGitHub(
+        release={"id": 1, "tag_name": "v0.1.0", "draft": False, "assets": [bad_asset]},
+    )
+    job = publisher.Publisher(FakeGit(), bad_checksum, candidate(), archive, 1, "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    with pytest.raises(publisher.PublishError, match="release asset checksum conflict"):
+        job.publish(MERGE_SHA, e2e_result(), RUN_URL)
+
+
+
+def test_publication_requires_an_e2e_result_for_the_exact_archive(tmp_path):
+    archive = tmp_path / "installer.tgz"
+    archive.write_bytes(ARCHIVE_BYTES)
+    job = publisher.Publisher(FakeGit(), FakeGitHub(), candidate(), archive, 1, "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    with pytest.raises(publisher.PublishError, match="E2E result checksum does not match"):
+        job.publish(MERGE_SHA, e2e_result(archiveSha256="sha256:" + "e" * 64), RUN_URL)
+
+
+def test_publication_rejects_a_stale_pass_for_another_candidate(tmp_path):
+    archive = tmp_path / "installer.tgz"
+    archive.write_bytes(ARCHIVE_BYTES)
+    job = publisher.Publisher(
+        FakeGit(), FakeGitHub(), candidate(), archive, 1,
+        "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    stale = e2e_result(candidateGitSha="d" * 40)
+    with pytest.raises(publisher.PublishError, match="E2E result candidate SHA does not match"):
+        job.publish(MERGE_SHA, stale, RUN_URL)
+    assert job.github.created_ref is None
+
+
+def test_release_lookup_resumes_a_draft_and_distinguishes_access_errors(monkeypatch):
+    from urllib.error import HTTPError
+
+    github = publisher.GitHub("example/repo", "test-token")
+    draft = {"tag_name": "v0.1.0", "draft": True}
+    calls = []
+
+    def request(method, path):
+        calls.append((method, path))
+        if path == "releases/tags/v0.1.0":
+            raise HTTPError(path, 404, "missing", {}, None)
+        return [draft]
+
+    monkeypatch.setattr(github, "request", request)
+    assert github.release_by_tag("v0.1.0") == draft
+    assert calls == [
+        ("GET", "releases/tags/v0.1.0"), ("GET", "releases?per_page=100&page=1"),
+    ]
+
+    def forbidden(method, path):
+        raise HTTPError(path, 403, "forbidden", {}, None)
+
+    monkeypatch.setattr(github, "request", forbidden)
+    with pytest.raises(HTTPError, match="403"):
+        github.release_by_tag("v0.1.0")
+    with pytest.raises(HTTPError, match="403"):
+        github.ref_object("v0.1.0")
+
+
+def test_publication_rejects_unreachable_qualified_source_even_with_matching_tree(tmp_path):
+    archive = tmp_path / "installer.tgz"
+    archive.write_bytes(ARCHIVE_BYTES)
+
+    class SquashedGit(FakeGit):
+        def contains(self, ancestor, descendant):
+            return False
+
+    job = publisher.Publisher(
+        SquashedGit(), FakeGitHub(), candidate(), archive, 1,
+        "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    with pytest.raises(publisher.PublishError, match="does not retain the qualified source"):
+        job.publish(MERGE_SHA, e2e_result(), RUN_URL)
+    assert job.github.created_ref is None

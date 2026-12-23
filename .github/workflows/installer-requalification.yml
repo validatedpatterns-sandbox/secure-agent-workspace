@@ -1,0 +1,67 @@
+name: SAW installer requalification
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Merged upstream weekly release PR to repackage and qualify
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  repackage:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    env:
+      CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      CI_PR_NUMBER: ${{ inputs.pr_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Resolve the accepted weekly merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci/release_handoff.py recovery-sha
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.merge.outputs.sha }}
+          path: accepted
+          persist-credentials: false
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyyaml
+      - name: Package the exact accepted merge
+        env:
+          MERGE_SHA: ${{ steps.merge.outputs.sha }}
+        run: |
+          python scripts/ci/package_installer.py \
+            --root "$PWD/accepted" --inventory charts/saw-installer/release-inventory.json \
+            --candidate-sha "$MERGE_SHA" --workflow-run "$GITHUB_RUN_ID" \
+            --workflow-attempt "$GITHUB_RUN_ATTEMPT" \
+            --artifact-id "saw-installer-candidate-$GITHUB_RUN_ATTEMPT" --destination dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: saw-installer-candidate-${{ github.run_attempt }}
+          path: |
+            accepted/dist/saw-installer-*.tgz
+            accepted/dist/saw-installer-candidate.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Start E2E for the replacement package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci/release_handoff.py recovery-dispatch

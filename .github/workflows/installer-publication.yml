@@ -1,0 +1,144 @@
+name: SAW installer publication
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Accepted upstream weekly PR number
+        required: true
+        type: number
+      candidate_sha:
+        description: Exact immutable release candidate commit SHA
+        required: true
+        type: string
+      merge_sha:
+        description: Final accepted merge commit SHA
+        required: true
+        type: string
+      package_run:
+        description: Successful package workflow run ID
+        required: true
+        type: number
+      package_attempt:
+        description: Successful package workflow attempt
+        required: true
+        type: number
+      package_artifact:
+        description: Exact package artifact identifier
+        required: true
+        type: string
+      e2e_run:
+        description: Successful Pattern E2E run ID
+        required: true
+        type: number
+      e2e_attempt:
+        description: Successful Pattern E2E attempt
+        required: true
+        type: number
+      e2e_artifact:
+        description: Exact E2E result artifact identifier
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  qualify:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'release/weekly' &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Qualify the accepted release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python scripts/ci/release_handoff.py qualify
+
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    concurrency:
+      group: installer-publication-${{ inputs.pr_number }}
+      cancel-in-progress: false
+    env:
+      CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      MERGE_SHA: ${{ inputs.merge_sha }}
+      PACKAGE_RUN: ${{ inputs.package_run }}
+      PACKAGE_ATTEMPT: ${{ inputs.package_attempt }}
+      PACKAGE_ARTIFACT: ${{ inputs.package_artifact }}
+      E2E_RUN: ${{ inputs.e2e_run }}
+      E2E_ATTEMPT: ${{ inputs.e2e_attempt }}
+      E2E_ARTIFACT: ${{ inputs.e2e_artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind selected workflow attempts to artifact IDs
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESOLVE_ONLY: 'true'
+        run: &publish_installer |
+          set -euo pipefail
+          arguments=()
+          if [[ "$RESOLVE_ONLY" == true ]]; then
+            arguments+=(--resolve)
+          else
+            shopt -s nullglob
+            archives=(release-candidate/saw-installer-*.tgz)
+            [[ "${#archives[@]}" == 1 ]]
+            git fetch --no-tags origin "$MERGE_SHA" "$CANDIDATE_SHA"
+            arguments+=(--metadata release-candidate/saw-installer-candidate.json
+              --archive "${archives[0]}" --e2e-result pattern-e2e-results/release-candidate-result.json)
+          fi
+          python scripts/ci/publish_installer.py "${arguments[@]}" \
+            --default-branch "$CI_DEFAULT_BRANCH" --pr-number "$PR_NUMBER" \
+            --candidate-sha "$CANDIDATE_SHA" --merge-sha "$MERGE_SHA" \
+            --package-run "$PACKAGE_RUN" --package-attempt "$PACKAGE_ATTEMPT" \
+            --package-artifact "$PACKAGE_ARTIFACT" --e2e-run "$E2E_RUN" \
+            --e2e-attempt "$E2E_ATTEMPT" --e2e-artifact "$E2E_ARTIFACT"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.select.outputs.package_id }}
+          run-id: ${{ inputs.package_run }}
+          github-token: ${{ github.token }}
+          path: release-candidate
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.select.outputs.e2e_id }}
+          run-id: ${{ inputs.e2e_run }}
+          github-token: ${{ github.token }}
+          path: pattern-e2e-results
+      - name: Publish the exact tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESOLVE_ONLY: 'false'
+        run: *publish_installer

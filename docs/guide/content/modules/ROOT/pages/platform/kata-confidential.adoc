@@ -53,6 +53,7 @@ For adding Kata users once the runtime is ready, see xref:admin/user-management.
 [IMPORTANT]
 ====
 Kata is under private qualification.
+The Kata qualification record still lists network denial, secret isolation, persistence across a Pod restart, two Kata owners on one worker, and VM-mode regression as open checks.
 The confidential supervisor's hardware implementation is also under qualification.
 ====
 

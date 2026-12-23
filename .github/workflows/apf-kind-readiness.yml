@@ -6,11 +6,15 @@ on:
       - .github/workflows/apf-kind-readiness.yml
       - .github/workflows/build-apf.yml
       - charts/governance-interceptor/**
+      - charts/openshell-rhdh/**
       - charts/openshell-saw/**
+      - charts/saw-container-workspace/**
       - charts/saw-users/**
+      - overrides/saw-container.yaml
       - scripts/apf-*.py
       - scripts/governance-apf.sh
       - scripts/ci/apf-kind-readiness.sh
+      - scripts/ci/check-portal-apf-policy.sh
   workflow_dispatch:
 
 permissions:

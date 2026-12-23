@@ -29,7 +29,8 @@ It runs as a Kubernetes Pod and evaluates explicitly bound gRPC calls from the g
 The gateway operates in fail-closed mode: if the interceptor is unreachable, all intercepted operations are denied.
 
 The shared governance interceptor is the default engine (`engine: interceptor` in the `governance-interceptor` chart).
-Operators can enable NVIDIA Agent Policy Fabric (APF) for individual VM, Container, and Kata workspaces. See the https://github.com/validatedpatterns-sandbox/secure-agent-workspace/blob/main/docs/apf.md[APF installation guide].
+Operators can enable NVIDIA Agent Policy Fabric (APF) for individual VM, Container, and Kata workspaces.
+See the https://github.com/validatedpatterns-sandbox/secure-agent-workspace/blob/main/docs/apf.md[APF installation guide].
 A gateway that uses the shared interceptor takes every provider profile from it.
 
 The architecture separates policy data from the interceptor application.

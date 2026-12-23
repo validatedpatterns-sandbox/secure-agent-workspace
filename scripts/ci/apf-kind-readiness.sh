@@ -34,6 +34,7 @@ collect_failure() {
 }
 trap collect_failure EXIT
 
+bash "$(dirname "${BASH_SOURCE[0]}")/check-portal-apf-policy.sh" "kind-${KIND_CLUSTER}"
 test "$("$cli" --version)" = "openshell $version"
 timeout 20s "${gateway[@]}" gateway info > "$logs/cli-gateway-info.log" 2>&1
 test "$(awk '$1 == "Version:" {print $2}' "$logs/cli-gateway-info.log")" = "$version"

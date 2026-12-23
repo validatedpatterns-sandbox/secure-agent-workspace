@@ -18,7 +18,7 @@ PATTERN = {
     "metadata": {"name": "test", "namespace": "patterns-operator", "uid": "fixture", "resourceVersion": "13"},
     "spec": {"gitSpec": {"targetRevision": "main"}, "extraParameters": PARAMETERS},
 }
-pytestmark = [pytest.mark.ci_external, pytest.mark.skipif(not ANSIBLE, reason="ansible-playbook unavailable")]
+pytestmark = pytest.mark.skipif(not ANSIBLE, reason="ansible-playbook unavailable")
 
 
 @pytest.fixture

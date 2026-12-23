@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Prepare the upstream weekly SAW installer release PR."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+try:
+    from .release_images import (ReleaseRecord, Resolver, apply_consumers,
+                            regenerate_catalog, render_checks)
+except ImportError:  # Direct script execution
+    from release_images import (ReleaseRecord, Resolver, apply_consumers,
+                            regenerate_catalog, render_checks)
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_BRANCH = "main"
+RELEASE_BRANCH = "release/weekly"
+SHA = re.compile(r"[0-9a-f]{40}")
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+                     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+                     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+
+
+class WeeklyReleaseError(Exception):
+    pass
+
+
+class GitHub:
+    def __init__(self, repository: str, token: str):
+        self.repository = repository
+        self.token = token
+
+    def request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+        request = urllib.request.Request(
+            f"https://api.github.com/repos/{self.repository}/{path.lstrip('/')}",
+            data=json.dumps(payload).encode() if payload is not None else None,
+            method=method,
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "Content-Type": "application/json",
+                "User-Agent": "saw-weekly-release",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read()
+        return json.loads(body) if body else {}
+
+    def open_pr(self, branch: str) -> dict[str, Any] | None:
+        owner = self.repository.split("/", 1)[0]
+        pulls = self.request("GET", f"pulls?state=open&head={owner}:{branch}&base={DEFAULT_BRANCH}")
+        return pulls[0] if pulls else None
+
+    def recent_pr(self, branch: str) -> dict[str, Any] | None:
+        owner = self.repository.split("/", 1)[0]
+        pulls = self.request(
+            "GET",
+            f"pulls?state=all&head={owner}:{branch}&base={DEFAULT_BRANCH}"
+            "&sort=updated&direction=desc&per_page=1")
+        return pulls[0] if pulls else None
+
+    def ref_object(self, tag: str) -> str | None:
+        try:
+            ref = self.request("GET", f"git/ref/tags/{urllib.parse.quote(tag, safe='')}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise
+        return ref.get("object", {}).get("sha")
+
+    def update_pr(self, number: int, title: str, body: str) -> None:
+        self.request("PATCH", f"pulls/{number}", {"title": title, "body": body})
+
+
+def update_chart_version(path: Path, version: str) -> None:
+    if not VERSION.fullmatch(version):
+        raise WeeklyReleaseError(f"invalid installer version: {version}")
+    chart = yaml.safe_load(path.read_text())
+    chart["version"] = version
+    path.write_text(yaml.safe_dump(chart, sort_keys=False), encoding="utf-8")
+
+
+def write_release_inventory(path: Path, version: str, base_sha: str,
+                            records: list[ReleaseRecord]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "schemaVersion": 1,
+        "installerVersion": version,
+        "baseGitSha": base_sha,
+        "images": [
+            {"name": item.name, "repository": item.repository, "digest": item.digest}
+            for item in records
+        ],
+    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def old_digests(path: Path) -> dict[str, str]:
+    try:
+        candidate = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return {item["name"]: item["digest"] for item in candidate.get("images", [])
+            if isinstance(item, dict)}
+
+
+def pr_body(version: str, base_sha: str, candidate_sha: str,
+            records: list[ReleaseRecord], previous: dict[str, str],
+            repository: str) -> str:
+    lines = [
+        "## Weekly SAW installer release",
+        "",
+        f"- Installer version: `{version}`",
+        f"- Candidate base SHA: `{base_sha}`",
+        f"- Candidate PR head SHA: `{candidate_sha}`",
+        "",
+        "### Image digests",
+        "",
+        "| Image | Old digest | New digest | Publishing attempt |",
+        "| --- | --- | --- | --- |",
+    ]
+    for item in records:
+        old = previous.get(item.name, "not pinned")
+        attempt = (f"https://github.com/{repository}/actions/runs/"
+                   f"{item.workflow_run}/attempts/{item.workflow_attempt}")
+        lines.append(f"| `{item.name}` | `{old}` → `{item.digest}` | [run]({attempt}) |")
+    lines.extend([
+        "",
+        "Package CI uploads the candidate archive and metadata from this exact PR head.",
+        "Release E2E gates publication; it does not gate merging this PR.",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def validate_version_reservation(
+    version: str,
+    open_pull: dict[str, Any] | None,
+    recent_pull: dict[str, Any] | None,
+    tag_sha: str | None,
+) -> None:
+    tag = "v" + version
+    actual = open_pull.get("title", "").rsplit(" ", 1)[-1] if open_pull else ""
+    if open_pull and tag != actual:
+        raise WeeklyReleaseError(
+            f"open release PR already uses {actual or 'unknown'}; rerun with that version")
+    if (recent_pull and (recent_pull.get("merged") or recent_pull.get("merged_at"))
+            and tag == recent_pull.get("title", "").rsplit(" ", 1)[-1]):
+        if tag_sha is None:
+            raise WeeklyReleaseError(
+                f"merged {tag} candidate is awaiting publication; do not prepare a new candidate")
+    if tag_sha is not None:
+        raise WeeklyReleaseError(f"{tag} is already published; choose a new version")
+
+
+def run(root: Path, command: list[str]) -> str:
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    if result.returncode:
+        raise WeeklyReleaseError(f"command failed: {' '.join(command)}\n{result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def open_candidate_sha(pull: dict[str, Any] | None) -> str | None:
+    if pull is None:
+        return None
+    sha = (pull.get("head") or {}).get("sha")
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        raise WeeklyReleaseError("open release PR has no valid head SHA")
+    return sha
+
+
+def prepare(
+    root: Path,
+    version: str,
+    base_ref: str,
+    repository: str,
+    token: str,
+    dry_run: bool = False,
+) -> int:
+    if not VERSION.fullmatch(version):
+        raise WeeklyReleaseError(f"invalid installer version: {version}")
+    github = GitHub(repository, token)
+    open_pull = github.open_pr(RELEASE_BRANCH)
+    recent_pull = github.recent_pr(RELEASE_BRANCH)
+    tag_sha = github.ref_object("v" + version)
+    validate_version_reservation(version, open_pull, recent_pull, tag_sha)
+    open_sha = open_candidate_sha(open_pull)
+
+    if run(root, ["git", "status", "--porcelain"]):
+        raise WeeklyReleaseError("working directory must be clean before preparing a release PR")
+    base_sha = run(root, ["git", "rev-parse", "--verify", "--end-of-options", f"{base_ref}^{{commit}}"])
+    if not SHA.fullmatch(base_sha):
+        raise WeeklyReleaseError(f"cannot resolve base ref {base_ref}")
+    if open_sha:
+        known = subprocess.run(["git", "cat-file", "-e", f"{open_sha}^{{commit}}"],
+                               cwd=root, capture_output=True)
+        if known.returncode:
+            run(root, ["git", "fetch", "--no-tags", "origin", open_sha])
+
+    inventory_path = root / "charts/saw-installer/release-inventory.json"
+    previous = old_digests(inventory_path)
+    resolver = Resolver(root, repository=repository, token=token)
+    records = resolver.resolve(base_sha)
+    run(root, ["git", "checkout", "--detach", base_sha])
+    for spec, record in zip(resolver.images, records, strict=True):
+        apply_consumers(root, spec, record)
+    regenerate_catalog(root)
+    render_checks(root, records)
+    update_chart_version(root / "charts/saw-installer/Chart.yaml", version)
+    write_release_inventory(inventory_path, version, base_sha, records)
+
+    run(root, ["git", "add", "-A"])
+    candidate_tree = run(root, ["git", "write-tree"])
+    if open_sha and candidate_tree == run(root, ["git", "rev-parse", f"{open_sha}^{{tree}}"]):
+        run(root, ["git", "checkout", "--detach", open_sha])
+        print(f"Release PR #{open_pull['number']} already has the prepared candidate {open_sha}")
+        return 0
+    if candidate_tree == run(root, ["git", "rev-parse", f"{base_sha}^{{tree}}"]):
+        print("No releasable changes")
+        return 0
+    run(root, ["git", "commit", "-m", f"chore(release): prepare SAW installer v{version}"])
+    if dry_run:
+        return 0
+
+    release_ref = f"refs/heads/{RELEASE_BRANCH}"
+    existing = run(root, ["git", "ls-remote", "--heads", "origin", release_ref]).split()
+    remote_sha = existing[0] if existing else ""
+    if open_sha and open_sha != remote_sha:
+        raise WeeklyReleaseError("release branch moved during preparation; retry with the new head")
+    run(root, ["git", "push", f"--force-with-lease={release_ref}:{remote_sha}",
+               "origin", f"HEAD:{release_ref}"])
+
+    candidate_sha = run(root, ["git", "rev-parse", "HEAD"])
+    if not SHA.fullmatch(candidate_sha):
+        raise WeeklyReleaseError("cannot determine the prepared PR head SHA")
+    title = f"chore(release): SAW installer v{version}"
+    body = pr_body(version, base_sha, candidate_sha, records, previous, repository)
+    pull = github.open_pr(RELEASE_BRANCH)
+    if pull is None:
+        github.request("POST", "pulls", {
+            "title": title, "body": body, "head": RELEASE_BRANCH,
+            "base": DEFAULT_BRANCH,
+        })
+    else:
+        github.update_pr(pull["number"], title, body)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--base-ref", default=DEFAULT_BRANCH)
+    parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    token = os.environ.get("GH_TOKEN", "")
+    try:
+        if not args.repository or not token:
+            raise WeeklyReleaseError("GITHUB_REPOSITORY and GH_TOKEN are required")
+        return prepare(args.root, args.version, args.base_ref, args.repository,
+                       token, args.dry_run)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

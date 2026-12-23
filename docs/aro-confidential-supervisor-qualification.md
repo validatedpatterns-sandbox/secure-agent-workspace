@@ -964,6 +964,28 @@ remote placement and private Trustee connectivity are proven.
   Azure. The private KBS remained Route-free, Ready, and default-deny. No
   provider credential was staged or released.
 
+### Remaining pause envelope — December 23, 2026
+
+- One follow-up credential-free probe compared the full ordered mount objects
+  (including `type_`, sources and options), the branch storage predicate and
+  the exact core RPC envelope. All three matched on the signed guest. The
+  request used the read-only pause root and pre-policy `/usr/bin/pod` process,
+  with no OCI hooks. The diagnostic still denied creation. It did not qualify
+  the remaining OCI fields, start a container or request a KBS resource.
+- The CRI-O pause request includes runtime-generated annotations such as the
+  pod UID and container creation time. The policy now binds the generated
+  OpenShell UUID in `CreateSandboxRequest` to the later supervisor identity;
+  this removes a fixed hostname dependency without allowing other sandbox
+  or process fields to drift. Full OCI handling across replacement and the
+  measured supervisor launch still require live validation.
+- The probe passed ten cases in both local evaluators. Policy SHA-256:
+  `31a38d0fe20f96db6d9f464337b87a97fdc117a75986a09ef463f994c59e951c`;
+  initdata SHA-256:
+  `5bf245066452d8448c35dfe03333a8f0d980f5e6e0dd7da8f9edba14783c67ce`.
+  Do not publish these as references. The guard and deny-by-default private
+  KBS were restored or verified, and no owned Kubernetes or Azure resources
+  from the probe remained.
+
 ## Fresh-cluster evidence required
 
 - Exact ARO/OpenShift, OSC, Trustee, CAA and guest versions; actual placement,

@@ -20,6 +20,8 @@ BOUND_DESTINATIONS = {
     "/var/run/secrets/openshell", "/var/run/secrets/openshell-tls",
 }
 BOOTSTRAP_PREFIX = "SAW_CONFIDENTIAL_BOOTSTRAP_JSON="
+LAUNCH_ID_PREFIX = "OPENSHELL_SANDBOX_ID="
+LAUNCH_UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\Z")
 PINNED_IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}\Z")
 REQUIRED_PROJECTION_FILES = {
     "supervisor": {"auth.json", "runtime-descriptor.json"},
@@ -149,6 +151,11 @@ def validate_profile(profile):
             or sandbox.get("guest_hook_path") != "" or sandbox.get("kernel_modules") != []
             or sandbox.get("sandbox_pidns") is not False):
         raise ValueError("expected the exact sandbox request with explicit DNS and no hooks or kernel modules")
+    if profile.get("launch_identity") == "openshell-sandbox-v4":
+        launch_ids = [entry.removeprefix(LAUNCH_ID_PREFIX) for entry in env if entry.startswith(LAUNCH_ID_PREFIX)]
+        if (len(launch_ids) != 1 or not LAUNCH_UUID.fullmatch(launch_ids[0])
+                or sandbox["hostname"] != f"os-supervisor-{launch_ids[0]}"):
+            raise ValueError("expected the same sample OpenShell launch UUID in the sandbox and supervisor")
     validate_container_template(profile["pause_request"], supervisor=False)
     validate_pause_files(profile["pause_files"], profile["pause_request"]["OCI"]["Mounts"])
     validate_container_template(profile["supervisor_request"], supervisor=True)

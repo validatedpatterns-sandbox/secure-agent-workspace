@@ -144,22 +144,25 @@ test_dynamic_launch_id_must_link_one_uuid_to_the_supervisor_pod_and_environment 
         "io.kubernetes.pod.name": sprintf("os-supervisor-%s", [runtime_uuid]),
     })
     runtime := launch_with_oci({"Annotations": annotations, "Process": runtime_process})
-    aro_supervisor_launch_ops(runtime, approved, launch_ready_state)
-    not aro_supervisor_launch_ops(runtime, object.union(approved, {"launch_identity": "exact-pod"}), launch_ready_state)
-    not aro_supervisor_launch_ops(runtime, object.union(approved, {"launch_identity": "unknown"}), launch_ready_state)
-    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": annotations, "Process": template}), approved, launch_ready_state)
-    not aro_supervisor_launch_ops(launch_with_oci({"Process": runtime_process}), approved, launch_ready_state)
+    runtime_state := object.union(launch_ready_state, {"aro_openshell_launch_id": runtime_uuid})
+    aro_supervisor_launch_ops(runtime, approved, runtime_state)
+    not aro_supervisor_launch_ops(runtime, approved, launch_ready_state)
+    not aro_supervisor_launch_ops(runtime, approved, object.union(runtime_state, {"aro_openshell_launch_id": template_uuid}))
+    not aro_supervisor_launch_ops(runtime, object.union(approved, {"launch_identity": "exact-pod"}), runtime_state)
+    not aro_supervisor_launch_ops(runtime, object.union(approved, {"launch_identity": "unknown"}), runtime_state)
+    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": annotations, "Process": template}), approved, runtime_state)
+    not aro_supervisor_launch_ops(launch_with_oci({"Process": runtime_process}), approved, runtime_state)
 
     mismatch := object.union(annotations, {"io.kubernetes.pod.name": sprintf("os-supervisor-%s", [template_uuid])})
-    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": mismatch, "Process": runtime_process}), approved, launch_ready_state)
+    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": mismatch, "Process": runtime_process}), approved, runtime_state)
     changed_env := array.concat(["HOME=/other"], array.slice(runtime_env, 1, count(runtime_env)))
     changed_process := object.union(runtime_process, {"Env": changed_env})
-    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": annotations, "Process": changed_process}), approved, launch_ready_state)
+    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": annotations, "Process": changed_process}), approved, runtime_state)
     invalid_uuid := "12345678-9abc-1def-8abc-123456789abc"
     invalid_annotations := object.union(annotations, {
         "openshell.ai/sandbox-id": invalid_uuid,
         "io.kubernetes.pod.name": sprintf("os-supervisor-%s", [invalid_uuid]),
     })
     invalid_process := object.union(launch_process, {"Env": array.concat(launch_process.Env, [sprintf("OPENSHELL_SANDBOX_ID=%s", [invalid_uuid])])})
-    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": invalid_annotations, "Process": invalid_process}), approved, launch_ready_state)
+    not aro_supervisor_launch_ops(launch_with_oci({"Annotations": invalid_annotations, "Process": invalid_process}), approved, runtime_state)
 }

@@ -32,8 +32,22 @@ CreateSandboxRequest := aro_rpc_allow(ops) if {
     input.guest_hook_path == ""
     input.kernel_modules == []
     input.sandbox_pidns == false
-    object.remove(input, {"sandbox_id", "storages"}) == aro_rpc_profile_value.sandbox_request
-    ops := aro_sandbox_storage_ops(input, aro_rpc_profile_value.storage, aro_rpc_state)
+    object.remove(input, {"sandbox_id", "storages", "hostname"}) == object.remove(aro_rpc_profile_value.sandbox_request, {"hostname"})
+    storage_ops := aro_sandbox_storage_ops(input, aro_rpc_profile_value.storage, aro_rpc_state)
+    identity_ops := aro_rpc_sandbox_identity_ops(input, aro_rpc_profile_value)
+    ops := array.concat(storage_ops, identity_ops)
+}
+
+aro_rpc_sandbox_identity_ops(request, profile) := [] if {
+    object.get(profile, "launch_identity", "exact-pod") == "exact-pod"
+    request.hostname == profile.sandbox_request.hostname
+}
+
+aro_rpc_sandbox_identity_ops(request, profile) := [aro_rpc_op("aro_openshell_launch_id", launch_id)] if {
+    profile.launch_identity == "openshell-sandbox-v4"
+    startswith(request.hostname, aro_launch_pod_prefix)
+    launch_id := trim_prefix(request.hostname, aro_launch_pod_prefix)
+    regex.match(aro_launch_uuid_pattern, launch_id)
 }
 
 CreateContainerRequest := aro_rpc_allow([aro_rpc_op("aro_pause_bound", true)]) if {

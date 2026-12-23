@@ -429,9 +429,12 @@ with the same name must not inherit the old UID's approval.
    to agree with the supervisor's OCI mounts. The
    [launch predicates](../tools/confidential/policy-assets/aro-launch.rego)
    compose those checks with the pinned process and measured bootstrap. For
-   the explicitly selected gateway UUID profile, only `OPENSHELL_SANDBOX_ID`
-   varies, and it must agree with the supervisor Pod name and sandbox
-   annotation. The [RPC layer](../tools/confidential/policy-assets/aro-rpc.rego)
+   the explicitly selected gateway UUID profile, the profile's sample UUID
+   must agree in the sandbox hostname and `OPENSHELL_SANDBOX_ID`. Kata binds
+   the actual UUID from the new sandbox hostname; the later supervisor Pod
+   name, sandbox annotation and `OPENSHELL_SANDBOX_ID` must all agree with that
+   binding. No other process field varies. The
+   [RPC layer](../tools/confidential/policy-assets/aro-rpc.rego)
    keeps those verified inputs separate from the exact remaining sandbox,
    pause, OCI and network request fields. Use only reviewed values from the
    selected environment. The selected worker calls `GetGuestDetails` after

@@ -65,6 +65,26 @@ def test_compile_assembles_all_verified_modules_with_unchanged_profile():
     assert policy == ARO.compile_policy(dict(reversed(list(profile.items()))))
 
 
+@pytest.mark.parametrize("mutation", [None, "hostname", "duplicate-id", "wrong-version"])
+def test_assembler_requires_one_consistent_sample_openshell_launch_id(mutation):
+    profile = fixture_profile()
+    launch_id = "01234567-89ab-4cde-8fab-0123456789ab"
+    if mutation == "wrong-version":
+        launch_id = launch_id.replace("4cde", "1cde")
+    profile["launch_identity"] = "openshell-sandbox-v4"
+    profile["sandbox_request"]["hostname"] = f"os-supervisor-{launch_id}"
+    profile["process"]["Env"].append(f"OPENSHELL_SANDBOX_ID={launch_id}")
+    if mutation == "hostname":
+        profile["sandbox_request"]["hostname"] = "os-supervisor-12345678-9abc-4def-8abc-123456789abc"
+    elif mutation == "duplicate-id":
+        profile["process"]["Env"].append(f"OPENSHELL_SANDBOX_ID={launch_id}")
+    if mutation is None:
+        assert json.loads(ARO.compile_policy(profile).split("\n\naro_rpc_profile := ", 1)[1]) == profile
+    else:
+        with pytest.raises(ValueError, match="same sample OpenShell launch UUID"):
+            ARO.compile_policy(profile)
+
+
 @pytest.mark.parametrize("mutation", [None, "no-size", "no-mount", "secret", "duplicate", "raw-path", "invalid-size", "cri-mount-type"])
 def test_assembler_only_accepts_reviewed_bound_pause_files(mutation):
     profile = fixture_profile()

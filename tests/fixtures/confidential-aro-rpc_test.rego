@@ -235,3 +235,19 @@ test_aro_rpc_network_requests_require_reviewed_payload_and_bound_pause if {
     rpc_check("UpdateInterfaceRequest", {"interface": {}}, rpc_pause_bound) == false
     rpc_check("AddARPNeighborsRequest", {"neighbors": {}}, rpc_pause_bound) == false
 }
+
+test_aro_rpc_binds_one_replacement_hostname_to_guest_state if {
+    sample := object.union(rpc_sandbox_config, {"hostname": "os-supervisor-01234567-89ab-4cde-8fab-0123456789ab"})
+    approved := object.union(rpc_test_profile, {"launch_identity": "openshell-sandbox-v4", "sandbox_request": sample})
+    launch_id := "12345678-9abc-4def-8abc-123456789abc"
+    request := object.union(rpc_sandbox, {"hostname": sprintf("os-supervisor-%s", [launch_id])})
+    decision := CreateSandboxRequest with input as request with data.pstate as {} with data.agent_policy.aro_rpc_profile as approved
+    decision == {"allowed": true, "ops": [aro_rpc_op("aro_sandbox_id", sandbox_id), aro_rpc_op("aro_openshell_launch_id", launch_id)]}
+    rpc_check("CreateSandboxRequest", request, {}) == false
+    wrong_prefix := object.union(request, {"hostname": sprintf("arbitrary-%s", [launch_id])})
+    wrong_dns := object.union(request, {"dns": ["nameserver 192.0.2.1"]})
+    every invalid in [wrong_prefix, wrong_dns, rpc_sandbox] {
+        denied := CreateSandboxRequest with input as invalid with data.pstate as {} with data.agent_policy.aro_rpc_profile as approved
+        denied == false
+    }
+}

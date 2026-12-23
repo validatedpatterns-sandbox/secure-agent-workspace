@@ -1,4 +1,4 @@
-{{- /* Two pipelines, one task (portal.py <action> <arg> [timeout]). The
+{{- /* Workspace pipelines share one task (portal.py <action> <arg> [timeout]). The
 first task of each verifies the request and hands the user to the others as
 the result `user`; each later task is one stage the workspace goes through,
 so RHDH's Tekton tab draws a workspace's create and delete as a pipeline. */ -}}
@@ -153,7 +153,12 @@ spec:
     (dict "name" "unregister" "action" "delete" "timeout" "5m0s")
     (dict "name" "argo-cd-removes" "action" "wait-gone" "seconds" $removal.waitSeconds "timeout" (include "openshell-rhdh.minutesDuration" $removal.taskMinutes))
     (dict "name" "finish" "action" "finish-delete" "timeout" "5m0s")) }}
-{{- range $action := list "create" "delete" }}
+{{- $actions := list "create" "delete" }}
+{{- if include "openshell-rhdh.confidentialWorkspaces" . }}
+{{- $_ := set $stages "reserve-confidential" (list (dict "name" "register" "action" "reserve-confidential" "timeout" "5m0s")) }}
+{{- $actions = append $actions "reserve-confidential" }}
+{{- end }}
+{{- range $action := $actions }}
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline

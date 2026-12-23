@@ -11,8 +11,8 @@
 {{- end -}}
 {{- $compiler := required "reconciler.compiler is required" $input.compiler -}}
 {{- $mode := required "reconciler.compiler.mode is required" $compiler.mode -}}
-{{- if or (not (has $mode (list "container" "kata"))) (hasKey $compiler "confidential") -}}
-{{- fail "the certified reconciler supports ordinary Container and Kata" -}}
+{{- if not (has $mode (list "container" "kata")) -}}
+{{- fail "the reconciler requires Container or Kata" -}}
 {{- end -}}
 {{- if and (eq $mode "kata") (not (regexMatch "^[a-f0-9]{64}$" (default "" $compiler.workloadRuntimeClassDigest))) -}}
 {{- fail "Kata requires the site-approved RuntimeClass descriptor digest" -}}
@@ -23,6 +23,16 @@
 {{- fail "reconciler.ownerIssuer must be an HTTPS issuer" -}}
 {{- end -}}
 {{- $config := dict "namespace" $ns "gateway" $gateway "ownerIssuer" $issuer "approvedProfiles" $profiles "compiler" $compiler "allowedImages" ($input.allowedImages | default dict) "relaySlots" ($input.relaySlots | default list) "modelInputKeys" ($input.modelInputKeys | default list) -}}
+{{- if hasKey $compiler "confidential" -}}
+{{- $approval := required "confidential compiler requires a workspace enrollment" $input.confidentialEnrollment -}}
+{{- if or (ne $mode "kata") (ne ($profiles | toJson) "[\"custom-inference\"]")
+      (not $compiler.confidential.installationID) (ne $compiler.confidential.hardware "azure-peerpods")
+      (ne $compiler.confidential.ownerIssuer $issuer) (not $approval.namespaceUID) (not $approval.ownerSubject)
+      (ne (len ($approval.launches | default dict)) 1) -}}
+{{- fail "invalid confidential reconciler approval" -}}
+{{- end -}}
+{{- $_ := set $config "confidentialEnrollment" $approval -}}
+{{- end -}}
 {{- $modelClaims := include "saw-container-workspace.reconcilerModelClaims" . | fromJsonArray -}}
 {{- $storageWave := ternary "2" "0" (not (empty $modelClaims)) -}}
 apiVersion: v1

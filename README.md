@@ -275,6 +275,10 @@ Kata workspaces are container workspaces where the agent and its supervisor
 each run in their own Kata VM. They need workers with KVM (bare metal or nested
 virtualization).
 
+On managed ARO, check the worker KVM device and the supported runtime placements
+before running `make kata-enable`. See the [ARO placement preflight and lab
+canary](docs/aro-confidential-supervisor.md#lab-only-placement-canary).
+
 1. Turn on Kata once per cluster. Each worker reboots once:
 
    ```bash

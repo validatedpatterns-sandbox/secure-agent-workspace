@@ -171,6 +171,12 @@ spec:
         oldObject.metadata.?annotations == object.metadata.?annotations)))
       message: Workspace Pod images, containers, volumes and ownership are immutable.
 {{- if .Values.confidentialSupervisors }}
+{{- if .Values.confidentialNamespaceUID }}
+    - expression: >-
+        !variables.runtimePod || (namespaceObject != null &&
+          dyn(namespaceObject.metadata).?uid.orValue('') == {{ .Values.confidentialNamespaceUID | toJson }})
+      message: The confidential approval belongs to a different namespace incarnation.
+{{- end }}
     - expression: >-
         variables.role != 'supervisor' || (false
 {{- range $slot, $approval := .Values.confidentialSupervisors }}
@@ -183,6 +189,43 @@ spec:
 {{- end }}
         )
       message: Confidential supervisors require the exact measured launch contract.
+{{- if eq .Values.supervisorRuntimeClassName "kata-remote" }}
+    - expression: >-
+        variables.role != 'supervisor' || (has(object.spec.enableServiceLinks) && !object.spec.enableServiceLinks)
+      message: ARO confidential supervisors must disable service-derived environment variables.
+    - expression: >-
+        variables.role != 'supervisor' || (has(object.spec.securityContext) &&
+        has(object.spec.securityContext.supplementalGroupsPolicy) && object.spec.securityContext.supplementalGroupsPolicy == 'Strict' &&
+        (!has(object.spec.securityContext.supplementalGroups) || object.spec.securityContext.supplementalGroups.size() == 0))
+      message: ARO confidential supervisors must use strict supplemental group handling without explicit supplemental groups.
+    - expression: >-
+        variables.role != 'supervisor' || (has(object.spec.volumes) && object.spec.volumes.size() == 5 &&
+        object.spec.volumes.exists(v, v.name == 'bootstrap' && has(v.secret) && v.secret.defaultMode == 288 &&
+          !v.secret.?optional.orValue(false) && !has(v.secret.items)) &&
+        object.spec.volumes.exists(v, v.name == 'sa-token' && has(v.projected) && v.projected.defaultMode == 288 &&
+          v.projected.sources.size() == 1 && has(v.projected.sources[0].serviceAccountToken) &&
+          v.projected.sources[0].serviceAccountToken.expirationSeconds == 3600) &&
+        object.spec.volumes.exists(v, v.name == 'client-tls' && has(v.secret) && v.secret.defaultMode == 288 &&
+          !v.secret.?optional.orValue(false) && has(v.secret.items) && v.secret.items.size() == 1 &&
+          !has(v.secret.items[0].mode)) &&
+        ['run', 'logs'].all(name, object.spec.volumes.exists(v, v.name == name && has(v.emptyDir) &&
+          v.emptyDir.?medium.orValue('') == '' && !has(v.emptyDir.sizeLimit))))
+      message: ARO confidential supervisors require the pinned infrastructure volumes and two default emptyDirs.
+    - expression: >-
+        variables.role != 'supervisor' || (has(object.spec.containers[0].volumeMounts) &&
+        object.spec.containers[0].volumeMounts.size() == 5 &&
+        object.spec.containers[0].volumeMounts.all(m,
+          !has(m.subPath) && !has(m.subPathExpr) && !has(m.mountPropagation) && !has(m.recursiveReadOnly)) &&
+        [{'name': 'bootstrap', 'path': '/.openshell/supervisor'},
+         {'name': 'sa-token', 'path': '/var/run/secrets/openshell'},
+         {'name': 'client-tls', 'path': '/var/run/secrets/openshell-tls'}].all(mount,
+          object.spec.containers[0].volumeMounts.exists(m, m.name == mount.name && m.mountPath == mount.path &&
+            m.?readOnly.orValue(false))) &&
+        [{'name': 'run', 'path': '/run/openshell'}, {'name': 'logs', 'path': '/var/log'}].all(mount,
+          object.spec.containers[0].volumeMounts.exists(m, m.name == mount.name && m.mountPath == mount.path &&
+            !m.?readOnly.orValue(false))))
+      message: ARO confidential supervisor mount destinations and access modes must match the measured layout.
+{{- end }}
 {{- end }}
     - expression: >-
         !variables.runtimePod || (variables.sandboxOwner && variables.pair.matches('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') &&

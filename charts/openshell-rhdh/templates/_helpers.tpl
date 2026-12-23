@@ -218,9 +218,21 @@ dependency and its credential fields shared by all deployment branches. */ -}}
 {{- end -}}
 {{- define "openshell-rhdh.directWorkspaces" -}}
 {{- if and (dig "profiles" dict (.Values.openshellWorkspace | default dict))
-           (not (dig "confidential" "enabled" false .Values.global))
            (or (has "container" .Values.portal.deploymentModes) (has "kata" .Values.portal.deploymentModes)) -}}
 true
+{{- end -}}
+{{- end -}}
+
+{{- define "openshell-rhdh.confidentialWorkspaces" -}}
+{{- $site := .Values.openshellWorkspace | default dict -}}
+{{- if and (include "openshell-rhdh.directWorkspaces" .) (has "kata" .Values.portal.deploymentModes)
+      (dig "confidential" "enabled" false .Values.global) (eq (dig "confidential" "hardware" "" .Values.global) "azure-peerpods")
+      (kindIs "map" $site.confidential) -}}
+{{- $enabled := false -}}
+{{- range $site.confidential.registrations -}}
+{{- if eq .intake "portal" -}}{{- $enabled = true -}}{{- end -}}
+{{- end -}}
+{{- if $enabled -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
 

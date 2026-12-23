@@ -1,13 +1,16 @@
 import base64
 import copy
+import gzip
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 import yaml
 
-from saw_kubernetes.adapters import ApiError
+from saw_kubernetes.adapters import ApiError, InputError
 from saw_kubernetes.compiler import OWNER
+from saw_kubernetes.confidential import credential_bindings, placement_digest
 from saw_kubernetes.reconcile import MountedController, MountedGateway, fail, relay_configmap
 from .test_runtime import FakeGateway, flat_profile, mutate, sandbox, source
 
@@ -74,6 +77,80 @@ def mounted(source, tmp_path):
     controller = MountedController(config, api, tmp_path / "state", mount,
                                    gateway_factory=lambda *_: gateway, verify_boundary=lambda _: None)
     return controller, api, gateway
+
+
+@pytest.mark.parametrize("changed", [None, "namespace", "subject", "registry", "runtime", "initdata", "endpoint",
+                                     "policy-only", "wrong-kbs", "untrusted-transport", "inline-credentials", "invalid-ca"])
+def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, changed):
+    controller, api, _ = mounted
+    namespace = api.objects[api.base]["metadata"]
+    registry_uid = "d334ca46-aa4f-437e-94af-354d402aab22"
+    namespace["labels"]["saw.redhat.com/workspace-confidential"] = "true"
+    namespace["annotations"] = {"saw.redhat.com/workspace-registry-uid": registry_uid}
+    registry_path = "/api/v1/namespaces/saw-portal/configmaps/saw-ws-alice"
+    api.objects[registry_path] = resource("saw-ws-alice", registry_uid, data={"user.json": json.dumps({
+        "name": "alice", "workspaceSource": "portal", "confidential": True, "profiles": ["custom-inference"],
+        "ownerIssuer": ISSUER, "ownerSubject": SUBJECT,
+    })})
+    runtime_path = "/apis/node.k8s.io/v1/runtimeclasses/kata-remote"
+    runtime = resource("kata-remote", "runtime-uid", handler="kata-remote", scheduling={"nodeSelector": {"aro": "true"}})
+    api.objects[runtime_path] = runtime
+    installation = "2d4ca1e1-8778-4317-8eb8-981ab93ab954"
+    registration = "abcdef0123456789"
+    identifier = json.dumps([installation, ISSUER, SUBJECT, registration, "supervisor", "inference"], separators=(",", ":"))
+    resource_path = "default/saw-cc-" + hashlib.sha256(identifier.encode()).hexdigest()[:56] + "/value"
+    initdata = {"policy.rego": "fixture"}
+    if changed != "policy-only":
+        origin = "https://kbs.example.test" if changed != "untrusted-transport" else "http://kbs.example.test"
+        cdh_origin = origin if changed != "wrong-kbs" else "https://other.example.test"
+        ca = Path(__file__).with_name("kbs-test-ca.pem").read_text()
+        if changed == "invalid-ca":
+            ca = "-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----\n"
+        credentials = '["test-value"]' if changed == "inline-credentials" else "[]"
+        initdata["aa.toml"] = (f'[token_configs.coco_as]\nurl = "{origin}"\n'
+                              f'[token_configs.kbs]\nurl = "{origin}"\ncert = {json.dumps(ca)}\n')
+        initdata["cdh.toml"] = (f'socket = "unix:///run/confidential-containers/cdh.sock"\ncredentials = {credentials}\n'
+                               f'[kbc]\nname = "cc_kbc"\nurl = "{cdh_origin}"\nkbs_cert = {json.dumps(ca)}\n')
+    raw = ('algorithm="sha256"\nversion="0.1.0"\n[data]\n' + "".join(
+        f'{json.dumps(filename)} = {json.dumps(contents)}\n' for filename, contents in initdata.items())).encode()
+    bootstrap = {"schemaVersion": 2, "nativeCredentials": {"schemaVersion": 2, "owner": "alice", "registration": registration,
+                 "bindings": {"CUSTOM_INFERENCE_API_KEY": {"key": "api_key", "resource": resource_path, "valueFormat": "raw",
+                    "endpoints": [{"host": "models.example.test", "port": 443, "path": ""}]}}}}
+    slot = "default/openclaw"
+    launch = {"image": "quay.io/example/supervisor@sha256:" + "a" * 64,
+              "bootstrap_json": json.dumps(bootstrap), "init_data": base64.b64encode(gzip.compress(raw)).decode()}
+    approval = {"namespaceUID": UID, "ownerSubject": SUBJECT, "registry": {"namespace": "saw-portal", "uid": registry_uid},
+                "launches": {slot: launch}, "trusteeNamespace": "trustee-operator-system"}
+    config = {"mode": "kata", "ownerID": UID, "ownerSubject": SUBJECT, "bindings": {slot: {}},
+              "customInferenceURL": "https://models.example.test/v1", "confidential": {
+                  "hardware": "azure-peerpods", "installationID": installation, "ownerIssuer": ISSUER,
+                  "runtimeClass": {"name": "kata-remote", "uid": "runtime-uid", "sha256": placement_digest(runtime)},
+                  "registrationID": registration, "initdataSHA256": hashlib.sha256(raw).hexdigest(),
+                  "bindings": [{"secret": "inference", "key": "api_key", "type": "custom-inference",
+                                "uri": "kbs:///" + resource_path}]}}
+    controller.config["confidentialEnrollment"] = approval
+    assert credential_bindings(config)[("inference", "api_key", "custom-inference")]["uri"] == "kbs:///" + resource_path
+    identity = {"namespace": UID, "subject": SUBJECT, "issuer": ISSUER}
+    if changed == "namespace":
+        identity["namespace"] = installation
+    elif changed == "subject":
+        identity["subject"] = registry_uid
+    elif changed == "registry":
+        api.objects[registry_path]["metadata"]["uid"] = UID
+    elif changed == "runtime":
+        runtime["scheduling"] = {}
+    elif changed == "initdata":
+        launch["init_data"] = base64.b64encode(gzip.compress(raw + b"\n")).decode()
+    elif changed == "endpoint":
+        config["customInferenceURL"] = "https://other.example.test/v1"
+    observed = {api.base: api.objects[api.base]}
+    if changed:
+        reason = "IdentityConflict" if changed in ("namespace", "subject", "registry") else "ConfidentialApprovalRejected"
+        with pytest.raises(InputError, match=reason):
+            controller._verify_confidential(config, identity, observed)
+    else:
+        controller._verify_confidential(config, identity, observed)
+        assert set(observed) == {api.base, registry_path, runtime_path}
 
 
 def test_real_compiler_and_core_apply_without_enrollment(mounted):

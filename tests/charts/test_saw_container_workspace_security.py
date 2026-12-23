@@ -359,9 +359,12 @@ def test_workspace_keeps_raw_vault_key_and_uses_projected_owner(objects):
         "podSelector": {}, "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": []}
 
 
-@pytest.mark.parametrize("setting", ["confidential", "auditReceipts"])
-def test_unsupported_workspace_modes_fail_closed(companion_command, setting):
+@pytest.mark.parametrize(("setting", "message"), [
+    ("confidential", "confidential workspace and reconciler approval must be enabled together"),
+    ("auditReceipts", "requires local audit"),
+])
+def test_unapproved_workspace_modes_fail_closed(companion_command, setting, message):
     rejected = subprocess.run(companion_command + ["--set", f"workspace.{setting}=true"],
                               capture_output=True, text=True)
     assert rejected.returncode != 0
-    assert "ordinary runtime and local audit" in rejected.stderr
+    assert message in rejected.stderr

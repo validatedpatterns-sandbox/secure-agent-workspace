@@ -10,6 +10,32 @@ metadata:
 data:
   create-workspace.yaml: |
 {{ include "openshell-rhdh.createTemplate" (dict "root" . "path" "files/create-workspace.yaml") | indent 4 }}
+  {{- if include "openshell-rhdh.confidentialWorkspaces" . }}
+  enroll-confidential-workspace.yaml: |
+    {{- $template := .Files.Get "files/create-workspace.yaml" | fromYaml -}}
+    {{- $_ := set $template.metadata "name" "enroll-confidential-saw-workspace" -}}
+    {{- $_ := set $template.metadata "title" "Reserve my approved confidential workspace" -}}
+    {{- $_ := set $template.metadata "description" "Invitation only. Reserves your workspace for site approval. Do not enter a provider key; the site provisions it in Vault." -}}
+    {{- $_ := set $template.spec "parameters" (list (dict "title" "Public model selection" "required" (list "model")
+        "properties" (dict "model" (dict "type" "string" "title" "Approved model" "pattern" "^[A-Za-z0-9._/-]{1,99}$")))) -}}
+    {{- $steps := list -}}
+    {{- range $step := $template.spec.steps -}}
+      {{- if eq $step.id "request" -}}
+        {{- $_ := set $step.input.body "stringData" (dict "action" "reserve-confidential" "token" "${{ secrets.backstageToken }}"
+            "confidential" "true" "profile" "custom-inference" "deploymentMode" "kata" "inference.model" "${{ parameters.model }}") -}}
+      {{- else if eq $step.id "run" -}}
+        {{- $_ := set $step.input.body.spec.pipelineRef "name" "saw-workspace-reserve-confidential" -}}
+        {{- $_ := set $step.input.body.spec.timeouts "pipeline" "5m0s" -}}
+      {{- else if eq $step.id "task-register" -}}
+        {{- $_ := set $step "name" "Verify identity and reserve the registration" -}}
+      {{- end -}}
+      {{- if has $step.id (list "request" "run" "task-register") -}}{{- $steps = append $steps $step -}}{{- end -}}
+    {{- end -}}
+    {{- $_ := set $template.spec "steps" $steps -}}
+    {{- $_ := unset $template.spec "output" -}}
+    {{- include "openshell-rhdh.workspaceVersionStep" (dict "root" . "template" $template) -}}
+{{- $template | toYaml | replace "__PROVISIONER_SA__" .Values.portal.provisionerServiceAccount | nindent 4 }}
+  {{- end }}
   {{- if or (has "container" (include "openshell-rhdh.deploymentModes" . | fromJsonArray)) (has "kata" (include "openshell-rhdh.deploymentModes" . | fromJsonArray)) }}
   set-workspace-state.yaml: |
 {{- $state := .Files.Get "files/set-workspace-state.yaml" | fromYaml -}}

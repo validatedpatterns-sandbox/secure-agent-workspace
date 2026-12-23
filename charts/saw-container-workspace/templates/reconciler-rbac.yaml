@@ -21,12 +21,14 @@
 {{- end -}}
 {{- end -}}
 {{- $secrets := list -}}
+{{- if not (hasKey $input.compiler "confidential") -}}
 {{- range $binding := $input.compiler.credentialBindings | default list -}}
 {{- $secret := required "credential binding requires a Secret name" $binding.secret -}}
 {{- if or (not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" $secret)) (hasPrefix (printf "%s-" $gateway) $secret) (hasPrefix "ui-" $secret) (hasPrefix "os-" $secret) (hasPrefix "openshell-" $secret) -}}
 {{- fail "credential binding cannot access protected infrastructure Secrets" -}}
 {{- end -}}
 {{- $secrets = append $secrets $secret -}}
+{{- end -}}
 {{- end -}}
 {{- $policies := list $runtime -}}
 {{- if eq $input.compiler.mode "kata" -}}
@@ -61,6 +63,26 @@ metadata:
   namespace: {{ $ns }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
 subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $ns }}}]
+{{- with $input.confidentialEnrollment }}
+{{- with .registry }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-registry
+  namespace: {{ .namespace | quote }}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [saw-ws-{{ trimPrefix "saw-" $ns }}], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-registry
+  namespace: {{ .namespace | quote }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-registry}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: {{ $ns }}}]
+{{- end }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -71,7 +93,7 @@ rules:
   - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: {{ $policies | toJson }}, verbs: [get]}
   - {apiGroups: [policy.networking.k8s.io], resources: [adminnetworkpolicies], resourceNames: [{{ $gateway }}-api, {{ $runtime }}-egress], verbs: [get]}
   {{- if eq $input.compiler.mode "kata" }}
-  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [saw-kata], verbs: [get]}
+  - {apiGroups: [node.k8s.io], resources: [runtimeclasses], resourceNames: [saw-kata{{ if hasKey $input.compiler "confidential" }}, kata-remote{{ end }}], verbs: [get]}
   {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

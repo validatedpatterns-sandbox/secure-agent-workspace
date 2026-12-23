@@ -154,6 +154,10 @@
     "supervisorRuntimeClassName": {
       "type": "string"
     },
+    "confidentialNamespaceUID": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
     "confidentialSupervisors": {
       "type": "object",
       "maxProperties": 32,

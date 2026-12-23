@@ -67,6 +67,12 @@ data:
           target: /opt/app-root/src/saw/create-workspace.yaml
           rules:
             - allow: [Template]
+        {{- if include "openshell-rhdh.confidentialWorkspaces" . }}
+        - type: file
+          target: /opt/app-root/src/saw/enroll-confidential-workspace.yaml
+          rules:
+            - allow: [Template]
+        {{- end }}
         - type: file
           target: /opt/app-root/src/saw/delete-workspace.yaml
           rules:

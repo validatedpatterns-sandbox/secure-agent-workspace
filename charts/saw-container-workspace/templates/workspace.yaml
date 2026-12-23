@@ -2,8 +2,11 @@
 {{- $ns := .Release.Namespace -}}
 {{- $gateway := include "saw-container-workspace.gateway" . -}}
 {{- $owner := trimPrefix "saw-" $ns -}}
-{{- if or $ws.confidential $ws.auditReceipts -}}
-{{- fail "the named workspace backend requires ordinary runtime and local audit" -}}
+{{- if $ws.auditReceipts -}}
+{{- fail "the named workspace backend requires local audit" -}}
+{{- end -}}
+{{- if ne (not (empty $ws.confidential)) (hasKey (.Values.reconciler.compiler | default dict) "confidential") -}}
+{{- fail "confidential workspace and reconciler approval must be enabled together" -}}
 {{- end -}}
 {{- if not (has $ws.mode (list "container" "kata")) -}}{{ fail "workspace.mode must be container or kata" }}{{- end -}}
 {{- if not $ws.slots -}}{{ fail "workspace requires explicit approved slots" }}{{- end -}}
@@ -130,7 +133,7 @@ metadata:
   namespace: {{ $ns }}
   annotations: {argocd.argoproj.io/sync-wave: "-2"}
 automountServiceAccountToken: false
-{{- if $ws.credentialBindings }}
+{{- if and $ws.credentialBindings (not $ws.confidential) }}
 {{- $prefix := required "namespace-bound Vault prefix required" $ws.vaultPrefix -}}
 {{- if not (regexMatch (printf "^[a-zA-Z0-9_-]+/data/([a-zA-Z0-9_-]+/)*%s$" (regexQuoteMeta $ns)) $prefix) -}}
 {{- fail "the Vault prefix must end in the workspace namespace" -}}

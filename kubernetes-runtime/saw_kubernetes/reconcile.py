@@ -739,7 +739,9 @@ class MountedController:
         self.boundary_cache = None
         self.monotonic = time.monotonic
         self.credentials = {}
-        for binding in config["compiler"].get("credentialBindings", []):
+        compiler = config["compiler"]
+        secret_bindings = [] if "confidential" in compiler else compiler.get("credentialBindings", [])
+        for binding in secret_bindings:
             secret = resource_name(binding["secret"])
             if secret.startswith((self.gateway_name + "-", "ui-", "os-", "openshell-")):
                 fail("ProviderRejected")
@@ -754,10 +756,12 @@ class MountedController:
     def _read(self, path):
         obj = self.api.request("GET", path)
         meta = obj.get("metadata", {})
+        scope = re.search(r"/namespaces/([^/]+)/", path)
+        namespace = scope[1] if scope else self.namespace
         # Cluster-scoped objects have no metadata.namespace.
         if (meta.get("deletionTimestamp") or not meta.get("uid") or not meta.get("resourceVersion")
                 or meta.get("name") != path.rsplit("/", 1)[-1]
-                or meta.get("namespace", self.namespace) != self.namespace):
+                or meta.get("namespace", namespace) != namespace):
             fail("IdentityConflict")
         return obj
 
@@ -799,6 +803,14 @@ class MountedController:
                 or not rules or rules[-1] != {"name": "deny-other-egress", "action": "Deny",
                                              "to": [{"networks": ["0.0.0.0/0", "::/0"]}]}):
             fail("BoundaryPending")
+        if "confidential" in self.config["compiler"]:
+            trustee = resource_name(self.config["confidentialEnrollment"]["trusteeNamespace"])
+            expected = {"name": "trustee-kbs", "action": "Pass", "to": [{"pods": {
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": trustee}},
+                "podSelector": {"matchLabels": {"app": "kbs"}},
+            }}], "ports": [{"portNumber": {"protocol": "TCP", "port": 8080}}]}
+            if [rule for rule in rules if rule.get("name") == "trustee-kbs"] != [expected]:
+                fail("BoundaryPending")
         api = rule("policy.networking.k8s.io/v1alpha1", "adminnetworkpolicies", self.gateway_name + "-api")
         api_targets = api.get("subject", {}).get("pods", {})
         if (api_targets.get("namespaceSelector", {}).get("matchLabels") != selector
@@ -850,6 +862,45 @@ class MountedController:
             fail("ProviderRejected")
         return value, obj["metadata"]["resourceVersion"]
 
+    def _verify_confidential(self, config, identity, observations):
+        from .confidential import ConfidentialError, verify_launches, verify_runtime
+
+        approval = self.config["confidentialEnrollment"]
+        confidential = config["confidential"]
+        namespace = observations[self.base]["metadata"]
+        if (approval["namespaceUID"] != identity["namespace"]
+                or approval["ownerSubject"] != identity["subject"]
+                or confidential["ownerIssuer"] != identity["issuer"]
+                or confidential["hardware"] != "azure-peerpods"
+                or not confidential.get("installationID")
+                or confidential["installationID"] == identity["namespace"]
+                or namespace.get("labels", {}).get("saw.redhat.com/workspace-confidential") != "true"):
+            fail("IdentityConflict")
+        registry = approval.get("registry")
+        if registry:
+            owner = self.namespace.removeprefix("saw-")
+            registry_path = f"/api/v1/namespaces/{resource_name(registry['namespace'])}/configmaps/saw-ws-{owner}"
+            entry = self._read(registry_path)
+            metadata = entry["metadata"]
+            public = load_unique_json(entry["data"]["user.json"])
+            source_uid = namespace.get("annotations", {}).get("saw.redhat.com/workspace-registry-uid")
+            if (metadata["uid"] != registry["uid"] or source_uid != registry["uid"]
+                    or metadata.get("labels", {}).get("saw.redhat.com/deleting") == "true"
+                    or public.get("name") != owner or public.get("workspaceSource") != "portal"
+                    or public.get("confidential") is not True or public.get("ownerSubject") != identity["subject"]
+                    or public.get("ownerIssuer") != identity["issuer"] or public.get("profiles") != ["custom-inference"]):
+                fail("IdentityConflict")
+            observations[registry_path] = entry
+        runtime_path = "/apis/node.k8s.io/v1/runtimeclasses/kata-remote"
+        runtime = self._read(runtime_path)
+        try:
+            verify_runtime(confidential["runtimeClass"], runtime, confidential["hardware"])
+            verify_launches(confidential, approval["launches"], config["bindings"], self.namespace.removeprefix("saw-"),
+                            endpoint=config["customInferenceURL"])
+        except ConfidentialError:
+            fail("ConfidentialApprovalRejected")
+        observations[runtime_path] = runtime
+
     def _observe(self, state):
         paths = [self.base, self._cm(OWNER_SOURCE), self._cm(DESIRED)]
         namespace, owner, desired = [self._read(path) for path in paths]
@@ -900,6 +951,14 @@ class MountedController:
         config = copy.deepcopy(self.config["compiler"])
         config.update(ownerID=identity["namespace"], namespaceUID=identity["namespace"],
                       ownerSubject=identity["subject"], namespace=self.namespace)
+        labels = observations.get(self.base, {}).get("metadata", {}).get("labels", {})
+        marked = labels.get("saw.redhat.com/workspace-confidential") == "true"
+        if marked != ("confidential" in config) or marked != ("confidentialEnrollment" in self.config):
+            fail("ConfidentialApprovalRejected")
+        if "confidential" in config:
+            if profile != "custom-inference" or len(config["bindings"]) != 1:
+                fail("ConfidentialApprovalRejected")
+            self._verify_confidential(config, identity, observations)
         if model_inputs:
             config["modelInputs"] = model_inputs
         retained = state.get("resourceUIDs", {})

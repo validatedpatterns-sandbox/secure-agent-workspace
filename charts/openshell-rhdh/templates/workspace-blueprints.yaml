@@ -3,13 +3,12 @@ writer fills in the authenticated owner and checked desired state. */ -}}
 {{- define "openshell-rhdh.workspaceBlueprints" -}}
 {{- $chart := .Files.Get "files/workspace-chart-defaults.yaml" | fromYaml -}}
 {{- $site := mergeOverwrite $chart.openshellWorkspace (.Values.openshellWorkspace | default dict | deepCopy) -}}
-{{- $direct := and $site.profiles (not (dig "confidential" "enabled" false .Values.global)) -}}
-{{- if and .Values.portal.apfWorkspaces (not $direct) -}}
+{{- if and .Values.portal.apfWorkspaces (not $site.profiles) -}}
 {{- fail "portal APF approvals require ordinary Container or Kata workspaces" -}}
 {{- end -}}
 {{- $templates := dict -}}
 {{- $apfHelmValues := dict -}}
-{{- if $direct -}}
+{{- if $site.profiles -}}
 {{- $siteOidc := merge $site.oidc (dict "issuer" (include "openshell-rhdh.issuer" .)) -}}
 {{- $_ := set $site "oidc" $siteOidc -}}
 {{- $global := mergeOverwrite (deepCopy .Values.global) (dict "vpArgoNamespace" (include "openshell-rhdh.argoNamespace" .)) -}}
@@ -69,6 +68,19 @@ writer fills in the authenticated owner and checked desired state. */ -}}
 {{- $_ := set $apfHelmValues $plan.owner $helmValues -}}
 {{- end -}}
 {{- $_ := set $templates $name ($blueprint | toJson) -}}
+{{- end -}}
+{{- if include "openshell-rhdh.confidentialWorkspaces" . -}}
+{{- range $login, $record := $site.confidential.registrations -}}
+{{- if eq $record.intake "portal" -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,17}[a-z0-9])?$" $login) -}}{{ fail "invalid confidential portal owner name" }}{{- end -}}
+{{- $user := dict "name" $login "profiles" (list "custom-inference") "values" (dict "deployment" (dict "mode" "kata")) -}}
+{{- $docs := include "saw-users.workspaceResources" (dict "root" $root "user" $user "intake" "portal" "registryNamespace" $.Values.portal.namespace) | fromJsonArray -}}
+{{- $approval := $record.approval | default dict -}}
+{{- $_ := set $templates (printf "confidential-%s.json" $login) (dict "confidential" true "owner" $login
+      "issuer" $site.oidc.issuer "resources" $docs "ownerSubject" ($approval.ownerSubject | default "")
+      "namespaceUID" ($approval.namespaceUID | default "") "registryUID" ($approval.registryUID | default "") | toJson) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- dict "templates" $templates "apfHelmValues" $apfHelmValues | toJson -}}

@@ -1,0 +1,236 @@
+package agent_policy
+
+import future.keywords.if
+import future.keywords.in
+
+default AllowRequestsFailingPolicy := false
+default AddARPNeighborsRequest := false
+default CopyFileRequest := false
+default CreateContainerRequest := false
+default CreateSandboxRequest := false
+default DestroySandboxRequest := false
+default ExecProcessRequest := false
+default GetOOMEventRequest := false
+default GuestDetailsRequest := false
+default ReadStreamRequest := false
+default RemoveContainerRequest := false
+default SetPolicyRequest := false
+default SignalProcessRequest := false
+default StartContainerRequest := false
+default UpdateInterfaceRequest := false
+default UpdateRoutesRequest := false
+default WaitProcessRequest := false
+default WriteStreamRequest := false
+default aro_rpc_profile := {}
+
+aro_rpc_profile_value := data.agent_policy.aro_rpc_profile
+aro_rpc_state := data.pstate
+aro_rpc_pause_destinations := {"resolv.conf": "/etc/resolv.conf", "hostname": "/etc/hostname"}
+
+CreateSandboxRequest := aro_rpc_allow(ops) if {
+    not aro_rpc_state.aro_destroyed
+    input.guest_hook_path == ""
+    input.kernel_modules == []
+    input.sandbox_pidns == false
+    object.remove(input, {"sandbox_id", "storages"}) == aro_rpc_profile_value.sandbox_request
+    ops := aro_sandbox_storage_ops(input, aro_rpc_profile_value.storage, aro_rpc_state)
+}
+
+CreateContainerRequest := aro_rpc_allow([aro_rpc_op("aro_pause_bound", true)]) if {
+    not aro_rpc_state.aro_destroyed
+    not aro_rpc_state.aro_pause_bound
+    input.container_id == aro_rpc_state.aro_sandbox_id
+    input.OCI.Annotations[aro_crio_role] == "sandbox"
+    aro_rpc_container_envelope(input)
+    aro_container_storage_matches(input, aro_rpc_profile_value.storage)
+    aro_rpc_container_request(input, "sandbox", aro_rpc_profile_value) == aro_rpc_profile_value.pause_request
+}
+
+CopyFileRequest := aro_rpc_allow([aro_rpc_op("aro_pause_copies", updated)]) if {
+    not aro_rpc_state.aro_destroyed
+    not aro_rpc_state.aro_pause_bound
+    sandbox_id := aro_rpc_state.aro_sandbox_id
+    regex.match("^[a-f0-9]{64}$", sandbox_id)
+    some name, size in aro_rpc_profile_value.pause_files
+    aro_rpc_pause_destinations[name]
+    expression := sprintf("^%s%s-[a-f0-9]{16}-%s$", [aro_infra_share, sandbox_id, replace(name, ".", "[.]")])
+    regex.match(expression, input.path)
+    object.remove(input, {"path"}) == {
+        "file_type": "Regular", "file_mode": 33188, "dir_mode": 2147484136,
+        "uid": 0, "gid": 0, "offset": 0, "file_size": size, "symlink_target": null,
+    }
+    copies := object.get(aro_rpc_state, "aro_pause_copies", {})
+    not copies[name]
+    updated := object.union(copies, {name: input.path})
+}
+
+CopyFileRequest := aro_rpc_allow(ops) if {
+    not aro_rpc_state.aro_destroyed
+    aro_rpc_state.aro_pause_started
+    not aro_rpc_state.aro_pause_removed
+    not aro_rpc_state.aro_supervisor_removed
+    ops := aro_infra_copy_ops(input, aro_rpc_profile_value.infrastructure, aro_rpc_state)
+}
+
+CreateContainerRequest := aro_rpc_allow(ops) if {
+    not aro_rpc_state.aro_destroyed
+    aro_rpc_state.aro_pause_started
+    not aro_rpc_state.aro_pause_removed
+    not aro_rpc_state.aro_supervisor_removed
+    input.OCI.Annotations[aro_crio_role] == "container"
+    aro_rpc_container_envelope(input)
+    ops := aro_supervisor_launch_ops(input, aro_rpc_profile_value, aro_rpc_state)
+    aro_rpc_container_request(input, "container", aro_rpc_profile_value) == aro_rpc_profile_value.supervisor_request
+}
+
+StartContainerRequest := aro_rpc_allow([aro_rpc_op(key, true)]) if {
+    input == {"container_id": input.container_id}
+    role := aro_rpc_role(input.container_id)
+    not aro_rpc_state.aro_pause_removed
+    key := sprintf("aro_%s_started", [role])
+    not aro_rpc_state[key]
+}
+
+SignalProcessRequest if {
+    aro_rpc_role(input.container_id)
+    input.signal in {9, 15}
+    input.exec_id in {"", input.container_id}
+    input == {"container_id": input.container_id, "exec_id": input.exec_id, "signal": input.signal}
+}
+
+WaitProcessRequest if {
+    aro_rpc_role(input.container_id)
+    input == {"container_id": input.container_id, "exec_id": input.container_id}
+}
+
+RemoveContainerRequest := aro_rpc_allow([aro_rpc_op(key, true)]) if {
+    role := aro_rpc_role(input.container_id)
+    input == {"container_id": input.container_id, "timeout": aro_rpc_profile_value.remove_timeout_seconds}
+    key := sprintf("aro_%s_removed", [role])
+}
+
+DestroySandboxRequest := aro_rpc_allow([aro_rpc_op("aro_destroyed", true)]) if {
+    not aro_rpc_state.aro_destroyed
+    input == {}
+}
+
+GetOOMEventRequest if {
+    not aro_rpc_state.aro_destroyed
+    input == {}
+}
+
+GuestDetailsRequest if {
+    not aro_rpc_state.aro_destroyed
+    aro_rpc_state.aro_sandbox_id
+    not aro_rpc_state.aro_pause_bound
+    input == aro_rpc_profile_value.guest_details_request
+}
+
+UpdateInterfaceRequest if {
+    aro_rpc_network_matches("UpdateInterfaceRequest", input)
+}
+
+UpdateRoutesRequest if {
+    aro_rpc_network_matches("UpdateRoutesRequest", input)
+}
+
+AddARPNeighborsRequest if {
+    aro_rpc_network_matches("AddARPNeighborsRequest", input)
+}
+
+aro_rpc_network_matches(endpoint, request) if {
+    not aro_rpc_state.aro_destroyed
+    aro_rpc_state.aro_pause_bound
+    not aro_rpc_state.aro_pause_removed
+    request in aro_rpc_profile_value.network_requests[endpoint]
+}
+
+aro_rpc_role(container_id) := "pause" if {
+    not aro_rpc_state.aro_destroyed
+    aro_rpc_state.aro_pause_bound
+    not aro_rpc_state.aro_pause_removed
+    container_id == aro_rpc_state.aro_sandbox_id
+}
+
+aro_rpc_role(container_id) := "supervisor" if {
+    not aro_rpc_state.aro_destroyed
+    not aro_rpc_state.aro_supervisor_removed
+    aro_rpc_state.aro_projection.phase == "bound"
+    container_id == aro_rpc_state.aro_projection.container_id
+}
+
+aro_rpc_container_envelope(request) if {
+    request.exec_id == request.container_id
+    request.sandbox_pidns == false
+    request.devices == []
+    object.get(request, "shared_mounts", []) == []
+    object.get(request, "string_user", null) == null
+    object.get(request, "stdin_port", 0) == 0
+    object.get(request, "stdout_port", 0) == 0
+    object.get(request, "stderr_port", 0) == 0
+}
+
+aro_rpc_container_request(request, role, profile) := normalized if {
+    oci := request.OCI
+    root := object.remove(oci.Root, {"Path"})
+    annotations := aro_rpc_annotations(oci.Annotations, role, profile)
+    normalized_oci := aro_rpc_oci(oci, role, root, annotations, profile)
+    normalized := object.union(object.remove(request, {"container_id", "exec_id", "storages", "OCI"}), {"OCI": normalized_oci})
+}
+
+aro_rpc_oci(oci, role, root, annotations, profile) := object.union(rest, {"Root": root, "Annotations": annotations, "Mounts": mounts}) if {
+    role == "sandbox"
+    copies := object.get(aro_rpc_state, "aro_pause_copies", {})
+    object.keys(copies) == object.keys(profile.pause_files)
+    mounts := [aro_rpc_pause_mount(mount, copies) | some mount in oci.Mounts]
+    count(mounts) == count(oci.Mounts)
+    rest := object.remove(oci, {"Root", "Annotations", "Mounts"})
+}
+
+aro_rpc_oci(oci, role, root, annotations, _) := normalized if {
+    role == "container"
+    mounts := [aro_rpc_reviewed_mount(mount) | some mount in oci.Mounts]
+    count(mounts) == count(oci.Mounts)
+    rest := object.remove(oci, {"Process", "Root", "Annotations", "Mounts"})
+    normalized := object.union(rest, {"Root": root, "Annotations": annotations, "Mounts": mounts})
+}
+
+aro_rpc_pause_mount(mount, copies) := object.union(mount, {"source": sprintf("aro:pause:%s", [name])}) if {
+    some name, destination in aro_rpc_pause_destinations
+    mount.destination == destination
+    mount.type_ == "bind"
+    mount.source == copies[name]
+}
+
+aro_rpc_pause_mount(mount, _) := mount if {
+    not mount.destination in {destination | some _, destination in aro_rpc_pause_destinations}
+}
+
+aro_rpc_reviewed_mount(mount) := object.union(mount, {"source": sprintf("aro:%s", [mount.destination])}) if {
+    mount.destination in aro_rpc_bound_destinations
+}
+
+aro_rpc_reviewed_mount(mount) := mount if {
+    not mount.destination in aro_rpc_bound_destinations
+}
+
+aro_rpc_bound_destinations := {definition.destination | some definition in aro_infra_volumes} | {"/run/openshell", "/var/log"}
+
+aro_rpc_annotations(annotations, role, _) := annotations if {
+    role == "sandbox"
+}
+
+aro_rpc_annotations(annotations, role, profile) := object.remove(annotations, {"io.kubernetes.cri-o.SandboxID"}) if {
+    role == "container"
+    object.get(profile, "launch_identity", "exact-pod") == "exact-pod"
+}
+
+aro_rpc_annotations(annotations, role, profile) := normalized if {
+    role == "container"
+    profile.launch_identity == "openshell-sandbox-v4"
+    normalized := object.remove(annotations, {"io.kubernetes.cri-o.SandboxID", "io.kubernetes.pod.name", "openshell.ai/sandbox-id"})
+}
+
+aro_rpc_allow(ops) := {"allowed": true, "ops": ops}
+
+aro_rpc_op(key, value) := {"op": "add", "path": sprintf("/pstate/%s", [key]), "value": value}

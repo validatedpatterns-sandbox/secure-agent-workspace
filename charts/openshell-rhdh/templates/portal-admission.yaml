@@ -1,5 +1,5 @@
 {{- /* What rhdh-portal (RHDH's proxy identity) may create in the portal
-namespace: request Secrets named saw-req-*, and PipelineRuns of the two
+namespace: request Secrets named saw-req-*, and PipelineRuns of the configured
 portal pipelines, run as the provisioner, with only the request parameter.
 Updates are checked too: rhdh-portal may only create today, but a later Role
 change must not let it edit a run or a request into another shape. */ -}}
@@ -23,8 +23,8 @@ spec:
     - name: from-rhdh
       expression: "request.userInfo.username == '{{ $caller }}'"
   validations:
-    - expression: "has(object.spec.pipelineRef) && !has(object.spec.pipelineSpec) && object.spec.pipelineRef.name in ['saw-workspace-create', 'saw-workspace-delete'] && !has(object.spec.pipelineRef.resolver)"
-      message: "only the saw-workspace-create and saw-workspace-delete pipelines may be run"
+    - expression: "has(object.spec.pipelineRef) && !has(object.spec.pipelineSpec) && object.spec.pipelineRef.name in ['saw-workspace-create', 'saw-workspace-delete'{{ if include "openshell-rhdh.confidentialWorkspaces" . }}, 'saw-workspace-reserve-confidential'{{ end }}] && !has(object.spec.pipelineRef.resolver)"
+      message: "only the configured workspace pipelines may be run"
     # A field list, not a deny list: taskRunTemplate.podTemplate alone could
     # add host aliases (the token check's JWKS host) or environment
     # variables (PORTAL_ADMINS) to the provisioner's pods. Tekton adds a

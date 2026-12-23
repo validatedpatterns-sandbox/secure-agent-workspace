@@ -1,0 +1,27 @@
+dependencies:
+- name: openshell-keycloak
+  repository: file://../openshell-keycloak
+  version: 0.1.0
+- name: agent-sandbox
+  repository: file://../agent-sandbox
+  version: 0.1.0
+- name: saw-users
+  repository: file://../saw-users
+  version: 0.1.0
+- name: openshell-rhdh
+  repository: file://../openshell-rhdh
+  version: 0.2.0
+- name: saw-kata
+  repository: file://../saw-kata
+  version: 0.1.0
+- name: saw-telemetry
+  repository: file://../saw-telemetry
+  version: 0.1.0
+- name: governance-policy
+  repository: file://../governance-policy
+  version: 0.1.0
+- name: governance-interceptor
+  repository: file://../governance-interceptor
+  version: 0.1.0
+digest: sha256:601df4db66a61304cb6543f285ead7eb455233ab71a85dda78fee5f2b69b1979
+generated: "2026-12-23T13:40:05.061621685+02:00"

@@ -1,0 +1,32 @@
+apiVersion: v2
+name: saw-installer
+description: Weekly SAW installer with locally bundled child charts
+type: application
+version: 0.1.0
+dependencies:
+  - name: openshell-keycloak
+    version: 0.1.0
+    repository: file://../openshell-keycloak
+  - name: agent-sandbox
+    version: 0.1.0
+    repository: file://../agent-sandbox
+    condition: modes.container.enabled
+  - name: saw-users
+    version: 0.1.0
+    repository: file://../saw-users
+  - name: openshell-rhdh
+    version: 0.2.0
+    repository: file://../openshell-rhdh
+  - name: saw-kata
+    version: 0.1.0
+    repository: file://../saw-kata
+    condition: modes.kata.enabled
+  - name: saw-telemetry
+    version: 0.1.0
+    repository: file://../saw-telemetry
+  - name: governance-policy
+    version: 0.1.0
+    repository: file://../governance-policy
+  - name: governance-interceptor
+    version: 0.1.0
+    repository: file://../governance-interceptor

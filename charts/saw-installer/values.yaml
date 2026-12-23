@@ -1,0 +1,13 @@
+# Select one installation mode. Kata also enables the container flag because
+# its workspaces need the Agent Sandbox controller.
+modes:
+  vm:
+    enabled: false
+  container:
+    enabled: false
+  kata:
+    enabled: false
+
+global:
+  repoURL: ""
+  targetRevision: ""

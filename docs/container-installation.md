@@ -35,9 +35,10 @@ uses namespace `saw-<name>` and three Applications named `saw-<name>`,
    Use the workspace's browser link or run the live E2E check for the selected
    mode in an approved test workspace.
 
-The current workspace chart accepts ordinary Container and Kata with local
-audit. Confidential Kata and signed audit receipts require the earlier
-qualified release. The current chart rejects those settings at render time.
+The workspace chart accepts ordinary Container and Kata with local audit.
+Azure Peer Pod supervisor enrollment is disabled pending qualification; see the
+[fresh ARO runbook](aro-confidential-supervisor.md) for the foundation and
+follow-up gates. Signed audit receipts are not supported on this path.
 
 ### Workspace resource budgets
 

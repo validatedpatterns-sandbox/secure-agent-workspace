@@ -1,4 +1,6 @@
+import base64
 import copy
+import gzip
 import hashlib
 import json
 
@@ -90,8 +92,6 @@ def test_operator_runtime_identity_and_effective_placement_are_pinned():
 
 
 def launch_approval():
-    import base64
-    import gzip
     _, cfg = approved()
     conf = cfg["confidential"]
     raw = b'algorithm="sha256"\n[data]\n"policy.rego"="reviewed OCI policy fixture"\n'
@@ -108,6 +108,23 @@ def launch_approval():
 def test_enrollment_checks_the_actual_measured_bytes_and_native_binding():
     conf, launches = launch_approval()
     verify_launches(conf, launches, {"default/notebook": {}}, "alice")
+
+
+@pytest.mark.parametrize("damage", ["invalid-deflate-block", "truncated-footer"])
+def test_enrollment_rejects_unreadable_compressed_launch(damage):
+    conf, launches = launch_approval()
+    launch = launches["default/notebook"]
+    compressed = bytearray(base64.b64decode(launch["init_data"]))
+    if damage == "invalid-deflate-block":
+        deflate_start = 10
+        invalid_block_type = 0b110
+        compressed[deflate_start] |= invalid_block_type
+    else:
+        del compressed[-1:]
+    launch["init_data"] = base64.b64encode(compressed).decode()
+
+    with pytest.raises(ConfidentialError, match="launch bytes do not match"):
+        verify_launches(conf, launches, {"default/notebook": {}}, "alice")
 
 
 @pytest.mark.parametrize("change", ["owner", "registration", "resource", "legacy-format", "bytes", "slot"])

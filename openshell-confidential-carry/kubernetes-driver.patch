@@ -189,19 +189,32 @@ index 9f2b1806..a373693d 100644
              allowed_pod_labels: args.allowed_pod_labels,
              sa_token_ttl_secs: args.sa_token_ttl_secs,
 diff --git a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
-index 807a021f..c53f65fd 100644
+index 807a021f..3ba0d6fb 100644
 --- a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
 +++ b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
-@@ -645,6 +645,187 @@ pub fn supervisor_pod(
+@@ -645,6 +645,208 @@ pub fn supervisor_pod(
      })
  }
  
-+/// Reserve native TEE VM RAM and keep its writable temporary files in guest memory.
++/// Stabilize the confidential guest environment and configure native TEE VM memory.
 +/// Called only for explicitly confidential dedicated supervisors.
 +pub fn configure_confidential_memory(pod: &mut Pod) -> Result<(), String> {
 +    let Some(spec) = pod.spec.as_mut() else {
 +        return Err("confidential supervisor spec missing".into());
 +    };
++    if spec.runtime_class_name.as_deref() == Some("kata-remote") {
++        let security_context = spec.security_context.get_or_insert_default();
++        if security_context
++            .supplemental_groups
++            .as_ref()
++            .is_some_and(|groups| !groups.is_empty())
++        {
++            return Err("ARO confidential supervisor supplemental groups are not approved".into());
++        }
++        security_context.supplemental_groups_policy = Some("Strict".into());
++        spec.enable_service_links = Some(false);
++        return Ok(());
++    }
 +    if spec.runtime_class_name.as_deref() != Some("kata-cc") {
 +        return Ok(());
 +    }
@@ -362,7 +375,7 @@ index 807a021f..c53f65fd 100644
 +    }
 +
 +    #[test]
-+    fn peer_pod_memory_is_left_to_its_cloud_configuration() {
++    fn peer_pod_environment_and_groups_are_stable_without_changing_cloud_memory() {
 +        let mut pod = Pod {
 +            spec: Some(PodSpec {
 +                runtime_class_name: Some("kata-remote".into()),
@@ -371,9 +384,17 @@ index 807a021f..c53f65fd 100644
 +            }),
 +            ..Default::default()
 +        };
-+        let before = serde_json::to_value(&pod).unwrap();
++        let mut expected = pod.clone();
++        let spec = expected.spec.as_mut().unwrap();
++        spec.enable_service_links = Some(false);
++        spec.security_context
++            .get_or_insert_default()
++            .supplemental_groups_policy = Some("Strict".into());
 +        configure_confidential_memory(&mut pod).unwrap();
-+        assert_eq!(serde_json::to_value(&pod).unwrap(), before);
++        assert_eq!(pod, expected);
++        let spec = pod.spec.as_mut().unwrap();
++        spec.security_context.as_mut().unwrap().supplemental_groups = Some(vec![0]);
++        assert!(configure_confidential_memory(&mut pod).is_err());
 +    }
 +}
 +

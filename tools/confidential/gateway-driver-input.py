@@ -38,7 +38,11 @@ def resolve(configmap, statefulset):
             or metadata.get("deletionTimestamp") or configmap["metadata"].get("deletionTimestamp")):
         raise ValueError("matching gateway public objects are required")
     pod = statefulset["spec"]["template"]["spec"]
-    gateway, = [c for c in pod["containers"] if c["name"] == "gateway"]
+    candidates = [container for container in pod["containers"]
+                  if container["name"] in {"openshell-gateway", "gateway"}]
+    if len(candidates) != 1:
+        raise ValueError("exactly one recognized gateway container is required")
+    gateway, = candidates
     if gateway.get("envFrom"):
         raise ValueError("expand and review gateway envFrom before generating policy")
     driver = copy.deepcopy(tomllib.loads(configmap["data"]["gateway.toml"])["openshell"]["drivers"]["kubernetes"])

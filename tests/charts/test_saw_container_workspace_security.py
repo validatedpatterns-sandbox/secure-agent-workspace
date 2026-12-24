@@ -359,9 +359,29 @@ def test_workspace_keeps_raw_vault_key_and_uses_projected_owner(objects):
         "podSelector": {}, "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": []}
 
 
-@pytest.mark.parametrize("setting", ["confidential", "auditReceipts"])
-def test_unsupported_workspace_modes_fail_closed(companion_command, setting):
-    rejected = subprocess.run(companion_command + ["--set", f"workspace.{setting}=true"],
+@pytest.mark.parametrize(("setting", "message"), [
+    ("workspace.confidential", "ARO confidential supervisor enrollment is disabled"),
+    ("reconciler.compiler.confidential.installationID", "ARO confidential supervisor enrollment is disabled"),
+    ("reconciler.confidentialEnrollment.namespaceUID", "ARO confidential supervisor enrollment is disabled"),
+    ("workspace.auditReceipts", "requires local audit"),
+])
+def test_unapproved_workspace_modes_fail_closed(companion_command, setting, message):
+    rejected = subprocess.run(companion_command + ["--set-string", f"{setting}=true"],
                               capture_output=True, text=True)
     assert rejected.returncode != 0
-    assert "ordinary runtime and local audit" in rejected.stderr
+    assert message in rejected.stderr
+
+
+def test_explicit_confidential_opt_out_matches_ordinary_workspace(companion_command, objects):
+    result = subprocess.run(companion_command + ["--set", "workspace.confidential=false"],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(result.stdout) if doc} == objects
+
+
+def test_explicit_confidential_opt_out_cannot_enable_confidential_approval(companion_command):
+    result = subprocess.run(companion_command + ["--set", "workspace.confidential=false",
+                            "--set-string", "reconciler.confidentialEnrollment.namespaceUID=test"],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "ARO confidential supervisor enrollment is disabled" in result.stderr

@@ -9,9 +9,15 @@ on:
       - charts/saw-trustee/files/configure.py
       - scripts/ci/check_confidential_policies.py
       - scripts/ci/check_native_guest_policy.py
+      - tools/confidential/aro-policy.py
       - tools/confidential/native-policy.py
       - tools/confidential/policy-assets/**
+      - tests/fixtures/confidential-aro-infrastructure_test.rego
+      - tests/fixtures/confidential-aro-launch_test.rego
+      - tests/fixtures/confidential-aro-rpc_test.rego
+      - tests/fixtures/confidential-aro-storage_test.rego
       - tests/fixtures/confidential-native-policy/**
+      - tests/scripts/test_confidential_aro_policy.py
       - tests/scripts/test_confidential_native_policy.py
   workflow_dispatch:
 permissions: {contents: read}
@@ -57,3 +63,15 @@ jobs:
         run: |
           python scripts/ci/check_native_guest_policy.py --output "$RUNNER_TEMP/native-policy"
           docker run --rm -v "$RUNNER_TEMP/native-policy:/policies:ro" openpolicyagent/opa:1.4.2-static test /policies
+      - name: Test the ARO guest launch predicates
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/tools/confidential/policy-assets/aro-storage.rego:/aro-storage.rego:ro" \
+            -v "$GITHUB_WORKSPACE/tools/confidential/policy-assets/aro-infrastructure.rego:/aro-infrastructure.rego:ro" \
+            -v "$GITHUB_WORKSPACE/tools/confidential/policy-assets/aro-launch.rego:/aro-launch.rego:ro" \
+            -v "$GITHUB_WORKSPACE/tools/confidential/policy-assets/aro-rpc.rego:/aro-rpc.rego:ro" \
+            -v "$GITHUB_WORKSPACE/tests/fixtures/confidential-aro-storage_test.rego:/storage_test.rego:ro" \
+            -v "$GITHUB_WORKSPACE/tests/fixtures/confidential-aro-infrastructure_test.rego:/infrastructure_test.rego:ro" \
+            -v "$GITHUB_WORKSPACE/tests/fixtures/confidential-aro-launch_test.rego:/launch_test.rego:ro" \
+            -v "$GITHUB_WORKSPACE/tests/fixtures/confidential-aro-rpc_test.rego:/rpc_test.rego:ro" \
+            openpolicyagent/opa:1.4.2-static test /aro-storage.rego /aro-infrastructure.rego /aro-launch.rego /aro-rpc.rego /storage_test.rego /infrastructure_test.rego /launch_test.rego /rpc_test.rego

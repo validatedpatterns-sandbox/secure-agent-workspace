@@ -19,6 +19,19 @@
 {{- default (dig "oidc" "caBundle" "" .) (dig "relay" "caBundle" "" .) -}}
 {{- end -}}
 
+{{- define "saw-users.confidentialImage" -}}
+{{- if not (regexMatch "^[^/@[:space:]]+/[^@[:space:]]+@sha256:[a-f0-9]{64}$" .) -}}
+{{- fail "confidential carry images must be pinned to a registry digest" -}}
+{{- end -}}
+{{- $parts := splitList "@" . -}}
+{{- $registry := first (splitList "/" (first $parts)) -}}
+{{- dict "registry" $registry "repository" (trimPrefix (printf "%s/" $registry) (first $parts)) "digest" (last $parts) | toJson -}}
+{{- end -}}
+
+{{- define "saw-users.requireAROConfidentialEnrollment" -}}
+{{- fail "ARO confidential supervisor enrollment is disabled pending live qualification" -}}
+{{- end -}}
+
 {{- define "saw-users.workspaceResources" -}}
 {{- $root := .root -}}
 {{- $user := .user -}}
@@ -33,11 +46,33 @@
 {{- fail (printf "workspace %q requires one workspace profile with site-owned images" $owner) -}}
 {{- end -}}
 {{- $profile := first $profiles -}}
-{{- if or $site.confidential $site.auditReceipts (dig "confidential" "enabled" false $root.Values.global) -}}
-{{- fail "OpenShell workspaces support ordinary Container and Kata runtimes with local audit" -}}
+{{- if $site.auditReceipts -}}
+{{- fail "OpenShell workspaces require local audit" -}}
 {{- end -}}
 {{- $profileConfig := required (printf "OpenShell profile %q is undefined" $profile) (index ($site.profiles | default dict) $profile) -}}
 {{- $slots := required "workspace profile requires its slots" $profileConfig.slots | deepCopy -}}
+{{- $intake := .intake | default "git" -}}
+{{- $enrollment := dict -}}
+{{- if $site.confidential -}}
+{{- if not (kindIs "map" $site.confidential) -}}{{ fail "confidential workspaces require site-owned registrations" }}{{- end -}}
+{{- $registrations := $site.confidential.registrations | default dict -}}
+{{- if hasKey $registrations $owner -}}
+{{- include "saw-users.requireAROConfidentialEnrollment" $root -}}
+{{- $enrollment = index $registrations $owner -}}
+{{- if or (not $enrollment) (ne $enrollment.intake $intake) -}}{{ fail "confidential enrollment belongs to another intake" }}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $enrollment -}}
+{{- if or (ne $mode "kata") $apf (ne $profile "custom-inference") (ne (len $slots) 1)
+      (dig "webSearch" "enabled" false $user)
+      (not (dig "confidential" "enabled" false $root.Values.global))
+      (ne (dig "confidential" "hardware" "" $root.Values.global) "azure-peerpods") -}}
+{{- fail "confidential enrollment requires the Azure foundation, ordinary Kata agent, single custom-inference slot, default governance and no web search" -}}
+{{- end -}}
+{{- $user = mergeOverwrite (deepCopy $user) (dict "webSearch" (dict "enabled" false)) -}}
+{{- $_ := set $scope "user" $user -}}
+{{- end -}}
+{{- $approval := $enrollment.approval | default dict -}}
 {{- $storage := $site.storage | default dict -}}
 {{- $trust := dict -}}
 {{- $issuer := dig "oidc" "issuer" "" $site | default (printf "https://openshell-keycloak-ingress-saw-keycloak.apps.%s/realms/openshell" $root.Values.global.clusterDomain) -}}
@@ -83,6 +118,7 @@
 {{- $labels := dict "openshell.pattern/owner" $owner "saw.redhat.com/workspace-backend" "upstream"
       "saw.redhat.com/workspace-intake" (.intake | default "git") "saw.redhat.com/workspace-mode" $mode -}}
 {{- if eq .intake "portal" -}}{{- $_ := set $labels "saw.redhat.com/portal" "true" -}}{{- end -}}
+{{- if $enrollment -}}{{- $_ := set $labels "saw.redhat.com/workspace-confidential" "true" -}}{{- end -}}
 {{- $prune := ternary $user.pruneOnRemove true (hasKey $user "pruneOnRemove") -}}
 {{- $namespaceLabels := merge (dict "pod-security.kubernetes.io/enforce" "restricted"
       "saw.redhat.com/runtime-owner" $ns "argocd.argoproj.io/managed-by" $argo) $labels -}}
@@ -95,6 +131,44 @@
 {{- $deny := dict "apiVersion" "networking.k8s.io/v1" "kind" "NetworkPolicy" "metadata" (dict
       "name" "saw-intake-deny" "namespace" $ns "annotations" $supportAnnotations "labels" $labels)
       "spec" (dict "podSelector" dict "policyTypes" (list "Ingress" "Egress") "ingress" list "egress" list) -}}
+{{- if and $enrollment (not (hasKey $enrollment "approval")) -}}
+{{- list $namespace $deny | toJson -}}
+{{- else -}}
+{{- $launches := dict -}}
+{{- $confidential := dict -}}
+{{- $approvalBinding := dict -}}
+{{- if $enrollment -}}
+{{- $idPattern := "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" -}}
+{{- range $field := list "installationID" "namespaceUID" -}}
+{{- if not (regexMatch $idPattern (get $approval $field | toString)) -}}{{ fail (printf "confidential approval requires %s" $field) }}{{- end -}}
+{{- end -}}
+{{- if eq $approval.installationID $approval.namespaceUID -}}{{ fail "installation and namespace identities must be distinct" }}{{- end -}}
+{{- if or (ne $approval.ownerIssuer $issuer) (not (regexMatch "^[A-Za-z0-9._:@/-]{1,255}$" ($approval.ownerSubject | default "")))
+      (ne ($approval.endpoint | default "") ($profileConfig.customInferenceURL | default ""))
+      (not (hasPrefix "https://" ($approval.endpoint | default "")))
+      (not (regexMatch "^[a-f0-9]{16}$" ($approval.registrationID | toString)))
+      (not (regexMatch "^[a-f0-9]{64}$" ($approval.initdataSHA256 | toString))) -}}
+{{- fail "confidential approval requires the site issuer, verified subject, HTTPS provider endpoint, registration ID and initdata digest" -}}
+{{- end -}}
+{{- if and $site.oidc.external (ne $approval.ownerSubject $user.ownerSubject) -}}{{ fail "confidential approval does not match the external owner" }}{{- end -}}
+{{- if not $site.oidc.external -}}{{ $_ := set $ownerResolver "expectedSubject" $approval.ownerSubject }}{{- end -}}
+{{- $runtime := required "confidential approval requires an operator-created RuntimeClass" $approval.runtimeClass -}}
+{{- if or (ne $runtime.name "kata-remote") (not (regexMatch $idPattern ($runtime.uid | toString)))
+          (not (regexMatch "^[a-f0-9]{64}$" ($runtime.sha256 | toString))) -}}{{ fail "invalid kata-remote identity or placement digest" }}{{- end -}}
+{{- $slot := first (keys $slots) -}}
+{{- $launch := required "confidential approval requires the measured launch" $approval.launch -}}
+{{- if or (not $launch.image) (not (regexMatch "^[A-Za-z0-9+/]+=*$" ($launch.init_data | default "")))
+          (not (hasKey ($launch.bootstrap_json | default "" | fromJson) "nativeCredentials")) (ne (len $launch) 3) -}}
+{{- fail "confidential approval requires exact image, initdata and bootstrap inputs" -}}
+{{- end -}}
+{{- $launches = dict $slot $launch -}}
+{{- $resource := printf "saw-cc-%s" (list $approval.installationID $issuer $approval.ownerSubject $approval.registrationID "supervisor" "inference" | toJson | sha256sum | trunc 56) -}}
+{{- $approvalBinding = dict "secret" "inference" "key" "api_key" "type" "custom-inference" -}}
+{{- $uri := printf "kbs:///default/%s/value" $resource -}}
+{{- $confidential = dict "hardware" "azure-peerpods" "installationID" $approval.installationID "runtimeClass" $runtime
+      "ownerIssuer" $issuer "registrationID" $approval.registrationID "initdataSHA256" $approval.initdataSHA256
+      "bindings" (list (merge (dict "uri" $uri) (deepCopy $approvalBinding))) -}}
+{{- end -}}
 {{- $state := $user.desiredState | default "Running" -}}
 {{- if not (has $state (list "Running" "Stopped")) -}}{{ fail "desiredState must be Running or Stopped" }}{{- end -}}
 {{- $desiredRequest := dict "schemaVersion" 1 "desiredState" $state "profile" $profile -}}
@@ -199,6 +273,19 @@
 {{- $_ := set $gatewayValues.server "extraEnv" (append $gatewayValues.server.extraEnv (dict "name" $name "value" "900")) -}}
 {{- end -}}
 {{- end -}}
+{{- if $confidential -}}
+{{- $carryGateway := include "saw-users.confidentialImage" ($approval.gatewayImage | default "") | fromJson -}}
+{{- $carrySupervisor := include "saw-users.confidentialImage" $approval.launch.image | fromJson -}}
+{{- if or (eq $carryGateway.digest $gatewayValues.gateway.image.digest) (eq $carrySupervisor.digest $gatewayValues.supervisor.image.digest) -}}
+{{- fail "confidential enrollment requires the reviewed carry digests, not the stock images" -}}
+{{- end -}}
+{{- $_ := set $gatewayValues.gateway "image" $carryGateway -}}
+{{- $_ := set $gatewayValues.supervisor "image" $carrySupervisor -}}
+{{- $driver := get $gatewayValues.gatewayConfig "openshell.drivers.kubernetes" -}}
+{{- $_ := set $driver "supervisor_runtime_class_name" "kata-remote" -}}
+{{- $_ := set $driver "confidential_mode" true -}}
+{{- $_ := set $driver "confidential_supervisors" (dict (printf "%s/%s" $ns (first (keys $slots) | replace "/" "--")) $approval.launch) -}}
+{{- end -}}
 {{- $credentialBindings := list -}}
 {{- range $binding := include "saw-users.credentialBindings" $scope | fromJsonArray -}}
 {{- range $type := $binding.providers -}}
@@ -206,6 +293,9 @@
 {{- if $binding.refresh -}}{{ $_ := set $provider "refresh" "oauth2_refresh_token" }}{{- end -}}
 {{- $credentialBindings = append $credentialBindings $provider -}}
 {{- end -}}
+{{- end -}}
+{{- if and $confidential (ne ($credentialBindings | toJson) (list $approvalBinding | toJson)) -}}
+{{- fail "confidential workspace requires only the site's static custom-inference credential binding" -}}
 {{- end -}}
 {{- $prefix := $user.vaultPrefix | default $root.Values.defaults.vaultPrefix | trimSuffix "/" -}}
 {{- if not (hasSuffix (printf "/%s" $ns) $prefix) -}}{{ $prefix = printf "%s/%s" $prefix $ns }}{{- end -}}
@@ -291,9 +381,30 @@
 {{- $_ := set $compiler "customInferenceURL" . -}}
 {{- end -}}
 {{- $reconcilerImage := include "saw-users.workspaceReconcilerImage" $root -}}
+{{- if $confidential -}}
+{{- $candidate := required "confidential approval requires the branch-built reconciler image" $approval.reconcilerImage -}}
+{{- if or (eq $candidate $reconcilerImage) (not (regexMatch "^[^[:space:]@]+@sha256:[a-f0-9]{64}$" $candidate)) -}}
+{{- fail "confidential reconciler requires a reviewed branch image digest, not the ordinary workspace default" -}}
+{{- end -}}
+{{- $reconcilerImage = $candidate -}}
+{{- end -}}
 {{- $reconciler := dict "image" $reconcilerImage
       "ownerIssuer" $issuer "approvedProfiles" (list $profile) "compiler" $compiler "allowedImages" $images "relaySlots" $relaySlots
       "modelInputKeys" (keys $modelInputs | sortAlpha) -}}
+{{- if $confidential -}}
+{{- $_ := set $compiler "confidential" $confidential -}}
+{{- $_ := set $workspace "confidential" true -}}
+{{- $binding := dict "namespaceUID" $approval.namespaceUID "ownerSubject" $approval.ownerSubject "launches" $launches
+      "trusteeNamespace" ($approval.trusteeNamespace | default "trustee-operator-system") -}}
+{{- if eq $intake "portal" -}}
+{{- if or (not (regexMatch "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" ($approval.registryUID | toString)))
+          (not (regexMatch "^saw-[a-z0-9]([a-z0-9-]*[a-z0-9])?$" (.registryNamespace | default ""))) -}}
+{{- fail "confidential Developer Hub approval requires the named registry incarnation" -}}
+{{- end -}}
+{{- $_ := set $binding "registry" (dict "uid" $approval.registryUID "namespace" .registryNamespace) -}}
+{{- end -}}
+{{- $_ := set $reconciler "confidentialEnrollment" $binding -}}
+{{- end -}}
 {{- with $storage.reconcilerClass -}}{{ $_ := set $reconciler "storageClass" . -}}{{- end -}}
 {{- $companionNetwork := required "shared companion network contract required" $site.companionNetwork | deepCopy -}}
 {{- if $apf -}}
@@ -334,6 +445,13 @@
        "podSelector" (dict "matchLabels" (dict "openshell.ai/boundary-role" "workload" "openshell.ai/gateway-id" $gateway)))))
        "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 5500)))) -}}
 {{- $_ := set $policyNetwork "egress" (concat ($policyNetwork.egress | default list) $local) -}}
+{{- if $confidential -}}
+{{- $trustee := $approval.trusteeNamespace | default "trustee-operator-system" -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $trustee) -}}{{ fail "invalid Trustee namespace" }}{{- end -}}
+{{- $peer := dict "pods" (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $trustee)) "podSelector" (dict "matchLabels" (dict "app" "kbs"))) -}}
+{{- $_ := set $policyNetwork "egress" (append $policyNetwork.egress (dict "name" "trustee-kbs" "to" (list $peer)
+      "ports" (list (dict "portNumber" (dict "protocol" "TCP" "port" 8080))))) -}}
+{{- end -}}
 {{- if $apf -}}
 {{- $_ := set $policyNetwork "egress" (append $policyNetwork.egress
       (dict "name" "apf-middleware" "to" (list (dict "pods" (dict "namespaceSelector" $localPeer "podSelector" $apfPeer)))
@@ -365,6 +483,11 @@
       "supervisorCommand" (list "/openshell-supervisor" "--backend-descriptor-file" "/.openshell/supervisor/runtime-descriptor.json"
       "--auth-bundle-file" "/.openshell/supervisor/auth.json" "--workdir" "/sandbox" "--health-socket-path" "/run/openshell/health.sock"
       "--health-port" "5501") -}}
+{{- if $confidential -}}
+{{- $_ := set $policy "supervisorRuntimeClassName" "kata-remote" -}}
+{{- $_ := set $policy "confidentialSupervisors" $launches -}}
+{{- $_ := set $policy "confidentialNamespaceUID" $approval.namespaceUID -}}
+{{- end -}}
 {{- $companionSources := list
       (include "saw-users.workspaceSource" (dict "root" $root "owner" $owner "path" "charts/saw-container-workspace" "release" $ns "values" $companion) | fromJson)
       (include "saw-users.workspaceSource" (dict "root" $root "owner" $owner "path" "charts/saw-runtime-policies" "release" $gateway "values" $policy) | fromJson) -}}
@@ -431,4 +554,5 @@ and lets OpenShift restricted-v2 assign the workspace UID and fsGroup. */ -}}
 {{- $result = append $result (dict "apiVersion" "argoproj.io/v1alpha1" "kind" "Application" "metadata" $meta "spec" $spec) -}}
 {{- end -}}
 {{- $result | toJson -}}
+{{- end -}}
 {{- end -}}

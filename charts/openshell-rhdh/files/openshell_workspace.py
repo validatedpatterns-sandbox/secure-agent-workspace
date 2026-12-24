@@ -32,6 +32,19 @@ def template(mode, profile, files=None, *, apf_owner=None):
     return blueprint
 
 
+def confidential_template(user, files=None):
+    if not re.fullmatch(r"[a-z0-9]([-a-z0-9]{0,17}[a-z0-9])?", user):
+        raise WorkspaceError("Invalid confidential workspace owner.")
+    name = f"confidential-{user}.json"
+    try:
+        blueprint = json.loads(files[name] if files is not None else (TEMPLATES / name).read_text())
+    except (KeyError, FileNotFoundError):
+        raise WorkspaceError("This owner has no site-authorized confidential enrollment.") from None
+    if blueprint.get("confidential") is not True or blueprint.get("owner") != user:
+        raise WorkspaceError("Confidential enrollment belongs to a different owner.")
+    return blueprint
+
+
 def names(user):
     workspace = f"saw-{user}"
     return (workspace, workspace + "-gateway", workspace + "-bom")
@@ -60,6 +73,17 @@ def owned(obj, user, uid, allow_deleting=False):
 
 
 def resources(blueprint, user, uid, subject, desired):
+    if blueprint.get("confidential"):
+        if blueprint["owner"] != user or (blueprint["registryUID"] and
+                (blueprint["registryUID"] != uid or blueprint["ownerSubject"] != subject)):
+            raise WorkspaceError("Confidential approval does not match the registry incarnation.")
+        docs = json.loads(json.dumps(blueprint["resources"]))
+        for obj in docs:
+            obj["metadata"].setdefault("annotations", {})[REGISTRY_UID] = uid
+            if obj["kind"] == "ConfigMap":
+                obj["data"]["workspace.json"] = json.dumps(desired, separators=(",", ":"), sort_keys=True)
+        return docs
+
     substitutions = {} if blueprint.get("owner") else {OWNER_TEMPLATE: user}
     for slot in blueprint["slots"] if substitutions else ():
         def relay_id(owner):
@@ -94,7 +118,10 @@ def publish(k8s, argo, user, uid, docs, still_current):
         collection = collections[kind]
         path = f"{collection}/{doc['metadata']['name']}"
         current = k8s.call("GET", path, ok404=True)
-        if current and not owned(current, user, uid):
+        confidential_label = "saw.redhat.com/workspace-confidential"
+        if current and (not owned(current, user, uid) or
+                current["metadata"].get("labels", {}).get(confidential_label) !=
+                doc["metadata"].get("labels", {}).get(confidential_label)):
             raise WorkspaceError("A workspace resource already belongs to another workspace.")
         if not still_current():
             raise WorkspaceError("The portal registry changed before publishing the workspace.")

@@ -56,6 +56,12 @@ spec:
         !variables.named || ['saw.redhat.com/workspace-backend','saw.redhat.com/workspace-intake','saw.redhat.com/workspace-mode','openshell.pattern/owner'].all(
           field, field in variables.oldLabels && field in variables.newLabels && variables.oldLabels[field] == variables.newLabels[field])
       message: A workspace namespace or Application cannot be adopted by a different backend, intake, mode, or owner.
+    - expression: >-
+        !variables.named ||
+        (('saw.redhat.com/workspace-confidential' in variables.oldLabels) == ('saw.redhat.com/workspace-confidential' in variables.newLabels) &&
+        (!('saw.redhat.com/workspace-confidential' in variables.oldLabels) ||
+          variables.oldLabels['saw.redhat.com/workspace-confidential'] == variables.newLabels['saw.redhat.com/workspace-confidential']))
+      message: A workspace cannot change its confidential enrollment in place.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -23,8 +23,10 @@ def inputs():
     return config, statefulset
 
 
-def test_effective_environment_takes_precedence_and_does_not_read_secrets():
+@pytest.mark.parametrize("container_name", ["gateway", "openshell-gateway"])
+def test_effective_environment_takes_precedence_and_does_not_read_secrets(container_name):
     cm, sts = inputs()
+    sts["spec"]["template"]["spec"]["containers"][0]["name"] = container_name
     before = copy.deepcopy((cm, sts))
     result = driver.resolve(cm, sts)
     assert result["driver"] == {"gateway_id": "alice", "sandbox_attach_request_timeout_seconds": 900}
@@ -47,16 +49,21 @@ def test_invalid_timeout_cannot_create_a_misleading_blueprint(value):
         driver.resolve(cm, sts)
 
 
-@pytest.mark.parametrize("mutation", ["secret", "duplicate", "envFrom", "namespace", "name"])
+@pytest.mark.parametrize("mutation", ["secret", "duplicate", "envFrom", "namespace", "name", "container", "ambiguous"])
 def test_ambiguous_or_foreign_public_inputs_are_rejected(mutation):
     cm, sts = inputs()
-    container = sts["spec"]["template"]["spec"]["containers"][0]
+    containers = sts["spec"]["template"]["spec"]["containers"]
+    container = containers[0]
     if mutation == "secret":
         container["env"][0] = {"name": "OPENSHELL_ATTACH_REQUEST_TIMEOUT_SECONDS", "valueFrom": {"secretKeyRef": {"name": "do-not-read", "key": "key"}}}
     elif mutation == "duplicate":
         container["env"].append(copy.deepcopy(container["env"][0]))
     elif mutation == "envFrom":
         container["envFrom"] = [{"secretRef": {"name": "do-not-read"}}]
+    elif mutation == "container":
+        container["name"] = "sidecar"
+    elif mutation == "ambiguous":
+        containers.append({"name": "openshell-gateway"})
     else:
         cm["metadata"][mutation] = "foreign"
     with pytest.raises(ValueError):

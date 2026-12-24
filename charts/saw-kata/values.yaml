@@ -37,9 +37,10 @@ runtimeClass:
 # confidential VM (AMD SEV-SNP DCas_v5 by default). Enabling it adds the
 # confidential feature gate, peer-pods-cm and enablePeerPods to the KataConfig;
 # the operator then creates the kata-remote RuntimeClass and uploads the pod VM
-# image. The operator uses the cluster's own Azure credentials. Run
-# `make peerpods-azure-network` first for the egress NAT gateway and the values
-# below, and `make peerpods-initdata` for initdata.
+# image. Configure a dedicated CAA identity before enabling Peer Pods; do not
+# rely on CCO passthrough of the ARO cluster credential. Use
+# `make peerpods-azure-network` to inventory the network (not to provision it)
+# and `make peerpods-initdata` for the initdata inputs.
 peerPods:
   enabled: false
   azure:

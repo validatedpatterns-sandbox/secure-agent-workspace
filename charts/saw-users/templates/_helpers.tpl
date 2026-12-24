@@ -16,10 +16,19 @@ watches, not in whatever namespace this chart happens to be released into.
 {{- end -}}
 {{- $seen := dict -}}
 {{- $applications := dict -}}
+{{- $registrations := dict -}}
+{{- with .Values.openshellWorkspace.confidential -}}
+{{- if not (kindIs "map" .) -}}{{ fail "confidential workspaces require site-owned registrations" }}{{- end -}}
+{{- $registrations = .registrations | default dict -}}
+{{- end -}}
 {{- range .Values.users | default list -}}
 {{- $name := .name | default "" | toString -}}
 {{- include "saw-users.validateDeploymentMode" (dict "root" $ "user" .) -}}
-{{- $openshell := has (dig "deployment" "mode" "vm" (.values | default dict)) (list "container" "kata") -}}
+{{- $mode := dig "deployment" "mode" "vm" (.values | default dict) -}}
+{{- if and (hasKey $registrations $name) (ne $mode "kata") -}}
+{{- fail "confidential enrollment requires an explicit Kata workspace" -}}
+{{- end -}}
+{{- $openshell := has $mode (list "container" "kata") -}}
 {{- if and $.Values.ownerResolution.enabled (not $openshell) -}}
 {{- $entryValues := .values | default dict -}}
 {{- $entryAccess := index $entryValues "accessControl" | default dict -}}

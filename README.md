@@ -113,6 +113,8 @@ More detail: [deployment guide](docs/deployment-guide.md),
   stages registration-specific Vault values without opening guest access.
   The [confidential supervisor guide](docs/confidential-supervisor.md) covers
   optional SNP, TDX and Azure profiles, measurement approval and qualification.
+  The [ARO foundation](docs/aro-confidential-supervisor.md) does not enable
+  confidential workspace enrollment.
 
 ## Installation
 
@@ -274,6 +276,10 @@ creation form.
 Kata workspaces are container workspaces where the agent and its supervisor
 each run in their own Kata VM. They need workers with KVM (bare metal or nested
 virtualization).
+
+On managed ARO, check the worker KVM device and the supported runtime placements
+before running `make kata-enable`. See the [ARO placement preflight and lab
+canary](docs/aro-confidential-supervisor.md#lab-only-placement-canary).
 
 1. Turn on Kata once per cluster. Each worker reboots once:
 

@@ -2,15 +2,13 @@
 {{- $ns := .Release.Namespace -}}
 {{- $gateway := include "saw-container-workspace.gateway" . -}}
 {{- $owner := trimPrefix "saw-" $ns -}}
-{{- if or (hasKey $ws "confidential") (hasKey (.Values.reconciler.compiler | default dict) "confidential")
+{{- $confidentialRequested := and (hasKey $ws "confidential") (not (deepEqual $ws.confidential false)) -}}
+{{- if or $confidentialRequested (hasKey (.Values.reconciler.compiler | default dict) "confidential")
       (hasKey .Values.reconciler "confidentialEnrollment") -}}
 {{- fail "ARO confidential supervisor enrollment is disabled pending live qualification" -}}
 {{- end -}}
 {{- if $ws.auditReceipts -}}
 {{- fail "the named workspace backend requires local audit" -}}
-{{- end -}}
-{{- if ne (not (empty $ws.confidential)) (hasKey (.Values.reconciler.compiler | default dict) "confidential") -}}
-{{- fail "confidential workspace and reconciler approval must be enabled together" -}}
 {{- end -}}
 {{- if not (has $ws.mode (list "container" "kata")) -}}{{ fail "workspace.mode must be container or kata" }}{{- end -}}
 {{- if not $ws.slots -}}{{ fail "workspace requires explicit approved slots" }}{{- end -}}

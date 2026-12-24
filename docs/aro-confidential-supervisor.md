@@ -524,8 +524,10 @@ The Dev Hub reservation pipeline ends after registering the request, not at
 workspace readiness.
 
 Independently record the namespace UID, verified issuer and subject, and (for
-Developer Hub) registry ConfigMap UID. Use an installation UUID that is
-**not** the namespace UID. Mint a fresh lowercase 16-hex registration ID.
+Developer Hub) registry ConfigMap UID. Based on the namespace's intake label,
+the mounted reconciler requires a registry binding for Developer Hub and
+rejects it for Git. Use an installation UUID that is **not** the namespace UID.
+Mint a fresh lowercase 16-hex registration ID.
 Only the site operator edits this approval in Git; a workspace desired-state
 edit or Portal request cannot add or replace it. Use these keys inside the
 specific owner's registration; the bracketed values are placeholders:

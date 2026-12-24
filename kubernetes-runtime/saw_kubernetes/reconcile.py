@@ -868,16 +868,23 @@ class MountedController:
         approval = self.config["confidentialEnrollment"]
         confidential = config["confidential"]
         namespace = observations[self.base]["metadata"]
+        labels = namespace.get("labels", {})
+        intake = labels.get("saw.redhat.com/workspace-intake")
         if (approval["namespaceUID"] != identity["namespace"]
                 or approval["ownerSubject"] != identity["subject"]
                 or confidential["ownerIssuer"] != identity["issuer"]
                 or confidential["hardware"] != "azure-peerpods"
                 or not confidential.get("installationID")
                 or confidential["installationID"] == identity["namespace"]
-                or namespace.get("labels", {}).get("saw.redhat.com/workspace-confidential") != "true"):
+                or labels.get("saw.redhat.com/workspace-confidential") != "true"
+                or intake not in ("git", "portal")):
             fail("IdentityConflict")
-        registry = approval.get("registry")
-        if registry:
+        if intake == "git" and "registry" in approval:
+            fail("IdentityConflict")
+        if intake == "portal":
+            registry = approval.get("registry")
+            if not isinstance(registry, dict) or not registry.get("namespace") or not registry.get("uid"):
+                fail("IdentityConflict")
             owner = self.namespace.removeprefix("saw-")
             registry_path = f"/api/v1/namespaces/{resource_name(registry['namespace'])}/configmaps/saw-ws-{owner}"
             entry = self._read(registry_path)

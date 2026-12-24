@@ -12,6 +12,7 @@ import io
 import json
 import re
 import ssl
+import zlib
 from urllib.parse import urlsplit
 
 
@@ -146,7 +147,7 @@ def verify_launches(conf, launches, targets, owner, *, endpoint=None):
                         or not slot["endpoints"] or any((item["host"], item["port"]) != (url.hostname, 443)
                                                         for item in slot["endpoints"])):
                     raise ValueError()
-        except (ValueError, KeyError, TypeError, OSError):
+        except (ValueError, KeyError, TypeError, OSError, EOFError, zlib.error):
             raise ConfidentialError("supervisor launch bytes do not match the registration approval") from None
 
 

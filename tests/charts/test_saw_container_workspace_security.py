@@ -370,3 +370,18 @@ def test_unapproved_workspace_modes_fail_closed(companion_command, setting, mess
                               capture_output=True, text=True)
     assert rejected.returncode != 0
     assert message in rejected.stderr
+
+
+def test_explicit_confidential_opt_out_matches_ordinary_workspace(companion_command, objects):
+    result = subprocess.run(companion_command + ["--set", "workspace.confidential=false"],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(result.stdout) if doc} == objects
+
+
+def test_explicit_confidential_opt_out_cannot_enable_confidential_approval(companion_command):
+    result = subprocess.run(companion_command + ["--set", "workspace.confidential=false",
+                            "--set-string", "reconciler.confidentialEnrollment.namespaceUID=test"],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "ARO confidential supervisor enrollment is disabled" in result.stderr

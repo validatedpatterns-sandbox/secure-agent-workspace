@@ -98,14 +98,19 @@ def test_mounted_aro_launch_is_blocked_before_gateway_access(mounted, input_sour
     assert controller.state.load() == retained
 
 
-@pytest.mark.parametrize("changed", [None, "namespace", "subject", "registry", "runtime", "initdata", "endpoint",
-                                     "policy-only", "wrong-kbs", "untrusted-transport", "inline-credentials", "invalid-ca"])
-def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, changed):
+@pytest.mark.parametrize(("intake", "changed"), [
+    ("git", None), ("git", "unexpected-registry"), ("git", "empty-registry"),
+    ("portal", "missing-registry"), ("portal", "empty-registry"), (None, None), ("other", None),
+    *(("portal", change) for change in (None, "namespace", "subject", "registry", "runtime", "initdata", "endpoint",
+                                        "policy-only", "wrong-kbs", "untrusted-transport", "inline-credentials", "invalid-ca")),
+])
+def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, intake, changed):
     controller, api, _ = mounted
     namespace = api.objects[api.base]["metadata"]
     registry_uid = "d334ca46-aa4f-437e-94af-354d402aab22"
     namespace["labels"]["saw.redhat.com/workspace-confidential"] = "true"
-    namespace["annotations"] = {"saw.redhat.com/workspace-registry-uid": registry_uid}
+    if intake is not None:
+        namespace["labels"]["saw.redhat.com/workspace-intake"] = intake
     registry_path = "/api/v1/namespaces/saw-portal/configmaps/saw-ws-alice"
     api.objects[registry_path] = resource("saw-ws-alice", registry_uid, data={"user.json": json.dumps({
         "name": "alice", "workspaceSource": "portal", "confidential": True, "profiles": ["custom-inference"],
@@ -138,8 +143,13 @@ def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, ch
     slot = "default/openclaw"
     launch = {"image": "quay.io/example/supervisor@sha256:" + "a" * 64,
               "bootstrap_json": json.dumps(bootstrap), "init_data": base64.b64encode(gzip.compress(raw)).decode()}
-    approval = {"namespaceUID": UID, "ownerSubject": SUBJECT, "registry": {"namespace": "saw-portal", "uid": registry_uid},
+    approval = {"namespaceUID": UID, "ownerSubject": SUBJECT,
                 "launches": {slot: launch}, "trusteeNamespace": "trustee-operator-system"}
+    if changed == "empty-registry":
+        approval["registry"] = {}
+    elif (intake == "portal" and changed != "missing-registry") or changed == "unexpected-registry":
+        approval["registry"] = {"namespace": "saw-portal", "uid": registry_uid}
+        namespace["annotations"] = {"saw.redhat.com/workspace-registry-uid": registry_uid}
     config = {"mode": "kata", "ownerID": UID, "ownerSubject": SUBJECT, "bindings": {slot: {}},
               "customInferenceURL": "https://models.example.test/v1", "confidential": {
                   "hardware": "azure-peerpods", "installationID": installation, "ownerIssuer": ISSUER,
@@ -163,13 +173,18 @@ def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, ch
     elif changed == "endpoint":
         config["customInferenceURL"] = "https://other.example.test/v1"
     observed = {api.base: api.objects[api.base]}
-    if changed:
-        reason = "IdentityConflict" if changed in ("namespace", "subject", "registry") else "ConfidentialApprovalRejected"
+    if changed or intake not in ("git", "portal"):
+        identity_conflict = intake not in ("git", "portal") or changed in (
+            "namespace", "subject", "registry", "unexpected-registry", "missing-registry", "empty-registry")
+        reason = "IdentityConflict" if identity_conflict else "ConfidentialApprovalRejected"
         with pytest.raises(InputError, match=reason):
             controller._verify_confidential(config, identity, observed)
     else:
         controller._verify_confidential(config, identity, observed)
-        assert set(observed) == {api.base, registry_path, runtime_path}
+        expected_paths = {api.base, runtime_path}
+        if intake == "portal":
+            expected_paths.add(registry_path)
+        assert set(observed) == expected_paths
 
 
 def test_real_compiler_and_core_apply_without_enrollment(mounted):

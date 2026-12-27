@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import re
 import subprocess
 import sys
-import tempfile
 import tarfile
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +77,27 @@ def archive_sha256(path: Path) -> str:
     return "sha256:" + digest.hexdigest()
 
 
+def normalize_archive(archive: Path) -> None:
+    # Helm assigns build-time timestamps and can vary the order of tar members.
+    with tempfile.TemporaryDirectory(prefix="saw-package-", dir=archive.parent) as directory:
+        normalized = Path(directory) / archive.name
+        with (
+            tarfile.open(archive, mode="r:gz") as source,
+            normalized.open("wb") as output,
+            gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0, compresslevel=9) as compressed,
+            tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as bundle,
+        ):
+            for member in sorted(source.getmembers(), key=lambda entry: entry.name):
+                if not member.isfile():
+                    raise PackageError(f"Helm archive contains a non-file entry: {member.name}")
+                header = tarfile.TarInfo(member.name)
+                header.mode = member.mode
+                header.size = member.size
+                with source.extractfile(member) as contents:
+                    bundle.addfile(header, contents)
+        normalized.replace(archive)
+
+
 def require_bundled_dependencies(chart: Path, archive: Path) -> None:
     dependencies = yaml.safe_load((chart / "Chart.yaml").read_text()).get("dependencies", [])
     expected = {f"saw-installer/charts/{item['name']}/Chart.yaml" for item in dependencies}
@@ -117,6 +139,7 @@ def package(
     archive = destination / f"saw-installer-{chart_version}.tgz"
     if not archive.is_file():
         raise PackageError(f"helm did not produce {archive}")
+    normalize_archive(archive)
     require_bundled_dependencies(chart_path, archive)
 
     render_checks(root, archive, inventory, candidate_sha)
@@ -259,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         print(archive)
         print(metadata)
         return 0
-    except (PackageError, OSError, KeyError, TypeError, ValueError) as exc:
+    except (PackageError, OSError, KeyError, TypeError, ValueError, tarfile.TarError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

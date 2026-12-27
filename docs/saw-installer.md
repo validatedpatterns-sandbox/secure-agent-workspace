@@ -87,7 +87,7 @@ python scripts/ci/package_installer.py \
   --artifact-id "saw-installer-candidate-$GITHUB_RUN_ATTEMPT"
 ```
 
-It runs `helm dependency build`, `helm lint`, and `helm package`, verifies the bundled dependencies, and writes the archive plus `dist/saw-installer-candidate.json`.
+It runs `helm dependency build`, `helm lint`, and `helm package`, then sorts the tar entries and normalizes the tar and gzip timestamps. It verifies the bundled dependencies and writes the archive plus `dist/saw-installer-candidate.json`. Rebuilding the same chart inputs with the release toolchain produces the same archive bytes across workflow attempts.
 
 `Chart.lock` works with these local `file://../<chart>` dependencies. It pins
 the dependency names, versions, and repository paths, but it does not

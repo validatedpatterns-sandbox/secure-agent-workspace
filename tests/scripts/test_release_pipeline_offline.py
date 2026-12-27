@@ -3,6 +3,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,6 +77,18 @@ def prepare_package(tmp_path, monkeypatch):
 
 def test_full_inventory_package_and_publication_handoff(tmp_path, monkeypatch):
     repo, head, tree, merge, archive, candidate = prepare_package(tmp_path, monkeypatch)
+    repeat_attempt = PACKAGE_ATTEMPT + 1
+    repeat_archive, repeat_metadata = package_installer.package(
+        repo, Path("charts/saw-installer"), Path("charts/saw-installer/release-inventory.json"),
+        head, PACKAGE_RUN, repeat_attempt, f"{release_handoff.PACKAGE_ARTIFACT}-{repeat_attempt}",
+        tmp_path / "repeat-dist")
+    with tarfile.open(archive) as bundle:
+        members = bundle.getmembers()
+        assert all(member.mtime == 0 for member in members)
+        assert bundle.getnames() == sorted(member.name for member in members)
+    assert repeat_archive.read_bytes() == archive.read_bytes()
+    assert load_candidate(repeat_metadata)["archiveSha256"] == candidate["archiveSha256"]
+
     package_name = candidate["artifactId"]
     e2e_name = f"{release_handoff.E2E_ARTIFACT}-{E2E_ATTEMPT}"
     e2e_url = f"https://github.com/{REPOSITORY}/actions/runs/{E2E_RUN}"

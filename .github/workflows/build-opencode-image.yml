@@ -10,14 +10,12 @@ on:
     branches: [main]
     paths:
       - images/saw-opencode/**
-      - charts/saw-bom/profiles/demo-developer/default/sandbox.yaml
       - .github/workflows/build-opencode-image.yml
       - .github/actions/build-push-image/**
       - .github/actions/merge-image/**
   pull_request:
     paths:
       - images/saw-opencode/**
-      - charts/saw-bom/profiles/demo-developer/default/sandbox.yaml
       - .github/workflows/build-opencode-image.yml
       - .github/actions/build-push-image/**
       - .github/actions/merge-image/**

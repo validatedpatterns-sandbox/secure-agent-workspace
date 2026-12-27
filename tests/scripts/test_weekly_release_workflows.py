@@ -12,6 +12,7 @@ def load(name):
 def test_weekly_release_is_manual_and_checks_the_bot_token_before_checkout():
     workflow = load("weekly-release.yml")
     assert set(workflow[True]) == {"workflow_dispatch"}
+    assert workflow[True]["workflow_dispatch"]["inputs"]["version"]["required"] is True
     guard, checkout, *steps = workflow["jobs"]["prepare"]["steps"]
     assert guard["if"] == "${{ !inputs.dry_run }}"
     assert guard["env"]["RELEASE_PUSH_TOKEN"] == "${{ secrets.RELEASE_PUSH_TOKEN }}"

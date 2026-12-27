@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import re
+import sys
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/release_images.py"
 SPEC = importlib.util.spec_from_file_location("release_images", SCRIPT)
 release_images = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = release_images
 SPEC.loader.exec_module(release_images)
 
 SHA = "a" * 40

@@ -43,6 +43,11 @@ def head_sha(root: Path) -> str:
     return result.stdout.strip()
 
 
+def render_git_args(revision: str) -> list[str]:
+    return ["--set-string", "global.repoURL=https://example.invalid/repo.git",
+            "--set-string", f"global.targetRevision={revision}"]
+
+
 def load_inventory(path: Path) -> dict[str, Any]:
     try:
         inventory = json.loads(path.read_text())
@@ -163,8 +168,7 @@ def render_checks(root: Path, archive: Path, inventory: dict[str, Any],
                                      "keycloak-ci.yaml")
                    for item in ("--values", str(root / "overrides" / name))]
     candidate_sha = candidate_sha or inventory["baseGitSha"]
-    global_args = ["--set-string", "global.repoURL=https://example.invalid/repo.git",
-                   "--set-string", f"global.targetRevision={candidate_sha}",
+    global_args = [*render_git_args(candidate_sha),
                    "--set", "keycloak.userPasswords.externalSecret.enabled=true"]
     all_images = {item["name"] for item in inventory["images"]}
     vm = {"openshell-gateway", "saw-credential-proxy", "nemoclaw-cli"}

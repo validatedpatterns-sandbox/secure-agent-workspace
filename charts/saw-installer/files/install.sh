@@ -4,9 +4,9 @@ set -euo pipefail
 usage() {
   cat >&2 <<'USAGE'
 Usage:
-  MODE=<vm|container|kata> SITE_VALUES=<path> \
-    GLOBAL_REPO_URL=<git-url> GLOBAL_TARGET_REVISION=<40-character-git-sha> \
-    bash files/install.sh
+MODE=<vm|container|kata> SITE_VALUES=<path> \
+GLOBAL_REPO_URL=<git-url> GLOBAL_TARGET_REVISION=<40-character-git-sha> \
+bash files/install.sh
 USAGE
 }
 

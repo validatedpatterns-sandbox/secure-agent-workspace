@@ -80,11 +80,11 @@ The release packaging entry point is:
 
 ```bash
 python scripts/ci/package_installer.py \
-  --inventory charts/saw-installer/release-inventory.json \
-  --candidate-sha "$(git rev-parse HEAD)" \
-  --workflow-run "${GITHUB_RUN_ID:?Set the package workflow run ID}" \
-  --workflow-attempt "${GITHUB_RUN_ATTEMPT:?Set the package workflow attempt}" \
-  --artifact-id "saw-installer-candidate-$GITHUB_RUN_ATTEMPT"
+--inventory charts/saw-installer/release-inventory.json \
+--candidate-sha "$(git rev-parse HEAD)" \
+--workflow-run "${GITHUB_RUN_ID:?Set the package workflow run ID}" \
+--workflow-attempt "${GITHUB_RUN_ATTEMPT:?Set the package workflow attempt}" \
+--artifact-id "saw-installer-candidate-$GITHUB_RUN_ATTEMPT"
 ```
 
 It runs `helm dependency build`, `helm lint`, and `helm package`, then sorts the tar entries and normalizes the tar and gzip timestamps. It verifies the bundled dependencies and writes the archive plus `dist/saw-installer-candidate.json`. Rebuilding the same chart inputs with the release toolchain produces the same archive bytes across workflow attempts.
@@ -98,7 +98,7 @@ For an offline package, point Helm at an empty repository cache and config:
 
 ```bash
 HELM_REPOSITORY_CONFIG=/dev/null HELM_REPOSITORY_CACHE=/tmp/helm-repo-cache \
-  helm dependency build charts/saw-installer
+helm dependency build charts/saw-installer
 ```
 
 ## Install from the extracted archive
@@ -108,9 +108,9 @@ After downloading and extracting a packaged release, run the installer with
 
 ```bash
 MODE=vm SITE_VALUES=/path/to/site-values.yaml \
-  GLOBAL_REPO_URL=https://github.com/example/secure-agent-workspace.git \
-  GLOBAL_TARGET_REVISION=0123456789abcdef0123456789abcdef01234567 \
-  bash files/install.sh
+GLOBAL_REPO_URL=https://github.com/example/secure-agent-workspace.git \
+GLOBAL_TARGET_REVISION=0123456789abcdef0123456789abcdef01234567 \
+bash files/install.sh
 ```
 
 The script:
@@ -206,52 +206,52 @@ template syntax.
 helm dependency build charts/saw-installer
 
 helm lint charts/saw-installer --strict --namespace saw-keycloak \
-  --set modes.vm.enabled=true \
-  --set modes.container.enabled=false \
-  --set modes.kata.enabled=false \
-  --set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
-  --set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
+--set modes.vm.enabled=true \
+--set modes.container.enabled=false \
+--set modes.kata.enabled=false \
+--set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
+--set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
 
 helm template saw-vm charts/saw-installer --namespace saw-keycloak \
-  --set modes.vm.enabled=true \
-  --set modes.container.enabled=false \
-  --set modes.kata.enabled=false \
-  --set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
-  --set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
+--set modes.vm.enabled=true \
+--set modes.container.enabled=false \
+--set modes.kata.enabled=false \
+--set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
+--set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
 
 helm lint charts/saw-installer --strict --namespace agent-sandbox-system \
-  --set modes.vm.enabled=false \
-  --set modes.container.enabled=true \
-  --set modes.kata.enabled=false \
-  --set agent-sandbox.enabled=true \
-  --set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
-  --set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
+--set modes.vm.enabled=false \
+--set modes.container.enabled=true \
+--set modes.kata.enabled=false \
+--set agent-sandbox.enabled=true \
+--set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
+--set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
 
 helm template saw-container charts/saw-installer --namespace agent-sandbox-system \
-  --set modes.vm.enabled=false \
-  --set modes.container.enabled=true \
-  --set modes.kata.enabled=false \
-  --set agent-sandbox.enabled=true \
-  --set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
-  --set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
+--set modes.vm.enabled=false \
+--set modes.container.enabled=true \
+--set modes.kata.enabled=false \
+--set agent-sandbox.enabled=true \
+--set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
+--set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
 
 helm lint charts/saw-installer --strict --namespace agent-sandbox-system \
-  --set modes.vm.enabled=false \
-  --set modes.container.enabled=true \
-  --set modes.kata.enabled=true \
-  --set agent-sandbox.enabled=true \
-  --set saw-kata.enabled=true \
-  --set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
-  --set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
+--set modes.vm.enabled=false \
+--set modes.container.enabled=true \
+--set modes.kata.enabled=true \
+--set agent-sandbox.enabled=true \
+--set saw-kata.enabled=true \
+--set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
+--set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
 
 helm template saw-kata charts/saw-installer --namespace agent-sandbox-system \
-  --set modes.vm.enabled=false \
-  --set modes.container.enabled=true \
-  --set modes.kata.enabled=true \
-  --set agent-sandbox.enabled=true \
-  --set saw-kata.enabled=true \
-  --set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
-  --set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
+--set modes.vm.enabled=false \
+--set modes.container.enabled=true \
+--set modes.kata.enabled=true \
+--set agent-sandbox.enabled=true \
+--set saw-kata.enabled=true \
+--set-string global.repoURL=https://example.invalid/secure-agent-workspace.git \
+--set-string global.targetRevision=0123456789abcdef0123456789abcdef01234567
 ```
 
 For an exact release and namespace check, render each child chart separately

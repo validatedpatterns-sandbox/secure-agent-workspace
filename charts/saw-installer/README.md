@@ -13,9 +13,9 @@ instructions.
 
 ```bash
 MODE=vm SITE_VALUES=/path/to/site-values.yaml \
-  GLOBAL_REPO_URL=https://github.com/validatedpatterns-sandbox/secure-agent-workspace.git \
-  GLOBAL_TARGET_REVISION="${RELEASE_GIT_SHA:?Set the Git SHA from the release instructions}" \
-  bash files/install.sh
+GLOBAL_REPO_URL=https://github.com/validatedpatterns-sandbox/secure-agent-workspace.git \
+GLOBAL_TARGET_REVISION="${RELEASE_GIT_SHA:?Set the Git SHA from the release instructions}" \
+bash files/install.sh
 ```
 
 The installer preserves the bundled charts' release names and namespaces. The

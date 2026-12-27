@@ -9,8 +9,6 @@ import os
 import re
 import subprocess
 import sys
-import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -35,6 +33,14 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 
 class WeeklyReleaseError(Exception):
     pass
+
+
+def version_precedence(version: str) -> tuple[tuple[int, int, int], bool, tuple[tuple[int, int | str], ...]]:
+    core, _, prerelease = version.split("+", 1)[0].partition("-")
+    major, minor, patch = (int(number) for number in core.split("."))
+    identifiers = tuple((0, int(part)) if part.isdigit() else (1, part)
+                        for part in prerelease.split(".")) if prerelease else ()
+    return (major, minor, patch), not prerelease, identifiers
 
 
 class GitHub:
@@ -64,22 +70,25 @@ class GitHub:
         pulls = self.request("GET", f"pulls?state=open&head={owner}:{branch}&base={DEFAULT_BRANCH}")
         return pulls[0] if pulls else None
 
-    def recent_pr(self, branch: str) -> dict[str, Any] | None:
+    def latest_merged_version(self, branch: str) -> str | None:
         owner = self.repository.split("/", 1)[0]
-        pulls = self.request(
-            "GET",
-            f"pulls?state=all&head={owner}:{branch}&base={DEFAULT_BRANCH}"
-            "&sort=updated&direction=desc&per_page=1")
-        return pulls[0] if pulls else None
+        versions = set()
+        page = 1
+        while True:
+            pulls = self.request("GET", f"pulls?state=closed&head={owner}:{branch}&base={DEFAULT_BRANCH}"
+                                 f"&per_page=100&page={page}")
+            for pull in pulls:
+                tag = pull.get("title", "").rsplit(" ", 1)[-1]
+                if pull.get("merged_at") and tag.startswith("v") and VERSION.fullmatch(tag[1:]):
+                    versions.add(tag[1:])
+            if len(pulls) < 100:
+                return max(versions, key=version_precedence, default=None)
+            page += 1
 
-    def ref_object(self, tag: str) -> str | None:
-        try:
-            ref = self.request("GET", f"git/ref/tags/{urllib.parse.quote(tag, safe='')}")
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                return None
-            raise
-        return ref.get("object", {}).get("sha")
+    def tagged_versions(self) -> set[str]:
+        refs = self.request("GET", "git/matching-refs/tags/")
+        versions = (item["ref"].removeprefix("refs/tags/v") for item in refs)
+        return {version for version in versions if VERSION.fullmatch(version)}
 
     def update_pr(self, number: int, title: str, body: str) -> None:
         self.request("PATCH", f"pulls/{number}", {"title": title, "body": body})
@@ -147,21 +156,23 @@ def pr_body(version: str, base_sha: str, candidate_sha: str,
 def validate_version_reservation(
     version: str,
     open_pull: dict[str, Any] | None,
-    recent_pull: dict[str, Any] | None,
-    tag_sha: str | None,
+    merged_version: str | None,
+    tagged_versions: set[str],
 ) -> None:
     tag = "v" + version
     actual = open_pull.get("title", "").rsplit(" ", 1)[-1] if open_pull else ""
     if open_pull and tag != actual:
         raise WeeklyReleaseError(
             f"open release PR already uses {actual or 'unknown'}; rerun with that version")
-    if (recent_pull and (recent_pull.get("merged") or recent_pull.get("merged_at"))
-            and tag == recent_pull.get("title", "").rsplit(" ", 1)[-1]):
-        if tag_sha is None:
-            raise WeeklyReleaseError(
-                f"merged {tag} candidate is awaiting publication; do not prepare a new candidate")
-    if tag_sha is not None:
+    if version in tagged_versions:
         raise WeeklyReleaseError(f"{tag} is already published; choose a new version")
+    if version == merged_version:
+        raise WeeklyReleaseError(
+            f"merged {tag} candidate is awaiting publication; do not prepare a new candidate")
+    reserved_versions = tagged_versions | ({merged_version} if merged_version else set())
+    latest = max(reserved_versions, key=version_precedence, default=None)
+    if latest is not None and version_precedence(version) <= version_precedence(latest):
+        raise WeeklyReleaseError(f"installer version {tag} must be newer than v{latest}")
 
 
 def run(root: Path, command: list[str]) -> str:
@@ -203,9 +214,8 @@ def prepare(
 
     github = GitHub(repository, token)
     open_pull = github.open_pr(RELEASE_BRANCH)
-    recent_pull = github.recent_pr(RELEASE_BRANCH)
-    tag_sha = github.ref_object("v" + version)
-    validate_version_reservation(version, open_pull, recent_pull, tag_sha)
+    merged_version = github.latest_merged_version(RELEASE_BRANCH)
+    validate_version_reservation(version, open_pull, merged_version, github.tagged_versions())
     open_sha = open_candidate_sha(open_pull)
 
     if open_sha:

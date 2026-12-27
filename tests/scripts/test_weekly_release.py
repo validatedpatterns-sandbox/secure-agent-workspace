@@ -48,16 +48,54 @@ def test_pr_body_reports_old_and_new_digests_and_producer_attempt():
 def test_version_reservation_rejects_conflicting_or_unpublished_candidates():
     open_pr = {"title": "chore(release): SAW installer v0.1.1", "merged": False}
     with pytest.raises(weekly_release.WeeklyReleaseError, match="open release PR already uses v0.1.1"):
-        weekly_release.validate_version_reservation("0.1.2", open_pr, None, None)
+        weekly_release.validate_version_reservation("0.1.2", open_pr, None, set())
 
-    merged_pr = {"title": "chore(release): SAW installer v0.1.1", "merged_at": "2026-12-23T00:00:00Z"}
     with pytest.raises(weekly_release.WeeklyReleaseError, match="merged v0.1.1 candidate is awaiting publication"):
-        weekly_release.validate_version_reservation("0.1.1", None, merged_pr, None)
+        weekly_release.validate_version_reservation("0.1.1", None, "0.1.1", set())
 
     with pytest.raises(weekly_release.WeeklyReleaseError, match="v0.1.1 is already published"):
-        weekly_release.validate_version_reservation("0.1.1", None, None, SHA)
+        weekly_release.validate_version_reservation("0.1.1", None, None, {"0.1.1"})
 
-    assert weekly_release.validate_version_reservation("0.1.2", None, None, None) is None
+    weekly_release.validate_version_reservation("0.1.2", None, None, set())
+    weekly_release.validate_version_reservation("0.1.1", open_pr, None, {"0.1.0"})
+
+
+@pytest.mark.parametrize("older,newer", [
+    ("0.9.10", "0.10.0"), ("0.10.0-rc.2", "0.10.0-rc.10"),
+    ("0.10.0-alpha", "0.10.0-alpha.1"), ("0.10.0-rc.10", "0.10.0"),
+])
+def test_version_reservation_orders_numeric_and_prerelease_versions(older, newer):
+    with pytest.raises(weekly_release.WeeklyReleaseError, match="must be newer"):
+        weekly_release.validate_version_reservation(older, None, None, {newer})
+    weekly_release.validate_version_reservation(newer, None, None, {older})
+
+
+def test_version_reservation_compares_tags_and_merged_candidates_by_precedence():
+    with pytest.raises(weekly_release.WeeklyReleaseError, match="must be newer than v0.10.0"):
+        weekly_release.validate_version_reservation("0.10.0+rebuilt", None, "0.9.0", {"0.10.0"})
+    with pytest.raises(weekly_release.WeeklyReleaseError, match="must be newer than v0.11.0"):
+        weekly_release.validate_version_reservation("0.10.1", None, "0.11.0", {"0.10.0"})
+
+
+def test_github_version_sources_ignore_nonrelease_refs_and_unmerged_prs(monkeypatch):
+    github = weekly_release.GitHub("example/repo", "fixture")
+    closed = {"title": "chore(release): SAW installer v9.0.0", "merged_at": None}
+
+    def request(method, path):
+        assert method == "GET"
+        if path == "git/matching-refs/tags/":
+            return [{"ref": "refs/tags/signed-bundle"}, {"ref": "refs/tags/v0.10.0"}]
+        assert "state=closed&head=example:release/weekly&base=main" in path
+        if path.endswith("per_page=100&page=1"):
+            return [closed] * 99 + [{"title": "chore(release): SAW installer v0.9.0",
+                                     "merged_at": "2026-12-22T00:00:00Z"}]
+        assert path.endswith("per_page=100&page=2")
+        return [{"title": "chore(release): SAW installer v0.11.0",
+                 "merged_at": "2026-12-23T00:00:00Z"}]
+
+    monkeypatch.setattr(github, "request", request)
+    assert github.tagged_versions() == {"0.10.0"}
+    assert github.latest_merged_version("release/weekly") == "0.11.0"
 
 
 @pytest.fixture
@@ -93,15 +131,16 @@ def weekly_repo(tmp_path, monkeypatch):
         def __init__(self):
             self.writes = []
             self.pull = None
+            self.tags = set()
 
         def open_pr(self, branch):
             return self.pull
 
-        def recent_pr(self, branch):
-            return self.pull
-
-        def ref_object(self, tag):
+        def latest_merged_version(self, branch):
             return None
+
+        def tagged_versions(self):
+            return self.tags
 
         def request(self, method, path, payload=None):
             self.writes.append((method, path, payload))
@@ -155,6 +194,16 @@ def test_prepare_accepts_a_captured_ancestor_of_upstream_main(weekly_repo):
     git_output(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     assert weekly_release.prepare(root, "0.1.2", base, "example/repo", "token", dry_run=True) == 0
     assert json.loads(inventory.read_text())["baseGitSha"] == base
+
+
+def test_prepare_rejects_an_unused_version_below_an_upstream_tag(weekly_repo, monkeypatch):
+    root, base, _, github = weekly_repo
+    github.tags = {"0.2.0"}
+    monkeypatch.setattr(weekly_release, "Resolver", lambda *args, **kwargs: pytest.fail("must check version first"))
+    with pytest.raises(weekly_release.WeeklyReleaseError, match="must be newer than v0.2.0"):
+        weekly_release.prepare(root, "0.1.2", base, "example/repo", "token", dry_run=True)
+    assert git_output(root, "rev-parse", "HEAD") == base
+    assert not github.writes
 
 
 def test_identical_rerun_preserves_existing_remote_head(weekly_repo, tmp_path, monkeypatch):

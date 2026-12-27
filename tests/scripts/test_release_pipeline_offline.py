@@ -56,8 +56,8 @@ def prepare_package(tmp_path, monkeypatch):
         "sha256:" + hashlib.sha256(spec.name.encode()).hexdigest(), base, 1000, 1,
         (("linux", "amd64"), ("linux", "arm64")),
     ) for spec in specs]
-    github = SimpleNamespace(open_pr=lambda _: None, recent_pr=lambda _: None,
-                             ref_object=lambda _: None)
+    github = SimpleNamespace(open_pr=lambda _: None, latest_merged_version=lambda _: None,
+                             tagged_versions=set)
     monkeypatch.setattr(weekly_release, "GitHub", lambda *args: github)
     monkeypatch.setattr(weekly_release, "Resolver", lambda *args, **kwargs:
                         SimpleNamespace(images=specs, resolve=lambda _: records))

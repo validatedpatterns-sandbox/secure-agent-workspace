@@ -24,15 +24,12 @@ def record(name="saw-openclaw", digest="sha256:" + "b" * 64, run=123, attempt=1)
     )
 
 
-def test_update_chart_version_and_inventory_use_the_requested_release(tmp_path):
+def test_update_chart_version_uses_the_requested_release(tmp_path):
     chart = tmp_path / "charts/saw-installer/Chart.yaml"
     chart.parent.mkdir(parents=True)
     chart.write_text("version: 0.1.0\n")
     weekly_release.update_chart_version(chart, "0.1.2")
-    inventory = tmp_path / "inventory.json"
-    weekly_release.write_release_inventory(inventory, "0.1.2", SHA, [record()])
     assert "version: 0.1.2" in chart.read_text()
-    assert json.loads(inventory.read_text())["installerVersion"] == "0.1.2"
 
 
 def test_pr_body_reports_old_and_new_digests_and_producer_attempt():

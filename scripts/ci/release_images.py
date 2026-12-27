@@ -445,18 +445,18 @@ def render_checks(root: Path, records: list[ReleaseRecord]) -> None:
         validate_rendered(result.stdout, records)
 
 
-def write_inventory(path: Path, version: str, candidate_git_sha: str, records: list[ReleaseRecord]) -> None:
+def write_inventory(path: Path, version: str, base_git_sha: str, records: list[ReleaseRecord]) -> None:
     inventory = {
         "schemaVersion": 1,
         "installerVersion": version,
-        "candidateGitSha": candidate_git_sha,
+        "baseGitSha": base_git_sha,
         "images": [
             {"name": record.name, "repository": record.repository, "digest": record.digest}
             for record in records
         ],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n")
+    path.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

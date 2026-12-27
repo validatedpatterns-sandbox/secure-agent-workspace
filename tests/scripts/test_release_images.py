@@ -166,7 +166,7 @@ def test_credential_proxy_consumer_updates_source_and_digest_together(tmp_path):
     assert f"# credential-proxy source: {SHA}\n  image: ghcr.io/validatedpatterns-sandbox/saw-credential-proxy@sha256:{NEW_DIGEST}" in text
 
 
-def test_inventory_carries_candidate_identity_and_resolved_images(tmp_path):
+def test_inventory_uses_the_packaging_contract(tmp_path):
     record = release_images.ReleaseRecord(
         "saw-kubernetes-runtime",
         "ghcr.io/validatedpatterns-sandbox/saw-kubernetes-runtime",
@@ -180,7 +180,7 @@ def test_inventory_carries_candidate_identity_and_resolved_images(tmp_path):
     release_images.write_inventory(path, "0.1.0", SHA, [record])
     assert path.read_text() == (
         '{\n'
-        f'  "candidateGitSha": "{SHA}",\n'
+        f'  "baseGitSha": "{SHA}",\n'
         '  "images": [\n'
         '    {\n'
         f'      "digest": "sha256:{NEW_DIGEST}",\n'

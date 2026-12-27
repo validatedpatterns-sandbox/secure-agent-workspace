@@ -17,10 +17,10 @@ import yaml
 
 try:
     from .release_images import (ReleaseRecord, Resolver, apply_consumers,
-                            regenerate_catalog, render_checks)
+                                 regenerate_catalog, render_checks, write_inventory)
 except ImportError:  # Direct script execution
     from release_images import (ReleaseRecord, Resolver, apply_consumers,
-                            regenerate_catalog, render_checks)
+                                regenerate_catalog, render_checks, write_inventory)
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BRANCH = "main"
@@ -100,20 +100,6 @@ def update_chart_version(path: Path, version: str) -> None:
     chart = yaml.safe_load(path.read_text())
     chart["version"] = version
     path.write_text(yaml.safe_dump(chart, sort_keys=False), encoding="utf-8")
-
-
-def write_release_inventory(path: Path, version: str, base_sha: str,
-                            records: list[ReleaseRecord]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
-        "schemaVersion": 1,
-        "installerVersion": version,
-        "baseGitSha": base_sha,
-        "images": [
-            {"name": item.name, "repository": item.repository, "digest": item.digest}
-            for item in records
-        ],
-    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def old_digests(path: Path) -> dict[str, str]:
@@ -234,7 +220,7 @@ def prepare(
     regenerate_catalog(root)
     render_checks(root, records)
     update_chart_version(root / "charts/saw-installer/Chart.yaml", version)
-    write_release_inventory(inventory_path, version, base_sha, records)
+    write_inventory(inventory_path, version, base_sha, records)
 
     run(root, ["git", "add", "-A"])
     candidate_tree = run(root, ["git", "write-tree"])

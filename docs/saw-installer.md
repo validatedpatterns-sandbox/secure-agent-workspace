@@ -130,6 +130,13 @@ created by the `saw-users` and `openshell-rhdh` charts through Argo CD.
 
 `weekly-release.yml` prepares the upstream-owned `release/weekly` branch and one PR into `main`. Package CI runs only for that upstream branch; a fork with the same branch name is excluded. The initial installer version and weekly UTC schedule remain maintainer decisions, so the schedule is intentionally disabled until those inputs are selected. If the default `GITHUB_TOKEN` pushes the release branch, GitHub does not start package CI; set `RELEASE_PUSH_TOKEN` to a repository-scoped GitHub App or fine-grained token for automated PR checks.
 
+Image resolution prefers successful push evidence from upstream `main`. If the
+digest record is missing or its logs have expired, a successful manual publish
+on upstream `main` at the exact required source SHA can supply it. Enable
+`publish` when the image workflow offers that input. If `main` has advanced
+past the required SHA, use a base with fresh publisher evidence for the
+selected image inputs. The resolver checks the recorded digest in the registry.
+
 Pattern E2E selects the successful package attempt and downloads its
 attempt-qualified artifact by numeric ID. It verifies the archive checksum,
 installs the archive, waits for workspace workloads, and checks the digests

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import subprocess
 import urllib.error
@@ -56,7 +57,6 @@ class GitHub:
     def request(self, method: str, path: str, payload: bytes | None = None,
                 accept: str = "application/vnd.github+json", content_type: str | None = None):
         headers = {
-            "Authorization": f"Bearer {self.token}",
             "Accept": accept,
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "saw-installer-publication",
@@ -66,6 +66,7 @@ class GitHub:
         request = urllib.request.Request(
             f"https://api.github.com/repos/{self.repository}/{path.lstrip('/')}",
             data=payload, method=method, headers=headers)
+        request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         with urllib.request.urlopen(request, timeout=30) as response:
             body = response.read()
         return json.loads(body) if body else {}
@@ -114,10 +115,8 @@ class GitHub:
             return digest
         request = urllib.request.Request(
             f"https://api.github.com/repos/{self.repository}/releases/assets/{asset['id']}",
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Accept": "application/octet-stream",
-            })
+            headers={"Accept": "application/octet-stream"})
+        request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         with urllib.request.urlopen(request, timeout=120) as response:
             content = response.read()
         return "sha256:" + hashlib.sha256(content).hexdigest()
@@ -127,10 +126,10 @@ class GitHub:
         request = urllib.request.Request(
             f"{upload_url}?name={path.name}", data=path.read_bytes(), method="POST",
             headers={
-                "Authorization": f"Bearer {self.token}",
                 "Content-Type": "application/gzip",
                 "Content-Length": str(path.stat().st_size),
             })
+        request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         with urllib.request.urlopen(request, timeout=120):
             pass
 
@@ -159,11 +158,15 @@ class Publisher:
     def release_body(self, e2e_url: str) -> str:
         images = "\n".join(
             f"- `{item['repository']}@{item['digest']}`" for item in self.candidate["images"])
+        archive = shlex.quote(self.archive.name)
         return (
             "## SAW installer\n\n"
-            "Download `saw-installer-<version>.tgz`, extract it, and install:\n\n"
+            f"Download `{self.archive.name}` and run the commands below. Set `SITE_VALUES` to the absolute "
+            "path of your site values file and choose `vm`, `container`, or `kata` for `MODE`.\n\n"
             "```bash\n"
-            f"MODE=<vm|container|kata> SITE_VALUES=<site-values.yaml> \\\n"
+            f"tar -xzf {archive}\n"
+            "cd saw-installer\n"
+            "MODE=vm SITE_VALUES=/path/to/site-values.yaml \\\n"
             "GLOBAL_REPO_URL=https://github.com/validatedpatterns-sandbox/secure-agent-workspace.git \\\n"
             f"GLOBAL_TARGET_REVISION={self.candidate['candidateGitSha']} \\\n"
             "bash files/install.sh\n"
@@ -213,21 +216,20 @@ class Publisher:
         self.eligible(merge_sha, e2e_result, e2e_url)
         tag = "v" + self.candidate["installerVersion"]
         existing = self.github.ref_object(tag)
-        if existing is None:
-            self.github.create_ref(tag, merge_sha)
-        elif existing != merge_sha:
+        if existing is not None and existing != merge_sha:
             raise PublishError(f"tag {tag} points to a different commit; publication stopped")
 
-        body = self.release_body(e2e_url)
         release = self.github.release_by_tag(tag)
+        asset = self.github.asset(release, self.archive.name) if release is not None else None
+        if asset is not None and self.github.asset_digest(release, asset) != self.candidate["archiveSha256"]:
+            raise PublishError("release asset checksum conflict; publication stopped")
+
+        body = self.release_body(e2e_url)
+        if existing is None:
+            self.github.create_ref(tag, merge_sha)
         if release is None:
             release = self.github.create_release(tag, merge_sha, body, draft=True)
-        asset = self.github.asset(release, self.archive.name)
-        if asset is not None:
-            actual = self.github.asset_digest(release, asset)
-            if actual != self.candidate["archiveSha256"]:
-                raise PublishError("release asset checksum conflict; publication stopped")
-        else:
+        if asset is None:
             self.github.upload_asset(release, self.archive)
         self.github.update_release(release, body, draft=False)
 

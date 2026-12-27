@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import re
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -32,12 +33,8 @@ class FakeGitHub:
         self.digest = digest
         self.runs = runs if runs is not None else [{"id": 1, "run_attempt": 1}]
 
-    def successful_run(self, workflow, source_commit):
-        if not self.runs:
-            raise release_images.ReleaseImageError(
-                f"no successful {workflow} run publishes source commit {source_commit}"
-            )
-        return self.runs[-1]
+    def successful_runs(self, workflow, source_commit, event):
+        return list(reversed(self.runs)) if event == "push" else []
 
     def recorded_digest(self, run, image_name):
         return self.digest
@@ -225,15 +222,42 @@ data:
         release_images.validate_rendered(bad, [record])
 
 
-def test_successful_run_matches_the_exact_workflow_path(monkeypatch):
+def test_successful_runs_match_the_exact_upstream_source(monkeypatch):
     github = release_images.GitHub("example/repo", token=None)
-    body = {"workflow_runs": [{
+    workflow = ".github/workflows/build-openclaw-image.yml"
+    valid = {
         "id": 1, "run_attempt": 1, "run_number": 1,
-        "path": ".github/workflows/other/build-openclaw-image.yml",
-    }]}
-    monkeypatch.setattr(github, "request", lambda path: json.dumps(body))
-    with pytest.raises(release_images.ReleaseImageError, match="no successful"):
-        github.successful_run(".github/workflows/build-openclaw-image.yml", SHA)
+        "path": workflow, "head_sha": SHA, "head_branch": "main",
+        "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+        "head_repository": {"full_name": "example/repo"},
+    }
+    runs = [
+        valid, {**valid, "path": ".github/workflows/other/build-openclaw-image.yml"},
+        {**valid, "head_branch": "dev"}, {**valid, "head_sha": "d" * 40},
+        {**valid, "head_repository": {"full_name": "fork/repo"}},
+        {**valid, "event": "pull_request"}, {**valid, "conclusion": "failure"},
+    ]
+
+    def request(path):
+        assert path == ("actions/workflows/build-openclaw-image.yml/runs?status=success"
+                        f"&event=workflow_dispatch&branch=main&per_page=100&head_sha={SHA}")
+        return json.dumps({"workflow_runs": runs})
+
+    monkeypatch.setattr(github, "request", request)
+    assert github.successful_runs(workflow, SHA, "workflow_dispatch") == [valid]
+
+
+def test_actions_log_request_keeps_token_on_the_initial_api_request(monkeypatch):
+    github = release_images.GitHub("example/repo", token="fixture-token")
+
+    def urlopen(request, *, timeout):
+        assert request.host == "api.github.com"
+        assert request.get_header("Authorization") == "Bearer fixture-token"
+        assert "Authorization" not in request.headers
+        return io.BytesIO(b"logs")
+
+    monkeypatch.setattr(release_images.urllib.request, "urlopen", urlopen)
+    assert github.request("actions/runs/1/attempts/1/logs") == b"logs"
 
 
 def test_resolver_reads_the_digest_from_the_selected_successful_attempt(monkeypatch):
@@ -267,15 +291,52 @@ def test_resolver_treats_shared_publisher_inputs_as_build_inputs():
     assert ":(glob)charts/openshell-saw/files/installer/tool-*.mjs" in runtime.source_paths
 
 
-def test_resolver_rejects_an_older_build_without_a_digest_record(monkeypatch):
-    class NoRecordGitHub(FakeGitHub):
-        def recorded_digest(self, run, image_name):
-            raise release_images.ReleaseImageError(
-                f"workflow run {run['id']} does not record exactly one digest for {image_name}")
-
-    result = resolver(NoRecordGitHub())
-    with pytest.raises(release_images.ReleaseImageError, match="does not record exactly one digest"):
+def test_resolver_rejects_an_older_build_without_a_digest_record():
+    result = resolver(FakeGitHub(digest=None))
+    with pytest.raises(release_images.ReleaseImageError, match="no digest record for saw-openclaw.*1/1"):
         result.record(result.image("saw-openclaw"), SHA)
+
+
+@pytest.mark.parametrize("push_evidence", ["available", "expired", "missing", "conflicting"])
+def test_resolver_uses_manual_evidence_only_when_push_evidence_is_unavailable(monkeypatch, push_evidence):
+    result = resolver(release_images.GitHub("example/repo", token=None))
+    spec = result.image("saw-openclaw")
+    calls = []
+
+    def request(path, accept="application/json"):
+        calls.append(path)
+        if "/runs?" in path:
+            event = "push" if "event=push" in path else "workflow_dispatch"
+            ids = [1] if event == "push" else [3, 2]
+            return json.dumps({"workflow_runs": [
+                {"id": run, "run_number": run, "run_attempt": 2, "path": spec.workflow,
+                 "event": event, "head_sha": SHA, "head_branch": "main", "status": "completed",
+                 "conclusion": "success", "head_repository": {"full_name": "example/repo"}}
+                for run in ids
+            ]}).encode()
+        run = int(path.split("/")[2])
+        if run == 1 and push_evidence == "expired":
+            raise release_images.ReleaseImageError("logs are unavailable") from urllib.error.HTTPError(
+                path, 404, "Not Found", {}, None)
+        digests = {"available": [OLD_DIGEST], "missing": [], "conflicting": [OLD_DIGEST, NEW_DIGEST]}
+        markers = digests[push_evidence] if run == 1 else ([NEW_DIGEST] if run == 2 else [])
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("job.txt", "\n".join(f"saw-release-digest:saw-openclaw=sha256:{digest}"
+                                                 for digest in markers))
+        return payload.getvalue()
+
+    monkeypatch.setattr(result.github, "request", request)
+    if push_evidence == "conflicting":
+        with pytest.raises(release_images.ReleaseImageError, match="recorded conflicting digests"):
+            result.record(spec, SHA)
+        assert not any("event=workflow_dispatch" in call for call in calls)
+    else:
+        record = result.record(spec, SHA)
+        primary = push_evidence == "available"
+        assert (record.workflow_run, record.workflow_attempt) == (1 if primary else 2, 2)
+        assert record.digest == "sha256:" + (OLD_DIGEST if primary else NEW_DIGEST)
+        assert any("event=workflow_dispatch" in call for call in calls) == (not primary)
 
 
 def test_resolver_selects_a_fresh_shared_publisher_build_by_attempt():

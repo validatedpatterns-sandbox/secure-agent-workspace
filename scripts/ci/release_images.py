@@ -23,6 +23,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REPOSITORY = "validatedpatterns-sandbox/secure-agent-workspace"
 DEFAULT_REGISTRY_OWNER = "validatedpatterns-sandbox"
+PUBLISHER_BRANCH = "main"
 INDEX_TYPES = {
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -198,16 +199,17 @@ class GitHub:
 
     def request(self, path: str, accept: str = "application/json") -> bytes:
         url = f"https://api.github.com/repos/{self.repository}/{path.lstrip('/')}"
-        headers = {"Accept": accept, "User-Agent": "saw-release-images"}
+        request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "saw-release-images"})
         if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+            # GitHub redirects attempt log downloads to a signed URL.
+            request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         for attempt in range(4):
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
+                with urllib.request.urlopen(request, timeout=20) as response:
                     return response.read()
             except urllib.error.HTTPError as exc:
-                if exc.code == 404:
-                    raise ReleaseImageError(f"GitHub API returned 404 for {path}") from exc
+                if exc.code in {404, 410}:
+                    raise ReleaseImageError(f"GitHub API returned {exc.code} for {path}") from exc
                 error = exc
             except OSError as exc:
                 error = exc
@@ -215,22 +217,30 @@ class GitHub:
                 raise ReleaseImageError(f"GitHub API request failed for {path}: {error}") from error
             time.sleep(2**attempt)
 
-    def successful_run(self, workflow: str, source_commit: str) -> dict[str, Any]:
-        query = "actions/runs?status=success&event=push&per_page=100&head_sha=" + source_commit
+    def successful_runs(self, workflow: str, source_commit: str, event: str) -> list[dict[str, Any]]:
+        query = (f"actions/workflows/{Path(workflow).name}/runs?status=success&event={event}"
+                 f"&branch={PUBLISHER_BRANCH}&per_page=100&head_sha={source_commit}")
         body = json.loads(self.request(query))
-        runs = [run for run in body.get("workflow_runs", []) if run.get("path") == workflow]
-        if not runs:
-            raise ReleaseImageError(f"no successful {workflow} run publishes source commit {source_commit}")
-        return max(runs, key=lambda run: (run.get("run_number", 0), run.get("run_attempt", 0), run.get("id", 0)))
+        return sorted((run for run in body.get("workflow_runs", [])
+                       if run.get("path") == workflow and run.get("event") == event
+                       and run.get("head_sha") == source_commit and run.get("head_branch") == PUBLISHER_BRANCH
+                       and (run.get("head_repository") or {}).get("full_name") == self.repository
+                       and run.get("status") == "completed" and run.get("conclusion") == "success"),
+                      key=lambda run: (run["run_number"], run["run_attempt"], run["id"]), reverse=True)
 
-    def recorded_digest(self, run: dict[str, Any], image_name: str) -> str:
+    def recorded_digest(self, run: dict[str, Any], image_name: str) -> str | None:
         run_id = run["id"]
         attempt = run.get("run_attempt")
         if not isinstance(attempt, int) or attempt < 1:
             raise ReleaseImageError(f"workflow run {run_id} has no valid successful attempt")
-        data = self.request(
-            f"actions/runs/{run_id}/attempts/{attempt}/logs",
-            accept="application/vnd.github+json")
+        try:
+            data = self.request(f"actions/runs/{run_id}/attempts/{attempt}/logs",
+                                accept="application/vnd.github+json")
+        except ReleaseImageError as exc:
+            cause = exc.__cause__
+            if isinstance(cause, urllib.error.HTTPError) and cause.code in {404, 410}:
+                return None
+            raise
         try:
             archive = zipfile.ZipFile(io.BytesIO(data))
         except (zipfile.BadZipFile, OSError) as exc:
@@ -242,9 +252,9 @@ class GitHub:
                 match = marker.search(line)
                 if match:
                     digests.add(match.group(1))
-        if len(digests) != 1:
-            raise ReleaseImageError(f"workflow run {run_id} does not record exactly one digest for {image_name}")
-        return digests.pop()
+        if len(digests) > 1:
+            raise ReleaseImageError(f"workflow run {run_id} recorded conflicting digests for {image_name}")
+        return next(iter(digests), None)
 
 
 class Registry:
@@ -307,19 +317,23 @@ class Resolver:
     def record(self, spec: ImageSpec, base_ref: str) -> ReleaseRecord:
         self.git.require_commit(base_ref)
         source_commit = self.git.source_commit(base_ref, spec.source_paths)
-        run = self.github.successful_run(spec.workflow, source_commit)
-        digest = self.github.recorded_digest(run, spec.name)
         repository = f"ghcr.io/{self.registry.registry_owner}/{spec.name}"
-        platforms = self.registry.verify(repository, digest)
-        return ReleaseRecord(
-            name=spec.name,
-            repository=repository,
-            digest=digest,
-            source_commit=source_commit,
-            workflow_run=int(run["id"]),
-            workflow_attempt=int(run["run_attempt"]),
-            platforms=platforms,
-        )
+        missing = []
+        for event in ("push", "workflow_dispatch"):
+            for run in self.github.successful_runs(spec.workflow, source_commit, event):
+                digest = self.github.recorded_digest(run, spec.name)
+                if digest is None:
+                    missing.append(f"{run['id']}/{run['run_attempt']}")
+                    continue
+                return ReleaseRecord(
+                    name=spec.name, repository=repository, digest=digest, source_commit=source_commit,
+                    workflow_run=int(run["id"]), workflow_attempt=int(run["run_attempt"]),
+                    platforms=self.registry.verify(repository, digest),
+                )
+        if missing:
+            raise ReleaseImageError(f"no digest record for {spec.name} at {source_commit} "
+                                    f"in successful publisher runs/attempts: {', '.join(missing)}")
+        raise ReleaseImageError(f"no successful {spec.workflow} run publishes source commit {source_commit}")
 
     def resolve(self, base_ref: str) -> list[ReleaseRecord]:
         self.git.require_commit(base_ref)

@@ -1,5 +1,7 @@
 import hashlib
+import io
 import json
+import subprocess
 from pathlib import Path
 
 import sys
@@ -138,7 +140,8 @@ def test_publication_resumes_an_interrupted_draft_and_is_repeat_safe(tmp_path):
     assert len(github.uploads) == 1
 
 
-def test_publication_stops_on_conflicting_tag_or_checksum(tmp_path):
+@pytest.mark.parametrize("draft", [True, False])
+def test_publication_stops_on_conflicting_tag_or_checksum(tmp_path, draft):
     archive = tmp_path / "installer.tgz"
     archive.write_bytes(ARCHIVE_BYTES)
     conflicting_tag = FakeGitHub(ref="c" * 40)
@@ -151,11 +154,36 @@ def test_publication_stops_on_conflicting_tag_or_checksum(tmp_path):
         "digest": "sha256:" + "d" * 64,
     }
     bad_checksum = FakeGitHub(
-        release={"id": 1, "tag_name": "v0.1.0", "draft": False, "assets": [bad_asset]},
+        release={"id": 1, "tag_name": "v0.1.0", "draft": draft, "assets": [bad_asset]},
     )
     job = publisher.Publisher(FakeGit(), bad_checksum, candidate(), archive, 1, "saw-installer-candidate", 789, 1, "pattern-e2e-results")
     with pytest.raises(publisher.PublishError, match="release asset checksum conflict"):
         job.publish(MERGE_SHA, e2e_result(), RUN_URL)
+    assert bad_checksum.created_ref is None
+    assert bad_checksum.uploads == bad_checksum.updated == []
+
+
+def test_asset_download_keeps_token_on_the_initial_api_request(monkeypatch):
+    github = publisher.GitHub("example/repo", "fixture-token")
+
+    def urlopen(request, *, timeout):
+        assert request.host == "api.github.com"
+        assert request.get_header("Authorization") == "Bearer fixture-token"
+        assert "Authorization" not in request.headers
+        return io.BytesIO(ARCHIVE_BYTES)
+
+    monkeypatch.setattr(publisher.urllib.request, "urlopen", urlopen)
+    assert github.asset_digest({}, {"id": 1}) == CHECKSUM
+
+
+def test_release_notes_install_commands_use_the_asset_and_candidate_sha(tmp_path):
+    archive = tmp_path / "saw-installer-0.1.0.tgz"
+    job = publisher.Publisher(FakeGit(), FakeGitHub(), candidate(), archive, 1,
+                              "saw-installer-candidate", 789, 1, "pattern-e2e-results")
+    commands = job.release_body(RUN_URL).split("```bash\n", 1)[1].split("```", 1)[0]
+    assert f"tar -xzf {archive.name}\ncd saw-installer\n" in commands
+    assert f"GLOBAL_TARGET_REVISION={SHA}" in commands
+    subprocess.run(["bash", "-n"], input=commands, text=True, check=True)
 
 
 

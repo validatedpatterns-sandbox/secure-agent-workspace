@@ -25,8 +25,6 @@ permissions:
   contents: write
   pull-requests: write
 
-# The default GITHUB_TOKEN can push but does not start package CI. Set
-# RELEASE_PUSH_TOKEN to a repository-scoped GitHub App or fine-grained token.
 concurrency:
   group: weekly-saw-release
   cancel-in-progress: false
@@ -37,12 +35,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Require the release bot token for PR preparation
+        if: ${{ !inputs.dry_run }}
+        env:
+          RELEASE_PUSH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN }}
+        run: |
+          if [[ -z "$RELEASE_PUSH_TOKEN" ]]; then
+            echo "::error::RELEASE_PUSH_TOKEN is required for non-dry runs"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           # Runs trusted default-branch workflow code; the candidate changes are
           # committed to the dedicated release branch by this job.
           ref: ${{ github.event.repository.default_branch }}
-          token: ${{ secrets.RELEASE_PUSH_TOKEN || github.token }}
+          token: ${{ secrets.RELEASE_PUSH_TOKEN || (inputs.dry_run && github.token) }}
           fetch-depth: 0
       - uses: azure/setup-helm@v5
         with:
@@ -55,7 +62,8 @@ jobs:
       - name: Prepare the weekly release PR
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN || github.token }}
+          RELEASE_PUSH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN }}
+          GH_TOKEN: ${{ inputs.dry_run && github.token || '' }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_BASE_REF: ${{ inputs.base_ref }}
           RELEASE_DRY_RUN: ${{ inputs.dry_run }}

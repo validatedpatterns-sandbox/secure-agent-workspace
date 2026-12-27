@@ -206,6 +206,33 @@ def test_prepare_rejects_an_unused_version_below_an_upstream_tag(weekly_repo, mo
     assert not github.writes
 
 
+@pytest.mark.parametrize("dry_run,bot_token,expected", [
+    (False, "", None), (False, "fixture-bot", "fixture-bot"),
+    (True, "", "fixture-workflow"), (True, "fixture-bot", "fixture-bot"),
+])
+def test_release_cli_requires_bot_token_for_writes(monkeypatch, capsys, dry_run, bot_token, expected):
+    monkeypatch.setenv("RELEASE_PUSH_TOKEN", bot_token)
+    monkeypatch.setenv("GH_TOKEN", "fixture-workflow")
+    calls = []
+
+    def prepare(root, version, base_ref, repository, token, requested_dry_run):
+        calls.append((token, requested_dry_run))
+        return 0
+
+    monkeypatch.setattr(weekly_release, "prepare", prepare)
+    args = ["--version", "0.1.2", "--repository", "example/repo"]
+    if dry_run:
+        args.append("--dry-run")
+
+    if expected is None:
+        assert weekly_release.main(args) == 1
+        assert "RELEASE_PUSH_TOKEN is required for non-dry runs" in capsys.readouterr().err
+        assert not calls
+    else:
+        assert weekly_release.main(args) == 0
+        assert calls == [(expected, dry_run)]
+
+
 def test_identical_rerun_preserves_existing_remote_head(weekly_repo, tmp_path, monkeypatch):
     root, _, _, github = weekly_repo
     remote = tmp_path / "origin.git"

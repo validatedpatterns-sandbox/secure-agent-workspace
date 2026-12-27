@@ -9,6 +9,20 @@ def load(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 
 
+def test_weekly_release_is_manual_and_checks_the_bot_token_before_checkout():
+    workflow = load("weekly-release.yml")
+    assert set(workflow[True]) == {"workflow_dispatch"}
+    guard, checkout, *steps = workflow["jobs"]["prepare"]["steps"]
+    assert guard["if"] == "${{ !inputs.dry_run }}"
+    assert guard["env"]["RELEASE_PUSH_TOKEN"] == "${{ secrets.RELEASE_PUSH_TOKEN }}"
+    assert "exit 1" in guard["run"]
+    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["with"]["token"] == "${{ secrets.RELEASE_PUSH_TOKEN || (inputs.dry_run && github.token) }}"
+    prepare = next(step for step in steps if step.get("name") == "Prepare the weekly release PR")
+    assert prepare["env"]["RELEASE_PUSH_TOKEN"] == "${{ secrets.RELEASE_PUSH_TOKEN }}"
+    assert prepare["env"]["GH_TOKEN"] == "${{ inputs.dry_run && github.token || '' }}"
+
+
 def test_package_ci_runs_only_for_upstream_weekly_release_prs():
     workflow = load("installer-package.yml")
     package = workflow["jobs"]["package"]

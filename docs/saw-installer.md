@@ -128,7 +128,7 @@ created by the `saw-users` and `openshell-rhdh` charts through Argo CD.
 
 ## Weekly release automation
 
-`weekly-release.yml` prepares the upstream-owned `release/weekly` branch and one PR into `main`. Package CI runs only for that upstream branch; a fork with the same branch name is excluded. The initial installer version and weekly UTC schedule remain maintainer decisions, so the schedule is intentionally disabled until those inputs are selected. If the default `GITHUB_TOKEN` pushes the release branch, GitHub does not start package CI; set `RELEASE_PUSH_TOKEN` to a repository-scoped GitHub App or fine-grained token for automated PR checks.
+`weekly-release.yml` prepares the upstream-owned `release/weekly` branch and one PR into `main`. Package CI runs only for that upstream branch. The workflow runs manually while maintainers select the initial installer version and weekly UTC time. Non-dry runs require `RELEASE_PUSH_TOKEN`, a repository-scoped GitHub App or fine-grained token with permission to read publisher evidence, push the release branch, and create or update its PR. Dry runs can use the workflow's `GITHUB_TOKEN` when the bot token is unavailable.
 
 Image resolution prefers successful push evidence from upstream `main`. If the
 digest record is missing or its logs have expired, a successful manual publish

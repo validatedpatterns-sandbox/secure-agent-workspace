@@ -281,10 +281,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    token = os.environ.get("GH_TOKEN", "")
     try:
-        if not args.repository or not token:
-            raise WeeklyReleaseError("GITHUB_REPOSITORY and GH_TOKEN are required")
+        token = os.environ.get("RELEASE_PUSH_TOKEN", "").strip()
+        if args.dry_run:
+            token = token or os.environ.get("GH_TOKEN", "").strip()
+            if not token:
+                raise WeeklyReleaseError("GH_TOKEN or RELEASE_PUSH_TOKEN is required for dry runs")
+        elif not token:
+            raise WeeklyReleaseError("RELEASE_PUSH_TOKEN is required for non-dry runs")
+        if not args.repository:
+            raise WeeklyReleaseError("GITHUB_REPOSITORY is required")
         return prepare(args.root, args.version, args.base_ref, args.repository,
                        token, args.dry_run)
     except Exception as exc:

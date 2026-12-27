@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import json
 import re
 import subprocess
@@ -18,8 +17,10 @@ from typing import Any
 import yaml
 
 try:
+    from .release_candidate import archive_sha256
     from .release_e2e import INSTALLER_RELEASES, image_pin_errors, workload_images
 except ImportError:
+    from release_candidate import archive_sha256
     from release_e2e import INSTALLER_RELEASES, image_pin_errors, workload_images
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,14 +68,6 @@ def load_inventory(path: Path) -> dict[str, Any]:
         if not SHA.fullmatch(image["digest"]):
             raise PackageError(f"image {image['name']} has an invalid digest")
     return inventory
-
-
-def archive_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as archive:
-        for block in iter(lambda: archive.read(1024 * 1024), b""):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
 
 
 def normalize_archive(archive: Path) -> None:

@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import subprocess
+import tarfile
 from pathlib import Path
 
 import sys
@@ -65,6 +66,8 @@ class FakeGit:
 
 
 class FakeGitHub:
+    repository = "example/repo"
+
     def __init__(self, ref=None, release=None, asset_digest=None):
         self.ref = ref
         self.release = release
@@ -176,14 +179,27 @@ def test_asset_download_keeps_token_on_the_initial_api_request(monkeypatch):
     assert github.asset_digest({}, {"id": 1}) == CHECKSUM
 
 
-def test_release_notes_install_commands_use_the_asset_and_candidate_sha(tmp_path):
+@pytest.mark.parametrize("checksum_matches", [True, False])
+def test_release_notes_install_commands_verify_the_asset_before_installing(tmp_path, checksum_matches):
+    source = tmp_path / "source"
+    installer = source / "files/install.sh"
+    installer.parent.mkdir(parents=True)
+    installer.write_text('printf "%s\\n" "$GLOBAL_TARGET_REVISION" > installed-revision\n')
     archive = tmp_path / "saw-installer-0.1.0.tgz"
-    job = publisher.Publisher(FakeGit(), FakeGitHub(), candidate(), archive, 1,
+    with tarfile.open(archive, "w:gz") as package:
+        package.add(source, arcname="saw-installer")
+    metadata = candidate()
+    if checksum_matches:
+        metadata["archiveSha256"] = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+    job = publisher.Publisher(FakeGit(), FakeGitHub(), metadata, archive, 1,
                               "saw-installer-candidate", 789, 1, "pattern-e2e-results")
     commands = job.release_body(RUN_URL).split("```bash\n", 1)[1].split("```", 1)[0]
-    assert f"tar -xzf {archive.name}\ncd saw-installer\n" in commands
-    assert f"GLOBAL_TARGET_REVISION={SHA}" in commands
-    subprocess.run(["bash", "-n"], input=commands, text=True, check=True)
+    result = subprocess.run(["bash"], input=commands, cwd=tmp_path, text=True, capture_output=True)
+    extracted = tmp_path / "saw-installer"
+    assert (result.returncode == 0) is checksum_matches, result.stderr
+    assert extracted.exists() is checksum_matches
+    if checksum_matches:
+        assert (extracted / "installed-revision").read_text().strip() == SHA
 
 
 

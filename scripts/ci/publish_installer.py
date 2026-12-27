@@ -159,19 +159,26 @@ class Publisher:
         images = "\n".join(
             f"- `{item['repository']}@{item['digest']}`" for item in self.candidate["images"])
         archive = shlex.quote(self.archive.name)
+        checksum = self.candidate["archiveSha256"].removeprefix("sha256:")
+        repository = self.github.repository
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+        revision = self.candidate["candidateGitSha"]
         return (
             "## SAW installer\n\n"
             f"Download `{self.archive.name}` and run the commands below. Set `SITE_VALUES` to the absolute "
-            "path of your site values file and choose `vm`, `container`, or `kata` for `MODE`.\n\n"
+            "path of your site values file and choose `vm`, `container`, or `kata` for `MODE`. "
+            f"Review [operator prerequisites]({server}/{repository}/blob/{revision}/docs/saw-installer.md"
+            "#operator-supplied-prerequisites).\n\n"
             "```bash\n"
-            f"tar -xzf {archive}\n"
-            "cd saw-installer\n"
+            f"printf '%s  %s\\n' '{checksum}' {archive} | sha256sum --check &&\n"
+            f"tar -xzf {archive} &&\n"
+            "cd saw-installer &&\n"
             "MODE=vm SITE_VALUES=/path/to/site-values.yaml \\\n"
-            "GLOBAL_REPO_URL=https://github.com/validatedpatterns-sandbox/secure-agent-workspace.git \\\n"
-            f"GLOBAL_TARGET_REVISION={self.candidate['candidateGitSha']} \\\n"
+            f"GLOBAL_REPO_URL={server}/{repository}.git \\\n"
+            f"GLOBAL_TARGET_REVISION={revision} \\\n"
             "bash files/install.sh\n"
             "```\n\n"
-            f"- Candidate SHA: `{self.candidate['candidateGitSha']}`\n"
+            f"- Candidate SHA: `{revision}`\n"
             f"- Archive SHA-256: `{self.candidate['archiveSha256']}`\n"
             f"- E2E: {e2e_url}\n\n"
             "## Image digests\n\n" + images + "\n"

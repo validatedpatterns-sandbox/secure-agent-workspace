@@ -76,6 +76,7 @@ def weekly_repo(tmp_path, monkeypatch):
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "commit", "-m", "base"], cwd=root, check=True)
     base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, text=True, capture_output=True).stdout.strip()
+    git_output(root, "update-ref", "refs/remotes/origin/main", base)
 
     class FakeResolver:
         def __init__(self, actual_root, repository, token):
@@ -134,6 +135,26 @@ def test_dry_run_commits_locally_but_makes_no_github_writes(weekly_repo):
     assert github.writes == []
     loaded = json.loads(inventory.read_text())
     assert loaded["baseGitSha"] == base
+
+
+def test_prepare_rejects_a_base_outside_upstream_main(weekly_repo, monkeypatch):
+    root, _, _, _ = weekly_repo
+    git_output(root, "commit", "--allow-empty", "-m", "local change")
+    local_sha = git_output(root, "rev-parse", "HEAD")
+    monkeypatch.setattr(weekly_release, "GitHub", lambda *args: pytest.fail("must check ancestry first"))
+
+    with pytest.raises(weekly_release.WeeklyReleaseError, match="must be reachable from upstream main"):
+        weekly_release.prepare(root, "0.1.2", local_sha, "example/repo", "token", dry_run=True)
+
+    assert git_output(root, "rev-parse", "HEAD") == local_sha
+
+
+def test_prepare_accepts_a_captured_ancestor_of_upstream_main(weekly_repo):
+    root, base, inventory, _ = weekly_repo
+    git_output(root, "commit", "--allow-empty", "-m", "upstream advanced")
+    git_output(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert weekly_release.prepare(root, "0.1.2", base, "example/repo", "token", dry_run=True) == 0
+    assert json.loads(inventory.read_text())["baseGitSha"] == base
 
 
 def test_identical_rerun_preserves_existing_remote_head(weekly_repo, tmp_path, monkeypatch):

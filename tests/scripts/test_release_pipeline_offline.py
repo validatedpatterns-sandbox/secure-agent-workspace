@@ -49,6 +49,7 @@ def prepare_package(tmp_path, monkeypatch):
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "Fixture release inputs")
     base = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/remotes/origin/main", base)
     specs = release_images.installer_images()
     records = [release_images.ReleaseRecord(
         spec.name, f"ghcr.io/validatedpatterns-sandbox/{spec.name}",

@@ -190,6 +190,17 @@ def prepare(
 ) -> int:
     if not VERSION.fullmatch(version):
         raise WeeklyReleaseError(f"invalid installer version: {version}")
+    if run(root, ["git", "status", "--porcelain"]):
+        raise WeeklyReleaseError("working directory must be clean before preparing a release PR")
+    base_sha = run(root, ["git", "rev-parse", "--verify", "--end-of-options", f"{base_ref}^{{commit}}"])
+    if not SHA.fullmatch(base_sha):
+        raise WeeklyReleaseError(f"cannot resolve base ref {base_ref}")
+    upstream_main = run(root, ["git", "rev-parse", "--verify", f"refs/remotes/origin/{DEFAULT_BRANCH}^{{commit}}"])
+    ancestry = subprocess.run(["git", "merge-base", "--is-ancestor", base_sha, upstream_main],
+                              cwd=root, capture_output=True)
+    if ancestry.returncode:
+        raise WeeklyReleaseError(f"release base {base_sha} must be reachable from upstream {DEFAULT_BRANCH}")
+
     github = GitHub(repository, token)
     open_pull = github.open_pr(RELEASE_BRANCH)
     recent_pull = github.recent_pr(RELEASE_BRANCH)
@@ -197,11 +208,6 @@ def prepare(
     validate_version_reservation(version, open_pull, recent_pull, tag_sha)
     open_sha = open_candidate_sha(open_pull)
 
-    if run(root, ["git", "status", "--porcelain"]):
-        raise WeeklyReleaseError("working directory must be clean before preparing a release PR")
-    base_sha = run(root, ["git", "rev-parse", "--verify", "--end-of-options", f"{base_ref}^{{commit}}"])
-    if not SHA.fullmatch(base_sha):
-        raise WeeklyReleaseError(f"cannot resolve base ref {base_ref}")
     if open_sha:
         known = subprocess.run(["git", "cat-file", "-e", f"{open_sha}^{{commit}}"],
                                cwd=root, capture_output=True)

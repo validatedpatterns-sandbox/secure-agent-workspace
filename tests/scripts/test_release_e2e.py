@@ -241,11 +241,14 @@ def test_vm_evidence_waits_for_ready_owned_vm_and_proxy_with_exact_pins():
             }}}]},
             "status": {"ready": True},
         })
-    assert release_e2e.live_evidence(metadata, resources, [], "123", "vm", {}) == []
+    errors, images, placement = release_e2e.live_evidence(metadata, resources, [], "123", "vm", {})
+    assert errors == []
+    assert images["saw-ciowner"]["openshell-gateway"] == [f"ghcr.io/example/openshell-gateway@{DIGEST}"]
+    assert placement == {}
     resources[-1]["status"]["ready"] = False
     assert "openshell-gateway" in release_e2e.live_evidence(
-        metadata, resources, [], "123", "vm", {})[0]
-    assert release_e2e.live_evidence(metadata, resources, [], "456", "vm", {})
+        metadata, resources, [], "123", "vm", {})[0][0]
+    assert release_e2e.live_evidence(metadata, resources, [], "456", "vm", {})[0]
     extra = deployment("openshell-agents", "some-other-image", "interceptor")
     with pytest.raises(release_e2e.ReleaseE2EError, match="unexpected repository"):
         release_e2e.live_evidence(metadata, [extra, *resources], [], "123", "vm", {})

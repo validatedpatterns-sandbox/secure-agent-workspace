@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .release_candidate import CandidateError, load_candidate, verify_archive
+    from .release_candidate import DIGEST_RE, CandidateError, load_candidate, verify_archive
 except ImportError:  # Direct script execution
-    from release_candidate import CandidateError, load_candidate, verify_archive
+    from release_candidate import DIGEST_RE, CandidateError, load_candidate, verify_archive
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER_RELEASES = {
@@ -124,6 +124,7 @@ def install_candidate(
 
 OWNER = "saw.redhat.com/owner-run-id"
 WORKSPACE_NAMESPACES = {"saw-ciowner", "saw-cisecond"}
+KATA_RUNTIME_CLASS = "saw-kata"
 VM_PINS = {
     "openshell-gateway": ("VirtualMachine", None),
     "saw-credential-proxy": ("Deployment", "credential-proxy"),
@@ -134,6 +135,25 @@ CONTAINER_PINS = {
     "saw-openshell-sandbox": ("Pod", "openshell-sandbox-bootstrap"),
 }
 SHARED_PINS = {"governance-interceptor": ("Deployment", "interceptor")}
+
+
+def reconciled_revisions(application, repository_url, candidate_sha):
+    spec = application["spec"]
+    sync = application.get("status", {}).get("sync", {})
+    sources = spec.get("sources") or [spec.get("source", {})]
+    revisions = sync.get("revisions") or [sync.get("revision")]
+    if sync.get("status") != "Synced" or len(sources) != len(revisions):
+        return None
+    for source, resolved in zip(sources, revisions, strict=True):
+        repo = source.get("repoURL", "")
+        target = source.get("targetRevision", "")
+        if resolved != target:
+            return None
+        if repo == repository_url and target == candidate_sha:
+            continue
+        if not (repo.startswith("oci://") and DIGEST_RE.fullmatch(target)):
+            return None
+    return revisions
 
 
 def workload_images(document, container_name=None):
@@ -156,7 +176,7 @@ def workload_images(document, container_name=None):
                 yield container.get("image")
 
 
-def image_pin_errors(candidate, references, names, mirrors, *, strict=False):
+def image_pin_errors(candidate, references, names, mirrors, *, strict=False, evidence=None):
     sources = {image["repository"] for image in candidate["images"]}
     if (not isinstance(mirrors, dict) or any(
             source not in sources or not isinstance(mirror, str)
@@ -167,7 +187,7 @@ def image_pin_errors(candidate, references, names, mirrors, *, strict=False):
         raise ReleaseE2EError("mirrors must map candidate repositories to distinct mirror repositories")
     allowed = {source: source for source in sources}
     allowed.update({mirror: source for source, mirror in mirrors.items()})
-    observed: dict[str, set[str]] = {}
+    observed: dict[str, dict[str, set[str]]] = {}
     unexpected = set()
     expected_sources = {image["repository"] for image in candidate["images"] if image["name"] in names}
     for reference in references:
@@ -184,7 +204,7 @@ def image_pin_errors(candidate, references, names, mirrors, *, strict=False):
             repository, tag = tagged.groups() if tagged else (reference, "missing")
             seen = f"tag {tag}"
         if repository in allowed:
-            observed.setdefault(allowed[repository], set()).add(seen)
+            observed.setdefault(allowed[repository], {}).setdefault(seen, set()).add(reference)
         if strict and allowed.get(repository) not in expected_sources:
             unexpected.add(repository)
     errors = [f"unexpected repository {repository}" for repository in sorted(unexpected)]
@@ -198,8 +218,10 @@ def image_pin_errors(candidate, references, names, mirrors, *, strict=False):
         actual = observed.get(image["repository"])
         if actual is None:
             absent.append(f"{name} is not deployed with its pinned digest")
-        elif actual != {image["digest"]}:
+        elif set(actual) != {image["digest"]}:
             errors.append(f"{name} uses {', '.join(sorted(actual))}, expected {image['digest']}")
+        elif evidence is not None:
+            evidence[name] = sorted(actual[image["digest"]])
     return errors, absent
 
 
@@ -241,13 +263,16 @@ def owned_by_application(document, applications):
     )
 
 
-def live_evidence(candidate, documents, applications, run_id, mode, mirrors):
+def live_evidence(candidate, documents, applications, run_id, mode, mirrors, *, kata_nodes=None):
     errors = []
+    images: dict[str, dict[str, list[str]]] = {}
+    placement: dict[str, dict[str, str]] = {}
     for namespace, names in [
         ("openshell-agents", SHARED_PINS),
         *((namespace, VM_PINS if mode == "vm" else CONTAINER_PINS)
           for namespace in sorted(WORKSPACE_NAMESPACES)),
     ]:
+        images[namespace] = {}
         resources = [item for item in documents
                      if item.get("metadata", {}).get("namespace") == namespace
                      and (item["metadata"].get("labels", {}).get(OWNER) == run_id
@@ -258,18 +283,35 @@ def live_evidence(candidate, documents, applications, run_id, mode, mirrors):
                                      "openshell.ai/gateway-id") == f"{namespace}-gateway"
                                  for app in applications))]
         for name, (kind, container) in names.items():
-            matching = [item for item in resources if item.get("kind") == kind]
+            matching = [(item, list(workload_images(item, container)))
+                        for item in resources if item.get("kind") == kind]
             conflicts, _ = image_pin_errors(
-                candidate, (image for item in matching for image in workload_images(item, container)),
+                candidate, (image for _, references in matching for image in references),
                 {name}, mirrors, strict=True)
             if conflicts:
                 raise ReleaseE2EError(f"{namespace} {name}: {'; '.join(conflicts)}")
+            ready_matches = [(item, references) for item, references in matching
+                             if references and ready(item)]
             _, absent = image_pin_errors(
-                candidate, (image for item in matching if ready(item)
-                            for image in workload_images(item, container)),
-                {name}, mirrors)
+                candidate, (image for _, references in ready_matches for image in references),
+                {name}, mirrors, evidence=images[namespace])
             errors.extend(f"{namespace}: {error}" for error in absent)
-    return errors
+            if kind != "Pod":
+                continue
+            for pod, _ in ready_matches:
+                spec = pod["spec"]
+                pod_name = f"{namespace}/{pod['metadata']['name']}"
+                runtime_class = spec.get("runtimeClassName")
+                if mode == "container" and runtime_class:
+                    errors.append(f"{pod_name} uses RuntimeClass {runtime_class} in container mode")
+                if mode == "kata":
+                    node = spec.get("nodeName")
+                    if runtime_class != KATA_RUNTIME_CLASS or node not in (kata_nodes or ()):
+                        errors.append(f"{pod_name} must use {KATA_RUNTIME_CLASS} on an eligible Kata node"
+                                      f" (observed {runtime_class or 'no RuntimeClass'}, {node or 'no node'})")
+                    else:
+                        placement[pod_name] = {"nodeName": node, "runtimeClassName": runtime_class}
+    return errors, images, placement
 
 
 def verify_images(candidate, documents, mirrors):
@@ -317,10 +359,12 @@ def write_result(
     e2e_run: int,
     e2e_attempt: int,
     e2e_artifact: str,
+    *,
+    qualification: dict[str, Any] | None = None,
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "release-candidate-result.json"
-    path.write_text(json.dumps({
+    result = {
         "schemaVersion": 1,
         "candidateGitSha": candidate_sha,
         "archiveSha256": candidate["archiveSha256"],
@@ -333,7 +377,10 @@ def write_result(
         "e2eArtifactId": e2e_artifact,
         "e2eRunUrl": run_url,
         "passed": passed,
-    }, indent=2, sort_keys=True) + "\n")
+    }
+    if qualification is not None:
+        result["qualification"] = qualification
+    path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     return path
 
 

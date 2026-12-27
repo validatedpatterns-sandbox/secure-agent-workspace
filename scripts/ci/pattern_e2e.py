@@ -198,6 +198,7 @@ class Runner:
             raise E2EError("CI_E2E_PHASE must be all, install, live, or release")
         self.phase = phase
         self.recovery = recovery
+        self.release_candidate = phase == "release"
         self.repo = self.required("GITHUB_REPOSITORY")
         self.target_label = ""
         if recovery:
@@ -224,7 +225,7 @@ class Runner:
             "source_sha": self.sha, "repository": self.repo, "run_id": self.run_id,
             "run_url": self.run_url, "started_at": now(), "stages": [],
             "image_digests": {}, "cleanup_verified": False, "phase": phase,
-            "release_candidate": phase == "release",
+            "release_candidate": self.release_candidate,
         }
         self.home: Path | None = None
         self.openshell_env: dict[str, str] | None = None
@@ -716,6 +717,7 @@ class Runner:
                          sorted(self.baseline_namespaces)),
                      "build-attempted": "false", "install-attempted": "false",
                      "cleanup-verified": "false",
+                     "release-candidate": "true" if self.release_candidate else "false",
                      "owned-releases": "[]", "owned-namespaces": "[]"},
         }
         created = self.call(["oc", "create", "-f", "-"],
@@ -778,6 +780,14 @@ class Runner:
             raise E2EError("cluster lock has no valid resource ownership record; recovery stopped")
         self.owned_releases = owned_releases
         self.owned_namespaces = set(owned_namespaces)
+        marker = data.get("release-candidate")
+        has_release_scope = bool(owned_releases or owned_namespaces)
+        if marker not in (None, "true", "false") or (marker == "false" and has_release_scope):
+            raise E2EError("cluster lock has an invalid release candidate marker; recovery stopped")
+        # Older release locks stored the ownership scope before installing anything.
+        self.release_candidate = marker == "true" or has_release_scope
+        if self.release_candidate and self.install_attempted and not (owned_releases and owned_namespaces):
+            raise E2EError("cluster lock has incomplete release ownership; recovery stopped")
         if self.install_attempted and not self.valid_git_branch(self.branch):
             raise E2EError("cluster lock has no valid source branch; recovery stopped")
         self.locked = True
@@ -807,6 +817,7 @@ class Runner:
                     self.report = previous
                 else:
                     self.report["previous_report_error"] = "test result report owner did not match"
+        self.report["release_candidate"] = self.release_candidate
 
     def valid_git_branch(self, branch: str) -> bool:
         if not branch:
@@ -1684,6 +1695,19 @@ class Runner:
         selector = ("-l", f"{release_e2e.OWNER}={self.run_id}") if owned else ()
         return self.release_list("applications.argoproj.io", "-A", *selector)
 
+    def release_kata_nodes(self) -> set[str]:
+        runtime = self.oc_json("get", "runtimeclass", release_e2e.KATA_RUNTIME_CLASS)
+        selector = runtime.get("scheduling", {}).get("nodeSelector")
+        if runtime.get("handler") != "kata" or not isinstance(selector, dict) or not selector:
+            raise E2EError("saw-kata RuntimeClass requires the kata handler and a node selector")
+        return {
+            node["metadata"]["name"] for node in self.release_list("nodes")
+            if all(node["metadata"].get("labels", {}).get(key) == value
+                   for key, value in selector.items())
+            and any(condition.get("type") == "Ready" and condition.get("status") == "True"
+                    for condition in node.get("status", {}).get("conditions", []))
+        }
+
     def install_release_candidate(self) -> None:
         candidate_dir = Path(self.required("CI_CANDIDATE_DIR"))
         package_run = self.required("CI_PACKAGE_RUN")
@@ -1755,26 +1779,42 @@ class Runner:
         except json.JSONDecodeError as exc:
             raise E2EError("CI_VERIFIED_MIRRORS must be a JSON object") from exc
 
+        qualification: dict[str, Any] = {"installMode": mode}
+        repository_url = f"https://github.com/{self.repo}.git"
+
         def reconcile_ready() -> bool:
             applications = [
                 app for app in self.installer_applications()
                 if app.get("metadata", {}).get("labels", {}).get(release_e2e.OWNER) == self.run_id
             ]
-            namespaces = {
-                app.get("spec", {}).get("destination", {}).get("namespace")
-                for app in applications
-            }
-            if not release_e2e.WORKSPACE_NAMESPACES <= namespaces:
-                return False
-            if any(app.get("status", {}).get("sync", {}).get("status") != "Synced"
-                   for app in applications):
+            argo_revisions = {}
+            git_namespaces = set()
+            for app in applications:
+                metadata = app["metadata"]
+                name = f"{metadata['namespace']}/{metadata['name']}"
+                revisions = release_e2e.reconciled_revisions(app, repository_url, self.sha)
+                if revisions is None:
+                    self.report["pending_release_pins"] = [f"{name} has not synced its pinned sources"]
+                    return False
+                argo_revisions[name] = revisions
+                if self.sha in revisions:
+                    git_namespaces.add(app["spec"]["destination"].get("namespace"))
+            if not release_e2e.WORKSPACE_NAMESPACES <= git_namespaces:
+                self.report["pending_release_pins"] = ["both workspaces must sync the candidate Git revision"]
                 return False
             documents = release_e2e.oc_documents(
                 lambda args: self.call(args, timeout=120, allow_failure=True),
                 namespaces=tuple(sorted(release_e2e.WORKSPACE_NAMESPACES | {"openshell-agents"})))
-            errors = release_e2e.live_evidence(candidate, documents, applications, self.run_id, mode, mirrors)
+            kata_nodes = self.release_kata_nodes() if mode == "kata" else None
+            errors, images, placement = release_e2e.live_evidence(
+                candidate, documents, applications, self.run_id, mode, mirrors, kata_nodes=kata_nodes)
             self.report["pending_release_pins"] = errors
-            return not errors
+            if errors:
+                return False
+            qualification.update(argoRevisions=argo_revisions, observedImages=images)
+            if mode == "kata":
+                qualification["kataPlacement"] = placement
+            return True
 
         self.wait_for("release workloads and image pins", reconcile_ready, seconds=3600)
         if mode == "vm":
@@ -1794,15 +1834,17 @@ class Runner:
                 guest_images.append((f"saw-{user}", [*images.splitlines(), component]))
             for namespace, images in guest_images:
                 errors, absent = release_e2e.image_pin_errors(
-                    candidate, images, {"saw-openclaw", "nemoclaw-cli"}, mirrors)
+                    candidate, images, {"saw-openclaw", "nemoclaw-cli"}, mirrors,
+                    evidence=qualification["observedImages"][namespace])
                 if errors or absent:
                     raise E2EError(f"{namespace} guest images: {'; '.join([*errors, *absent])}")
         result_path = release_e2e.write_result(
             self.artifacts, candidate, self.sha, self.run_url, True,
             e2e_run=int(self.run_id),
             e2e_attempt=int(self.env.get("GITHUB_RUN_ATTEMPT", "1")),
-            e2e_artifact=self.required("CI_E2E_ARTIFACT"))
+            e2e_artifact=self.required("CI_E2E_ARTIFACT"), qualification=qualification)
         self.report["releaseCandidateResult"] = str(result_path)
+        self.report["releaseQualification"] = qualification
 
     def run_release(self) -> int:
         failure: str | None = None
@@ -1839,6 +1881,7 @@ class Runner:
         return 0
 
     def cleanup_release(self) -> None:
+        self.report["cleanup_verified"] = False
         if self.install_attempted:
             self.update_lock_data({"state": "cleanup-in-progress"})
             for release in reversed(self.owned_releases):
@@ -1880,12 +1923,12 @@ class Runner:
 
         self.restore_storage_class()
         self.update_lock_data({"state": "cleanup-verified", "cleanup-verified": "true"})
+        self.release_lock()
         self.report["cleanup_verified"] = True
         self.save_report()
-        self.release_lock()
 
     def cleanup(self) -> None:
-        if self.report.get("release_candidate"):
+        if self.release_candidate:
             self.cleanup_release()
             return
         self.stop_run_utility_containers()

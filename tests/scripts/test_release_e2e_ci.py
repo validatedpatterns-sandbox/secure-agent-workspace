@@ -127,7 +127,8 @@ def test_partial_installation_cleans_only_persisted_owned_releases(monkeypatch, 
     assert result.report["cleanup_verified"] is True
 
 
-def test_interrupted_cleanup_certifies_only_after_verification(monkeypatch, tmp_path):
+@pytest.mark.parametrize("lock_release_fails", [False, True])
+def test_interrupted_cleanup_certifies_only_after_verification(monkeypatch, tmp_path, lock_release_fails):
     result = runner(monkeypatch, tmp_path, install_attempted=True)
     calls = []
     result.owned_releases = [{"release": "openshell-keycloak", "namespace": "saw-keycloak"}]
@@ -136,15 +137,174 @@ def test_interrupted_cleanup_certifies_only_after_verification(monkeypatch, tmp_
     updates = []
     monkeypatch.setattr(result, "restore_storage_class", lambda: None)
     monkeypatch.setattr(result, "update_lock_data", lambda update: updates.append(update))
-    released = []
-    monkeypatch.setattr(result, "release_lock", lambda: released.append(True))
 
-    result.cleanup_release()
+    def release_lock():
+        assert result.report["cleanup_verified"] is False
+        if lock_release_fails:
+            raise pattern_e2e.E2EError("cluster lock could not be released")
+
+    monkeypatch.setattr(result, "release_lock", release_lock)
+    if lock_release_fails:
+        with pytest.raises(pattern_e2e.E2EError, match="cluster lock could not be released"):
+            result.cleanup_release()
+    else:
+        result.cleanup_release()
 
     verified = next(item for item in updates if item.get("cleanup-verified") == "true")
     assert updates.index(verified) == len(updates) - 1
-    assert released == [True]
-    assert result.report["cleanup_verified"] is True
+    assert result.report["cleanup_verified"] == (not lock_release_fails)
+
+
+@pytest.mark.parametrize("legacy_lock", [False, True])
+def test_fresh_recovery_uses_release_ownership_from_lock(monkeypatch, tmp_path, legacy_lock):
+    original = runner(monkeypatch, tmp_path / "original")
+    locks = []
+
+    def create_lock(args, *, input_text, **kwargs):
+        locks.append(json.loads(input_text))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(original, "call", create_lock)
+    original.acquire_lock()
+    lock = locks[0]
+    assert lock["data"]["release-candidate"] == "true"
+    if legacy_lock:
+        del lock["data"]["release-candidate"]
+    lock["data"].update({
+        "state": "cleanup-required", "install-attempted": "true",
+        "owned-releases": json.dumps([{"release": "saw-users", "namespace": "openshell-agents"}]),
+        "owned-namespaces": json.dumps(["openshell-agents"]),
+    })
+    monkeypatch.setenv("CI_RECOVERY_RUN_ID", "123")
+    monkeypatch.setenv("CI_ARTIFACT_DIR", str(tmp_path / "recovery"))
+    recovery = pattern_e2e.Runner(recovery=True)
+    monkeypatch.setattr(recovery, "oc_json", lambda *args: lock)
+    calls = []
+    fake_call(recovery, calls, releases={"saw-users": "123"},
+              namespace_labels={"openshell-agents": "123"})
+    monkeypatch.setattr(recovery, "restore_storage_class", lambda: None)
+    monkeypatch.setattr(recovery, "update_lock_data", lambda data: None)
+    monkeypatch.setattr(recovery, "release_lock", lambda: None)
+
+    recovery.load_recovery_state()
+    recovery.cleanup()
+
+    assert recovery.report["release_candidate"] is True
+    assert recovery.report["cleanup_verified"] is True
+    assert ["helm", "uninstall", "saw-users", "-n", "openshell-agents", "--wait"] in calls
+    assert all(args[0] != "./pattern.sh" for args in calls)
+
+
+@pytest.mark.parametrize("mode,fault", [
+    ("kata", None), ("kata", "git-revision"), ("kata", "oci-digest"),
+    ("kata", "runtime-class"), ("kata", "node"),
+    ("container", None), ("container", "runtime-class"),
+])
+def test_release_qualification_verifies_argo_and_workload_evidence(monkeypatch, tmp_path, mode, fault):
+    result = runner(monkeypatch, tmp_path)
+    result.env["CI_INSTALL_MODE"] = mode
+    digest = "sha256:" + "c" * 64
+    repo_url = "https://github.com/example/repo.git"
+    mirror = "mirror.example.invalid/project/saw-openclaw"
+    result.env["CI_VERIFIED_MIRRORS"] = json.dumps({"ghcr.io/example/saw-openclaw": mirror})
+    names = set(release_e2e.CONTAINER_PINS) | set(release_e2e.SHARED_PINS)
+    candidate = {
+        "candidateGitSha": SHA, "archiveSha256": digest, "installerVersion": "0.1.0",
+        "packageWorkflowRun": 456, "packageWorkflowAttempt": 1, "artifactId": "saw-installer-candidate",
+        "images": [{"name": name, "repository": f"ghcr.io/example/{name}", "digest": digest}
+                   for name in sorted(names)],
+    }
+    monkeypatch.setattr(pattern_e2e, "load_candidate", lambda *args, **kwargs: candidate)
+
+    def deployment(namespace, name, container):
+        return {
+            "kind": "Deployment",
+            "metadata": {"name": name, "namespace": namespace, "labels": {release_e2e.OWNER: "123"}},
+            "spec": {"template": {"spec": {"containers": [
+                {"name": container, "image": f"ghcr.io/example/{name}@{digest}"},
+            ]}}},
+            "status": {"readyReplicas": 1, "observedGeneration": 1},
+        }
+
+    applications = []
+    documents = [deployment("openshell-agents", "governance-interceptor", "interceptor")]
+    runtime_class = "saw-kata" if mode == "kata" else ""
+    if fault == "runtime-class":
+        runtime_class = "" if mode == "kata" else "saw-kata"
+    for namespace in sorted(release_e2e.WORKSPACE_NAMESPACES):
+        applications.append({
+            "metadata": {"name": namespace, "namespace": "vp-gitops", "labels": {release_e2e.OWNER: "123"}},
+            "spec": {"destination": {"namespace": namespace}, "sources": [
+                {"repoURL": repo_url, "targetRevision": SHA},
+                {"repoURL": "oci://quay.io/example/chart", "targetRevision": digest},
+                {"repoURL": repo_url, "targetRevision": SHA},
+            ]},
+            "status": {"sync": {"status": "Synced", "revisions": [
+                SHA, "sha256:" + "d" * 64 if fault == "oci-digest" else digest,
+                "d" * 40 if fault == "git-revision" else SHA,
+            ]}},
+        })
+        applications.append({
+            "metadata": {"name": f"{namespace}-bom", "namespace": "vp-gitops",
+                         "labels": {release_e2e.OWNER: "123"}},
+            "spec": {"destination": {"namespace": namespace},
+                     "source": {"repoURL": repo_url, "targetRevision": SHA}},
+            "status": {"sync": {"status": "Synced", "revision": SHA}},
+        })
+        documents.append(deployment(namespace, "saw-kubernetes-runtime", "reconciler"))
+        documents.append({
+            "kind": "Pod",
+            "metadata": {"name": "demo", "namespace": namespace, "labels": {release_e2e.OWNER: "123"}},
+            "spec": {
+                "runtimeClassName": runtime_class,
+                "nodeName": "regular-worker" if fault == "node" else "kata-worker",
+                "containers": [{"name": "agent", "image": f"{mirror}@{digest}"}],
+                "initContainers": [{"name": "openshell-sandbox-bootstrap",
+                                    "image": f"ghcr.io/example/saw-openshell-sandbox@{digest}"}],
+            },
+            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+        })
+    monkeypatch.setattr(result, "installer_applications", lambda: applications)
+    monkeypatch.setattr(release_e2e, "oc_documents", lambda *args, **kwargs: documents)
+    monkeypatch.setattr(result, "oc_json", lambda *args: {
+        "handler": "kata", "scheduling": {"nodeSelector": {"node-role.kubernetes.io/kata-oc": ""}},
+    })
+    monkeypatch.setattr(result, "release_list", lambda *args: [
+        {"metadata": {"name": "kata-worker", "labels": {"node-role.kubernetes.io/kata-oc": ""}},
+         "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+        {"metadata": {"name": "regular-worker", "labels": {}},
+         "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+    ])
+
+    def check_once(label, predicate, **kwargs):
+        if not predicate():
+            raise pattern_e2e.E2EError("qualification did not reconcile")
+
+    monkeypatch.setattr(result, "wait_for", check_once)
+    artifact = result.artifacts / "release-candidate-result.json"
+    if fault:
+        with pytest.raises(pattern_e2e.E2EError, match="qualification did not reconcile"):
+            result.verify_release_images()
+        assert not artifact.exists()
+        return
+
+    result.verify_release_images()
+
+    payload = json.loads(artifact.read_text())
+    assert payload["passed"] is True
+    evidence = payload["qualification"]
+    assert evidence == result.report["releaseQualification"]
+    assert evidence["installMode"] == mode
+    assert evidence["argoRevisions"]["vp-gitops/saw-ciowner"] == [SHA, digest, SHA]
+    assert evidence["argoRevisions"]["vp-gitops/saw-ciowner-bom"] == [SHA]
+    assert evidence["observedImages"]["saw-ciowner"]["saw-openclaw"] == [f"{mirror}@{digest}"]
+    if mode == "kata":
+        assert evidence["kataPlacement"] == {
+            f"{namespace}/demo": {"nodeName": "kata-worker", "runtimeClassName": "saw-kata"}
+            for namespace in release_e2e.WORKSPACE_NAMESPACES
+        }
+    else:
+        assert "kataPlacement" not in evidence
 
 
 def test_release_site_values_sets_each_requested_workspace_mode(monkeypatch, tmp_path):

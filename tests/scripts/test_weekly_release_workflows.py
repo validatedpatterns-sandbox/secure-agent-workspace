@@ -82,6 +82,8 @@ def test_publication_qualifies_after_merge_and_publishes_only_explicit_ids():
         "github.event.pull_request.base.ref == github.event.repository.default_branch"
     )
     assert qualify["permissions"]["actions"] == "write"
+    checkout = next(step for step in qualify["steps"] if step.get("uses") == "actions/checkout@v4")
+    assert checkout["with"]["ref"] == "${{ github.event.pull_request.merge_commit_sha }}"
     dispatch = next(step for step in qualify["steps"]
                     if step.get("name") == "Qualify the accepted release")
     assert dispatch["run"] == "python scripts/ci/release_handoff.py qualify"

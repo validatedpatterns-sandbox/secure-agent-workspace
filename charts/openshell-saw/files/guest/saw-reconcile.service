@@ -1,7 +1,7 @@
 [Unit]
 Description=Reconcile SAW inputs changed over virtiofs
 After=saw-apply.service
-ConditionPathExists=/var/lib/saw/ready
+ConditionPathExists=/var/lib/openshell-gateway-setup.done
 
 [Service]
 Type=oneshot

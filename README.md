@@ -95,8 +95,11 @@ More detail: [deployment guide](docs/deployment-guide.md),
 
 - OpenShift 4.22+ on x86_64 or arm64 ([arm64 notes](docs/arm64.md)), with
   OVN-Kubernetes.
-- Cluster-admin for the install. End users only need their Keycloak account
-  and the `openshell` CLI.
+- Cluster-admin for the install. Check `oc auth whoami`: the Patterns operator
+  requires `kubeadmin` or a session in `cluster-admins` or `system:masters`
+  for the final Pattern update after Vault loads. A `cluster-admin` role
+  binding alone may not suffice. See [installation permissions](docs/guide/content/modules/ROOT/pages/admin/installation.adoc).
+  End users only need their Keycloak account and the `openshell` CLI.
 - On your machine: `oc`, `helm` 3.x, `jq`, `curl`, `openssl`, `uv`, Podman,
   and the [`openshell` CLI](https://github.com/NVIDIA/OpenShell/releases)
   0.1.x.
@@ -179,6 +182,10 @@ lowercase and at most 19 characters. Each user gets a Keycloak account and a
 workspace in namespace `saw-<name>`.
 
 ### VM workspace
+
+For several sandboxes on one VM, see the [Astra VM blueprint](docs/astra-vm.md)
+and [working example](examples/saw/astra-vm.yaml). One GitOps repository can
+serve all users; no per-VM fork or SSH setup script is required.
 
 1. Add the entry:
 

@@ -413,7 +413,9 @@ then:
   egress wiring fingerprint migrates sandboxes through a verified archive and
   restore of `/sandbox`.
 - writes the applied hashes to `inputs` in `/var/lib/saw/status.json`.
-  `make saw-status` shows whether that matches the cluster. A
+  Boot-time or manual `install` and `apply` invalidate those hashes so the
+  next reconcile cannot mistake a previously applied revision for the
+  current guest state. `make saw-status` reports convergence. A
   failed install or apply is recorded there too (`lastFailedHash`); the
   next reconcile does not retry the exact same failing input for 5 minutes
   (`SAW_RECONCILE_BACKOFF`), so a component that is briefly unreachable

@@ -88,6 +88,35 @@ def test_reconcile_failed_input_backoff(ab, tmp_path, monkeypatch, current, back
     assert recorded["applied"] == ({"installer": current} if expected_calls else applied)
 
 
+@pytest.mark.parametrize("command,profiles", [("install", "original"), ("apply", "changed")])
+def test_standalone_boot_steps_invalidate_reconciled_inputs(ab, tmp_path, monkeypatch, command, profiles):
+    applied = {"installer": "original", "profiles": "original"}
+    current = {**applied, "profiles": profiles}
+    ab.Status(tmp_path, "install").set("Done", "test")
+    ab.Status(tmp_path, "apply").set("Done", "test")
+    ab.write_inputs_status(tmp_path, applied, applied, "original applied")
+    status_path = tmp_path / "status.json"
+    calls = []
+    monkeypatch.setattr(ab, "cmd_install", lambda args: calls.append("install") or 0)
+    monkeypatch.setattr(ab, "cmd_apply", lambda args: calls.append("apply") or 0)
+    monkeypatch.setattr(ab, "input_hashes", lambda inputs: current)
+    flags = ["--state-dir", str(tmp_path)]
+
+    assert ab.main([command, *flags, "--dry-run"]) == 0
+    assert json.loads(status_path.read_text())["inputs"]["applied"] == applied
+    calls.clear()
+    assert ab.main([command, *flags]) == 0
+    recorded = json.loads(status_path.read_text())["inputs"]
+    assert recorded["upToDate"] is False
+    assert "applied" not in recorded
+
+    assert ab.main(["reconcile", *flags]) == 0
+    assert calls == [command, "install", "apply"]
+    recorded = json.loads(status_path.read_text())["inputs"]
+    assert recorded["upToDate"] is True
+    assert recorded["applied"] == current
+
+
 def test_tree_hash_ignores_configmap_dot_dirs(ab, tmp_path):
     root = tmp_path / "secrets" / "inference"
     data = root / "..2026"

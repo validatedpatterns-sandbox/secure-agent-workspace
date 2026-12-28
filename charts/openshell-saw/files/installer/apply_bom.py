@@ -6478,6 +6478,18 @@ def write_inputs_status(state_dir, current, applied, message):
     write_json_atomic(path, data)
 
 
+def invalidate_applied_inputs(state_dir):
+    """A standalone install or apply may change the last reconciled revision."""
+    path = Path(state_dir) / "status.json"
+    data = read_json(path, {})
+    recorded = data.get("inputs") or {}
+    if not recorded.get("applied"):
+        return
+    del recorded["applied"]
+    recorded.update(upToDate=False, message="standalone install or apply requires reconciliation")
+    write_json_atomic(path, data)
+
+
 # Without a backoff, a reconcile that fails (e.g. a component image is
 # briefly unreachable) never updates "applied", so the next timer tick --
 # about a minute later, per saw-inputs.timer -- immediately retries the same
@@ -6623,6 +6635,8 @@ def main(argv=None):
                 "apply-profiles": cmd_apply_profiles,
                 "check-bundle": cmd_check_bundle}
     try:
+        if args.command in ("install", "apply") and not args.dry_run:
+            invalidate_applied_inputs(args.state_dir)
         return commands[args.command](args)
     except InstallerError as exc:
         log(f"ERROR: {exc}")

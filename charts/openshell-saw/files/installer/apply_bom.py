@@ -5028,14 +5028,14 @@ class ProfileApplier:
                       f"tar -xzf {self.PRESERVE_ARCHIVE} --overwrite --no-recursion "
                       "--same-permissions --no-same-owner --no-wildcards --anchored "
                       "--exclude-from=\"$readonly\" -T - || exit 1; "
-                      # The archive is normalized to the sandbox user, but files
-                      # kept in place keep the image's owner. Verify contents,
-                      # links and modes, allowing only those ownership differences.
                       f"diffs=$(LC_ALL=C tar -tzf {self.PRESERVE_ARCHIVE} | grep -v '/$' | "
                       f"LC_ALL=C tar -dzf {self.PRESERVE_ARCHIVE} --quoting-style=escape -T - 2>&1); "
                       "rc=$?; if [ \"$rc\" -gt 1 ]; then printf '%s\\n' \"$diffs\"; exit 1; fi; "
                       "unexpected=$(printf '%s\\n' \"$diffs\" | "
-                      "LC_ALL=C grep -v -E ': (Uid|Gid) differs$' | sed '/^$/d'); "
+                      "while IFS= read -r difference; do case \"$difference\" in "
+                      "*': Uid differs'|*': Gid differs') continue ;; "
+                      "*': Mod time differs') grep -Fxq -- \"${difference%: Mod time differs}\" "
+                      "\"$readonly\" && continue ;; esac; printf '%s\\n' \"$difference\"; done); "
                       "[ -z \"$unexpected\" ] || { printf '%s\\n' \"$unexpected\"; exit 1; }; "
                       # Commit before the CLI returns: a retry after installer
                       # death must not overwrite work done since the restore.

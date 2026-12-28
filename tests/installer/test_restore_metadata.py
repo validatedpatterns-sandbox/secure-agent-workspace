@@ -107,7 +107,7 @@ def test_a_stamp_for_another_archive_does_not_skip_restore(restore):
     assert (fresh / ".saw-preserve.sha256").read_text() == record["sha256"]
 
 
-@pytest.mark.parametrize("fault", [None, "contents", "mode", "image-conflict"])
+@pytest.mark.parametrize("fault", [None, "contents", "mode", "mtime", "image-conflict"])
 def test_real_restore_allows_runtime_ownership_but_verifies_data_and_modes(ab, restore, fault):
     applier, ws, sb, record, fresh, archive, _, tamper = restore
     content = b"echo preserved\n"
@@ -122,15 +122,15 @@ def test_real_restore_allows_runtime_ownership_but_verifies_data_and_modes(ab, r
     record["sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
     image = fresh / "image"
     image.mkdir()
-    (image / "fixed").write_bytes(b"different image\n" if fault == "image-conflict"
+    (image / "fixed").write_bytes(b"other version\n" if fault == "image-conflict"
                                  else b"image version\n")
     (image / "fixed").chmod(0o444)
-    os.utime(image / "fixed", (0, 0))
+    os.utime(image / "fixed", (123, 123))
     (image / "config").write_bytes(b"image default\n")
     image.chmod(0o555)
-    if fault in ("contents", "mode"):
-        tamper.append("printf changed > project.sh" if fault == "contents"
-                      else "chmod 600 project.sh")
+    if fault in ("contents", "mode", "mtime"):
+        tamper.append({"contents": "printf changed > project.sh", "mode": "chmod 600 project.sh",
+                       "mtime": "touch -d @123 project.sh"}[fault])
     try:
         if fault:
             with pytest.raises(ab.InstallerError, match="could not restore"):

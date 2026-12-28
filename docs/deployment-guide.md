@@ -236,7 +236,7 @@ The VM boots from a disk imported from the golden image. Nothing logs in over SS
 
 #### Cloud-init
 
-Cloud-init runs once and writes the static files: the mount script, the `saw-install` and `saw-apply` units, first-boot copies of `gateway.env` and `gateway.toml`, the PKI systemd drop-in, `server-sans` and `pki-generation`, and (only when `vm.liveInputs` is true) the reconcile units. SSH keys are not in this Secret. KubeVirt `accessCredentials` writes `cloud-user`'s `authorized_keys` from the `<name>-ssh-pubkey` Secret.
+Cloud-init runs once and writes the static files: the mount script, the `saw-install` and `saw-apply` units, first-boot copies of `gateway.env` and `gateway.toml`, the PKI systemd drop-in, `server-sans` and `pki-generation`, and the reconcile units for live inputs or resolved owner subjects. SSH keys are not in this Secret. KubeVirt `accessCredentials` writes `cloud-user`'s `authorized_keys` from the `<name>-ssh-pubkey` Secret.
 
 #### Root disk
 
@@ -245,6 +245,14 @@ There is no prepare Job. The namespace runs the VM, credential proxy Deployment 
 #### Guest
 
 `saw-install` pulls each BOM component by digest and starts the gateway. `saw-apply` reads the mounted profiles and provider metadata, creates workspaces, providers, and sandboxes, and attaches each sandbox's providers using nonsecret markers. The namespace credential proxy injects keys on bound HTTPS requests. The default signature mode is `warn`. The default prune mode is `report` (log `would delete`, delete nothing). VM inputs are iso9660 disks unless `vm.liveInputs` is true, in which case virtiofs updates them without a restart.
+
+To opt in on a new GitOps workspace, set `values.vm.liveInputs: true` in
+its `overrides/saw-users.yaml` entry. Wait for OpenShift Virtualization to
+be ready and check `make virtiofs-check` before creating the workspace.
+The guest reconciles content changes after they reach its mounts. An
+affected gateway or agent process may restart, but the VM stays running.
+Check `inputs.upToDate` in `make saw-status OPENSHELL_SAW_NAME=<user>`;
+Argo CD showing `Synced` does not prove that the guest applied the change.
 
 Pattern owner subjects use a separate `saw-owner-subject` ConfigMap mount over
 virtiofs, even when other inputs use ISO media. The input watcher and timer
@@ -314,12 +322,14 @@ For VM shutdown grace and the first transition from an older running instance,
 see [VM shutdown and restart](vm-shutdown.md). New instances receive a 180-second
 grace period so guest services can stop before KubeVirt force-terminates them.
 
-Restart an existing VM after an installer ConfigMap update, including a
+Restart an ISO-backed VM after an installer ConfigMap update, including a
 dashboard proxy fix. Argo CD can report Synced while the running VM still
 mounts the old installer script. The restart retains the root disk. After it
 finishes, verify that `/var/lib/saw/verified/installer/setup-dashboard.sh`
 has the new content and that `saw-apply.service` completed. Check the web UI
 route with an owner and a different user before you consider the update done.
+On a VM with live inputs already enabled, check `make saw-status` and the
+`saw-reconcile` journal instead of restarting for this content-only change.
 
 A workspace that stays Starting may be waiting on a required provider metadata Secret or the public `saw-proxy-ca` ConfigMap. The virt-launcher pod is scheduled and sits in ContainerCreating; the kubelet retries the mount when the missing input appears.
 

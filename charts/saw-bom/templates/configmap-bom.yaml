@@ -105,6 +105,23 @@
 {{- $_ := set $profileFiles $path $content }}
 {{- end }}
 {{- end }}
+{{- $workspaces := list }}
+{{- range $path, $content := $profileFiles }}
+{{- if eq (base $path) "sandbox.yaml" }}
+{{- $workspace := get $profileFiles (printf "%s/workspace.yaml" (dir $path)) | fromYaml }}
+{{- $name := dig "metadata" "name" (base (dir $path)) $workspace }}
+{{- $doc := fromYaml $content }}
+{{- $workspaces = append $workspaces (dict "path" $path "doc" $doc "name" $name
+    "enabled" (dig "spec" "enabled" true $workspace) "sandboxes" ($doc.spec.sandboxes | default list)) }}
+{{- end }}
+{{- end }}
+{{- if .Values.sandboxOverrides }}
+{{- include "saw-bom.applySandboxOverrides" (dict "workspaces" $workspaces "overrides" .Values.sandboxOverrides "harnessEnabled" .Values.harnessEnabled) }}
+{{- range $ws := $workspaces }}
+{{- $_ := set $ws.doc.spec "sandboxes" $ws.sandboxes }}
+{{- $_ := set $profileFiles $ws.path (toYaml $ws.doc) }}
+{{- end }}
+{{- end }}
 {{- /* Inline harness bundles: charts/saw-bom/harness/<bundle>/<relpath>, for
      sandboxes with harnessRef.name. The guest copies them unchanged into a
      volume mounted read-only at /sandbox/harness. (harnessRef.image bundles
@@ -114,11 +131,13 @@
      Only bundles referenced by a selected profile's sandbox harnessRef are
      shipped, so the ConfigMap stays scoped to `.Values.profiles`. */ -}}
 {{- $wanted := dict }}
+{{- $harnessSandboxes := list }}
 {{- if .Values.harnessEnabled }}
-{{- range $profile := .Values.profiles }}
-{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/sandbox.yaml" $profile) }}
-{{- range $sb := ((($.Files.Get $path | fromYaml).spec).sandboxes | default list) }}
-{{- if and $sb.harnessRef (not $sb.harnessRef.image) }}
+{{- range $ws := $workspaces }}
+{{- range $sb := $ws.sandboxes }}
+{{- if and $ws.enabled (dig "enabled" true $sb) $sb.harnessRef }}
+{{- $harnessSandboxes = append $harnessSandboxes $sb }}
+{{- if not $sb.harnessRef.image }}
 {{- $_ := set $wanted ($sb.harnessRef.name | default "") true }}
 {{- end }}
 {{- end }}
@@ -188,10 +207,7 @@
      An OCI harnessRef (image: repo@sha256:...) is pinned by the image
      digest instead; the guest pulls it and mounts it into the sandbox. */ -}}
 {{- $imageRefs := false }}
-{{- if .Values.harnessEnabled }}
-{{- range $profile := $.Values.profiles }}
-{{- range $path, $_ := $.Files.Glob (printf "profiles/%s/*/sandbox.yaml" $profile) }}
-{{- range $sb := ((($.Files.Get $path | fromYaml).spec).sandboxes | default list) }}
+{{- range $sb := $harnessSandboxes }}
 {{- if and $sb.harnessRef $sb.harnessRef.image }}
 {{- $imageRefs = true }}
 {{- if not (regexMatch "^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$" $sb.harnessRef.image) }}
@@ -208,9 +224,6 @@
 {{- end }}
 {{- if and $want (ne $want $got) }}
 {{- fail (printf "harnessRef digest mismatch for sandbox %q: sandbox.yaml says %q, the bundle hashes to %q" $sb.name $want $got) }}
-{{- end }}
-{{- end }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

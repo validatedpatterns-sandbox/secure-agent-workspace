@@ -1305,6 +1305,34 @@ def test_live_inputs_use_virtiofs_and_drop_the_installer_checksum():
 
 
 @pytest.mark.ci_external
+@pytest.mark.parametrize("live_inputs", ["true", "false"])
+def test_gateway_settings_only_mark_iso_vms_pending_restart(live_inputs):
+    flags = ("--set", f"vm.liveInputs={live_inputs}")
+    baseline = render(*flags)
+    changed = render(*flags, "--set", "governance.timeout=750ms", "--set", "gatewayPki.generation=2")
+    config = installer_data(changed)["gateway.toml"]
+    assert '"750ms"' in config
+    cloud = cloud_config(changed)
+    assert written(cloud, "/etc/openshell/gateway.toml").strip() == config.strip()
+    assert str(written(cloud, "/etc/openshell/pki-generation")).strip() == "2"
+    vm = ("VirtualMachine", "saw-test")
+    original = baseline[vm]["spec"]["template"]["metadata"]["annotations"]
+    updated = changed[vm]["spec"]["template"]["metadata"]["annotations"]
+    assert (original == updated) == (live_inputs == "true")
+
+
+@pytest.mark.ci_external
+def test_live_inputs_still_mark_bootstrap_changes_pending_restart():
+    baseline = render("--set", "vm.liveInputs=true")
+    changed = render("--set", "vm.liveInputs=true", "--set", "vm.gpu.enabled=true",
+                     "--set", "vm.gpu.deviceName=example.com/gpu")
+    vm = ("VirtualMachine", "saw-test")
+    key = "openshell.pattern/cloudinit-checksum"
+    assert (baseline[vm]["spec"]["template"]["metadata"]["annotations"][key]
+            != changed[vm]["spec"]["template"]["metadata"]["annotations"][key])
+
+
+@pytest.mark.ci_external
 def test_signing_mode_defaults_to_warn(default_docs):
     config = json.loads(installer_data(default_docs)["config.json"])
     assert config["signing"]["mode"] == "warn"

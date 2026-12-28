@@ -398,25 +398,30 @@ serve those same objects over virtiofs. The guest mounts them at the same
 upgrade is one run, holds `/run/saw/lock` together with the boot units, and
 then:
 
-- runs `install`, then `apply`, when the installer tree changed (BOM or
-  gateway config). Unchanged binaries are skipped. The gateway restarts
-  only when a binary or its config changed. Like `saw-install`/`saw-apply`,
+- runs `install`, then `apply`, when there is no applied hash yet or the
+  installer tree or public proxy CA changed. Unchanged binaries are skipped.
+  Gateway config and PKI changes may restart the gateway process; tool-gate
+  updates may reload the agent process. Neither requires a VM reboot.
+  Like `saw-install`/`saw-apply`,
   `saw-reconcile.service` runs the golden image's bundle verifier first and
   `apply_bom.py` runs from the staged, verified copy, never the live
   virtiofs mount — before this, reconcile ran straight off the live mount
   with no verification at all, the most direct way to bypass
   `signing.mode: enforce` with live inputs on (see "Signing" above).
-- runs `apply` when profiles, metadata Secrets, or the public proxy CA change.
+- runs `apply` when profiles, provider metadata, or the owner subject change.
   Provider key rotation happens in the proxy without a VM action. A changed
   egress wiring fingerprint migrates sandboxes through a verified archive and
   restore of `/sandbox`.
 - writes the applied hashes to `inputs` in `/var/lib/saw/status.json`.
-  `make saw-status` shows whether that matches the cluster. A
+  Boot-time or manual `install` and `apply` invalidate those hashes so the
+  next reconcile cannot mistake a previously applied revision for the
+  current guest state. `make saw-status` reports convergence. A
   failed install or apply is recorded there too (`lastFailedHash`); the
   next reconcile does not retry the exact same failing input for 5 minutes
   (`SAW_RECONCILE_BACKOFF`), so a component that is briefly unreachable
   does not get hammered every ~60s while holding `/run/saw/lock`. A further
-  input change is always retried immediately, backoff or not.
+  input change, including a revert, is eligible on the next run. The timer
+  keeps running even while a failed apply has cleared the VM readiness marker.
 
 Spike on OpenShift 4.22 (virtiofs is part of the API; no extra feature gate):
 a ConfigMap attached to a Fedora 44 VM was visible in the guest, a content
@@ -427,11 +432,11 @@ back to genfs; reads still succeed. Live migration of that VM was refused
 because the root disk is ReadWriteOnce. The refusal did not mention
 virtiofs. Migration was not retested with a shared disk.
 
-These still need a restart: VM size, disks, and anything cloud-init writes
-(the reconcile units included). Turning `vm.liveInputs` on does not edit an
-existing VM's cloud-init. Recreate the VM after the value is true. With
-live inputs, a change to the installer ConfigMap or a provider metadata Secret does
-not set `RestartRequired`. The cloud-init checksum still does. Adding or
+VM size, disks, and bootstrap-only cloud-init changes (including the guest
+reconcile units) are not live updates. Turning `vm.liveInputs` on does not edit
+an existing VM's cloud-init. Recreate the VM after the value is true. With live
+inputs enabled, the restart checksum ignores the first-boot copies of gateway
+config and PKI files that the installer synchronizes from the ConfigMap. Adding or
 removing an entry in `additionalProviderSecrets` (or the `inference`
 Secret's name) also needs a restart even with `vm.liveInputs: true`: it
 changes the VM template's `filesystems`/`disks` list itself, which KubeVirt

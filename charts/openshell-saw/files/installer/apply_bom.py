@@ -6454,33 +6454,16 @@ def input_hashes(inputs):
     return result
 
 
-def reconcile_actions(current, applied, install_done, apply_done):
-    """What reconcile should run.
-
-    An empty applied record after a successful boot is adopted: those inputs
-    are already installed. A later change runs install for the installer
-    tree and apply for profiles or Secrets.
-    """
-    if not applied:
-        if install_done and apply_done:
-            return []
+def reconcile_actions(current, applied, install_done, apply_done, failed=None):
+    """Plan from the last successful inputs and any partially applied revision."""
+    if not applied or not install_done or (not apply_done and not failed):
         return ["install", "apply"]
-    actions = []
-    installer_changed = current.get("installer") != applied.get("installer")
-    rest_changed = (current.get("profiles") != applied.get("profiles")
-                    or current.get("secrets") != applied.get("secrets")
-                    or current.get("owner") != applied.get("owner")
-                    or current.get("proxyCa") != applied.get("proxyCa"))
-    if current.get("proxyCa") != applied.get("proxyCa"):
-        installer_changed = True
-    if installer_changed:
-        actions.append("install")
-    # A BOM or installer-file change is followed by apply, so the new
-    # binaries are what the profile step uses. Profile or Secret changes
-    # run apply only.
-    if installer_changed or rest_changed:
-        actions.append("apply")
-    return actions
+    if any(current.get(key) != previous.get(key)
+           for previous in (applied, failed or applied) for key in ("installer", "proxyCa")):
+        return ["install", "apply"]
+    if current != applied or failed or not apply_done:
+        return ["apply"]
+    return []
 
 
 def write_inputs_status(state_dir, current, applied, message):
@@ -6492,6 +6475,18 @@ def write_inputs_status(state_dir, current, applied, message):
         "upToDate": current == applied,
         "message": message,
     }
+    write_json_atomic(path, data)
+
+
+def invalidate_applied_inputs(state_dir):
+    """A standalone install or apply may change the last reconciled revision."""
+    path = Path(state_dir) / "status.json"
+    data = read_json(path, {})
+    recorded = data.get("inputs") or {}
+    if not recorded.get("applied"):
+        return
+    del recorded["applied"]
+    recorded.update(upToDate=False, message="standalone install or apply requires reconciliation")
     write_json_atomic(path, data)
 
 
@@ -6544,16 +6539,14 @@ def cmd_reconcile(args):
     state_dir = Path(args.state_dir)
     current = input_hashes(inputs)
     data = read_json(state_dir / "status.json", {})
-    applied = (data.get("inputs") or {}).get("applied") or {}
+    recorded = data.get("inputs") or {}
+    applied = recorded.get("applied") or {}
     install_done = data.get("install", {}).get("phase") == "Done"
     apply_done = data.get("apply", {}).get("phase") == "Done"
-    actions = reconcile_actions(current, applied, install_done, apply_done)
+    actions = reconcile_actions(current, applied, install_done, apply_done,
+                                failed=recorded.get("lastFailedHash"))
     if not actions:
-        record = current if (install_done and apply_done) else applied
-        if install_done and apply_done and not applied:
-            record = current
-        write_inputs_status(state_dir, current, record or current,
-                            "inputs are up to date")
+        write_inputs_status(state_dir, current, applied, "inputs are up to date")
         log("reconcile: inputs are up to date")
         return 0
     remaining = reconcile_backoff_remaining(data, current)
@@ -6642,6 +6635,8 @@ def main(argv=None):
                 "apply-profiles": cmd_apply_profiles,
                 "check-bundle": cmd_check_bundle}
     try:
+        if args.command in ("install", "apply") and not args.dry_run:
+            invalidate_applied_inputs(args.state_dir)
         return commands[args.command](args)
     except InstallerError as exc:
         log(f"ERROR: {exc}")

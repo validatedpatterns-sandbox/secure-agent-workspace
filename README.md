@@ -187,6 +187,15 @@ workspace in namespace `saw-<name>`.
      - name: alice
    ```
 
+   To opt in to [live config updates](docs/versioned-bom-installer.md#live-inputs)
+   on a new VM, add this under the user's entry:
+
+   ```yaml
+       values:
+         vm:
+           liveInputs: true
+   ```
+
 2. Create the Keycloak account and push:
 
    ```bash

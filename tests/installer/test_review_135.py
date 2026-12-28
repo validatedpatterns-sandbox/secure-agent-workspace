@@ -128,21 +128,64 @@ def test_env_update_preserves_files(ab, fake_env, config, tmp_path, env, expecte
     assert ("sandbox upload" in ops) == recreated
 
 
-def test_openclaw_image_upgrade_preserves_workspace(ab, fake_env, config, tmp_path):
+@pytest.mark.parametrize("kind", ["openclaw", "nemoclaw", "generic"])
+def test_pinned_image_upgrade_preserves_workspace(ab, fake_env, config, tmp_path, kind):
     _, sandbox, profiles = _env_sandbox(ab, {})
-    sandbox.image = "registry.test/openclaw@sha256:" + "a" * 64
-    fake_env.set_images({sandbox.image: {}, "registry.test/openclaw@sha256:" + "b" * 64: {}})
+    sandbox.type = kind
+    config["reconcileSandboxImages"] = kind != "openclaw"
+    sandbox.image = f"registry.test/{kind}@sha256:" + "a" * 64
+    replacement = f"registry.test/{kind}@sha256:" + "b" * 64
+    fake_env.set_images({sandbox.image: {}, replacement: {}})
     _secret(tmp_path, "inference", api_key="k")
     _apply(ab, config, tmp_path, profiles)
     state = fake_env.openshell_state()
     state["sandboxes"]["default/chat"]["files"] = {"notes.md": "keep me"}
     fake_env.set_openshell_state(state)
-    sandbox.image = "registry.test/openclaw@sha256:" + "b" * 64
+    sandbox.image = replacement
+    _apply(ab, config, tmp_path, profiles)
     _apply(ab, config, tmp_path, profiles)
     current = fake_env.openshell_state()["sandboxes"]["default/chat"]
     assert current["image"] == sandbox.image
     assert current["files"]["notes.md"] == "keep me"
     assert sum(c[:2] == ["sandbox", "delete"] for c in fake_env.openshell_calls()) == 1
+    assert not fake_env.other_calls("nemoclaw")
+    if kind == "generic":
+        assert not any("openclaw" in " ".join(call) for call in fake_env.openshell_calls()
+                       if call[:2] == ["sandbox", "exec"])
+
+
+@pytest.mark.parametrize("case,error", [
+    ("opt-out", None), ("unmanaged", "refusing image replacement"),
+    ("inspect", "cannot inspect the image"), ("pull", "podman pull"), ("archive", "could not archive"),
+])
+def test_image_upgrade_keeps_original_on_failure_or_opt_out(ab, fake_env, config, tmp_path, case, error):
+    _, sandbox, profiles = _env_sandbox(ab, {})
+    sandbox.type = "generic"
+    sandbox.image = "registry.test/tools@sha256:" + "a" * 64
+    fake_env.set_images({sandbox.image: {}})
+    _secret(tmp_path, "inference", api_key="k")
+    _apply(ab, config, tmp_path, profiles)
+    state = fake_env.openshell_state()
+    original = state["sandboxes"]["default/chat"]
+    original["files"] = {"notes.md": "keep me"}
+    sandbox.image = "registry.test/tools@sha256:" + "b" * 64
+    if case != "pull":
+        fake_env.set_images({sandbox.image: {}})
+    if case == "unmanaged":
+        state["labels"]["sandbox/default/chat"].remove(ab.MANAGED_LABEL)
+    if case == "inspect":
+        original["image"] = ""
+    if case == "archive":
+        (fake_env.state / "unshare-fails").touch()
+    fake_env.set_openshell_state(state)
+    if error is None:
+        _apply(ab, config, tmp_path, profiles)
+    else:
+        config["reconcileSandboxImages"] = True
+        with pytest.raises(ab.InstallerError, match=error):
+            _apply(ab, config, tmp_path, profiles)
+    assert fake_env.openshell_state()["sandboxes"]["default/chat"] == original
+    assert not any(call[:2] == ["sandbox", "delete"] for call in fake_env.openshell_calls())
 
 
 def test_a_failed_backup_never_deletes_the_sandbox(ab, fake_env, config, tmp_path):

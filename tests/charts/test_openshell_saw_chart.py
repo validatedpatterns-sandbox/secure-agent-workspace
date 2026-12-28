@@ -1289,6 +1289,15 @@ def test_cleanup_hook_can_be_turned_off():
 
 
 @pytest.mark.ci_external
+def test_sandbox_image_reconciliation_is_a_separate_opt_in():
+    assert not json.loads(installer_data(render("--set", "vm.liveInputs=true"))["config.json"]).get(
+        "reconcileSandboxImages")
+    enabled = render("--set", "vm.reconcileSandboxImages=true")
+    assert json.loads(installer_data(enabled)["config.json"])["reconcileSandboxImages"] is True
+    assert "reconcileSandboxImages" in render_error("--set-string", "vm.reconcileSandboxImages=false")
+
+
+@pytest.mark.ci_external
 def test_live_inputs_use_virtiofs_and_drop_the_installer_checksum():
     docs = render("--set", "vm.liveInputs=true")
     spec = docs[("VirtualMachine", "saw-test")]["spec"]["template"]["spec"]

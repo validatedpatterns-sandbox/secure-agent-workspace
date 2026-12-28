@@ -451,6 +451,29 @@ the work, was not conclusively settled by the spike above; treat the timer
 as the mechanism that is guaranteed to run within about a minute, and the
 path unit as a possible, unconfirmed latency improvement on top of that.
 
+## Updating sandbox images
+
+OpenClaw already follows digest-pinned sandbox images. Set
+`values.vm.reconcileSandboxImages: true` on a VM user to also reconcile
+NemoClaw and generic sandbox images. This is independent of `vm.liveInputs`:
+use both on new VMs for automatic updates without a reboot. Without live
+inputs the changes arrive on the next boot. Tags and short names such as
+`base` are not watched. This setting does not replace the VM root disk.
+
+Change the sandbox's `image` to a new `repository@sha256:…` in Git. The
+installer creates pinned NemoClaw sandboxes itself so the requested image
+is honored. On a digest change, it checks the managed sandbox identity,
+pulls the image, archives the `/sandbox` volume and verifies the archive
+before deleting the old sandbox. It restores the files and checks the
+replacement. An interrupted restore retains its archive for the next apply.
+If the existing workload cannot be identified, resolve that mismatch before
+retrying; the installer will not guess which sandbox to replace.
+
+**Open sessions end.** Stop jobs that write files before the update. Files
+outside `/sandbox` are not preserved. To roll back, restore the previous
+digest in Git; this replaces the sandbox again, not its data with an older
+snapshot. Check the running image and `inputs.upToDate` after a live update.
+
 ## Removing things from a profile
 
 `prune.mode` is `off`, `report`, or `on`. The default is `report`: the

@@ -379,6 +379,7 @@ CONFIG_DEFAULTS = {
     "sandboxDashboardRoute": "",
     "sandboxUi": [],
     "sandboxUiProxy": {},
+    "reconcileSandboxImages": False,
     "dashboard": {"enabled": False},
     "signing": {"mode": "off"},
     "prune": {"mode": "off", "sandboxes": False},
@@ -418,6 +419,8 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise InstallerError("installer config must be a JSON object")
     merged = {**CONFIG_DEFAULTS, **cfg}
+    if type(merged["reconcileSandboxImages"]) is not bool:
+        raise InstallerError("installer config: reconcileSandboxImages must be a boolean")
     source = merged["ownerSubjectSource"]
     if source not in ("", "resolved"):
         raise InstallerError("installer config: ownerSubjectSource must be empty or resolved")
@@ -3343,8 +3346,12 @@ class ProfileApplier:
                                  f"workspace '{ws.name}': {', '.join(found)}")
         return found[0]
 
+    def reconciles_image(self, sb):
+        return (sb.type == "openclaw" or self.cfg.get("reconcileSandboxImages", False)) and bool(
+            DIGEST_IMAGE_RE.fullmatch(sb.image or ""))
+
     def sandbox_image_ok(self, ws, sb):
-        if sb.type != "openclaw" or not sb.image or "@sha256:" not in sb.image:
+        if not self.reconciles_image(sb):
             return True
         name = self.workload_container(ws, sb)
         got = (self._podman("inspect", "--format", "{{.ImageName}}", name,
@@ -3744,6 +3751,7 @@ class ProfileApplier:
         # like any other.
         key = self.migration_key(ws, sb)
         labels = None
+        image_pulled = False
         if state == "running" and not self.sh.dry_run:
             labels = self.sandbox_labels(ws, sb)
             if labels is None:
@@ -3762,11 +3770,16 @@ class ProfileApplier:
         if state == "running" and labels is not None and key not in self.migrations:
             have = labels[0] or "none"             # created before the label: had no env
             if not self.sandbox_image_ok(ws, sb):
-                self._podman("pull", sb.image, timeout=900)
+                if not self._sandbox_labeled(ws.name, sb.name) or not (labels[1] or labels[2]):
+                    raise InstallerError(f"cannot identify '{ws.name}/{sb.name}' as a managed sandbox; "
+                                         "refusing image replacement")
                 if key in self.confinement_stops:
                     raise InstallerError(f"sandbox '{sb.name}' needs workspace confinement "
                                          "repair before its image can change")
-                self.quiesce_openclaw(ws, sb, for_migration=True)
+                self._podman("pull", sb.image, timeout=900)
+                image_pulled = True
+                if sb.type in ("openclaw", "nemoclaw"):
+                    self.quiesce_openclaw(ws, sb, for_migration=True)
                 self.begin_migration(ws, sb, labels, reason="a different image", via_volume=True)
                 state = "missing"
             elif have != env_label(sb.env_values):
@@ -3798,7 +3811,7 @@ class ProfileApplier:
                 self.configure_harness(ws, sb, exec_cmd, OPENCLAW_EXEC_ENV)
             self.remember("sandbox", ws.name, sb.name)
             return
-        if sb.image and ("/" in sb.image or ":" in sb.image):
+        if not image_pulled and sb.image and ("/" in sb.image or ":" in sb.image):
             self.sh.run(["podman", "pull", sb.image], check=False, timeout=900)
         # The replacement of a pending recreation is created with the env
         # the profile wants NOW (identity does not depend on the env, so
@@ -4681,28 +4694,14 @@ class ProfileApplier:
             self.create_sandbox(ws, sb)
             self.resume_openclaw(ws, sb)
             return
-        if sb.type == "nemoclaw" and sb.harness_ref:
-            # A harness is a volume mounted when the sandbox is created, and
-            # `nemoclaw onboard` cannot add one on podman (its host mounts
-            # are Docker only). The installer creates the NemoClaw sandbox
-            # itself, with the mount, and configures OpenClaw in it as it
-            # does after onboarding; a sandbox onboarded earlier, without
-            # the mount, is created again (create_sandbox).
-            log(f"Sandbox '{sb.name}': NemoClaw image with harness "
-                f"{sb.harness_ref.get('name') or sb.harness_ref.get('image')}; "
-                "created by the installer (no nemoclaw onboard)")
-            self.create_sandbox(ws, sb, configure_harness=False)
-            self.start_openclaw(ws, sb, provider)
-        elif sb.type == "nemoclaw":
+        if sb.type == "nemoclaw" and not (sb.harness_ref or self.reconciles_image(sb)):
             # Onboard once: on later boots the sandbox exists and nemoclaw
             # refuses to attach to the already running gateway.
             if self.sandbox_state(ws, sb) == "running":
                 log(f"Sandbox '{sb.name}' already onboarded; skipping nemoclaw onboard")
             elif not self.onboard_nemoclaw(ws, sb, provider):
                 log(f"nemoclaw onboard failed for '{sb.name}'; continuing with plain sandbox create")
-            self.create_sandbox(ws, sb, configure_harness=False)
-            self.start_openclaw(ws, sb, provider)
-        elif sb.type == "openclaw":
+        if sb.type in ("openclaw", "nemoclaw"):
             self.create_sandbox(ws, sb, configure_harness=False)
             self.start_openclaw(ws, sb, provider)
         else:
@@ -5052,7 +5051,8 @@ class ProfileApplier:
 
     def recover_openclaw_lock(self, ws, sb):
         """Recover copied ownership only in the identified, restored replacement."""
-        if sb.type != "openclaw" or self.sh.dry_run:
+        if self.sh.dry_run or not (sb.type == "openclaw" or
+                                   (sb.type == "nemoclaw" and self.reconciles_image(sb))):
             return
         exec_cmd = ("sandbox", "exec", "-n", sb.name, *ws_args(ws.name), "--no-tty", "--")
         guard = (f"{_GATEWAY_PIDS_SH}; {_SUP_PIDS_SH}; "
@@ -5391,6 +5391,9 @@ class ProfileApplier:
                 if not self.cli("sandbox", "get", sb.name, *ws_args(ws.name), check=False, quiet=True).ok:
                     failures.append(f"sandbox '{sb.name}' in '{ws.name}' is missing")
                     continue
+                if self.cfg.get("reconcileSandboxImages") and self.reconciles_image(sb) and not self.sh.dry_run:
+                    if not self.wait_exec_ready(ws, sb) or not self.sandbox_image_ok(ws, sb):
+                        failures.append(f"sandbox '{ws.name}/{sb.name}' did not start on {sb.image}")
                 if sb.gpu_enabled:
                     # Preserve the image's PATH: a login shell can drop sbin,
                     # where newer NVIDIA packages install nvidia-smi.

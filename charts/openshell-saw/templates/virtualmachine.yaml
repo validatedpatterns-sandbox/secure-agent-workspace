@@ -51,12 +51,12 @@ spec:
         {{- include "openshell-sandbox.labels" . | nindent 8 }}
         openshell.pattern/role: gateway
       annotations:
-        # Cloud-init still needs a restart. With vm.liveInputs the installer
-        # ConfigMap and Secrets are virtiofs, so they are not in this checksum.
-        {{- if not .Values.vm.liveInputs }}
+        {{- if .Values.vm.liveInputs }}
+        openshell.pattern/cloudinit-checksum: {{ include "openshell-sandbox.cloudInitSecret" (dict "root" . "bootstrapOnly" true) | sha256sum | trunc 16 | quote }}
+        {{- else }}
         openshell.pattern/installer-checksum: {{ include (print $.Template.BasePath "/configmap-installer.yaml") . | sha256sum | trunc 16 | quote }}
-        {{- end }}
         openshell.pattern/cloudinit-checksum: {{ include (print $.Template.BasePath "/secret-cloudinit.yaml") . | sha256sum | trunc 16 | quote }}
+        {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.vm.terminationGracePeriodSeconds }}
       {{- if .Values.vm.architecture }}

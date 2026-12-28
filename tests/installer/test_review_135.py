@@ -154,6 +154,18 @@ def test_pinned_image_upgrade_preserves_workspace(ab, fake_env, config, tmp_path
                        if call[:2] == ["sandbox", "exec"])
 
 
+def test_nemoclaw_lock_recovery_only_skips_an_unsupported_command(ab, config):
+    config["reconcileSandboxImages"] = True
+    applier = ab.ProfileApplier(ab.Shell(), config, {})
+    workspace = ab.Workspace(name="default")
+    sandbox = ab.Sandbox(name="chat", type="nemoclaw", image="registry.test/agent@sha256:" + "a" * 64)
+    applier.cli = lambda *args, **kwargs: ab.Result(1, "", 'OpenClaw gateway has no command "recover-lock".')
+    applier.recover_openclaw_lock(workspace, sandbox)
+    applier.cli = lambda *args, **kwargs: ab.Result(1, "", "recover-lock: permission denied")
+    with pytest.raises(ab.InstallerError, match="verified archive is retained"):
+        applier.recover_openclaw_lock(workspace, sandbox)
+
+
 @pytest.mark.parametrize("case,error", [
     ("opt-out", None), ("unmanaged", "refusing image replacement"),
     ("inspect", "cannot inspect the image"), ("pull", "podman pull"), ("archive", "could not archive"),

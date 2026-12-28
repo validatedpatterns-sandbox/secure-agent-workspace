@@ -5059,8 +5059,8 @@ class ProfileApplier:
                  '[ -z "$(gateway_pids)$(sup_pids)" ] || exit 1; ')
         command = f"{OPENCLAW_EXEC_ENV} openclaw gateway recover-lock --json"
         inspected = self.cli(*exec_cmd, "sh", "-c", guard + command, check=False, quiet=True)
-        if not inspected.ok and re.search(r"unknown command ['\"]recover-lock['\"]",
-                                          inspected.out + inspected.err):
+        unsupported = r"(?:unknown command|OpenClaw gateway has no command) ['\"]recover-lock['\"]"
+        if not inspected.ok and re.search(unsupported, inspected.out + inspected.err):
             return  # Older OpenClaw releases do not have state ownership leases.
         try:
             owner = json.loads(inspected.out) if inspected.ok else None

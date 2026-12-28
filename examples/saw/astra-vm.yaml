@@ -1,0 +1,20 @@
+users:
+  - name: alice
+    profiles: [ci-nvidia]
+    webSearch: {enabled: false}
+    harnessEnabled: true
+    values:
+      vm:
+        liveInputs: true
+        reconcileSandboxImages: true
+    sandboxOverrides:
+      - workspace: default
+        name: openclaw
+        harnessRef: {name: ds-default}
+      - workspace: default
+        name: nemoclaw
+        enabled: true
+      - workspace: default
+        name: research
+        from: toolbox
+        image: ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e

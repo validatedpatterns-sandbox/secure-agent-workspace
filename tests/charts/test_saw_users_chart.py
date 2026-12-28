@@ -465,6 +465,70 @@ def validate_rendered_user(tmp_path, docs, secrets):
     return result, installer
 
 
+def test_astra_example_reaches_the_guest(tmp_path):
+    example = yaml.safe_load((ROOT / "examples/saw/astra-vm.yaml").read_text())
+    docs = docs_from(render_file(tmp_path, example["users"]))
+    machine = helm_values(app(docs, "saw-alice"))
+    assert machine["vm"]["liveInputs"] and machine["vm"]["reconcileSandboxImages"]
+    assert [route["sandbox"] for route in machine["sandboxUi"]] == ["openclaw"]
+    result, _ = validate_rendered_user(tmp_path, docs, {"inference": {"provider": "build"}})
+    assert result.returncode == 0, result.stdout + result.stderr
+    profiles = tmp_path / "run-saw/profiles"
+    payload = yaml.safe_load((profiles / "profiles__ci-nvidia__default__sandbox.yaml").read_text())
+    sandboxes = {item["name"]: item for item in payload["spec"]["sandboxes"]}
+    assert sandboxes["nemoclaw"]["enabled"] and not sandboxes["toolbox"]["enabled"]
+    assert sandboxes["research"] == dict(sandboxes["toolbox"], name="research", enabled=True,
+                                         image=example["users"][0]["sandboxOverrides"][2]["image"])
+    assert (profiles / "harness__ds-default__map").is_file()
+
+
+@pytest.mark.ci_external
+def test_vm_overrides_are_scoped_and_only_ship_active_harnesses(tmp_path):
+    image = "quay.io/example/tool@sha256:" + "1" * 64
+    bundle = "quay.io/example/bundle@sha256:" + "2" * 64
+    user = dict(ALICE, harnessEnabled=True, imageOverrides={"toolbox": "base"}, sandboxOverrides=[
+        {"workspace": "default", "name": "toolbox", "image": image},
+        {"workspace": "default", "name": "openclaw", "enabled": False},
+        {"workspace": "default", "name": "second", "from": "openclaw", "harnessRef": {"image": bundle}},
+    ])
+    docs = docs_from(render_file(tmp_path, [user]))
+    assert [route["workspace"] for route in helm_values(app(docs, "saw-alice"))["sandboxUi"]] == ["cuda-dev"]
+    path = tmp_path / "bom.yaml"
+    path.write_text(app(docs, "saw-alice-bom")["spec"]["source"]["helm"]["values"])
+    [config] = docs_from(helm("template", "bom", str(BOM_CHART), "-f", str(path)))
+    data = config["data"]
+    assert "harness__ds-default__map" not in data
+    for workspace, expected in [("default", image), ("cuda-dev", "base")]:
+        payload = yaml.safe_load(data[f"profiles__data-science__{workspace}__sandbox.yaml"])
+        sandboxes = {item["name"]: item for item in payload["spec"]["sandboxes"]}
+        assert sandboxes["toolbox"]["image"] == expected
+        if workspace == "default":
+            assert sandboxes["second"]["harnessRef"] == {"image": bundle}
+            assert sandboxes["second"]["enabled"] and "ui" not in sandboxes["second"]
+
+
+@pytest.mark.ci_external
+@pytest.mark.parametrize("changes, error", [
+    ({"name": "new", "from": "missing"}, "unknown sandbox template"),
+    ({"from": "toolbox"}, "already exists"),
+    ({"image": "quay.io/example/unpinned:latest"}, "pinned by digest"),
+    ({"providers": []}, "only supports"),
+    ({"harnessRef": {"name": "ds-default"}}, "requires harnessEnabled"),
+])
+def test_invalid_vm_override_fails_before_sync(tmp_path, changes, error):
+    override = {"workspace": "default", "name": "openclaw", **changes}
+    result = render_file(tmp_path, [dict(ALICE, sandboxOverrides=[override])])
+    assert result.returncode != 0 and error in result.stderr
+
+
+@pytest.mark.ci_external
+def test_sandbox_overrides_are_vm_only(tmp_path):
+    user = dict(ALICE, values={"deployment": {"mode": "container"}},
+                sandboxOverrides=[{"workspace": "default", "name": "toolbox", "enabled": True}])
+    result = render_file(tmp_path, [user])
+    assert result.returncode != 0 and "only supported for VM workspaces" in result.stderr
+
+
 def test_rendered_machine_values_validate_in_the_shipped_installer(tmp_path):
     docs = docs_from(render_file(tmp_path, [ALICE, BOB]))
     result, installer = validate_rendered_user(tmp_path, docs, {

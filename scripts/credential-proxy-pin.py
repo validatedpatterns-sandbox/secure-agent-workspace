@@ -128,42 +128,49 @@ def deployment_changed(base_ref):
 
 
 def publisher_evidence(commit):
-    """Digest recorded in a successful publisher attempt's log for this commit.
+    """Digests recorded in successful publisher attempts' logs for this commit.
 
     A retry can move the sha-<commit> tag after a release-generated pin was
-    resolved from that log; the log is immutable, so it stays the source of
-    truth. Returns None when no successful attempt recorded a digest.
+    resolved from an earlier attempt's log; the logs are immutable, so every
+    successful attempt stays valid evidence. Returns an empty set when no
+    successful attempt recorded a digest.
     """
-    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+    sys.path.insert(0, str(ROOT))
     try:
-        import release_images
+        from scripts.ci import release_images
     except ImportError as exc:
         raise PinError(f"cannot load the release image resolver: {exc}") from exc
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     github = release_images.GitHub(release_images.DEFAULT_REPOSITORY, token)
+    digests = set()
     try:
         for event in ("push", "workflow_dispatch"):
-            for run in github.successful_runs(".github/workflows/credential-proxy.yml", commit, event):
-                digest = github.recorded_digest(run, "saw-credential-proxy")
-                if digest is not None:
-                    return digest
+            for run in github.runs_for_commit(
+                    ".github/workflows/credential-proxy.yml", commit, event):
+                for attempt in github.successful_attempts(run):
+                    digest = github.recorded_digest(
+                        {**run, "run_attempt": attempt}, "saw-credential-proxy")
+                    if digest is not None:
+                        digests.add(digest)
     except release_images.ReleaseImageError as exc:
         raise PinError(f"cannot read publisher evidence for {commit}: {exc}") from exc
-    return None
+    return digests
 
 
 def check(base_ref=None, offline=False):
     _, pin = parse_pin()
     commit, image = pin[1], pin[2]
     require_commit(commit)
-    if not offline and published_index(commit) != image.split("@", 1)[1]:
-        # A retry can move the sha-<commit> tag after the pin was generated
-        # from the publisher's log. Accept the immutable evidence; anything
-        # else is a genuinely wrong pin.
-        if publisher_evidence(commit) != image.split("@", 1)[1]:
-            raise PinError("pinned digest does not match the published source tag; " + UPDATE_HINT)
-        print(f"::warning::commit tag sha-{commit} moved after pinning; "
-              "pin matches the publisher evidence for that commit")
+    if not offline:
+        pinned = image.split("@", 1)[1]
+        if published_index(commit) != pinned:
+            # A retry can move the sha-<commit> tag after the pin was generated
+            # from an earlier publisher attempt's log. Accept any immutable
+            # successful-attempt evidence; anything else is a genuinely wrong pin.
+            if pinned not in publisher_evidence(commit):
+                raise PinError("pinned digest does not match the published source tag; " + UPDATE_HINT)
+            print(f"::warning::commit tag sha-{commit} moved after pinning; "
+                  "pin matches the publisher evidence for that commit")
     if not source_changed(commit, "HEAD"):
         print(f"OK: credential proxy pin matches {commit}" + (" (offline)" if offline else ""))
         return 0

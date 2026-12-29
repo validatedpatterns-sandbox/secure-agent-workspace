@@ -122,9 +122,11 @@ The script:
 5. Installs the selected top-level charts with the exact release names and
    namespaces from the ownership table.
 6. Passes `global.repoURL` and `global.targetRevision` to every child chart.
-7. Applies `MODE` as `defaults.openshellSaw.deployment.mode`, so users without
-   an explicit `values.deployment.mode` get the selected mode. A user's own
-   `values.deployment.mode` wins over `MODE`.
+7. Passes `MODE` as `defaults.openshellSaw.deployment.mode`. For `MODE=vm`,
+   users without an explicit `values.deployment.mode` use VM. For
+   `MODE=container` and `MODE=kata`, the `saw-users` chart requires every user
+   to set `values.deployment.mode` explicitly; the install fails validation
+   otherwise. A user's own `values.deployment.mode` wins over `MODE`.
 
 The installer does not create generated per-user Applications; those are
 created by the `saw-users` and `openshell-rhdh` charts through Argo CD.
@@ -150,17 +152,38 @@ fixtures. Configure `CI_VERIFIED_MIRRORS` with a JSON object mapping original
 image repositories to verified mirror repositories when the site rewrites
 image references. The workload must use the same digest.
 
-On merge, publication starts qualification of the PR package when its artifact
-is available, its tree matches the accepted merge, and its commit remains in
-the accepted history. If the merge changes the tree or drops the PR head from
-its history, or the package artifact is missing or expired, `SAW installer
-requalification` packages the accepted merge and starts E2E on the new
-archive. To retry that path, dispatch it on the default branch with the merged
-weekly PR number. To publish from a retained passing E2E result, dispatch
-`SAW installer publication` with the PR number, candidate and merge SHAs, and
-the package and E2E run IDs, attempts, and artifact names from the result.
-Publication checks the successful attempts, exact candidate, matching merge
-tree, and archive checksum before publishing the tested bytes to
+Qualification runs three times against the same package artifact: VM, then
+Container, then Kata. Each passing run dispatches the next mode and carries
+the completed modes' run, attempt, and artifact IDs. Only the Kata pass
+dispatches publication, with all three result sets. The shared
+`saw-pattern-e2e-cluster` concurrency group serializes the runs. A failed mode
+keeps its temporary source ref so re-running the failed jobs can resume the
+chain. A report-only retry after a dispatch failure is also safe: the ref
+deletion is idempotent and the execute job's artifact name is carried in its
+outputs.
+
+On merge, the `qualify` job in `SAW installer publication` starts qualification
+of the PR package when its artifact is available, its tree matches the
+accepted merge, and its commit remains in the accepted history. If the merge
+changes the tree or drops the PR head from its history, or the package artifact
+is missing or expired, `SAW installer requalification` packages the accepted
+merge and starts the chain on the new archive. To retry that path, dispatch it
+on the default branch with the merged weekly PR number.
+
+To publish from retained passing results, dispatch `SAW installer publication`
+with the PR number, candidate and merge SHAs, the package run, attempt, and
+artifact, and an `e2e_results` JSON object with one entry per mode:
+
+```json
+{
+  "vm": {"e2e_run": "123", "e2e_attempt": "1", "e2e_artifact": "pattern-e2e-results-1"},
+  "container": {"e2e_run": "124", "e2e_attempt": "1", "e2e_artifact": "pattern-e2e-results-1"},
+  "kata": {"e2e_run": "125", "e2e_attempt": "1", "e2e_artifact": "pattern-e2e-results-1"}
+}
+```
+
+Publication checks that every mode has a successful E2E attempt for the same
+candidate, package, and archive checksum before publishing the tested bytes to
 `v<version>`. Repeated runs resume draft releases and check existing tags and
 asset checksums.
 

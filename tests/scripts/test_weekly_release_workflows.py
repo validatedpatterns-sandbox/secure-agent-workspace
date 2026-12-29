@@ -55,6 +55,15 @@ def test_pattern_e2e_has_a_release_candidate_case_pinned_to_the_package_artifact
     assert inputs["package_run"]["type"] == "number"
     execute = workflow["jobs"]["execute"]
     assert execute["permissions"]["actions"] == "read"
+    assert execute["outputs"]["result_artifact"] == (
+        "pattern-e2e-results-${{ github.run_attempt }}")
+    upload = next(step for step in execute["steps"]
+                  if step.get("uses") == "actions/upload-artifact@v7")
+    assert upload["with"]["name"] == "pattern-e2e-results-${{ github.run_attempt }}"
+    report = workflow["jobs"]["report"]
+    report_download = next(step for step in report["steps"]
+                           if step.get("uses") == "actions/download-artifact@v8")
+    assert report_download["with"]["name"] == "${{ needs.execute.outputs.result_artifact }}"
     download = next(step for step in execute["steps"]
                     if step.get("uses") == "actions/download-artifact@v8")
     assert download["if"] == "${{ inputs.release_candidate }}"

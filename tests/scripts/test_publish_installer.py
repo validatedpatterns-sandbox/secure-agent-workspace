@@ -229,6 +229,19 @@ def test_publication_requires_an_e2e_result_for_the_exact_archive(tmp_path):
         job.publish(MERGE_SHA, all_results(archiveSha256="sha256:" + "e" * 64), urls())
 
 
+def test_publication_rejects_a_result_that_qualified_a_different_mode(tmp_path):
+    archive = tmp_path / "installer.tgz"
+    archive.write_bytes(ARCHIVE_BYTES)
+    job = publisher.Publisher(
+        FakeGit(), FakeGitHub(), candidate(), archive, 1,
+        "saw-installer-candidate", selection())
+    results = all_results()
+    results["vm"] = e2e_result(qualification={"installMode": "container"})
+    with pytest.raises(publisher.PublishError, match="did not qualify mode vm"):
+        job.publish(MERGE_SHA, results, urls())
+    assert job.github.created_ref is None
+
+
 def test_publication_rejects_a_stale_pass_for_another_candidate(tmp_path):
     archive = tmp_path / "installer.tgz"
     archive.write_bytes(ARCHIVE_BYTES)

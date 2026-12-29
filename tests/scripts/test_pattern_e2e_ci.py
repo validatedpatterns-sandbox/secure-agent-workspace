@@ -1566,6 +1566,80 @@ def test_workflow_finish_retains_source_ref_until_cleanup_is_verified(
                and payload["state"] == "failure" for method, path, payload in calls)
 
 
+def test_workflow_finish_retains_source_ref_when_e2e_failed(monkeypatch, tmp_path):
+    sha = "a" * 40
+    branch = "ci/pattern-e2e/123-1"
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": branch, "CI_E2E_OUTCOME": "failure",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/123",
+    }.items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(e2e_control, "api", lambda method, path, payload=None:
+                        calls.append((method, path, payload)) or {})
+    monkeypatch.setattr(e2e_control, "status", lambda *args: None)
+
+    e2e_control.finish()
+
+    assert not any(method == "DELETE" for method, _, _ in calls)
+
+
+def test_workflow_finish_deletes_source_ref_on_success(monkeypatch, tmp_path):
+    sha = "a" * 40
+    branch = "ci/pattern-e2e/123-1"
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": branch, "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/123",
+        "CI_RELEASE_CANDIDATE": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(e2e_control, "api", lambda method, path, payload=None:
+                        calls.append((method, path, payload)) or {})
+    monkeypatch.setattr(e2e_control, "status", lambda *args: None)
+    dispatched = []
+    monkeypatch.setattr(e2e_control, "dispatch_publication", lambda: dispatched.append(True))
+
+    e2e_control.finish()
+
+    assert any(method == "DELETE" for method, _, _ in calls)
+    assert dispatched == [True]
+
+
+def test_workflow_finish_ignores_an_already_deleted_source_ref(monkeypatch, tmp_path):
+    sha = "a" * 40
+    branch = "ci/pattern-e2e/123-1"
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": branch, "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/123",
+        "CI_RELEASE_CANDIDATE": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    def api(method, path, payload=None):
+        if method == "DELETE":
+            raise e2e_control.ApiError("not found", 404)
+        return {}
+
+    monkeypatch.setattr(e2e_control, "api", api)
+    monkeypatch.setattr(e2e_control, "status", lambda *args: None)
+    dispatched = []
+    monkeypatch.setattr(e2e_control, "dispatch_publication", lambda: dispatched.append(True))
+
+    e2e_control.finish()
+
+    assert dispatched == [True]
+
+
 @pytest.fixture
 def github_api_denial(monkeypatch):
     token = "fake-workflow-token"

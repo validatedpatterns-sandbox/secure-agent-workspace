@@ -98,6 +98,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      result_artifact: pattern-e2e-results-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -251,7 +253,7 @@ jobs:
       - uses: actions/download-artifact@v8
         if: always()
         with:
-          name: pattern-e2e-results-${{ github.run_attempt }}
+          name: ${{ needs.execute.outputs.result_artifact }}
           path: pattern-e2e-results
       - name: Remove the temporary ref and publish PR status
         if: always()

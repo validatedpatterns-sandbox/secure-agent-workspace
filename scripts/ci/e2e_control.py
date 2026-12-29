@@ -16,6 +16,12 @@ from typing import Any
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
+class ApiError(RuntimeError):
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 def ref_creation_error_details(error: urllib.error.HTTPError, token: str) -> str:
     request_id = error.headers.get("X-GitHub-Request-Id") if error.headers else None
     try:
@@ -56,7 +62,7 @@ def api(method: str, path: str, payload: dict | None = None) -> Any:
             details = ref_creation_error_details(exc, token)
             if details:
                 failure += f" ({details})"
-        raise RuntimeError(failure) from exc
+        raise ApiError(failure, exc.code) from exc
 
 
 def status(repo: str, sha: str, state: str, description: str) -> None:
@@ -277,20 +283,26 @@ def finish() -> None:
     except (OSError, json.JSONDecodeError, AttributeError) as exc:
         print(f"E2E cleanup state is invalid ({type(exc).__name__}); "
               "retaining the temporary source ref")
-    if branch and cleanup_verified:
+    state = "failure"
+    if SHA.fullmatch(sha):
+        state = "success" if outcome == "success" and cleanup_verified else "failure"
+    if branch and state == "success":
         if not re.fullmatch(r"ci/pattern-e2e/[0-9]+-[0-9]+", branch):
             raise RuntimeError("temporary branch name is invalid")
         try:
             api("DELETE", f"/repos/{repo}/git/refs/heads/{branch}")
-        except RuntimeError:
-            if SHA.fullmatch(sha):
-                status(repo, sha, "failure", "Temporary source ref cleanup failed")
-            raise
+        except RuntimeError as exc:
+            # A report-only retry sees the ref already deleted by the attempt
+            # that dispatched the next mode. That is success, not a failure.
+            if isinstance(exc, ApiError) and exc.status == 404:
+                pass
+            else:
+                if SHA.fullmatch(sha):
+                    status(repo, sha, "failure", "Temporary source ref cleanup failed")
+                raise
     elif branch:
-        print(f"Cluster cleanup is not verified; retaining {branch} for recovery")
-    state = "failure"
+        print(f"retaining {branch} for recovery")
     if SHA.fullmatch(sha):
-        state = "success" if outcome == "success" and cleanup_verified else "failure"
         description = ("Cluster test passed" if state == "success" else
                        "Cluster test failed or cleanup is not verified")
         status(repo, sha, state, description)

@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts.ci import release_images
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("credential_proxy_pin", ROOT / "scripts/credential-proxy-pin.py")
@@ -107,7 +109,7 @@ def test_unknown_source_commit_explains_full_history_requirement(repo, capsys):
     (None, "not published"),
 ])
 def test_bad_publication_fails(repo, capsys, monkeypatch, publication, message):
-    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: None)
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: set())
     repo.tags["sha-" + repo.commit] = publication
     assert pin.main(["check"]) == 1
     error = capsys.readouterr().err
@@ -117,7 +119,7 @@ def test_bad_publication_fails(repo, capsys, monkeypatch, publication, message):
 
 def test_moved_commit_tag_passes_with_matching_publisher_evidence(repo, capsys, monkeypatch):
     repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
-    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: DIGEST)
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: {DIGEST})
     assert pin.main(["check", "--base-ref", "main"]) == 0
     out = capsys.readouterr().out
     assert f"commit tag sha-{repo.commit} moved after pinning" in out
@@ -126,11 +128,56 @@ def test_moved_commit_tag_passes_with_matching_publisher_evidence(repo, capsys, 
 
 def test_moved_commit_tag_fails_when_publisher_evidence_disagrees(repo, capsys, monkeypatch):
     repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
-    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: NEW_DIGEST)
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: {NEW_DIGEST})
     assert pin.main(["check"]) == 1
     error = capsys.readouterr().err
     assert "pinned digest does not match" in error
     assert "make credential-proxy-pin" in error
+
+
+def test_moved_commit_tag_accepts_an_earlier_successful_attempt(repo, capsys, monkeypatch):
+    """A successful retry moves the tag, but the pin came from attempt 1."""
+    repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
+
+    class FakeGitHub:
+        def __init__(self, repository, token):
+            pass
+
+        def runs_for_commit(self, workflow, commit, event, status=None):
+            return [{"id": 1, "run_attempt": 2}] if event == "push" else []
+
+        def successful_attempts(self, run):
+            return [2, 1]
+
+        def recorded_digest(self, run, image_name):
+            return {1: DIGEST, 2: NEW_DIGEST}[run["run_attempt"]]
+
+    monkeypatch.setattr(release_images, "GitHub", FakeGitHub)
+    assert pin.main(["check", "--base-ref", "main"]) == 0
+    assert "pin matches the publisher evidence" in capsys.readouterr().out
+
+
+def test_moved_commit_tag_accepts_success_before_a_failed_retry(repo, capsys, monkeypatch):
+    """The latest attempt failed, but its earlier successful attempt is evidence."""
+    repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
+
+    class FakeGitHub:
+        def __init__(self, repository, token):
+            pass
+
+        def runs_for_commit(self, workflow, commit, event, status=None):
+            return [{"id": 1, "run_attempt": 2,
+                     "status": "completed", "conclusion": "failure"}] if event == "push" else []
+
+        def successful_attempts(self, run):
+            return [1]
+
+        def recorded_digest(self, run, image_name):
+            return DIGEST if run["run_attempt"] == 1 else None
+
+    monkeypatch.setattr(release_images, "GitHub", FakeGitHub)
+    assert pin.main(["check", "--base-ref", "main"]) == 0
+    assert "pin matches the publisher evidence" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("path", ["charts/openshell-saw/values.yaml", "values-prod.yaml", "scripts/deploy.sh"])
@@ -146,7 +193,7 @@ def test_deployment_pr_with_published_base_source_requires_new_pin(repo, capsys,
 @pytest.mark.parametrize("pinned_index", [index(), index(NEW_DIGEST)])
 def test_ci_only_pr_checks_inherited_pin_without_requiring_cutover(
         repo, capsys, monkeypatch, pinned_index):
-    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: None)
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: set())
     latest = repo.change_source()
     repo.tags["sha-" + latest] = index(NEW_DIGEST)
     repo.tags["sha-" + repo.commit] = pinned_index

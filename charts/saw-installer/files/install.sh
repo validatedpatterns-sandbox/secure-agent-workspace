@@ -57,8 +57,9 @@ install_chart() {
   if [[ "$chart" == "agent-sandbox" || "$chart" == "saw-kata" ]]; then
     extra+=(--set enabled=true)
   fi
-  # MODE selects the infrastructure charts; it is also the deployment mode for
-  # every user that does not set values.deployment.mode explicitly.
+  # MODE selects the infrastructure charts and is the default deployment mode.
+  # The saw-users chart requires Container and Kata users to set
+  # values.deployment.mode explicitly, so an omitted mode fails validation.
   if [[ "$chart" == "saw-users" ]]; then
     extra+=(--set "defaults.openshellSaw.deployment.mode=$MODE")
   fi

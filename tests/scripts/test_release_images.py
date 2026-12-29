@@ -1,7 +1,6 @@
 import importlib.util
 import io
 import json
-import re
 import sys
 import urllib.error
 import zipfile
@@ -67,6 +66,22 @@ def test_resolver_binds_the_successful_attempt_record_not_the_moved_tag():
     assert record.workflow_run == 1
     assert record.workflow_attempt == 1
     assert record.platforms == (("linux", "amd64"), ("linux", "arm64"))
+
+
+def test_successful_attempts_reads_earlier_attempts_of_a_rerun(monkeypatch):
+    github = release_images.GitHub("example/repo", token=None)
+
+    def request(path):
+        if path.endswith("/attempts/1"):
+            return json.dumps({"status": "completed", "conclusion": "success"}).encode()
+        if path.endswith("/attempts/2"):
+            raise release_images.ReleaseImageError("attempt is unavailable") from urllib.error.HTTPError(
+                path, 404, "Not Found", {}, None)
+        raise AssertionError(path)
+
+    monkeypatch.setattr(github, "request", request)
+    run = {"id": 1, "run_attempt": 3, "status": "completed", "conclusion": "success"}
+    assert github.successful_attempts(run) == [3, 1]
 
 
 def test_resolver_names_an_image_with_no_successful_publication():

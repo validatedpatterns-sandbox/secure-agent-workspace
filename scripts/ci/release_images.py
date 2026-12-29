@@ -217,16 +217,54 @@ class GitHub:
                 raise ReleaseImageError(f"GitHub API request failed for {path}: {error}") from error
             time.sleep(2**attempt)
 
-    def successful_runs(self, workflow: str, source_commit: str, event: str) -> list[dict[str, Any]]:
-        query = (f"actions/workflows/{Path(workflow).name}/runs?status=success&event={event}"
-                 f"&branch={PUBLISHER_BRANCH}&per_page=100&head_sha={source_commit}")
+    def runs_for_commit(self, workflow: str, source_commit: str, event: str,
+                        *, status: str | None = None) -> list[dict[str, Any]]:
+        query = f"actions/workflows/{Path(workflow).name}/runs?"
+        if status:
+            query += f"status={status}&"
+        query += (f"event={event}&branch={PUBLISHER_BRANCH}&per_page=100"
+                  f"&head_sha={source_commit}")
         body = json.loads(self.request(query))
         return sorted((run for run in body.get("workflow_runs", [])
                        if run.get("path") == workflow and run.get("event") == event
                        and run.get("head_sha") == source_commit and run.get("head_branch") == PUBLISHER_BRANCH
-                       and (run.get("head_repository") or {}).get("full_name") == self.repository
-                       and run.get("status") == "completed" and run.get("conclusion") == "success"),
+                       and (run.get("head_repository") or {}).get("full_name") == self.repository),
                       key=lambda run: (run["run_number"], run["run_attempt"], run["id"]), reverse=True)
+
+    def successful_runs(self, workflow: str, source_commit: str, event: str) -> list[dict[str, Any]]:
+        return [run for run in self.runs_for_commit(workflow, source_commit, event, status="success")
+                if run.get("status") == "completed" and run.get("conclusion") == "success"]
+
+    def attempt_succeeded(self, run_id: int, attempt: int) -> bool:
+        item = json.loads(self.request(f"actions/runs/{int(run_id)}/attempts/{int(attempt)}"))
+        return item.get("status") == "completed" and item.get("conclusion") == "success"
+
+    def successful_attempts(self, run: dict[str, Any]) -> list[int]:
+        """Successful attempts of a run, newest first.
+
+        The runs API reports only the latest attempt's conclusion, so earlier
+        attempts of a re-run need their own attempt records. A run whose latest
+        attempt failed can still have an earlier successful publication.
+        """
+        latest = run.get("run_attempt")
+        if not isinstance(latest, int) or latest < 1:
+            raise ReleaseImageError(f"workflow run {run.get('id')} has no valid attempt")
+        attempts = []
+        for attempt in range(latest, 0, -1):
+            if attempt == latest:
+                succeeded = run.get("status") == "completed" and run.get("conclusion") == "success"
+            else:
+                try:
+                    succeeded = self.attempt_succeeded(run["id"], attempt)
+                except ReleaseImageError as exc:
+                    cause = exc.__cause__
+                    if not (isinstance(cause, urllib.error.HTTPError)
+                            and cause.code in {404, 410}):
+                        raise
+                    succeeded = False
+            if succeeded:
+                attempts.append(attempt)
+        return attempts
 
     def recorded_digest(self, run: dict[str, Any], image_name: str) -> str | None:
         run_id = run["id"]

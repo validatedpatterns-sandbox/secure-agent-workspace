@@ -8,7 +8,7 @@ This document maps the [NVIDIA Secure Agent Workspace OpenShift Virtualization R
 
 | Area | Reference Design | This Implementation | Status |
 |---|---|---|---|
-| VM-per-user isolation | One persistent VM per user | One KubeVirt VM per sandbox, cloned from bootc golden image | Implemented |
+| VM-per-user isolation | One persistent VM per user | One KubeVirt VM per VM user, with one or more sandboxes | Implemented |
 | OIDC / SSO | Trusted access broker with SSO | Red Hat Build of Keycloak with OIDC, PKCE, device code flow | Implemented |
 | GitOps control plane | ArgoCD for policy and config | Red Hat Validated Patterns with ArgoCD | Implemented |
 | Network boundary controls | NetworkPolicy, EgressFirewall, EgressIP | Namespaced default-deny NetworkPolicy for pod ingress and egress, plus EgressFirewall with an explicit hostname allowlist in Git. No EgressIP | Partial |
@@ -17,7 +17,7 @@ This document maps the [NVIDIA Secure Agent Workspace OpenShift Virtualization R
 | Policy distribution | Signed policy bundles via NFS | Signed APF bundle (Ed25519, monotonic `policy_revision`), served in-cluster as the optional `apf` governance engine; no NFS transport | Partial |
 | OCSF-compatible audit | Lifecycle events, broker sessions, tool events | Governance decisions are logged (interceptor audit log; APF JSONL audit trail); no unified OCSF pipeline | Partial |
 | Operator kill switch | Stop VM, remove route, revoke SSO, rotate policy | VM lifecycle via OpenShift API; SSO revocation via Keycloak | Implemented |
-| Image governance | Only approved images deployed | Bootc golden image via BuildConfig; the installer bundle and BOM components are signature-checked (cosign + per-pull podman policy, `signing.mode: warn` by default); no admission control on the VM image | Partial |
+| Image governance | Only approved images deployed | Fedora Cloud qcow2 via BuildConfig; the installer bundle and BOM components are signature-checked (cosign + per-pull podman policy, `signing.mode: warn` by default); no admission control on the VM image | Partial |
 
 ## Detailed Alignment
 
@@ -25,7 +25,7 @@ This document maps the [NVIDIA Secure Agent Workspace OpenShift Virtualization R
 
 **Reference:** "One VM per user, no shared agent process space."
 
-**Implementation:** Each `make saw-create` or ArgoCD-deployed sandbox creates a dedicated `VirtualMachine` resource cloned from the golden image DataSource. The VM runs Fedora 44 with the OpenShell gateway, a container-based agent sandbox, and per-user cloud-init configuration. VMs are isolated at the KubeVirt/QEMU level.
+**Implementation:** Each VM workspace gets a dedicated `VirtualMachine` with a persistent disk imported from the golden image or cloned from a DataSource. The VM runs Fedora 44 with the OpenShell gateway, container-based sandboxes, and per-user cloud-init configuration. VMs are isolated at the KubeVirt/QEMU level.
 
 **Alignment:** Full. The fundamental invariant of single-tenant workspaces is preserved.
 
@@ -160,7 +160,7 @@ migration and rotation procedures.
 - Stop VM: `helm uninstall <sandbox>` or `virtctl stop <vm>`
 - Revoke SSO: Remove user from Keycloak or delete the sandbox's OIDC token
 - Remove route: Managed by helm; deleted with the sandbox release
-- Rebake image: `make gateway-build-podman` rebuilds the bootc image
+- Rebake image: `make gateway-build-podman` rebuilds the golden disk for new VMs
 
 **Alignment:** Full. All kill switch capabilities are available through standard OpenShift and helm operations.
 
@@ -169,7 +169,7 @@ migration and rotation procedures.
 **Reference:** "Only approved VM images can be deployed."
 
 **Implementation:**
-- Bootc golden image built via OpenShift BuildConfig from a known Fedora 44 base
+- Fedora Cloud 44 golden disk customized with `virt-customize` via OpenShift BuildConfig
 - OpenShell RPMs downloaded from GitHub releases (pinned version)
 - CDI imports the image into a DataSource that sandboxes clone from
 

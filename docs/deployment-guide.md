@@ -74,7 +74,8 @@ The `openshell-gateway-image` BuildConfig creates a Fedora 44 qcow2 image with:
 
 The image is pushed to an internal ImageStream (`openshell-gateway:latest`). CDI imports it into each VM disk by default. A DataSource can be used for cloning instead.
 
-Run `make gateway-build-podman` to build the SAW VM disk in-cluster, or let Argo CD trigger the build.
+`make saw-init` mirrors the published disk. To build your own instead, see
+the [Astra VM blueprint](astra-vm.md#prepare-once).
 
 ### Phase 2: Keycloak + OIDC
 

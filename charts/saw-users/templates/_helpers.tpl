@@ -29,6 +29,9 @@ watches, not in whatever namespace this chart happens to be released into.
 {{- fail "confidential enrollment requires an explicit Kata workspace" -}}
 {{- end -}}
 {{- $openshell := has $mode (list "container" "kata") -}}
+{{- if and $openshell (hasKey . "sandboxOverrides") -}}
+{{- fail (printf "user %q: sandboxOverrides is only supported for VM workspaces" $name) -}}
+{{- end -}}
 {{- if and $.Values.ownerResolution.enabled (not $openshell) -}}
 {{- $entryValues := .values | default dict -}}
 {{- $entryAccess := index $entryValues "accessControl" | default dict -}}
@@ -232,18 +235,24 @@ each with the VM ports its oauth2-proxy and its forward listen on. A user's
 {{- $root := .root -}}
 {{- $cfg := $root.Values.sandboxUi -}}
 {{- $keys := dict -}}
+{{- $workspaces := list -}}
+{{- range $profile := (include "saw-users.userCatalog" . | fromJsonArray) -}}
+{{- $workspaces = concat $workspaces $profile.workspaces -}}
+{{- end -}}
+{{- if hasKey $user "sandboxOverrides" -}}
+{{- include "saw-bom.applySandboxOverrides" (dict "workspaces" $workspaces "overrides" $user.sandboxOverrides
+    "harnessEnabled" (eq (include "saw-users.harnessEnabled" .) "true")) -}}
+{{- end -}}
 {{- if hasKey $user "sandboxUi" -}}
 {{- range $user.sandboxUi | default list -}}
 {{- $_ := set $keys (printf "%s/%s" .workspace .sandbox) true -}}
 {{- end -}}
 {{- else -}}
-{{- range $profile := (include "saw-users.userCatalog" . | fromJsonArray) -}}
-{{- range $ws := $profile.workspaces | default list -}}
+{{- range $ws := $workspaces -}}
 {{- if $ws.enabled -}}
 {{- range $sb := $ws.sandboxes | default list -}}
 {{- if and $sb.enabled $sb.uiRoute -}}
 {{- $_ := set $keys (printf "%s/%s" $ws.name $sb.name) true -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -332,6 +341,9 @@ an enabled workspace). pattern-secrets syncs only these.
 {{- $profiles = $user.profiles -}}
 {{- end -}}
 {{- $bomValues := dict "profiles" $profiles -}}
+{{- with $user.sandboxOverrides -}}
+{{- $_ := set $bomValues "sandboxOverrides" . -}}
+{{- end -}}
 {{- if has "demo-assistant" $profiles -}}
 {{- /* The demo assistant reads only this owner's sources (demo/README.md). */ -}}
 {{- $_ := set $bomValues "demoAssistant" (dict "clusterDomain" $root.Values.global.clusterDomain "demoId" $user.name "tenantUser" $user.name) -}}

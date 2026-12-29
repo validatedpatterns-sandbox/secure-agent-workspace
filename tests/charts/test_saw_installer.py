@@ -91,6 +91,9 @@ def test_install_script_preserves_release_names_namespaces_and_mode_ownership(tm
                 index += 1
         assert found == expected_commands(mode)
         assert "--set-string" in args and "global.targetRevision=" + SHA in args
+        saw_users = args.index("saw-users")
+        mode_set = args.index("defaults.openshellSaw.deployment.mode=" + mode, saw_users)
+        assert mode_set > saw_users
         assert "--wait" in args
         assert "--labels" in args
         assert "saw.redhat.com/owner-run-id=run-123" in args

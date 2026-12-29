@@ -57,6 +57,11 @@ install_chart() {
   if [[ "$chart" == "agent-sandbox" || "$chart" == "saw-kata" ]]; then
     extra+=(--set enabled=true)
   fi
+  # MODE selects the infrastructure charts; it is also the deployment mode for
+  # every user that does not set values.deployment.mode explicitly.
+  if [[ "$chart" == "saw-users" ]]; then
+    extra+=(--set "defaults.openshellSaw.deployment.mode=$MODE")
+  fi
 
   local helm_command=(upgrade --install) ownership=(--create-namespace)
   if [[ -n "$INSTALLER_RUN_ID" ]]; then

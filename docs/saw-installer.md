@@ -122,6 +122,9 @@ The script:
 5. Installs the selected top-level charts with the exact release names and
    namespaces from the ownership table.
 6. Passes `global.repoURL` and `global.targetRevision` to every child chart.
+7. Applies `MODE` as `defaults.openshellSaw.deployment.mode`, so users without
+   an explicit `values.deployment.mode` get the selected mode. A user's own
+   `values.deployment.mode` wins over `MODE`.
 
 The installer does not create generated per-user Applications; those are
 created by the `saw-users` and `openshell-rhdh` charts through Argo CD.

@@ -4,6 +4,7 @@
 import argparse
 import http.client
 import json
+import os
 import re
 import subprocess
 import sys
@@ -126,12 +127,43 @@ def deployment_changed(base_ref):
                allow_difference=True).returncode == 1
 
 
+def publisher_evidence(commit):
+    """Digest recorded in a successful publisher attempt's log for this commit.
+
+    A retry can move the sha-<commit> tag after a release-generated pin was
+    resolved from that log; the log is immutable, so it stays the source of
+    truth. Returns None when no successful attempt recorded a digest.
+    """
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+    try:
+        import release_images
+    except ImportError as exc:
+        raise PinError(f"cannot load the release image resolver: {exc}") from exc
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    github = release_images.GitHub(release_images.DEFAULT_REPOSITORY, token)
+    try:
+        for event in ("push", "workflow_dispatch"):
+            for run in github.successful_runs(".github/workflows/credential-proxy.yml", commit, event):
+                digest = github.recorded_digest(run, "saw-credential-proxy")
+                if digest is not None:
+                    return digest
+    except release_images.ReleaseImageError as exc:
+        raise PinError(f"cannot read publisher evidence for {commit}: {exc}") from exc
+    return None
+
+
 def check(base_ref=None, offline=False):
     _, pin = parse_pin()
     commit, image = pin[1], pin[2]
     require_commit(commit)
     if not offline and published_index(commit) != image.split("@", 1)[1]:
-        raise PinError("pinned digest does not match the published source tag; " + UPDATE_HINT)
+        # A retry can move the sha-<commit> tag after the pin was generated
+        # from the publisher's log. Accept the immutable evidence; anything
+        # else is a genuinely wrong pin.
+        if publisher_evidence(commit) != image.split("@", 1)[1]:
+            raise PinError("pinned digest does not match the published source tag; " + UPDATE_HINT)
+        print(f"::warning::commit tag sha-{commit} moved after pinning; "
+              "pin matches the publisher evidence for that commit")
     if not source_changed(commit, "HEAD"):
         print(f"OK: credential proxy pin matches {commit}" + (" (offline)" if offline else ""))
         return 0

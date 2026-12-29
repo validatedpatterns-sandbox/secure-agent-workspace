@@ -106,11 +106,30 @@ def test_unknown_source_commit_explains_full_history_requirement(repo, capsys):
     ((DIGEST, {"mediaType": "application/vnd.oci.image.manifest.v1+json"}), "multi-architecture index"),
     (None, "not published"),
 ])
-def test_bad_publication_fails(repo, capsys, publication, message):
+def test_bad_publication_fails(repo, capsys, monkeypatch, publication, message):
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: None)
     repo.tags["sha-" + repo.commit] = publication
     assert pin.main(["check"]) == 1
     error = capsys.readouterr().err
     assert message in error
+    assert "make credential-proxy-pin" in error
+
+
+def test_moved_commit_tag_passes_with_matching_publisher_evidence(repo, capsys, monkeypatch):
+    repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: DIGEST)
+    assert pin.main(["check", "--base-ref", "main"]) == 0
+    out = capsys.readouterr().out
+    assert f"commit tag sha-{repo.commit} moved after pinning" in out
+    assert "OK: credential proxy pin matches" in out
+
+
+def test_moved_commit_tag_fails_when_publisher_evidence_disagrees(repo, capsys, monkeypatch):
+    repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: NEW_DIGEST)
+    assert pin.main(["check"]) == 1
+    error = capsys.readouterr().err
+    assert "pinned digest does not match" in error
     assert "make credential-proxy-pin" in error
 
 
@@ -125,7 +144,9 @@ def test_deployment_pr_with_published_base_source_requires_new_pin(repo, capsys,
 
 
 @pytest.mark.parametrize("pinned_index", [index(), index(NEW_DIGEST)])
-def test_ci_only_pr_checks_inherited_pin_without_requiring_cutover(repo, capsys, pinned_index):
+def test_ci_only_pr_checks_inherited_pin_without_requiring_cutover(
+        repo, capsys, monkeypatch, pinned_index):
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: None)
     latest = repo.change_source()
     repo.tags["sha-" + latest] = index(NEW_DIGEST)
     repo.tags["sha-" + repo.commit] = pinned_index

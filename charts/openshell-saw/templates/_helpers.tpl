@@ -158,12 +158,17 @@ source.dataSource, which must exist). No Job: KubeVirt and CDI do it all.
 
 {{/*
 The registry image the root disk is imported from: source.registryURL, else
-the golden image in the internal registry,
-<source.dataSourceNamespace>/<golden name>:latest (built by
-openshell-gateway-image, or mirrored by make images-mirror).
+source.goldenImageURL, else the weekly release pin (source.releaseGatewayImage,
+only when the VM does not use the GPU Podman disk), else the golden image in
+the internal registry, <source.dataSourceNamespace>/<golden name>:latest
+(built by openshell-gateway-image, or mirrored by make images-mirror).
 */}}
 {{- define "openshell-sandbox.diskImageURL" -}}
-{{- .Values.source.registryURL | default .Values.source.goldenImageURL | default (printf "docker://%s/%s/%s:latest" .Values.source.internalRegistry (include "openshell-sandbox.goldenNamespace" .) (include "openshell-sandbox.dataSourceName" .)) -}}
+{{- $release := "" -}}
+{{- if and .Values.source.releaseGatewayImage (not .Values.vm.gpu.enabled) -}}
+{{- $release = .Values.source.releaseGatewayImage -}}
+{{- end -}}
+{{- .Values.source.registryURL | default .Values.source.goldenImageURL | default $release | default (printf "docker://%s/%s/%s:latest" .Values.source.internalRegistry (include "openshell-sandbox.goldenNamespace" .) (include "openshell-sandbox.dataSourceName" .)) -}}
 {{- end }}
 
 {{/*

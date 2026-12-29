@@ -131,8 +131,8 @@ def test_gateway_pin_keeps_cdi_transport_and_preserves_examples(tmp_path):
     values = tmp_path / "charts/openshell-saw/values.yaml"
     values.parent.mkdir(parents=True)
     repository = "ghcr.io/validatedpatterns-sandbox/openshell-gateway"
-    example = f'#  registryURL: "docker://{repository}@sha256:{OLD_DIGEST}"\n'
-    values.write_text(example + 'source:\n  registryURL: ""\n')
+    example = f'#  releaseGatewayImage: "docker://{repository}@sha256:{OLD_DIGEST}"\n'
+    values.write_text(example + 'source:\n  releaseGatewayImage: ""\n')
     record = release_images.ReleaseRecord(
         "openshell-gateway", repository, f"sha256:{NEW_DIGEST}", SHA, 1, 1, ())
     spec = resolver().image("openshell-gateway")
@@ -143,7 +143,7 @@ def test_gateway_pin_keeps_cdi_transport_and_preserves_examples(tmp_path):
 
     assert values.read_text() == once
     assert once.startswith(example)
-    assert yaml.safe_load(once)["source"]["registryURL"] == f"docker://{repository}@{record.digest}"
+    assert yaml.safe_load(once)["source"]["releaseGatewayImage"] == f"docker://{repository}@{record.digest}"
 
 
 def test_credential_proxy_consumer_updates_source_and_digest_together(tmp_path):

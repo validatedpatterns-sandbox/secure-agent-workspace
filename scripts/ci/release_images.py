@@ -88,7 +88,7 @@ def installer_images(registry_owner: str = DEFAULT_REGISTRY_OWNER) -> tuple[Imag
             ("image-builder-charts/helm/openshell-gateway-image", "scripts/install-gateway-verification.sh", public_verify),
             (Consumer(
                 "charts/openshell-saw/values.yaml",
-                r"(?P<prefix>^  registryURL:[ \t]*)[\"']?(?:(?:docker://)?"
+                r"(?P<prefix>^  releaseGatewayImage:[ \t]*)[\"']?(?:(?:docker://)?"
                 + re.escape(gateway) + rf"@{DIGEST})?[\"']?(?P<suffix>[ \t]*(?:#[^\n]*)?$)",
                 f'"docker://{gateway}@{{digest}}"',
             ),),

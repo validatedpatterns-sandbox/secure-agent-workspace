@@ -147,6 +147,9 @@ installer and its runtime-user copy therefore remain one executable artifact.
               "enabled" (eq (toString $trusted.enabled) "true")
               "cidrs" ($trusted.cidrs | default (list "127.0.0.1/32" "::1/128"))
               "deviceAutoApprove" (ne (toString $trusted.deviceAutoApprove) "false"))) }}
+{{- if .Values.vm.reconcileSandboxImages }}
+{{- $_ := set $config "reconcileSandboxImages" true }}
+{{- end }}
 {{- if eq $config.credentialMode "direct" }}
 {{- $_ := set $config "refreshEgress" (dict "enabled" .Values.egress.enabled "allowHosts" (include "openshell-sandbox.egressHosts" . | fromJsonArray)) }}
 {{- end }}

@@ -79,6 +79,7 @@ vm:
   # requires recreating the VM. Disks, VM size, and bootstrap-only cloud-init
   # changes are not live inputs.
   liveInputs: false
+  reconcileSandboxImages: false
   # Mark the VMI Ready only after the in-guest installer finished both steps.
   # Uses a guest-agent exec probe (`test -f /var/lib/saw/ready`). Off by
   # default: it needs qemu-guest-agent with guest-exec allowed in the image.

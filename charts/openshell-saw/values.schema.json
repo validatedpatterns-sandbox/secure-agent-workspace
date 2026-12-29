@@ -5,6 +5,15 @@
     "deployment"
   ],
   "properties": {
+    "vm": {
+      "type": "object",
+      "properties": {
+        "reconcileSandboxImages": {
+          "type": "boolean",
+          "description": "Also replace managed NemoClaw and generic sandboxes on pinned image changes. Open sessions end."
+        }
+      }
+    },
     "deployment": {
       "type": "object",
       "additionalProperties": false,

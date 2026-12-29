@@ -321,6 +321,12 @@ def test_release_site_values_sets_each_requested_workspace_mode(monkeypatch, tmp
         assert next(user for user in values["users"] if user["name"] == "ciowner")["values"]["deployment"]["mode"] == mode
         assert values["global"]["clusterDomain"] == "example.com"
         assert values["keycloak"]["userPasswords"]["externalSecret"]["enabled"] is True
+        assert values["ownerResolver"]["enabled"] is True
+        assert values["ownerResolution"]["enabled"] is True
+        if mode in ("container", "kata"):
+            assert values["relayProvisioner"]["enabled"] is True
+        else:
+            assert "relayProvisioner" not in values
         assert [user["username"] for user in values["keycloak"]["users"]] == ["ciowner", "cisecond"]
 
 

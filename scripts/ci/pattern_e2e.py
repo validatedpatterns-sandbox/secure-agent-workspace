@@ -1668,6 +1668,13 @@ class Runner:
             raise E2EError("release CI requires an OpenShift apps ingress domain")
         merged.setdefault("global", {})["clusterDomain"] = domain.removeprefix("apps.")
         merged["keycloak"]["userPasswords"] = {"externalSecret": {"enabled": True}}
+        # Production enables the Keycloak owner resolver and (for container and
+        # Kata) the relay provisioner; the release install must match it, or
+        # workspaces stay OwnerPending on a fresh cluster.
+        merged.setdefault("ownerResolver", {})["enabled"] = True
+        merged.setdefault("ownerResolution", {})["enabled"] = True
+        if mode in {"container", "kata"}:
+            merged.setdefault("relayProvisioner", {})["enabled"] = True
         for user in merged.setdefault("users", []):
             if not isinstance(user, dict):
                 raise E2EError("release site values contain an invalid user")

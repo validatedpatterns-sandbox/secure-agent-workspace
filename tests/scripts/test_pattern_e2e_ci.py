@@ -1409,7 +1409,14 @@ def test_release_finish_dispatches_publication_after_merge_with_explicit_ids(mon
         "packageArtifactId": "saw-installer-candidate",
         "e2eWorkflowRun": 789, "e2eWorkflowAttempt": 2,
         "e2eArtifactId": "pattern-e2e-results",
+        "qualification": {"installMode": "kata"},
     }))
+    prior = [
+        {"mode": "vm", "e2e_run": "777", "e2e_attempt": "1",
+         "e2e_artifact": "pattern-e2e-results-1"},
+        {"mode": "container", "e2e_run": "778", "e2e_attempt": "1",
+         "e2e_artifact": "pattern-e2e-results-1"},
+    ]
     for key, value in {
         "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
         "CI_TARGET_BRANCH": "", "CI_E2E_OUTCOME": "success",
@@ -1418,6 +1425,7 @@ def test_release_finish_dispatches_publication_after_merge_with_explicit_ids(mon
         "CI_RUN_URL": "https://github.com/example/repo/actions/runs/789",
         "CI_RELEASE_CANDIDATE": "true", "CI_PR_NUMBER": "42",
         "CI_DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "789", "GITHUB_RUN_ATTEMPT": "2",
+        "CI_PRIOR_E2E_RESULTS": json.dumps(prior),
     }.items():
         monkeypatch.setenv(key, value)
     (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
@@ -1437,8 +1445,61 @@ def test_release_finish_dispatches_publication_after_merge_with_explicit_ids(mon
         "pr_number": "42", "candidate_sha": sha, "merge_sha": merge_sha,
         "package_run": "123", "package_attempt": "1",
         "package_artifact": "saw-installer-candidate",
-        "e2e_run": "789", "e2e_attempt": "2",
-        "e2e_artifact": "pattern-e2e-results",
+        "e2e_results": json.dumps({
+            "vm": {"e2e_run": "777", "e2e_attempt": "1", "e2e_artifact": "pattern-e2e-results-1"},
+            "container": {"e2e_run": "778", "e2e_attempt": "1", "e2e_artifact": "pattern-e2e-results-1"},
+            "kata": {"e2e_run": "789", "e2e_attempt": "2", "e2e_artifact": "pattern-e2e-results"},
+        }),
+    }
+
+
+def test_release_finish_dispatches_the_next_qualification_mode(monkeypatch, tmp_path):
+    sha = "a" * 40
+    merge_sha = "b" * 40
+    result_path = tmp_path / "release-candidate-result.json"
+    result_path.write_text(json.dumps({
+        "passed": True, "candidateGitSha": sha,
+        "packageWorkflowRun": 123, "packageWorkflowAttempt": 1,
+        "packageArtifactId": "saw-installer-candidate",
+        "e2eWorkflowRun": 789, "e2eWorkflowAttempt": 2,
+        "e2eArtifactId": "pattern-e2e-results",
+        "qualification": {"installMode": "vm"},
+    }))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": "", "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RELEASE_RESULT_PATH": str(result_path),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/789",
+        "CI_RELEASE_CANDIDATE": "true", "CI_PR_NUMBER": "42",
+        "CI_DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "789", "GITHUB_RUN_ATTEMPT": "2",
+        "CI_PRIOR_E2E_RESULTS": "[]",
+    }.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    calls = []
+
+    def api(method, path, payload=None):
+        calls.append((method, path, payload))
+        if path == "/repos/example/repo/pulls/42":
+            return {"state": "closed", "merged": True, "merge_commit_sha": merge_sha, "head": {"sha": sha}}
+        return {}
+
+    monkeypatch.setattr(e2e_control, "api", api)
+    e2e_control.finish()
+    assert not [item for item in calls
+                if item[1] == "/repos/example/repo/actions/workflows/installer-publication.yml/dispatches"]
+    dispatch = next(item for item in calls
+                    if item[1] == "/repos/example/repo/actions/workflows/pattern-e2e.yml/dispatches")
+    assert dispatch[2]["inputs"] == {
+        "pr_number": "42", "candidate_sha": sha,
+        "package_run": "123", "package_attempt": "1",
+        "package_artifact": "saw-installer-candidate",
+        "release_candidate": "true", "install_mode": "container",
+        "prior_e2e_results": json.dumps([
+            {"mode": "vm", "e2e_run": "789", "e2e_attempt": "2",
+             "e2e_artifact": "pattern-e2e-results"},
+        ]),
     }
 
 

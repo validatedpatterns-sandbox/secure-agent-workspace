@@ -25,6 +25,31 @@ except ImportError:  # Direct script execution
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+QUALIFICATION_MODES = ("vm", "container", "kata")
+
+
+def parse_e2e_selection(raw: str) -> dict[str, dict[str, Any]]:
+    """Parse the mode-to-E2E-run mapping passed by the qualification chain."""
+    try:
+        selection = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise PublishError(f"E2E selection is not valid JSON: {exc}") from exc
+    if not isinstance(selection, dict) or set(selection) != set(QUALIFICATION_MODES):
+        raise PublishError(
+            "E2E selection must cover exactly the vm, container, and kata qualification modes")
+    parsed: dict[str, dict[str, Any]] = {}
+    for mode, item in selection.items():
+        if not isinstance(item, dict):
+            raise PublishError(f"E2E selection for {mode} is invalid")
+        try:
+            run, attempt = int(item["e2e_run"]), int(item["e2e_attempt"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PublishError(f"E2E selection for {mode} has no valid run and attempt") from exc
+        artifact = item.get("e2e_artifact")
+        if run < 1 or attempt < 1 or not isinstance(artifact, str) or not artifact:
+            raise PublishError(f"E2E selection for {mode} is invalid")
+        parsed[mode] = {"run": run, "attempt": attempt, "artifact": artifact}
+    return parsed
 
 
 class PublishError(Exception):
@@ -143,7 +168,7 @@ class Publisher:
     def __init__(
         self, git: Git, github: GitHub, candidate: dict[str, Any], archive: Path,
         package_attempt: int, package_artifact: str,
-        e2e_run: int, e2e_attempt: int, e2e_artifact: str,
+        e2e_selection: dict[str, dict[str, Any]],
     ):
         self.git = git
         self.github = github
@@ -151,11 +176,9 @@ class Publisher:
         self.archive = archive
         self.package_attempt = package_attempt
         self.package_artifact = package_artifact
-        self.e2e_run = e2e_run
-        self.e2e_attempt = e2e_attempt
-        self.e2e_artifact = e2e_artifact
+        self.e2e_selection = e2e_selection
 
-    def release_body(self, e2e_url: str) -> str:
+    def release_body(self, e2e_urls: dict[str, str]) -> str:
         images = "\n".join(
             f"- `{item['repository']}@{item['digest']}`" for item in self.candidate["images"])
         archive = shlex.quote(self.archive.name)
@@ -181,11 +204,12 @@ class Publisher:
             "```\n\n"
             f"- Candidate SHA: `{revision}`\n"
             f"- Archive SHA-256: `{self.candidate['archiveSha256']}`\n"
-            f"- E2E: {e2e_url}\n\n"
-            "## Image digests\n\n" + images + "\n"
+            + "".join(f"- E2E ({mode}): {e2e_urls[mode]}\n" for mode in QUALIFICATION_MODES)
+            + "\n## Image digests\n\n" + images + "\n"
         )
 
-    def eligible(self, merge_sha: str, e2e_result: dict[str, Any], e2e_url: str) -> None:
+    def eligible(self, merge_sha: str, e2e_results: dict[str, Any],
+                 e2e_urls: dict[str, str]) -> None:
         if not SHA_RE.fullmatch(merge_sha):
             raise PublishError("accepted merge SHA is invalid")
         verify_archive(self.candidate, self.archive)
@@ -193,35 +217,44 @@ class Publisher:
             raise PublishError("package workflow attempt does not match candidate metadata")
         if self.candidate["artifactId"] != self.package_artifact:
             raise PublishError("package artifact does not match candidate metadata")
-        if not isinstance(e2e_result, dict):
-            raise PublishError("E2E result is invalid")
-        expected_e2e = {
-            "packageWorkflowRun": self.candidate["packageWorkflowRun"],
-            "packageWorkflowAttempt": self.package_attempt,
-            "packageArtifactId": self.package_artifact,
-            "e2eWorkflowRun": self.e2e_run,
-            "e2eWorkflowAttempt": self.e2e_attempt,
-            "e2eArtifactId": self.e2e_artifact,
-        }
-        for key, expected in expected_e2e.items():
-            if e2e_result.get(key) != expected:
-                raise PublishError(f"E2E result {key} does not match the selected run")
-        if e2e_result.get("candidateGitSha") != self.candidate["candidateGitSha"]:
-            raise PublishError("E2E result candidate SHA does not match")
-        if e2e_result.get("archiveSha256") != self.candidate["archiveSha256"]:
-            raise PublishError("E2E result checksum does not match")
-        if e2e_result.get("e2eRunUrl") != e2e_url:
-            raise PublishError("E2E result does not belong to the successful E2E run")
-        if e2e_result.get("passed") is not True:
-            raise PublishError("E2E result is not a pass")
+        if set(e2e_results) != set(QUALIFICATION_MODES):
+            raise PublishError("publication requires a passing E2E result for each "
+                               "qualification mode: vm, container, and kata")
+        for mode in QUALIFICATION_MODES:
+            selected = self.e2e_selection[mode]
+            e2e_result = e2e_results[mode]
+            if not isinstance(e2e_result, dict):
+                raise PublishError(f"{mode} E2E result is invalid")
+            expected_e2e = {
+                "packageWorkflowRun": self.candidate["packageWorkflowRun"],
+                "packageWorkflowAttempt": self.package_attempt,
+                "packageArtifactId": self.package_artifact,
+                "e2eWorkflowRun": selected["run"],
+                "e2eWorkflowAttempt": selected["attempt"],
+                "e2eArtifactId": selected["artifact"],
+            }
+            for key, expected in expected_e2e.items():
+                if e2e_result.get(key) != expected:
+                    raise PublishError(f"{mode} E2E result {key} does not match the selected run")
+            if e2e_result.get("candidateGitSha") != self.candidate["candidateGitSha"]:
+                raise PublishError(f"{mode} E2E result candidate SHA does not match")
+            if e2e_result.get("archiveSha256") != self.candidate["archiveSha256"]:
+                raise PublishError(f"{mode} E2E result checksum does not match")
+            if e2e_result.get("e2eRunUrl") != e2e_urls[mode]:
+                raise PublishError(f"{mode} E2E result does not belong to the successful E2E run")
+            if e2e_result.get("passed") is not True:
+                raise PublishError(f"{mode} E2E result is not a pass")
+            if (e2e_result.get("qualification") or {}).get("installMode") != mode:
+                raise PublishError(f"{mode} E2E result did not qualify mode {mode}")
         if self.git.tree(merge_sha) != self.git.tree(self.candidate["candidateGitSha"]):
             raise PublishError(
                 "merge changed the release inputs; repackage and rerun E2E before publishing")
         if not self.git.contains(self.candidate["candidateGitSha"], merge_sha):
             raise PublishError("accepted merge does not retain the qualified source revision")
 
-    def publish(self, merge_sha: str, e2e_result: dict[str, Any], e2e_url: str) -> None:
-        self.eligible(merge_sha, e2e_result, e2e_url)
+    def publish(self, merge_sha: str, e2e_results: dict[str, Any],
+                e2e_urls: dict[str, str]) -> None:
+        self.eligible(merge_sha, e2e_results, e2e_urls)
         tag = "v" + self.candidate["installerVersion"]
         existing = self.github.ref_object(tag)
         if existing is not None and existing != merge_sha:
@@ -232,7 +265,7 @@ class Publisher:
         if asset is not None and self.github.asset_digest(release, asset) != self.candidate["archiveSha256"]:
             raise PublishError("release asset checksum conflict; publication stopped")
 
-        body = self.release_body(e2e_url)
+        body = self.release_body(e2e_urls)
         if existing is None:
             self.github.create_ref(tag, merge_sha)
         if release is None:
@@ -244,8 +277,9 @@ class Publisher:
 
 def selected_artifacts(github: GitHub, branch: str, number: int, candidate_sha: str,
                        merge_sha: str, package_run: int, package_attempt: int,
-                       package_artifact: str, e2e_run: int, e2e_attempt: int,
-                       e2e_artifact: str, *, wait: bool = False) -> tuple[int, int, str]:
+                       package_artifact: str,
+                       e2e_selection: dict[str, dict[str, Any]], *,
+                       wait: bool = False) -> tuple[int, dict[str, int], dict[str, str]]:
     def get(path):
         return github.request("GET", path)
 
@@ -255,14 +289,21 @@ def selected_artifacts(github: GitHub, branch: str, number: int, candidate_sha: 
     package_id = release_handoff.package_artifact(
         get, github.repository, branch, candidate_sha, head, merge, package_run,
         package_attempt, package_artifact)
-    attempt = release_handoff.selected_run(
-        get, e2e_run, e2e_attempt, release_handoff.E2E, github.repository,
-        branch, "workflow_dispatch", wait=wait)
-    e2e_id = release_handoff.artifact_id(
-        get, e2e_run, e2e_attempt, e2e_artifact, release_handoff.E2E_ARTIFACT)
-    if e2e_id is None:
-        raise PublishError("selected E2E artifact is missing or expired")
-    return package_id, e2e_id, attempt["html_url"].split("/attempts/", 1)[0]
+    e2e_ids: dict[str, int] = {}
+    e2e_urls: dict[str, str] = {}
+    for mode in QUALIFICATION_MODES:
+        selected = e2e_selection[mode]
+        attempt = release_handoff.selected_run(
+            get, selected["run"], selected["attempt"], release_handoff.E2E, github.repository,
+            branch, "workflow_dispatch", wait=wait)
+        e2e_id = release_handoff.artifact_id(
+            get, selected["run"], selected["attempt"], selected["artifact"],
+            release_handoff.E2E_ARTIFACT)
+        if e2e_id is None:
+            raise PublishError(f"selected {mode} E2E artifact is missing or expired")
+        e2e_ids[mode] = e2e_id
+        e2e_urls[mode] = attempt["html_url"].split("/attempts/", 1)[0]
+    return package_id, e2e_ids, e2e_urls
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -271,15 +312,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--merge-sha", required=True)
     parser.add_argument("--candidate-sha", required=True)
-    parser.add_argument("--e2e-result", type=Path)
+    parser.add_argument("--e2e-result", action="append", default=[], metavar="MODE=PATH",
+                        help="path to the release-candidate-result.json of one qualification mode")
+    parser.add_argument("--e2e-selection", required=True,
+                        help="JSON object of qualification mode to E2E run, attempt and artifact")
     parser.add_argument("--pr-number", required=True, type=int)
     parser.add_argument("--default-branch", required=True)
     parser.add_argument("--package-run", required=True, type=int)
     parser.add_argument("--package-attempt", required=True, type=int)
     parser.add_argument("--package-artifact", required=True)
-    parser.add_argument("--e2e-run", required=True, type=int)
-    parser.add_argument("--e2e-attempt", required=True, type=int)
-    parser.add_argument("--e2e-artifact", required=True)
     parser.add_argument("--resolve", action="store_true")
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
@@ -290,26 +331,34 @@ def main(argv: list[str] | None = None) -> int:
         if not args.repository or not token:
             raise PublishError("GITHUB_REPOSITORY and the API token are required")
         github = GitHub(args.repository, token)
-        package_id, e2e_id, e2e_url = selected_artifacts(
+        selection = parse_e2e_selection(args.e2e_selection)
+        package_id, e2e_ids, e2e_urls = selected_artifacts(
             github, args.default_branch, args.pr_number, args.candidate_sha, args.merge_sha,
-            args.package_run, args.package_attempt, args.package_artifact, args.e2e_run,
-            args.e2e_attempt, args.e2e_artifact, wait=args.resolve)
+            args.package_run, args.package_attempt, args.package_artifact, selection,
+            wait=args.resolve)
         if args.resolve:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print(f"package_id={package_id}", file=output)
-                print(f"e2e_id={e2e_id}", file=output)
+                for mode in QUALIFICATION_MODES:
+                    print(f"{mode}_e2e_id={e2e_ids[mode]}", file=output)
             return 0
 
-        if args.metadata is None or args.archive is None or args.e2e_result is None:
-            raise PublishError("publication requires the package archive, metadata and E2E result")
+        e2e_results: dict[str, Any] = {}
+        for entry in args.e2e_result:
+            mode, separator, path = entry.partition("=")
+            if not separator or mode not in QUALIFICATION_MODES:
+                raise PublishError(f"invalid E2E result argument: {entry}")
+            if mode in e2e_results:
+                raise PublishError(f"duplicate E2E result for {mode}")
+            e2e_results[mode] = json.loads(Path(path).read_text(encoding="utf-8"))
+        if args.metadata is None or args.archive is None or not e2e_results:
+            raise PublishError("publication requires the package archive, metadata and E2E results")
         candidate = load_candidate(
             args.metadata, expected_sha=args.candidate_sha, package_workflow_run=args.package_run)
-        e2e_result = json.loads(args.e2e_result.read_text(encoding="utf-8"))
         publisher = Publisher(
             Git(args.root), github, candidate, args.archive,
-            args.package_attempt, args.package_artifact,
-            args.e2e_run, args.e2e_attempt, args.e2e_artifact)
-        publisher.publish(args.merge_sha, e2e_result, e2e_url)
+            args.package_attempt, args.package_artifact, selection)
+        publisher.publish(args.merge_sha, e2e_results, e2e_urls)
         return 0
     except (CandidateError, PublishError, OSError, RuntimeError, KeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

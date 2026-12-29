@@ -101,13 +101,15 @@ def package_artifact(get, repository, branch, candidate, head, merge, run, attem
     return item
 
 
-def dispatch_e2e(request, branch, number, candidate, run, attempt):
+def dispatch_e2e(request, branch, number, candidate, run, attempt,
+                 mode="vm", prior_results="[]"):
     request("POST", f"actions/workflows/{E2E}/dispatches", {
         "ref": branch,
         "inputs": {
             "release_candidate": "true", "pr_number": str(number),
             "candidate_sha": candidate, "package_run": str(run), "package_attempt": str(attempt),
-            "package_artifact": f"{PACKAGE_ARTIFACT}-{attempt}", "install_mode": "vm",
+            "package_artifact": f"{PACKAGE_ARTIFACT}-{attempt}", "install_mode": mode,
+            "prior_e2e_results": prior_results,
         },
     })
 

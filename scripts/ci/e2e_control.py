@@ -171,8 +171,44 @@ def prepare() -> None:
 
 
 
+QUALIFICATION_MODES = ("vm", "container", "kata")
+
+
+def _qualification_progress(result) -> tuple[str, dict[str, dict[str, str]]]:
+    """Own result plus the prior chain, keyed by mode and order-checked."""
+    mode = (result.get("qualification") or {}).get("installMode")
+    if mode not in QUALIFICATION_MODES:
+        raise RuntimeError("release E2E result has no qualification mode")
+    completed: dict[str, dict[str, str]] = {}
+    raw = os.environ.get("CI_PRIOR_E2E_RESULTS", "").strip()
+    prior = json.loads(raw) if raw else []
+    if not isinstance(prior, list):
+        raise RuntimeError("prior release E2E results are invalid")
+    for item in prior:
+        if (not isinstance(item, dict) or item.get("mode") not in QUALIFICATION_MODES
+                or item["mode"] in completed
+                or not str(item.get("e2e_run", "")).isdigit()
+                or not str(item.get("e2e_attempt", "")).isdigit()
+                or not isinstance(item.get("e2e_artifact"), str) or not item["e2e_artifact"]):
+            raise RuntimeError("prior release E2E results are invalid")
+        completed[item["mode"]] = {key: str(item[key]) for key in
+                                   ("mode", "e2e_run", "e2e_attempt", "e2e_artifact")}
+    if mode in completed:
+        raise RuntimeError(f"qualification mode {mode} was already completed")
+    completed[mode] = {
+        "mode": mode,
+        "e2e_run": str(result["e2eWorkflowRun"]),
+        "e2e_attempt": str(result["e2eWorkflowAttempt"]),
+        "e2e_artifact": result["e2eArtifactId"],
+    }
+    index = QUALIFICATION_MODES.index(mode)
+    if set(completed) != set(QUALIFICATION_MODES[:index + 1]):
+        raise RuntimeError("release qualification must complete vm, container, then kata in order")
+    return mode, completed
+
+
 def dispatch_publication() -> None:
-    """Dispatch publication with the immutable IDs from the exact E2E result."""
+    """Dispatch the next qualification mode, or publication once all three pass."""
     repo = os.environ["GITHUB_REPOSITORY"]
     result_path = os.environ.get(
         "CI_RELEASE_RESULT_PATH", "pattern-e2e-results/release-candidate-result.json")
@@ -199,17 +235,27 @@ def dispatch_publication() -> None:
             or result.get("e2eWorkflowRun") != int(os.environ["GITHUB_RUN_ID"])
             or result.get("e2eWorkflowAttempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])):
         raise RuntimeError("release E2E result does not belong to this run and attempt")
-    inputs = {
+    mode, completed = _qualification_progress(result)
+    candidate_inputs = {
         "pr_number": pr_number,
         "candidate_sha": candidate_sha,
-        "merge_sha": merge_sha,
         "package_run": str(result["packageWorkflowRun"]),
         "package_attempt": str(result["packageWorkflowAttempt"]),
         "package_artifact": result["packageArtifactId"],
-        "e2e_run": str(result["e2eWorkflowRun"]),
-        "e2e_attempt": str(result["e2eWorkflowAttempt"]),
-        "e2e_artifact": result["e2eArtifactId"],
     }
+    if mode != QUALIFICATION_MODES[-1]:
+        next_mode = QUALIFICATION_MODES[QUALIFICATION_MODES.index(mode) + 1]
+        prior = json.dumps([completed[item] for item in QUALIFICATION_MODES[:QUALIFICATION_MODES.index(mode) + 1]])
+        inputs = {**candidate_inputs, "release_candidate": "true", "install_mode": next_mode,
+                  "prior_e2e_results": prior}
+        api("POST", f"/repos/{repo}/actions/workflows/pattern-e2e.yml/dispatches", {
+            "ref": os.environ.get("CI_DEFAULT_BRANCH", "main"), "inputs": inputs,
+        })
+        print(f"Dispatched {next_mode} qualification for the release candidate")
+        return
+    inputs = {**candidate_inputs, "merge_sha": merge_sha, "e2e_results": json.dumps({
+        name: {key: completed[name][key] for key in ("e2e_run", "e2e_attempt", "e2e_artifact")}
+        for name in QUALIFICATION_MODES})}
     api("POST", f"/repos/{repo}/actions/workflows/installer-publication.yml/dispatches", {
         "ref": os.environ.get("CI_DEFAULT_BRANCH", "main"), "inputs": inputs,
     })

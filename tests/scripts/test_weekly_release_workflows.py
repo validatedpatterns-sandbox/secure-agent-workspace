@@ -92,20 +92,24 @@ def test_publication_qualifies_after_merge_and_publishes_only_explicit_ids():
     assert "github.event_name == 'workflow_dispatch'" in publish["if"]
     assert "github.event.repository.default_branch" in publish["if"]
     inputs = workflow[True]["workflow_dispatch"]["inputs"]
-    for key in ("pr_number", "package_run", "package_attempt", "package_artifact",
-                "e2e_run", "e2e_attempt", "e2e_artifact"):
+    for key in ("pr_number", "candidate_sha", "merge_sha", "package_run", "package_attempt",
+                "package_artifact", "e2e_results"):
         assert inputs[key]["required"] is True
     downloads = [step for step in publish["steps"]
                  if step.get("uses") == "actions/download-artifact@v8"]
     assert downloads[0]["with"]["run-id"] == "${{ inputs.package_run }}"
     assert downloads[0]["with"]["artifact-ids"] == "${{ steps.select.outputs.package_id }}"
-    assert downloads[1]["with"]["run-id"] == "${{ inputs.e2e_run }}"
-    assert downloads[1]["with"]["artifact-ids"] == "${{ steps.select.outputs.e2e_id }}"
+    for index, mode in enumerate(("vm", "container", "kata"), start=1):
+        assert downloads[index]["with"]["run-id"] == \
+            f"${{{{ fromJSON(inputs.e2e_results).{mode}.e2e_run }}}}"
+        assert downloads[index]["with"]["artifact-ids"] == \
+            f"${{{{ steps.select.outputs.{mode}_e2e_id }}}}"
+        assert downloads[index]["with"]["path"] == f"pattern-e2e-results/{mode}"
     command = next(step for step in publish["steps"]
                    if step.get("name") == "Publish the exact tested archive")["run"]
-    for flag in ("package-run", "package-attempt", "package-artifact",
-                 "e2e-run", "e2e-attempt", "e2e-artifact"):
-        assert f'--{flag} "${flag.replace("-", "_").upper()}"' in command
+    for flag, variable in (("package-run", "PACKAGE_RUN"), ("package-attempt", "PACKAGE_ATTEMPT"),
+                           ("package-artifact", "PACKAGE_ARTIFACT"), ("e2e-selection", "E2E_RESULTS")):
+        assert f'--{flag} "${variable}"' in command
 
 
 def test_requalification_checks_out_the_accepted_commit_and_dispatches_e2e():

@@ -38,6 +38,13 @@ on:
         default: vm
         type: choice
         options: [vm, container, kata]
+      prior_e2e_results:
+        description: >-
+          JSON list of the completed qualification modes for a release
+          candidate (mode, e2e_run, e2e_attempt, e2e_artifact)
+        required: false
+        default: '[]'
+        type: string
 
 concurrency:
   group: saw-pattern-e2e-cluster
@@ -259,4 +266,5 @@ jobs:
           CI_RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
           CI_PR_NUMBER: ${{ inputs.pr_number }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_PRIOR_E2E_RESULTS: ${{ inputs.prior_e2e_results }}
         run: python scripts/ci/e2e_control.py finish

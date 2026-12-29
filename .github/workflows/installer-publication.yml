@@ -29,16 +29,10 @@ on:
         description: Exact package artifact identifier
         required: true
         type: string
-      e2e_run:
-        description: Successful Pattern E2E run ID
-        required: true
-        type: number
-      e2e_attempt:
-        description: Successful Pattern E2E attempt
-        required: true
-        type: number
-      e2e_artifact:
-        description: Exact E2E result artifact identifier
+      e2e_results:
+        description: >-
+          JSON object of qualification mode to the successful Pattern E2E
+          run, attempt, and result artifact for that mode
         required: true
         type: string
 
@@ -92,9 +86,7 @@ jobs:
       PACKAGE_RUN: ${{ inputs.package_run }}
       PACKAGE_ATTEMPT: ${{ inputs.package_attempt }}
       PACKAGE_ARTIFACT: ${{ inputs.package_artifact }}
-      E2E_RUN: ${{ inputs.e2e_run }}
-      E2E_ATTEMPT: ${{ inputs.e2e_attempt }}
-      E2E_ARTIFACT: ${{ inputs.e2e_artifact }}
+      E2E_RESULTS: ${{ inputs.e2e_results }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,15 +108,17 @@ jobs:
             archives=(release-candidate/saw-installer-*.tgz)
             [[ "${#archives[@]}" == 1 ]]
             git fetch --no-tags origin "$MERGE_SHA" "$CANDIDATE_SHA"
+            for mode in vm container kata; do
+              arguments+=("--e2e-result" "${mode}=pattern-e2e-results/${mode}/release-candidate-result.json")
+            done
             arguments+=(--metadata release-candidate/saw-installer-candidate.json
-              --archive "${archives[0]}" --e2e-result pattern-e2e-results/release-candidate-result.json)
+              --archive "${archives[0]}")
           fi
           python scripts/ci/publish_installer.py "${arguments[@]}" \
             --default-branch "$CI_DEFAULT_BRANCH" --pr-number "$PR_NUMBER" \
             --candidate-sha "$CANDIDATE_SHA" --merge-sha "$MERGE_SHA" \
             --package-run "$PACKAGE_RUN" --package-attempt "$PACKAGE_ATTEMPT" \
-            --package-artifact "$PACKAGE_ARTIFACT" --e2e-run "$E2E_RUN" \
-            --e2e-attempt "$E2E_ATTEMPT" --e2e-artifact "$E2E_ARTIFACT"
+            --package-artifact "$PACKAGE_ARTIFACT" --e2e-selection "$E2E_RESULTS"
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ steps.select.outputs.package_id }}
@@ -133,10 +127,22 @@ jobs:
           path: release-candidate
       - uses: actions/download-artifact@v8
         with:
-          artifact-ids: ${{ steps.select.outputs.e2e_id }}
-          run-id: ${{ inputs.e2e_run }}
+          artifact-ids: ${{ steps.select.outputs.vm_e2e_id }}
+          run-id: ${{ fromJSON(inputs.e2e_results).vm.e2e_run }}
           github-token: ${{ github.token }}
-          path: pattern-e2e-results
+          path: pattern-e2e-results/vm
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.select.outputs.container_e2e_id }}
+          run-id: ${{ fromJSON(inputs.e2e_results).container.e2e_run }}
+          github-token: ${{ github.token }}
+          path: pattern-e2e-results/container
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.select.outputs.kata_e2e_id }}
+          run-id: ${{ fromJSON(inputs.e2e_results).kata.e2e_run }}
+          github-token: ${{ github.token }}
+          path: pattern-e2e-results/kata
       - name: Publish the exact tested archive
         env:
           GH_TOKEN: ${{ github.token }}

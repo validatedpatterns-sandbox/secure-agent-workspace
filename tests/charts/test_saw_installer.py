@@ -1,10 +1,13 @@
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is required")
 CHART = ROOT / "charts/saw-installer"
 SCRIPT = CHART / "files/install.sh"
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -34,20 +37,39 @@ def extracted(tmp_path):
     for name in EXPECTED:
         child = root / "charts" / name
         child.mkdir()
-        (child / "Chart.yaml").write_text(f"name: {name}\n")
+        (child / "Chart.yaml").write_text(f"name: {name}\nversion: 0.0.0\n")
+        if name == "saw-users":
+            (child / "templates").mkdir()
+            (child / "templates" / "openshell-workspaces.yaml").write_text("# stub\n")
     return root
 
 
-def run_install(tmp_path, mode, sha=SHA):
+def use_real_chart(root, name):
+    """Replace a stub child chart with the real one, including symlink targets."""
+    for chart in {name, "governance-interceptor", "saw-container-workspace"}:
+        shutil.copytree(ROOT / "charts" / chart, root / "charts" / chart,
+                        dirs_exist_ok=True, symlinks=True)
+    return root
+
+
+def run_install(tmp_path, mode, sha=SHA, site_values=None, real_saw_users=False):
     root = extracted(tmp_path)
+    if real_saw_users:
+        use_real_chart(root, "saw-users")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "calls"
-    executable(bin_dir / "helm", 'printf "%s\\n" "$@" >> "$CALLS"\n')
+    # Mode discovery renders the real chart; installs are recorded only.
+    executable(bin_dir / "helm", '''if [[ "$1" == template ]]; then
+  exec "${REAL_HELM:?}" "$@"
+fi
+printf "%s\\n" "$@" >> "$CALLS"
+''')
     executable(bin_dir / "oc", '[[ "$1" == get ]] && printf "namespace/%s\\n" "$3"\n')
     values = tmp_path / "site.yaml"
-    values.write_text("users: []\n")
+    values.write_text(site_values if site_values is not None else "users: []\n")
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", CALLS=str(calls),
+               REAL_HELM=shutil.which("helm") or "",
                MODE=mode, SITE_VALUES=str(values),
                GLOBAL_REPO_URL="https://example.invalid/repo.git",
                GLOBAL_TARGET_REVISION=sha, INSTALLER_RUN_ID="run-123")
@@ -97,6 +119,36 @@ def test_install_script_preserves_release_names_namespaces_and_mode_ownership(tm
         assert "--wait" in args
         assert "--labels" in args
         assert "saw.redhat.com/owner-run-id=run-123" in args
+
+
+def site_with_user_mode(mode):
+    site = yaml.safe_load((ROOT / "overrides/saw-container.yaml").read_text())
+    site["users"] = [{
+        "name": "alice",
+        "profiles": ["data-science"],
+        "values": {"deployment": {"mode": mode}},
+    }]
+    return yaml.safe_dump(site)
+
+
+@pytest.mark.parametrize("mode,user_mode,expected", [
+    ("container", "kata", {"agent-sandbox", "saw-kata"}),
+    ("vm", "container", {"agent-sandbox"}),
+    ("vm", "kata", {"agent-sandbox", "saw-kata"}),
+])
+def test_install_script_installs_infrastructure_for_explicit_user_modes(
+        tmp_path, mode, user_mode, expected):
+    result, calls, _ = run_install(
+        tmp_path, mode, site_values=site_with_user_mode(user_mode),
+        real_saw_users=True)
+    assert result.returncode == 0, result.stderr
+    args = calls.read_text().splitlines()
+    for chart in ("agent-sandbox", "saw-kata"):
+        assert (chart in args) == (chart in expected)
+    if "agent-sandbox" in expected:
+        assert args.index("agent-sandbox") < args.index("saw-users")
+    if "saw-kata" in expected:
+        assert args.index("saw-kata") > args.index("openshell-rhdh")
 
 
 def test_install_script_rejects_invalid_mode_before_helm(tmp_path):

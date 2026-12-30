@@ -44,7 +44,7 @@ archive_dir="$chart_root/charts"
 [[ -d "$archive_dir" ]] || fail "bundled child charts are missing: $archive_dir"
 
 find_chart() {
-  local chart=$1 child="$archive_dir/$chart"
+  local child="$archive_dir/$1"
   [[ -f "$child/Chart.yaml" ]] || fail "bundled child chart is missing: $child"
   printf '%s\n' "$child"
 }
@@ -57,8 +57,9 @@ install_chart() {
   if [[ "$chart" == "agent-sandbox" || "$chart" == "saw-kata" ]]; then
     extra+=(--set enabled=true)
   fi
-  # MODE selects the infrastructure charts and is the default deployment mode.
-  # The saw-users chart requires Container and Kata users to set
+  # MODE is the default deployment mode and the infrastructure baseline;
+  # explicit user modes can add the infrastructure selected above. The
+  # saw-users chart requires Container and Kata users to set
   # values.deployment.mode explicitly, so an omitted mode fails validation.
   if [[ "$chart" == "saw-users" ]]; then
     extra+=(--set "defaults.openshellSaw.deployment.mode=$MODE")
@@ -88,13 +89,41 @@ install_chart() {
     "${extra[@]}"
 }
 
+# MODE is the infrastructure baseline, but a user's explicit
+# values.deployment.mode can select a backend that needs more infrastructure.
+# Render saw-users with the same values and install the union, so an explicit
+# Container or Kata user never lacks its charts.
+needs_agent_sandbox=false
+needs_kata=false
+case "$MODE" in
+  container) needs_agent_sandbox=true ;;
+  kata) needs_agent_sandbox=true; needs_kata=true ;;
+esac
+template_args=(
+  --namespace openshell-agents
+  --values "$SITE_VALUES"
+  --set-string global.repoURL="$GLOBAL_REPO_URL"
+  --set-string global.targetRevision="$GLOBAL_TARGET_REVISION"
+  --set "defaults.openshellSaw.deployment.mode=$MODE"
+)
+if ! workspace_render=$(helm template saw-users "$(find_chart saw-users)" \
+  --show-only templates/openshell-workspaces.yaml "${template_args[@]}"); then
+  fail "cannot render saw-users with SITE_VALUES"
+fi
+if grep -qE '^[[:space:]]*saw\.redhat\.com/workspace-mode: kata[[:space:]]*$' <<<"$workspace_render"; then
+  needs_agent_sandbox=true
+  needs_kata=true
+elif grep -qE '^[[:space:]]*saw\.redhat\.com/workspace-mode: container[[:space:]]*$' <<<"$workspace_render"; then
+  needs_agent_sandbox=true
+fi
+
 install_chart openshell-keycloak openshell-keycloak saw-keycloak
-if [[ "$MODE" == "container" || "$MODE" == "kata" ]]; then
+if [[ "$needs_agent_sandbox" == true ]]; then
   install_chart agent-sandbox agent-sandbox agent-sandbox-system
 fi
 install_chart saw-users saw-users openshell-agents
 install_chart openshell-rhdh openshell-rhdh rhdh
-if [[ "$MODE" == "kata" ]]; then
+if [[ "$needs_kata" == true ]]; then
   install_chart saw-kata saw-kata openshift-sandboxed-containers-operator
 fi
 install_chart saw-telemetry saw-telemetry openshell-agents

@@ -1000,3 +1000,10 @@ complete later window. No raw telemetry was exported.
 The 23 staged task files passed a scan against the known disposable
 credentials. No matching credential or private key material was found.
 Fresh VM browser owner checks and final cleanup remain pending.
+
+The task branch was rebased onto upstream `main` at `9b31eba4` on
+2026-12-30, through PR #256. The rebase had no conflicts. All 220 selected
+harness, OCSF, workspace evidence, VM chart, and portal lifecycle tests
+passed after the sync. The saved live results apply to their recorded
+deployed revisions: Container `88f894d5816bb36cd73de6c6d257af7a602d096f`
+and VM `65c87eb70af6243873b0ece8579eafc87f46f0f5`.

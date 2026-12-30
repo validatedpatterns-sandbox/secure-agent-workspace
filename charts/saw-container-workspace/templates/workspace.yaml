@@ -2,10 +2,20 @@
 {{- $ns := .Release.Namespace -}}
 {{- $gateway := include "saw-container-workspace.gateway" . -}}
 {{- $owner := trimPrefix "saw-" $ns -}}
-{{- $confidentialRequested := and (hasKey $ws "confidential") (not (deepEqual $ws.confidential false)) -}}
-{{- if or $confidentialRequested (hasKey (.Values.reconciler.compiler | default dict) "confidential")
-      (hasKey .Values.reconciler "confidentialEnrollment") -}}
-{{- fail "ARO confidential supervisor enrollment is disabled pending live qualification" -}}
+{{- $marked := deepEqual $ws.confidential true -}}
+{{- $compiler := .Values.reconciler.compiler | default dict -}}
+{{- if or (and (hasKey $ws "confidential") (not (kindIs "bool" $ws.confidential)))
+      (ne $marked (hasKey $compiler "confidential")) (ne $marked (hasKey .Values.reconciler "confidentialEnrollment")) -}}
+{{- fail "confidential workspace requires matching enrollment and compiler approval" -}}
+{{- end -}}
+{{- if $marked -}}
+{{- $launches := .Values.reconciler.confidentialEnrollment.launches | default dict -}}
+{{- $binding := list (dict "secret" "inference" "key" "api_key" "type" "custom-inference") -}}
+{{- if or (ne $ws.mode "kata") (ne (len $ws.slots) 1) (not (deepEqual (keys $ws.slots) (keys $launches)))
+      (not (deepEqual $ws.credentialBindings $binding)) (not (deepEqual $compiler.credentialBindings $binding))
+      (not $ws.customInferenceURL) (ne $ws.customInferenceURL $compiler.customInferenceURL) -}}
+{{- fail "confidential workspace requires one approved static custom-inference slot" -}}
+{{- end -}}
 {{- end -}}
 {{- if $ws.auditReceipts -}}
 {{- fail "the named workspace backend requires local audit" -}}

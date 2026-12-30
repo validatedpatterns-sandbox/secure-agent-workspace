@@ -1549,15 +1549,12 @@ def target_user(action, data, caller):
     return check_user(asked)
 
 
-def require_aro_confidential_enrollment():
-    raise PortalError("ARO confidential supervisor enrollment is disabled pending live qualification.")
-
-
 def reserve_confidential_workspace(k8s, ns, user, data, cm, blueprint, issuer, subject, caller):
-    require_aro_confidential_enrollment()
     valid_fields = {"action", "token", "profile", "deploymentMode", "confidential", "workspaceVersion", "inference.model"}
     model = data.get("inference.model", "")
-    if (caller != user or data.get("action") != "reserve-confidential"
+    if (caller != user or not blueprint or blueprint.get("confidential") is not True
+            or blueprint.get("owner") != user or blueprint.get("issuer") != issuer
+            or data.get("action") != "reserve-confidential"
             or data.get("confidential") != "true" or data.get("deploymentMode") != "kata"
             or data.get("profile") != "custom-inference" or set(data) - valid_fields
             or not re.fullmatch(r"[A-Za-z0-9._/-]{1,99}", model)):
@@ -1592,8 +1589,8 @@ def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
     if (data.get("workspaceVersion") or "") != meta.get("resourceVersion", ""):
         raise PortalError("The request does not match the current workspace version.")
     confidential = data.get("confidential") == "true" or retained.get("confidential") is True
-    if action == "create" and (confidential or data.get("action") == "reserve-confidential"):
-        require_aro_confidential_enrollment()
+    if data.get("action") == "reserve-confidential" and not confidential:
+        raise PortalError("Use the confidential workspace reservation action.")
     check_credential_writer(k8s, ns, cm)
     path = f"/api/v1/namespaces/{ns}/configmaps/saw-ws-{user}"
     runtime_action = data.get("runtimeAction")
@@ -1601,7 +1598,8 @@ def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
     profile = retained["profiles"][0] if retained else data.get("profile")
     blueprint = None
     apf = retained.get("governanceEngine") == "apf"
-    if action == "create":
+    stopping = retained.get("confidential") is True and runtime_action == "stop"
+    if action == "create" and not stopping:
         if cm and is_deleting(cm):
             raise PortalError("Wait for the workspace deletion to finish.")
         templates = k8s.call("GET",
@@ -1637,8 +1635,16 @@ def direct_workspace(k8s, ns, user, action, data, cm, catalog, caller):
         return
 
     if runtime_action:
-        if not cm or runtime_action not in ("start", "stop") or meta.get("annotations", {}).get(CREDENTIAL_WRITER):
+        if not cm or is_deleting(cm) or runtime_action not in ("start", "stop") or meta.get("annotations", {}).get(CREDENTIAL_WRITER):
             raise PortalError("Changing state requires a complete workspace and a start or stop request.")
+        if confidential and runtime_action == "start":
+            namespace = k8s.call("GET", f"/api/v1/namespaces/saw-{user}", ok404=True)
+            if (retained.get("confidential") is not True or not blueprint or not blueprint.get("namespaceUID")
+                    or not namespace or not _openshell.owned(namespace, user, meta["uid"])
+                    or namespace["metadata"]["uid"] != blueprint["namespaceUID"]
+                    or blueprint.get("issuer") != issuer or blueprint.get("ownerSubject") != subject
+                    or blueprint.get("registryUID") != meta["uid"]):
+                raise PortalError("A current site approval is required to start this workspace.")
         retained["desiredState"] = "Running" if runtime_action == "start" else "Stopped"
         cm["data"]["user.json"] = json.dumps(retained, sort_keys=True)
         k8s.call("PUT", path, cm)
@@ -1700,8 +1706,8 @@ def _project_openshell(function, *args, **kwargs):
 
 
 def publish_direct_workspace(k8s, user, path, marker, entry, blueprint):
-    if entry.get("confidential") or blueprint.get("confidential"):
-        require_aro_confidential_enrollment()
+    if (entry.get("confidential") is True) != (blueprint.get("confidential") is True):
+        raise PortalError("The registry and site enrollment do not match.")
     uid = marker["metadata"]["uid"]
     docs = _project_openshell(_openshell.resources, blueprint, user, uid, entry["ownerSubject"], _openshell.desired(entry))
     if blueprint.get("namespaceUID"):
@@ -1750,6 +1756,12 @@ def reconcile_direct_workspace(k8s, ns, cm):
     if confidential:
         if apf_owner or entry_deployment_mode(entry) != "kata" or entry["profiles"] != ["custom-inference"]:
             raise PortalError("Invalid confidential registry entry.")
+        if entry.get("desiredState") == "Stopped":
+            if entry["ownerIssuer"] != f"{env('KEYCLOAK_URL').rstrip('/')}/realms/{env('KEYCLOAK_REALM')}":
+                raise PortalError("The OpenShell registry's issuer changed.")
+            _project_openshell(_openshell.stop_confidential, k8s, user, meta["uid"],
+                               lambda: current_workspace_marker(k8s, path, cm))
+            return
         blueprint = _project_openshell(_openshell.confidential_template, user)
     else:
         blueprint = _project_openshell(_openshell.template, entry_deployment_mode(entry), entry["profiles"][0],

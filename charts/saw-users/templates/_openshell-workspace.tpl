@@ -29,7 +29,10 @@
 {{- end -}}
 
 {{- define "saw-users.requireAROConfidentialEnrollment" -}}
-{{- fail "ARO confidential supervisor enrollment is disabled pending live qualification" -}}
+{{- if or (not (deepEqual (dig "confidential" "enabled" false .Values.global) true))
+      (ne (dig "confidential" "hardware" "" .Values.global) "azure-peerpods") -}}
+{{- fail "confidential enrollment requires the Azure Peer Pods foundation" -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "saw-users.workspaceResources" -}}
@@ -59,14 +62,13 @@
 {{- if hasKey $registrations $owner -}}
 {{- include "saw-users.requireAROConfidentialEnrollment" $root -}}
 {{- $enrollment = index $registrations $owner -}}
-{{- if or (not $enrollment) (ne $enrollment.intake $intake) -}}{{ fail "confidential enrollment belongs to another intake" }}{{- end -}}
+{{- if or (not (kindIs "map" $enrollment)) (ne $enrollment.intake $intake)
+      (omit $enrollment "intake" "approval") -}}{{ fail "invalid confidential enrollment or intake" }}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $enrollment -}}
 {{- if or (ne $mode "kata") $apf (ne $profile "custom-inference") (ne (len $slots) 1)
-      (dig "webSearch" "enabled" false $user)
-      (not (dig "confidential" "enabled" false $root.Values.global))
-      (ne (dig "confidential" "hardware" "" $root.Values.global) "azure-peerpods") -}}
+      (dig "webSearch" "enabled" false $user) -}}
 {{- fail "confidential enrollment requires the Azure foundation, ordinary Kata agent, single custom-inference slot, default governance and no web search" -}}
 {{- end -}}
 {{- $user = mergeOverwrite (deepCopy $user) (dict "webSearch" (dict "enabled" false)) -}}
@@ -140,13 +142,16 @@
 {{- $approvalBinding := dict -}}
 {{- if $enrollment -}}
 {{- $idPattern := "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" -}}
+{{- if and (eq $intake "git") (hasKey $approval "registryUID") -}}
+{{- fail "confidential Git approval must not bind a Developer Hub registry" -}}
+{{- end -}}
 {{- range $field := list "installationID" "namespaceUID" -}}
 {{- if not (regexMatch $idPattern (get $approval $field | toString)) -}}{{ fail (printf "confidential approval requires %s" $field) }}{{- end -}}
 {{- end -}}
 {{- if eq $approval.installationID $approval.namespaceUID -}}{{ fail "installation and namespace identities must be distinct" }}{{- end -}}
 {{- if or (ne $approval.ownerIssuer $issuer) (not (regexMatch "^[A-Za-z0-9._:@/-]{1,255}$" ($approval.ownerSubject | default "")))
       (ne ($approval.endpoint | default "") ($profileConfig.customInferenceURL | default ""))
-      (not (hasPrefix "https://" ($approval.endpoint | default "")))
+      (not (regexMatch "^https://[a-zA-Z0-9.-]+(:443)?(/[^[:space:]?#]*)?$" ($approval.endpoint | default "")))
       (not (regexMatch "^[a-f0-9]{16}$" ($approval.registrationID | toString)))
       (not (regexMatch "^[a-f0-9]{64}$" ($approval.initdataSHA256 | toString))) -}}
 {{- fail "confidential approval requires the site issuer, verified subject, HTTPS provider endpoint, registration ID and initdata digest" -}}

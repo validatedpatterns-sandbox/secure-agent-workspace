@@ -26,6 +26,24 @@ def index(digest=DIGEST, architectures=("amd64", "arm64")):
         {"platform": {"os": "linux", "architecture": arch}} for arch in architectures]}
 
 
+class FakeRegistry:
+    calls = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def verify(self, image, digest):
+        type(self).calls.append((image, digest))
+        return (("linux", "amd64"), ("linux", "arm64"))
+
+
+@pytest.fixture(autouse=True)
+def registry(monkeypatch):
+    FakeRegistry.calls = []
+    monkeypatch.setattr(release_images, "Registry", FakeRegistry)
+    return FakeRegistry.calls
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     def git(*args):
@@ -117,13 +135,36 @@ def test_bad_publication_fails(repo, capsys, monkeypatch, publication, message):
     assert "make credential-proxy-pin" in error
 
 
-def test_moved_commit_tag_passes_with_matching_publisher_evidence(repo, capsys, monkeypatch):
+def test_moved_commit_tag_passes_with_matching_publisher_evidence(repo, capsys, monkeypatch, registry):
     repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
     monkeypatch.setattr(pin, "publisher_evidence", lambda commit: {DIGEST})
     assert pin.main(["check", "--base-ref", "main"]) == 0
     out = capsys.readouterr().out
     assert f"commit tag sha-{repo.commit} moved after pinning" in out
     assert "OK: credential proxy pin matches" in out
+    # The moved tag is not enough: the pinned digest itself must be verified.
+    assert registry == [(pin.REPO, DIGEST)]
+
+
+@pytest.mark.parametrize("failure", [
+    "registry request failed for validatedpatterns-sandbox/saw-credential-proxy: HTTP 404",
+    "ghcr.io/validatedpatterns-sandbox/saw-credential-proxy@" + DIGEST
+    + " lacks linux/amd64 or linux/arm64",
+])
+def test_moved_commit_tag_fails_when_the_pinned_digest_is_unavailable(
+        repo, capsys, monkeypatch, failure):
+    repo.tags["sha-" + repo.commit] = index(NEW_DIGEST)
+    monkeypatch.setattr(pin, "publisher_evidence", lambda commit: {DIGEST})
+
+    class MissingRegistry(FakeRegistry):
+        def verify(self, image, digest):
+            raise release_images.ReleaseImageError(failure)
+
+    monkeypatch.setattr(release_images, "Registry", MissingRegistry)
+    assert pin.main(["check"]) == 1
+    error = capsys.readouterr().err
+    assert "not a public multi-architecture image" in error
+    assert failure in error
 
 
 def test_moved_commit_tag_fails_when_publisher_evidence_disagrees(repo, capsys, monkeypatch):
@@ -143,7 +184,7 @@ def test_moved_commit_tag_accepts_an_earlier_successful_attempt(repo, capsys, mo
         def __init__(self, repository, token):
             pass
 
-        def runs_for_commit(self, workflow, commit, event, status=None):
+        def runs_for_commit(self, workflow, commit, event):
             return [{"id": 1, "run_attempt": 2}] if event == "push" else []
 
         def successful_attempts(self, run):
@@ -165,7 +206,7 @@ def test_moved_commit_tag_accepts_success_before_a_failed_retry(repo, capsys, mo
         def __init__(self, repository, token):
             pass
 
-        def runs_for_commit(self, workflow, commit, event, status=None):
+        def runs_for_commit(self, workflow, commit, event):
             return [{"id": 1, "run_attempt": 2,
                      "status": "completed", "conclusion": "failure"}] if event == "push" else []
 

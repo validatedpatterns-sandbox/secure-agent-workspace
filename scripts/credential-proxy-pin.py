@@ -127,6 +127,25 @@ def deployment_changed(base_ref):
                allow_difference=True).returncode == 1
 
 
+def release_images_module():
+    sys.path.insert(0, str(ROOT))
+    try:
+        from scripts.ci import release_images
+    except ImportError as exc:
+        raise PinError(f"cannot load the release image resolver: {exc}") from exc
+    return release_images
+
+
+def verify_pinned(digest):
+    """Verify the pinned digest itself, not the tag that may have moved."""
+    release_images = release_images_module()
+    try:
+        release_images.Registry().verify(REPO, digest)
+    except (release_images.ReleaseImageError, OSError) as exc:
+        raise PinError(f"pinned image {REPO}@{digest} is not a public "
+                       f"multi-architecture image: {exc}") from exc
+
+
 def publisher_evidence(commit):
     """Digests recorded in successful publisher attempts' logs for this commit.
 
@@ -135,11 +154,7 @@ def publisher_evidence(commit):
     successful attempt stays valid evidence. Returns an empty set when no
     successful attempt recorded a digest.
     """
-    sys.path.insert(0, str(ROOT))
-    try:
-        from scripts.ci import release_images
-    except ImportError as exc:
-        raise PinError(f"cannot load the release image resolver: {exc}") from exc
+    release_images = release_images_module()
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     github = release_images.GitHub(release_images.DEFAULT_REPOSITORY, token)
     digests = set()
@@ -169,6 +184,9 @@ def check(base_ref=None, offline=False):
             # successful-attempt evidence; anything else is a genuinely wrong pin.
             if pinned not in publisher_evidence(commit):
                 raise PinError("pinned digest does not match the published source tag; " + UPDATE_HINT)
+            # The tag now names a different image; verify the pinned digest
+            # itself is still public and multi-architecture.
+            verify_pinned(pinned)
             print(f"::warning::commit tag sha-{commit} moved after pinning; "
                   "pin matches the publisher evidence for that commit")
     if not source_changed(commit, "HEAD"):

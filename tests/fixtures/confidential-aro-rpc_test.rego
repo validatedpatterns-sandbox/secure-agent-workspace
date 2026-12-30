@@ -251,3 +251,97 @@ test_aro_rpc_binds_one_replacement_hostname_to_guest_state if {
         denied == false
     }
 }
+
+rpc_crio_fixed_annotations := object.union(pause.OCI.Annotations, {
+    "io.kubernetes.cri-o.Namespace": "fixture",
+    "io.kubernetes.pod.namespace": "fixture",
+    "io.kubernetes.cri-o.Annotations": "{\"io.kubernetes.pod.terminationGracePeriod\":\"30\"}",
+    "io.kubernetes.cri-o.Labels": "reviewed-opaque-label-bytes",
+    "io.kubernetes.cri-o.CNIResult": "reviewed-opaque-network-metadata",
+})
+
+rpc_crio_launch_id := "12345678-9abc-4def-8abc-123456789abc"
+rpc_crio_hostname := "os-supervisor-12345678-9abc-4def-8abc-123456789abc"
+rpc_crio_pod_uid := "23456789-abcd-4ef0-9abc-234567890abc"
+rpc_crio_parent := "kubepods-besteffort-pod23456789_abcd_4ef0_9abc_234567890abc.slice"
+rpc_crio_userdata := sprintf("/run/containers/storage/overlay-containers/%s/userdata", [sandbox_id])
+rpc_crio_name := "k8s_os-supervisor-12345678-9abc-4def-8abc-123456789abc_fixture_23456789-abcd-4ef0-9abc-234567890abc_0"
+
+rpc_crio_annotations := object.union(rpc_crio_fixed_annotations, {
+    "io.katacontainers.pkg.oci.bundle_path": rpc_crio_userdata,
+    "io.kubernetes.cri-o.CgroupParent": rpc_crio_parent,
+    "io.kubernetes.cri-o.ContainerID": sandbox_id,
+    "io.kubernetes.cri-o.ContainerName": "k8s_POD_os-supervisor-12345678-9abc-4def-8abc-123456789abc_fixture_23456789-abcd-4ef0-9abc-234567890abc_0",
+    "io.kubernetes.cri-o.HostName": rpc_crio_hostname,
+    "io.kubernetes.cri-o.HostnamePath": sprintf("%s/hostname", [rpc_crio_userdata]),
+    "io.kubernetes.cri-o.KubeName": rpc_crio_hostname,
+    "io.kubernetes.cri-o.LogPath": sprintf("/var/log/pods/%s_%s_%s/%s.log", ["fixture", rpc_crio_hostname, rpc_crio_pod_uid, sandbox_id]),
+    "io.kubernetes.cri-o.Metadata": "{\"name\":\"os-supervisor-12345678-9abc-4def-8abc-123456789abc\",\"uid\":\"23456789-abcd-4ef0-9abc-234567890abc\",\"namespace\":\"fixture\"}",
+    "io.kubernetes.cri-o.Name": rpc_crio_name,
+    "io.kubernetes.cri-o.ResolvPath": sprintf("%s/resolv.conf", [rpc_crio_userdata]),
+    "io.kubernetes.cri-o.SandboxID": sandbox_id,
+    "io.kubernetes.cri-o.SandboxName": rpc_crio_name,
+    "io.kubernetes.cri-o.ShmPath": sprintf("%s/shm", [rpc_crio_userdata]),
+    "io.kubernetes.pod.name": rpc_crio_hostname,
+    "io.kubernetes.pod.uid": rpc_crio_pod_uid,
+})
+
+rpc_crio_profile := profile if {
+    template := rpc_test_profile.pause_request
+    profile := object.union(rpc_test_profile, {
+        "launch_identity": "openshell-sandbox-v4",
+        "sandbox_request": object.union(rpc_sandbox_config, {"hostname": "os-supervisor-01234567-89ab-4cde-8fab-0123456789ab"}),
+        "pause_crio": {"cgroup_prefix": "kubepods-besteffort"},
+        "pause_request": object.union(template, {"OCI": object.union(template.OCI, {
+            "Annotations": rpc_crio_fixed_annotations, "Linux": {"Namespaces": []}, "Process": {"Args": ["/usr/bin/pod"]},
+        })}),
+    })
+}
+
+rpc_crio_state := {"aro_sandbox_id": sandbox_id, "aro_openshell_launch_id": rpc_crio_launch_id}
+rpc_crio_pause := object.union(rpc_pause, {"OCI": object.union(rpc_pause.OCI, {
+    "Annotations": rpc_crio_annotations, "Hostname": rpc_crio_hostname, "Process": {"Args": ["/usr/bin/pod"]},
+    "Linux": {"CgroupsPath": sprintf("%s:crio:%s", [rpc_crio_parent, sandbox_id]), "Namespaces": []},
+})})
+
+test_aro_rpc_constructs_exact_pause_identity_for_bound_replacement_hostname if {
+    decision := CreateContainerRequest with input as rpc_crio_pause with data.pstate as rpc_crio_state with data.agent_policy.aro_rpc_profile as rpc_crio_profile
+    decision == {"allowed": true, "ops": [aro_rpc_op("aro_pause_bound", true)]}
+    old_state := object.union(rpc_crio_state, {"aro_openshell_launch_id": "01234567-89ab-4cde-8fab-0123456789ab"})
+    old_decision := CreateContainerRequest with input as rpc_crio_pause with data.pstate as old_state with data.agent_policy.aro_rpc_profile as rpc_crio_profile
+    old_decision == false
+}
+
+test_aro_rpc_denies_changed_pause_aliases_and_opaque_annotations if {
+    every mutation in [
+        {"io.kubernetes.cri-o.ContainerID": supervisor_id},
+        {"io.kubernetes.cri-o.HostnamePath": "/etc/hostname"},
+        {"io.kubernetes.pod.uid": "655afd4e-8e41-4fab-8dee-f43e9cf3fc6b"},
+        {"io.kubernetes.cri-o.CgroupParent": "kubepods.slice"},
+        {"io.kubernetes.cri-o.Namespace": "foreign"},
+        {"io.kubernetes.cri-o.Annotations": "{\"io.katacontainers.config.hypervisor.cc_init_data\":\"synthetic-initdata\",\"io.kubernetes.pod.terminationGracePeriod\":\"30\"}"},
+        {"io.katacontainers.config.hypervisor.cc_init_data": "synthetic-initdata"},
+        {"io.kubernetes.cri-o.Annotations": "{\"io.kubernetes.pod.terminationGracePeriod\":\"31\"}"},
+        {"io.kubernetes.cri-o.Labels": "changed-labels"},
+        {"io.kubernetes.cri-o.CNIResult": "changed-network"},
+        {"io.kubernetes.cri-o.Unreviewed": "new"},
+    ] {
+        oci := object.union(rpc_crio_pause.OCI, {"Annotations": object.union(rpc_crio_annotations, mutation)})
+        request := object.union(rpc_crio_pause, {"OCI": oci})
+        decision := CreateContainerRequest with input as request with data.pstate as rpc_crio_state with data.agent_policy.aro_rpc_profile as rpc_crio_profile
+        decision == false
+    }
+}
+
+test_aro_rpc_crio_pause_keeps_the_process_and_linux_settings_exact if {
+    every mutation in [
+        {"Hostname": "another-pod"},
+        {"Process": {"Args": ["/bin/sh"]}},
+        {"Linux": {"CgroupsPath": "kubepods.slice:crio:wrong"}},
+        {"Linux": {"Namespaces": [{"Type": "mount"}]}},
+    ] {
+        request := object.union(rpc_crio_pause, {"OCI": object.union(rpc_crio_pause.OCI, mutation)})
+        decision := CreateContainerRequest with input as request with data.pstate as rpc_crio_state with data.agent_policy.aro_rpc_profile as rpc_crio_profile
+        decision == false
+    }
+}

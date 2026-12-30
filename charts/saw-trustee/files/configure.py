@@ -104,6 +104,7 @@ def cpu_policy(hardware):
         "azure-peerpods": [
             *[f'input["az-snp-vtpm"].tpm.pcr{pcr} in query_reference_value("snp_pcr{pcr}")'
               for pcr in ("03", "08", "09", "11", "12")],
+            'input["az-snp-vtpm"].tpm.pcr08 == input.init_data',
             'input["az-snp-vtpm"].policy_debug_allowed == false',
             'input["az-snp-vtpm"].policy_migrate_ma == false'],
     }[hardware]

@@ -65,6 +65,16 @@ def generate(directory):
                      ' with data.plugin as "resource" with data["resource-path"] as ' + json.dumps(data["resource-path"]) +
                      ' with time.now_ns as 4102444800000000000 }')
         (folder / "resource_test.rego").write_text("package policy\nimport rego.v1\n" + "\n".join(tests) + "\n")
+        if hardware == "azure-peerpods":
+            retired = configure.resource_policy(hardware, bindings[1:], "2099-01-01T00:00:00Z")
+            (folder / "retired.rego").write_text(retired.replace("package policy", "package retired", 1))
+            tests.clear()
+            case("revoked_registration", token)
+            remaining = clone()
+            remaining["submods"]["cpu0"]["ear.veraison.annotated-evidence"]["init_data"] = bindings[1]["initData"]
+            case("remaining_registration", remaining, True, {
+                "plugin": "resource", "resource-path": ["default", bindings[1]["resource"], "value"]})
+            (folder / "retired_test.rego").write_text("package retired\nimport rego.v1\n" + "\n".join(tests) + "\n")
         # The production AS supplies query_reference_value. This executable
         # fixture supplies independently selected references to the same policy.
         if hardware == "amd-snp":
@@ -81,8 +91,11 @@ def generate(directory):
             claims = {"tpm": {"pcr" + pcr: pcr for pcr in ("03", "08", "09", "11", "12")},
                       "policy_debug_allowed": False, "policy_migrate_ma": False}
             refs = {"snp_pcr" + pcr: [pcr] for pcr in ("03", "08", "09", "11", "12")}
-        cpu_input = {evidence_name: claims, "init_data": "approved-initdata"}
-        refs["init_data"] = [cpu_input["init_data"]]
+        cpu_input = {evidence_name: claims, "init_data": binding["initData"]}
+        refs["init_data"] = [entry["initData"] for entry in bindings]
+        if hardware == "azure-peerpods":
+            claims["tpm"]["pcr08"] = cpu_input["init_data"]
+            refs["snp_pcr08"] = refs["init_data"]
         cpu = configure.cpu_policy(hardware).replace("package policy", "package cpu_policy", 1)
         cpu += "\nquery_reference_value(name) := " + json.dumps(refs) + "[name]\n"
         (folder / "cpu.rego").write_text(cpu)
@@ -95,6 +108,13 @@ def generate(directory):
         changed = dict(cpu_input, init_data="foreign-initdata")
         cpu_tests.append("test_foreign_initdata if { not approved with input as " + json.dumps(changed) + " }")
         cpu_tests.append("test_empty_evidence if { not approved with input as {} }")
+        if hardware == "azure-peerpods":
+            for field in claims["tpm"]:
+                changed = json.loads(json.dumps(cpu_input))
+                changed[evidence_name]["tpm"][field] = "unapproved"
+                cpu_tests.append(f"test_wrong_{field} if {{ not approved with input as {json.dumps(changed)} }}")
+            mixed = dict(cpu_input, init_data=bindings[1]["initData"])
+            cpu_tests.append(f"test_mixed_approved_owners if {{ not approved with input as {json.dumps(mixed)} }}")
         if hardware == "amd-snp":
             for field in ("reported_tcb_bootloader", "reported_tcb_microcode", "reported_tcb_snp", "reported_tcb_tee"):
                 for variant, value in (("foreign", 255), ("string", str(claims[field]))):

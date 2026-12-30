@@ -1,5 +1,6 @@
 {{- define "saw-bom.applySandboxOverrides" -}}
 {{- if not (kindIs "slice" .overrides) -}}{{ fail "sandboxOverrides must be a list" }}{{- end -}}
+{{- if .overrides -}}
 {{- $workspaces := dict -}}
 {{- $templates := dict -}}
 {{- $targets := dict -}}
@@ -66,6 +67,7 @@
 {{- else if and (hasKey $ref "digest") (not (regexMatch "^sha256:[0-9a-f]{64}$" $ref.digest)) -}}
 {{- fail (printf "%s: invalid harnessRef.digest" $key) }}{{- end -}}
 {{- $_ := set $target "harnessRef" $ref -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

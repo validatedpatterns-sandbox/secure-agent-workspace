@@ -2,6 +2,13 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "peerPods": {
+      "type": "object",
+      "properties": {
+        "perPodInitdata": {"type": "boolean"},
+        "initdata": {"type": "string"}
+      }
+    },
     "enabled": {
       "description": "global.kata.enabled, forwarded by the pattern as a string",
       "oneOf": [

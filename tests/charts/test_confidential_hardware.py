@@ -99,8 +99,9 @@ def test_single_node_reuses_nfd_and_targets_only_master_pool():
     assert machine["metadata"]["labels"]["machineconfiguration.openshift.io/role"] == "master"
 
 
-def test_azure_remains_peer_pods_and_preserves_uploaded_image_id():
-    result, docs = render("azure-peerpods", "--set", "peerPods.initdata=synthetic-initdata",
+@pytest.mark.parametrize("setting", ["peerPods.initdata=synthetic-initdata", "peerPods.perPodInitdata=true"])
+def test_azure_remains_peer_pods_and_preserves_uploaded_image_id(setting):
+    result, docs = render("azure-peerpods", "--set", setting,
                           "--set", "peerPods.azure.resourceGroup=example", "--set", "peerPods.azure.region=westus",
                           "--set", "peerPods.azure.subnetID=/example/subnet", "--set", "peerPods.azure.nsgID=/example/nsg",
                           "--set", "peerPods.azure.imageID=/example/image")
@@ -112,6 +113,18 @@ def test_azure_remains_peer_pods_and_preserves_uploaded_image_id():
     assert peer["data"]["CLOUD_PROVIDER"] == "azure"
     assert peer["data"]["DISABLECVM"] == "false"
     assert peer["data"]["AZURE_IMAGE_ID"] == "/example/image"
+    if setting == "peerPods.perPodInitdata=true":
+        assert "INITDATA" not in peer["data"]
+    else:
+        assert peer["data"]["INITDATA"] == "synthetic-initdata"
+
+
+@pytest.mark.parametrize("options", [[], ["--set", "peerPods.perPodInitdata=true,peerPods.initdata=other"]])
+def test_azure_requires_an_unambiguous_initdata_source(options):
+    result, _ = render("azure-peerpods", "--set", "peerPods.azure.resourceGroup=example,peerPods.azure.region=westus",
+                       "--set", "peerPods.azure.subnetID=/example/subnet,peerPods.azure.nsgID=/example/nsg", *options)
+    assert result.returncode != 0
+    assert "select exactly one" in result.stderr
 
 
 @pytest.mark.parametrize("hardware", ["gpu", "AMD", "unknown"])

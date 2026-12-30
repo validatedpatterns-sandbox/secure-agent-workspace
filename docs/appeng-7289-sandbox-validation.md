@@ -1093,3 +1093,14 @@ metadata and derived reports. The final check records changed files
 against that scanned source; it does not claim a new direct credential
 scan after the credentials were removed. The original
 methods archive and earlier completed matrix remain unchanged.
+
+
+A final fetch found new upstream commits through PR #257. The task branch
+was rebased without conflicts onto `d9c73315` on 2026-12-30. The selected
+checks included the new empty-override chart regression. The initial
+restricted run passed 317 checks; nine could not bind loopback sockets.
+The affected 35-test file then passed with temporary loopback access.
+All 326 distinct selected checks passed. No test code change was needed.
+`resume/final-main-sync.evidence.json` records both runs. The live results
+continue to apply to their recorded deployed revisions. This source sync
+does not claim live qualification of the new main revision.

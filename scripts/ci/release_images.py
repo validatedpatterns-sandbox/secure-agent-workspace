@@ -217,23 +217,16 @@ class GitHub:
                 raise ReleaseImageError(f"GitHub API request failed for {path}: {error}") from error
             time.sleep(2**attempt)
 
-    def runs_for_commit(self, workflow: str, source_commit: str, event: str,
-                        *, status: str | None = None) -> list[dict[str, Any]]:
-        query = f"actions/workflows/{Path(workflow).name}/runs?"
-        if status:
-            query += f"status={status}&"
-        query += (f"event={event}&branch={PUBLISHER_BRANCH}&per_page=100"
-                  f"&head_sha={source_commit}")
+    def runs_for_commit(self, workflow: str, source_commit: str, event: str) -> list[dict[str, Any]]:
+        query = (f"actions/workflows/{Path(workflow).name}/runs?"
+                 f"event={event}&branch={PUBLISHER_BRANCH}&per_page=100"
+                 f"&head_sha={source_commit}")
         body = json.loads(self.request(query))
         return sorted((run for run in body.get("workflow_runs", [])
                        if run.get("path") == workflow and run.get("event") == event
                        and run.get("head_sha") == source_commit and run.get("head_branch") == PUBLISHER_BRANCH
                        and (run.get("head_repository") or {}).get("full_name") == self.repository),
                       key=lambda run: (run["run_number"], run["run_attempt"], run["id"]), reverse=True)
-
-    def successful_runs(self, workflow: str, source_commit: str, event: str) -> list[dict[str, Any]]:
-        return [run for run in self.runs_for_commit(workflow, source_commit, event, status="success")
-                if run.get("status") == "completed" and run.get("conclusion") == "success"]
 
     def attempt_succeeded(self, run_id: int, attempt: int) -> bool:
         item = json.loads(self.request(f"actions/runs/{int(run_id)}/attempts/{int(attempt)}"))
@@ -358,16 +351,21 @@ class Resolver:
         repository = f"ghcr.io/{self.registry.registry_owner}/{spec.name}"
         missing = []
         for event in ("push", "workflow_dispatch"):
-            for run in self.github.successful_runs(spec.workflow, source_commit, event):
-                digest = self.github.recorded_digest(run, spec.name)
-                if digest is None:
-                    missing.append(f"{run['id']}/{run['run_attempt']}")
-                    continue
-                return ReleaseRecord(
-                    name=spec.name, repository=repository, digest=digest, source_commit=source_commit,
-                    workflow_run=int(run["id"]), workflow_attempt=int(run["run_attempt"]),
-                    platforms=self.registry.verify(repository, digest),
-                )
+            # A run whose latest attempt failed can still have an earlier
+            # successful publication, so select attempts, not just runs.
+            for run in self.github.runs_for_commit(spec.workflow, source_commit, event):
+                for attempt in self.github.successful_attempts(run):
+                    selected = {**run, "run_attempt": attempt}
+                    digest = self.github.recorded_digest(selected, spec.name)
+                    if digest is None:
+                        missing.append(f"{run['id']}/{attempt}")
+                        continue
+                    return ReleaseRecord(
+                        name=spec.name, repository=repository, digest=digest,
+                        source_commit=source_commit,
+                        workflow_run=int(run["id"]), workflow_attempt=attempt,
+                        platforms=self.registry.verify(repository, digest),
+                    )
         if missing:
             raise ReleaseImageError(f"no digest record for {spec.name} at {source_commit} "
                                     f"in successful publisher runs/attempts: {', '.join(missing)}")

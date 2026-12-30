@@ -34,8 +34,11 @@ class FakeGitHub:
         self.digest = digest
         self.runs = runs if runs is not None else [{"id": 1, "run_attempt": 1}]
 
-    def successful_runs(self, workflow, source_commit, event):
+    def runs_for_commit(self, workflow, source_commit, event):
         return list(reversed(self.runs)) if event == "push" else []
+
+    def successful_attempts(self, run):
+        return [run["run_attempt"]]
 
     def recorded_digest(self, run, image_name):
         return self.digest
@@ -239,7 +242,7 @@ data:
         release_images.validate_rendered(bad, [record])
 
 
-def test_successful_runs_match_the_exact_upstream_source(monkeypatch):
+def test_runs_for_commit_match_the_exact_upstream_source(monkeypatch):
     github = release_images.GitHub("example/repo", token=None)
     workflow = ".github/workflows/build-openclaw-image.yml"
     valid = {
@@ -252,16 +255,16 @@ def test_successful_runs_match_the_exact_upstream_source(monkeypatch):
         valid, {**valid, "path": ".github/workflows/other/build-openclaw-image.yml"},
         {**valid, "head_branch": "dev"}, {**valid, "head_sha": "d" * 40},
         {**valid, "head_repository": {"full_name": "fork/repo"}},
-        {**valid, "event": "pull_request"}, {**valid, "conclusion": "failure"},
+        {**valid, "event": "pull_request"},
     ]
 
     def request(path):
-        assert path == ("actions/workflows/build-openclaw-image.yml/runs?status=success"
-                        f"&event=workflow_dispatch&branch=main&per_page=100&head_sha={SHA}")
+        assert path == ("actions/workflows/build-openclaw-image.yml/runs?"
+                        f"event=workflow_dispatch&branch=main&per_page=100&head_sha={SHA}")
         return json.dumps({"workflow_runs": runs})
 
     monkeypatch.setattr(github, "request", request)
-    assert github.successful_runs(workflow, SHA, "workflow_dispatch") == [valid]
+    assert github.runs_for_commit(workflow, SHA, "workflow_dispatch") == [valid]
 
 
 def test_actions_log_request_keeps_token_on_the_initial_api_request(monkeypatch):
@@ -331,6 +334,8 @@ def test_resolver_uses_manual_evidence_only_when_push_evidence_is_unavailable(mo
                  "conclusion": "success", "head_repository": {"full_name": "example/repo"}}
                 for run in ids
             ]}).encode()
+        if path.endswith("/attempts/1"):
+            return json.dumps({"status": "completed", "conclusion": "success"}).encode()
         run = int(path.split("/")[2])
         if run == 1 and push_evidence == "expired":
             raise release_images.ReleaseImageError("logs are unavailable") from urllib.error.HTTPError(
@@ -365,6 +370,37 @@ def test_resolver_selects_a_fresh_shared_publisher_build_by_attempt():
     record = result.record(result.image("saw-openclaw"), SHA)
     assert record.workflow_run == 11
     assert record.workflow_attempt == 3
+
+
+def test_resolver_uses_a_successful_earlier_attempt_when_the_latest_failed(monkeypatch):
+    result = resolver(release_images.GitHub("example/repo", token=None))
+    spec = result.image("saw-openclaw")
+
+    def request(path, accept="application/json"):
+        if "/runs?" in path:
+            # The run's latest attempt failed, so a status=success query would
+            # hide the earlier successful attempt.
+            assert "status=success" not in path
+            return json.dumps({"workflow_runs": [{
+                "id": 1, "run_number": 1, "run_attempt": 2, "path": spec.workflow,
+                "event": "push", "head_sha": SHA, "head_branch": "main",
+                "status": "completed", "conclusion": "failure",
+                "head_repository": {"full_name": "example/repo"},
+            }]}).encode()
+        if path == "actions/runs/1/attempts/1":
+            return json.dumps({"status": "completed", "conclusion": "success"}).encode()
+        if path == "actions/runs/1/attempts/1/logs":
+            payload = io.BytesIO()
+            with zipfile.ZipFile(payload, "w") as archive:
+                archive.writestr(
+                    "job.txt", f"saw-release-digest:saw-openclaw=sha256:{NEW_DIGEST}\n")
+            return payload.getvalue()
+        raise AssertionError(path)
+
+    monkeypatch.setattr(result.github, "request", request)
+    record = result.record(spec, SHA)
+    assert (record.workflow_run, record.workflow_attempt) == (1, 1)
+    assert record.digest == "sha256:" + NEW_DIGEST
 
 
 def test_weekly_release_passes_authorized_token_to_resolver(monkeypatch, tmp_path):

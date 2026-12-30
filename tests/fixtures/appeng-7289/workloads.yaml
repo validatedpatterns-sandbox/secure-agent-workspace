@@ -1,0 +1,187 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: saw-a7289-fixtures
+  labels:
+    saw.redhat.com/test-suite: appeng-7289
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: a7289-model}
+  template:
+    metadata:
+      labels: {app: a7289-model}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: model
+          image: registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
+          command: [/usr/bin/python3, -B, /fixture/fixture.py, model]
+          ports:
+            - {name: http, containerPort: 8000}
+            - {name: keyed-http, containerPort: 8002}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /fixture, readOnly: true}
+            - {name: model-auth, mountPath: /fixture-auth, readOnly: true}
+      volumes:
+        - name: code
+          configMap: {name: a7289-code}
+        - name: model-auth
+          secret: {secretName: a7289-model-auth, optional: true}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model
+spec:
+  selector: {app: a7289-model}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+    - {name: keyed-http, port: 8002, targetPort: keyed-http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receiver
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: a7289-receiver}
+  template:
+    metadata:
+      labels: {app: a7289-receiver}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: receiver
+          image: registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
+          command: [/usr/bin/python3, -B, /fixture/fixture.py, receiver]
+          ports:
+            - {name: http, containerPort: 8000}
+            - {name: udp, containerPort: 8001, protocol: UDP}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /fixture, readOnly: true}
+      volumes:
+        - name: code
+          configMap: {name: a7289-code}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: receiver
+spec:
+  selector: {app: a7289-receiver}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+    - {name: udp, port: 8001, targetPort: udp, protocol: UDP}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: a7289-collector}
+  template:
+    metadata:
+      labels:
+        app: a7289-collector
+        app.kubernetes.io/name: a7289-collector
+        app.kubernetes.io/component: opentelemetry-collector
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: collector
+          image: registry.redhat.io/rhosdt/opentelemetry-collector-rhel9@sha256:6ab65cf6164daeeb446f21269babf27c4c8f0339033fc08f10c48ab34e9db425
+          args: [--config=/fixture/collector.yaml]
+          ports:
+            - {name: otlp, containerPort: 4317}
+            - {name: vm-otlp, containerPort: 44318}
+          readinessProbe:
+            tcpSocket: {port: otlp}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /fixture, readOnly: true}
+            - {name: collector-tls, mountPath: /collector-tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: a7289-collector}
+        - name: collector-tls
+          secret: {secretName: a7289-collector-tls}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: collector
+spec:
+  selector: {app: a7289-collector}
+  ports:
+    - {name: otlp, port: 4317, targetPort: otlp}
+    - {name: vm-otlp, port: 44318, targetPort: vm-otlp}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: observer
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: a7289-observer}
+  template:
+    metadata:
+      labels: {app: a7289-observer}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: observer
+          image: registry.access.redhat.com/ubi9/python-311@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
+          command: [/usr/bin/python3, -B, -c, "import time; time.sleep(86400)"]
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /fixture, readOnly: true}
+            - {name: observer-tls, mountPath: /observer-tls, readOnly: true}
+      volumes:
+        - name: code
+          configMap: {name: a7289-code}
+        - name: observer-tls
+          secret: {secretName: a7289-observer-tls}

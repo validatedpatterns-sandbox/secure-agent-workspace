@@ -1,0 +1,8 @@
+deploymentProfiles:
+  custom-inference:
+    endpoints:
+      - host: model.saw-a7289-fixtures.svc.cluster.local
+        port: 8000
+        protocol: rest
+        enforcement: enforce
+        access: read-write

@@ -1,0 +1,98 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate-fixtures
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workspace-receiver
+spec:
+  podSelector: {matchLabels: {app: a7289-receiver}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [saw-a7289-c, saw-a7289-v, saw-a7289-fixtures]
+      ports: [{protocol: TCP, port: 8000}, {protocol: UDP, port: 8001}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vm-model
+spec:
+  podSelector: {matchLabels: {app: a7289-model}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: saw-a7289-v}}
+      ports: [{protocol: TCP, port: 8000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: model-router
+spec:
+  podSelector: {matchLabels: {app: a7289-model}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {policy-group.network.openshift.io/ingress: ""}
+      ports: [{protocol: TCP, port: 8002}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: collector-emitters
+spec:
+  podSelector: {matchLabels: {app: a7289-collector}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: saw-a7289-c}}
+          podSelector:
+            matchLabels: {openshell.ai/boundary-role: supervisor}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: saw-a7289-c}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: openshell}
+            matchExpressions: [{key: openshell.ai/boundary-role, operator: DoesNotExist}]
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: saw-a7289-c}}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: a7289-c
+              openshell.pattern/role: gateway
+      ports: [{protocol: TCP, port: 4317}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: saw-a7289-v}}
+          podSelector: {matchLabels: {openshell.pattern/role: gateway}}
+        - podSelector: {matchLabels: {app: a7289-observer}}
+      ports: [{protocol: TCP, port: 44318}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: observer-controls
+spec:
+  podSelector: {matchLabels: {app: a7289-observer}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: UDP, port: 5353}
+        - {protocol: TCP, port: 5353}
+    - to:
+        - podSelector: {matchLabels: {app: a7289-collector}}
+      ports: [{protocol: TCP, port: 44318}]
+    - to:
+        - podSelector: {matchLabels: {app: a7289-receiver}}
+      ports: [{protocol: TCP, port: 8000}, {protocol: UDP, port: 8001}]

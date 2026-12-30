@@ -1,0 +1,7 @@
+gatewayEndpoint: ""
+sawNamespaceLabel:
+  key: kubernetes.io/metadata.name
+  value: saw-a7289-v
+kubernetesGateways:
+  - namespace: saw-a7289-c
+    gatewayId: saw-a7289-c-gateway

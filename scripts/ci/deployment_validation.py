@@ -21,6 +21,11 @@ from typing import Any
 
 import yaml
 
+try:
+    from .package_installer import PackageError, head_sha, render_git_args
+except ImportError:
+    from package_installer import PackageError, head_sha, render_git_args
+
 ROOT = Path(__file__).resolve().parents[2]
 OWN_IMAGES = {
     "nemoclaw-sandbox",
@@ -106,6 +111,8 @@ def chart_args(chart: Path, mode="proxy") -> list[str]:
     if name == "saw-users":
         return ["-f", str(ROOT / "overrides/saw-container.yaml"),
                 "-f", str(ROOT / "tests/fixtures/deployment-validation-users.yaml")]
+    if name == "saw-installer":
+        return render_git_args(head_sha(ROOT))
     if name == "openshell-keycloak":
         return ["-f", str(ROOT / "tests/fixtures/deployment-validation-keycloak.yaml")]
     if name == "nemoclaw-imagestream":
@@ -157,11 +164,14 @@ def render_charts(result: Validation, output_dir: Path) -> None:
         pending.append((chart, chart.name, label, args))
     covered = set()
     for chart, release, label, args in pending:
-        for command in (
+        commands = [
             ["helm", "lint", str(chart), *args],
             ["helm", "template", release, str(chart), "--debug", *args,
              *[arg for api in CONTAINER_APIS for arg in ("--api-versions", api)]],
-        ):
+        ]
+        if chart.name == "saw-installer":
+            commands.insert(0, ["helm", "dependency", "build", str(chart), "--skip-refresh"])
+        for command in commands:
             run = subprocess.run(command, cwd=ROOT, text=True, capture_output=True,
                                  timeout=90, check=False)
             if run.returncode:
@@ -492,7 +502,7 @@ def main() -> int:
             validate_schemas(result, Path(directory))
             check_dependencies(result, Path(directory))
         check_bom(result)
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, KeyError, PackageError, subprocess.TimeoutExpired) as exc:
         result.error("deployment-validation", "runtime", str(exc))
     report = {"checked": result.checked, "errors": result.errors}
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

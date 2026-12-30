@@ -27,6 +27,9 @@ def test_enabled_chart_graph_renders_every_component(tmp_path):
         for output in outputs:
             assert any(isinstance(item, dict) and item.get("kind")
                        for item in dv.yaml.safe_load_all(output.read_text())), output
+    installer = (tmp_path / "charts_saw-installer.yaml").read_text()
+    assert "https://example.invalid/repo.git" in installer
+    assert dv.head_sha(dv.ROOT) in installer
     users = list(dv.yaml.safe_load_all((tmp_path / "charts_saw-users.yaml").read_text()))
     modes = {item["metadata"]["name"]: item["metadata"]["labels"]["saw.redhat.com/workspace-mode"] for item in users
              if item and item["kind"] == "Namespace" and "saw.redhat.com/workspace-mode" in item["metadata"]["labels"]}

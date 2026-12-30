@@ -1,0 +1,55 @@
+name: SAW installer package
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-package-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    # Runs only for the upstream-owned automation branch. A fork with the same
+    # branch name fails the head repository comparison.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'release/weekly' &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
+    name: Package SAW installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install package tools
+        run: python -m pip install pyyaml
+      - name: Package the exact PR head
+        run: |
+          python scripts/ci/package_installer.py \
+            --inventory charts/saw-installer/release-inventory.json \
+            --candidate-sha ${{ github.event.pull_request.head.sha }} \
+            --workflow-run ${{ github.run_id }} \
+            --workflow-attempt ${{ github.run_attempt }} \
+            --artifact-id saw-installer-candidate-${{ github.run_attempt }} \
+            --destination dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: saw-installer-candidate-${{ github.run_attempt }}
+          path: |
+            dist/saw-installer-*.tgz
+            dist/saw-installer-candidate.json
+          if-no-files-found: error
+          retention-days: 90

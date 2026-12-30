@@ -932,7 +932,9 @@ def root_source(docs):
 def test_the_root_disk_is_imported_from_the_golden_image_by_default():
     """No Job bootstraps a DataSource: the VM's disk template imports the
     golden image from the internal registry, which the namespace may pull."""
-    docs = all_docs()
+    # A generated release candidate pins source.releaseGatewayImage; clear it
+    # so this test exercises the internal-registry default it asserts.
+    docs = all_docs("--set-string", "source.releaseGatewayImage=")
     assert root_source(docs)["source"] == {"registry": {
         "url": "docker://image-registry.openshift-image-registry.svc:5000/openshell-agents/openshell-gateway:latest",
         "pullMethod": "node"}}
@@ -956,6 +958,32 @@ def test_a_registry_image_needs_no_disk_resources_in_the_shared_namespace():
         ("RoleBinding", "governance-provider-profile-reader")]
     docs = all_docs("--set", "source.goldenImageURL=docker://quay.io/x/old:1")
     assert root_source(docs)["source"]["registry"]["url"] == "docker://quay.io/x/old:1"
+
+
+@pytest.mark.ci_external
+def test_release_gateway_image_is_only_a_fallback_disk_source():
+    """The weekly release pin never overrides an explicit disk source, and the
+    GPU Podman disk keeps its own golden image."""
+    pin = "docker://ghcr.io/validatedpatterns-sandbox/openshell-gateway@sha256:" + "b" * 64
+    docs = all_docs("--set", "source.releaseGatewayImage=" + pin)
+    assert root_source(docs)["source"]["registry"]["url"] == pin
+    docs = all_docs("--set", "source.releaseGatewayImage=" + pin,
+                    "--set", "source.registryURL=docker://quay.io/x/disk:1")
+    assert root_source(docs)["source"]["registry"]["url"] == "docker://quay.io/x/disk:1"
+    docs = all_docs("--set", "source.releaseGatewayImage=" + pin,
+                    "--set", "source.goldenImageURL=docker://quay.io/x/old:1")
+    assert root_source(docs)["source"]["registry"]["url"] == "docker://quay.io/x/old:1"
+    docs = all_docs("--set", "source.releaseGatewayImage=" + pin,
+                    "--set", "source.httpURL=https://example.com/disk.qcow2")
+    assert root_source(docs)["source"]["http"] == {"url": "https://example.com/disk.qcow2"}
+    docs = all_docs("--set", "source.releaseGatewayImage=" + pin,
+                    "--set", "source.dataSource=openshell-gateway")
+    assert root_source(docs)["sourceRef"]["kind"] == "DataSource"
+    docs = all_docs("--set", "source.releaseGatewayImage=" + pin,
+                    "--set", "vm.gpu.enabled=true", "--set", "vm.gpu.deviceName=example.com/gpu")
+    assert root_source(docs)["source"]["registry"]["url"] == (
+        "docker://image-registry.openshift-image-registry.svc:5000/"
+        "openshell-agents/openshell-gateway-gpu:latest")
 
 
 @pytest.mark.ci_external

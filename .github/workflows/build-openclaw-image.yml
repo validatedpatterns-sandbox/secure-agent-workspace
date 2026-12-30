@@ -10,14 +10,12 @@ on:
     branches: [main]
     paths:
       - images/saw-openclaw/**
-      - charts/saw-bom/profiles/data-science/default/sandbox.yaml
       - .github/workflows/build-openclaw-image.yml
       - .github/actions/build-push-image/**
       - .github/actions/merge-image/**
   pull_request:
     paths:
       - images/saw-openclaw/**
-      - charts/saw-bom/profiles/data-science/default/sandbox.yaml
       - .github/workflows/build-openclaw-image.yml
       - .github/actions/build-push-image/**
       - .github/actions/merge-image/**

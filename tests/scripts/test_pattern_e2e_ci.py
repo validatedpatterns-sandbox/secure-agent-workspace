@@ -610,6 +610,10 @@ def test_pattern_script_labels_only_ci_utility_containers(tmp_path, run_id):
         encoding="utf-8",
     )
     podman.chmod(0o755)
+    # The runner may have a numeric UID without a passwd entry.
+    fake_id = fake_bin / "id"
+    fake_id.write_text('#!/bin/sh\nif [ "$*" = "-n -u" ]; then echo runner; else exec /usr/bin/id "$@"; fi\n')
+    fake_id.chmod(0o755)
     env = os.environ.copy()
     env["PATH"] = f"{fake_bin}{os.pathsep}{env['PATH']}"
     env["HOME"] = str(tmp_path / "home")
@@ -1368,6 +1372,175 @@ def test_cleanup_action_uses_recovery_mode(monkeypatch):
     assert pattern_e2e.main() == 7
 
 
+def test_release_finish_holds_publication_until_the_pr_merges(monkeypatch, tmp_path):
+    sha = "a" * 40
+    result_path = tmp_path / "release-candidate-result.json"
+    result_path.write_text(json.dumps({
+        "passed": True, "candidateGitSha": sha,
+        "packageWorkflowRun": 123, "packageWorkflowAttempt": 1,
+        "packageArtifactId": "saw-installer-candidate",
+        "e2eWorkflowRun": 789, "e2eWorkflowAttempt": 2,
+        "e2eArtifactId": "pattern-e2e-results",
+    }))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": "", "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RELEASE_RESULT_PATH": str(result_path),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/789",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "CI_RELEASE_CANDIDATE": "true", "CI_PR_NUMBER": "42",
+    }.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    monkeypatch.setattr(e2e_control, "api", lambda method, path, payload=None: {
+        "state": "open", "merged": False,
+    } if path == "/repos/example/repo/pulls/42" else {})
+    e2e_control.finish()
+
+
+def test_release_finish_dispatches_publication_after_merge_with_explicit_ids(monkeypatch, tmp_path):
+    sha = "a" * 40
+    merge_sha = "b" * 40
+    result_path = tmp_path / "release-candidate-result.json"
+    result_path.write_text(json.dumps({
+        "passed": True, "candidateGitSha": sha,
+        "packageWorkflowRun": 123, "packageWorkflowAttempt": 1,
+        "packageArtifactId": "saw-installer-candidate",
+        "e2eWorkflowRun": 789, "e2eWorkflowAttempt": 2,
+        "e2eArtifactId": "pattern-e2e-results",
+        "qualification": {"installMode": "kata"},
+    }))
+    prior = [
+        {"mode": "vm", "e2e_run": "777", "e2e_attempt": "1",
+         "e2e_artifact": "pattern-e2e-results-1"},
+        {"mode": "container", "e2e_run": "778", "e2e_attempt": "1",
+         "e2e_artifact": "pattern-e2e-results-1"},
+    ]
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": "", "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RELEASE_RESULT_PATH": str(result_path),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/789",
+        "CI_RELEASE_CANDIDATE": "true", "CI_PR_NUMBER": "42",
+        "CI_DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "789", "GITHUB_RUN_ATTEMPT": "2",
+        "CI_PRIOR_E2E_RESULTS": json.dumps(prior),
+    }.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    calls = []
+
+    def api(method, path, payload=None):
+        calls.append((method, path, payload))
+        if path == "/repos/example/repo/pulls/42":
+            return {"state": "closed", "merged": True, "merge_commit_sha": merge_sha, "head": {"sha": sha}}
+        return {}
+
+    monkeypatch.setattr(e2e_control, "api", api)
+    e2e_control.finish()
+    dispatch = next(item for item in calls
+                    if item[1] == "/repos/example/repo/actions/workflows/installer-publication.yml/dispatches")
+    assert dispatch[2]["inputs"] == {
+        "pr_number": "42", "candidate_sha": sha, "merge_sha": merge_sha,
+        "package_run": "123", "package_attempt": "1",
+        "package_artifact": "saw-installer-candidate",
+        "e2e_results": json.dumps({
+            "vm": {"e2e_run": "777", "e2e_attempt": "1", "e2e_artifact": "pattern-e2e-results-1"},
+            "container": {"e2e_run": "778", "e2e_attempt": "1", "e2e_artifact": "pattern-e2e-results-1"},
+            "kata": {"e2e_run": "789", "e2e_attempt": "2", "e2e_artifact": "pattern-e2e-results"},
+        }),
+    }
+
+
+def test_release_finish_dispatches_the_next_qualification_mode(monkeypatch, tmp_path):
+    sha = "a" * 40
+    merge_sha = "b" * 40
+    result_path = tmp_path / "release-candidate-result.json"
+    result_path.write_text(json.dumps({
+        "passed": True, "candidateGitSha": sha,
+        "packageWorkflowRun": 123, "packageWorkflowAttempt": 1,
+        "packageArtifactId": "saw-installer-candidate",
+        "e2eWorkflowRun": 789, "e2eWorkflowAttempt": 2,
+        "e2eArtifactId": "pattern-e2e-results",
+        "qualification": {"installMode": "vm"},
+    }))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": "", "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RELEASE_RESULT_PATH": str(result_path),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/789",
+        "CI_RELEASE_CANDIDATE": "true", "CI_PR_NUMBER": "42",
+        "CI_DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "789", "GITHUB_RUN_ATTEMPT": "2",
+        "CI_PRIOR_E2E_RESULTS": "[]",
+    }.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    calls = []
+
+    def api(method, path, payload=None):
+        calls.append((method, path, payload))
+        if path == "/repos/example/repo/pulls/42":
+            return {"state": "closed", "merged": True, "merge_commit_sha": merge_sha, "head": {"sha": sha}}
+        return {}
+
+    monkeypatch.setattr(e2e_control, "api", api)
+    e2e_control.finish()
+    assert not [item for item in calls
+                if item[1] == "/repos/example/repo/actions/workflows/installer-publication.yml/dispatches"]
+    dispatch = next(item for item in calls
+                    if item[1] == "/repos/example/repo/actions/workflows/pattern-e2e.yml/dispatches")
+    assert dispatch[2]["inputs"] == {
+        "pr_number": "42", "candidate_sha": sha,
+        "package_run": "123", "package_attempt": "1",
+        "package_artifact": "saw-installer-candidate",
+        "release_candidate": "true", "install_mode": "container",
+        "prior_e2e_results": json.dumps([
+            {"mode": "vm", "e2e_run": "789", "e2e_attempt": "2",
+             "e2e_artifact": "pattern-e2e-results"},
+        ]),
+    }
+
+
+def test_release_prepare_accepts_a_merged_pr_after_branch_moves(monkeypatch, tmp_path):
+    sha = "a" * 40
+    responses = {
+        "/repos/example/repo/pulls/42": {
+            "state": "closed", "merged": True, "head": {"ref": "release/weekly", "sha": sha, "repo": {"full_name": "example/repo"}},
+            "base": {"ref": "main", "repo": {"full_name": "example/repo"}}, "merge_commit_sha": "b" * 40,
+        },
+        "/repos/example/repo/actions/workflows/installer-package.yml": {"id": 9},
+        "/repos/example/repo/actions/runs/123/attempts/1": {
+            "id": 123, "workflow_id": 9, "run_attempt": 1, "event": "pull_request",
+            "head_branch": "release/weekly", "head_repository": {"full_name": "example/repo"},
+            "head_sha": sha, "status": "completed", "conclusion": "success",
+        },
+        "/repos/example/repo/actions/runs/123/artifacts?per_page=100&page=1": {
+            "artifacts": [{"id": 456, "name": "saw-installer-candidate-1", "expired": False}]
+        },
+    }
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "GH_TOKEN": "token",
+        "CI_PR_NUMBER": "42", "CI_SOURCE_BRANCH": "", "CI_DEFAULT_BRANCH": "main",
+        "CI_CANDIDATE_SHA": sha, "CI_PACKAGE_RUN": "123", "CI_PACKAGE_ATTEMPT": "1",
+        "CI_PACKAGE_ARTIFACT": "saw-installer-candidate-1",
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/789",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "CI_RELEASE_CANDIDATE": "true", "GITHUB_RUN_ID": "789",
+        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(tmp_path / "output.txt"),
+    }.items():
+        monkeypatch.setenv(key, value)
+    created = []
+    monkeypatch.setattr(e2e_control, "api", lambda method, path, payload=None:
+                        created.append((method, path, payload)) or responses.get(path, {}))
+    monkeypatch.setattr(e2e_control, "status", lambda *args: None)
+    e2e_control.prepare()
+    assert "package_id=456" in (tmp_path / "output.txt").read_text()
+    assert created[-1][1] == "/repos/example/repo/git/refs"
+    assert created[-1][2] == {"ref": "refs/heads/ci/pattern-e2e/789-1", "sha": sha}
+
+
 def test_workflow_finish_retains_source_ref_until_cleanup_is_verified(
     monkeypatch, tmp_path,
 ):
@@ -1391,6 +1564,80 @@ def test_workflow_finish_retains_source_ref_until_cleanup_is_verified(
     assert not any(method == "DELETE" for method, _, _ in calls)
     assert any(method == "POST" and path.endswith("/statuses/" + sha)
                and payload["state"] == "failure" for method, path, payload in calls)
+
+
+def test_workflow_finish_retains_source_ref_when_e2e_failed(monkeypatch, tmp_path):
+    sha = "a" * 40
+    branch = "ci/pattern-e2e/123-1"
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": branch, "CI_E2E_OUTCOME": "failure",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/123",
+    }.items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(e2e_control, "api", lambda method, path, payload=None:
+                        calls.append((method, path, payload)) or {})
+    monkeypatch.setattr(e2e_control, "status", lambda *args: None)
+
+    e2e_control.finish()
+
+    assert not any(method == "DELETE" for method, _, _ in calls)
+
+
+def test_workflow_finish_deletes_source_ref_on_success(monkeypatch, tmp_path):
+    sha = "a" * 40
+    branch = "ci/pattern-e2e/123-1"
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": branch, "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/123",
+        "CI_RELEASE_CANDIDATE": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(e2e_control, "api", lambda method, path, payload=None:
+                        calls.append((method, path, payload)) or {})
+    monkeypatch.setattr(e2e_control, "status", lambda *args: None)
+    dispatched = []
+    monkeypatch.setattr(e2e_control, "dispatch_publication", lambda: dispatched.append(True))
+
+    e2e_control.finish()
+
+    assert any(method == "DELETE" for method, _, _ in calls)
+    assert dispatched == [True]
+
+
+def test_workflow_finish_ignores_an_already_deleted_source_ref(monkeypatch, tmp_path):
+    sha = "a" * 40
+    branch = "ci/pattern-e2e/123-1"
+    (tmp_path / "results.json").write_text(json.dumps({"cleanup_verified": True}))
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo", "CI_HEAD_SHA": sha,
+        "CI_TARGET_BRANCH": branch, "CI_E2E_OUTCOME": "success",
+        "CI_E2E_RESULTS_PATH": str(tmp_path / "results.json"),
+        "CI_RUN_URL": "https://github.com/example/repo/actions/runs/123",
+        "CI_RELEASE_CANDIDATE": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    def api(method, path, payload=None):
+        if method == "DELETE":
+            raise e2e_control.ApiError("not found", 404)
+        return {}
+
+    monkeypatch.setattr(e2e_control, "api", api)
+    monkeypatch.setattr(e2e_control, "status", lambda *args: None)
+    dispatched = []
+    monkeypatch.setattr(e2e_control, "dispatch_publication", lambda: dispatched.append(True))
+
+    e2e_control.finish()
+
+    assert dispatched == [True]
 
 
 @pytest.fixture

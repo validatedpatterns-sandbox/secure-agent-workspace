@@ -24,7 +24,8 @@ sshPublicKey: ""
 # namespace for it (no Job): KubeVirt and CDI import or clone it.
 #
 # 1. Registry (default): import the golden image into the VM's own disk.
-#    Without registryURL, the internal registry's
+#    Without registryURL, the weekly release pin (releaseGatewayImage) or the
+#    internal registry's
 #    <dataSourceNamespace>/openshell-gateway:latest (make images-mirror, or the
 #    openshell-gateway-image build); the namespace may pull it from there.
 #      source:
@@ -59,6 +60,11 @@ source:
   pullMethod: "node"
   registryURL: ""
   httpURL: ""
+  # Weekly release fallback for the root disk image: the gateway digest the
+  # release tooling pins. Used only when registryURL, goldenImageURL and
+  # dataSource are all unset and the VM does not use the GPU Podman disk; an
+  # explicit disk source always wins over it.
+  releaseGatewayImage: ""
 
 vm:
   cores: 4

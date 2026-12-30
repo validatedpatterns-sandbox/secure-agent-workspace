@@ -56,6 +56,9 @@ spec:
         validatedpatterns.io/pattern: {{ .Values.global.pattern | default "secure-agent-workspace" | quote }}
         openshell.pattern/owner: '{{ "{{" }} .name {{ "}}" }}'
         saw.redhat.com/portal: "true"
+        {{- with .Values.global.installerRunID }}
+        saw.redhat.com/owner-run-id: {{ . | quote }}
+        {{- end }}
       finalizers:
         # Deleting this Application deletes the user's Applications (and,
         # with pruneOnRemove, the VM and namespace).

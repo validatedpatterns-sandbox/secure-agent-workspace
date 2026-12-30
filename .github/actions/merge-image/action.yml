@@ -17,6 +17,11 @@ inputs:
     required: false
     default: ""
 
+outputs:
+  digest:
+    description: Digest of the successful multi-architecture publication
+    value: ${{ steps.meta.outputs.digest }}
+
 runs:
   using: composite
   steps:
@@ -54,8 +59,13 @@ runs:
         [ "${#sources[@]}" -ge 2 ] || { echo "expected a digest per platform, got: ${sources[*]}" >&2; exit 1; }
         docker buildx imagetools create "${tags[@]}" "${sources[@]}"
         docker buildx imagetools inspect "$repo:sha-$SHA"
+        digest=$(docker buildx imagetools inspect "$repo:sha-$SHA" --format '{{.Manifest.Digest}}')
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+        # Machine-readable record used by scripts/ci/release_images.py. A retry
+        # can move :sha-$SHA before verification; the selected run's log stays fixed.
+        echo "saw-release-digest:$IMAGE=$digest"
         echo "### $IMAGE" >> "$GITHUB_STEP_SUMMARY"
-        docker buildx imagetools inspect "$repo:sha-$SHA" --format '`{{.Manifest.Digest}}`' >> "$GITHUB_STEP_SUMMARY"
+        echo "- Digest: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
       env:
         OWNER: ${{ github.repository_owner }}
         IMAGE: ${{ inputs.image_name }}

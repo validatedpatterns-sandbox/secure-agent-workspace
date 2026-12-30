@@ -1046,3 +1046,50 @@ The sanitized records are `resume/vm-owner-*.evidence.json`,
 `resume/vm-local-key-cleanup.evidence.json` in the resumed archive.
 The Container workspace and shared test fixtures still need retirement.
 The suite cleanup state remains `PENDING`.
+
+
+### Final cleanup on 2026-12-30
+
+Developer Hub verified the fresh owner profile `a7289-c`. Owner task
+`592476e4-7b21-4e61-acf5-892ec1438ba1` ran pipeline `saw-delete-m4l4k`.
+Its unregister, Argo CD removal, and finish stages passed. The pipeline
+finished at `2026-12-30T09:26:59Z`. The normal UI showed `Workspace
+deleted`. The finish receipt confirmed deletion of the registration's
+Vault path and registry entry. Every stage had
+`DELETE_VAULT_SECRETS=true`.
+
+The runtime, controller, and UI namespaces and their five runtime PVs
+were removed through that workflow. The operator then removed the one
+retained synthetic audit namespace and the dedicated fixture namespace.
+The deletes checked namespace UIDs. The audit purge also checked the
+registration, owner, PVC UID, PV UID, and `Delete` reclaim policy. No
+workload was active in that audit namespace.
+
+The final cluster check at `2026-12-30T09:30:03Z` verified absence of all
+six test namespaces, all seven test PVs, test Applications, and recorded
+cluster boundary objects. Both workspaces' callback entries and the
+Container relay clients were absent. All three disposable Keycloak
+identities and their password Secret were removed. The only site entry
+removed was `a7289-c`. Every other site entry matched the original
+approval hash. The generator reload completed. The approved shared
+monitoring retention stayed at `15d` and `20GB`.
+
+The final resumed archive keeps 10 `PASS`, 0 `FAIL`, and 8 `INCONCLUSIVE`
+Container cases, plus 11 `PASS`, 1 `FAIL`, and 6 `INCONCLUSIVE` VM cases.
+Cleanup does not change a case result. The VM native telemetry failure
+links to the complete post-renewal window and positive collector control.
+The remaining inconclusive cases retain their expected result, observed
+result, and evidence reference. They cover method limits, unavailable
+interfaces, and the explicitly bounded checks described above.
+
+The run evidence is in
+`test-results/appeng-7289/methods-91527c2d9897-resumed-2026-12-30.zip`.
+Its `resume/final-cleanup.evidence.json` links the cluster, identity,
+site, storage, and private-file cleanup records. The export uses an
+explicit public-file list and a SHA-256 manifest. The final archive scan checks
+private-key patterns. The known-credential scan passed on the 143-file
+source export before credential removal. Final additions contain cleanup
+metadata and derived reports. The final check records changed files
+against that scanned source; it does not claim a new direct credential
+scan after the credentials were removed. The original
+methods archive and earlier completed matrix remain unchanged.

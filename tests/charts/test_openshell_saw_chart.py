@@ -932,7 +932,9 @@ def root_source(docs):
 def test_the_root_disk_is_imported_from_the_golden_image_by_default():
     """No Job bootstraps a DataSource: the VM's disk template imports the
     golden image from the internal registry, which the namespace may pull."""
-    docs = all_docs()
+    # A generated release candidate pins source.releaseGatewayImage; clear it
+    # so this test exercises the internal-registry default it asserts.
+    docs = all_docs("--set-string", "source.releaseGatewayImage=")
     assert root_source(docs)["source"] == {"registry": {
         "url": "docker://image-registry.openshift-image-registry.svc:5000/openshell-agents/openshell-gateway:latest",
         "pullMethod": "node"}}

@@ -94,7 +94,7 @@ def test_mounted_aro_launch_is_blocked_before_gateway_access(mounted, input_sour
     monkeypatch.setattr(controller.connection, "open", lambda: pytest.fail("connected to the gateway"))
     retained = controller.state.load()
 
-    assert controller.run_once() == {"phase": "Pending", "reason": "ConfidentialEnrollmentDisabled"}
+    assert controller.run_once() == {"phase": "Pending", "reason": "ConfidentialApprovalRejected"}
     assert controller.state.load() == retained
 
 
@@ -102,7 +102,8 @@ def test_mounted_aro_launch_is_blocked_before_gateway_access(mounted, input_sour
     ("git", None), ("git", "unexpected-registry"), ("git", "empty-registry"),
     ("portal", "missing-registry"), ("portal", "empty-registry"), (None, None), ("other", None),
     *(("portal", change) for change in (None, "namespace", "subject", "registry", "runtime", "initdata", "endpoint",
-                                        "policy-only", "wrong-kbs", "untrusted-transport", "inline-credentials", "invalid-ca")),
+                                        "policy-only", "wrong-kbs", "untrusted-transport", "inline-credentials", "invalid-ca",
+                                        "deleting", "foreign-binding", "missing-endpoint")),
 ])
 def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, intake, changed):
     controller, api, _ = mounted
@@ -151,6 +152,7 @@ def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, in
         approval["registry"] = {"namespace": "saw-portal", "uid": registry_uid}
         namespace["annotations"] = {"saw.redhat.com/workspace-registry-uid": registry_uid}
     config = {"mode": "kata", "ownerID": UID, "ownerSubject": SUBJECT, "bindings": {slot: {}},
+              "credentialBindings": [{"secret": "inference", "key": "api_key", "type": "custom-inference"}],
               "customInferenceURL": "https://models.example.test/v1", "confidential": {
                   "hardware": "azure-peerpods", "installationID": installation, "ownerIssuer": ISSUER,
                   "runtimeClass": {"name": "kata-remote", "uid": "runtime-uid", "sha256": placement_digest(runtime)},
@@ -166,6 +168,12 @@ def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, in
         identity["subject"] = registry_uid
     elif changed == "registry":
         api.objects[registry_path]["metadata"]["uid"] = UID
+    elif changed == "deleting":
+        api.objects[registry_path]["metadata"]["deletionTimestamp"] = "2026-12-30T00:00:00Z"
+    elif changed == "foreign-binding":
+        config["confidential"]["bindings"][0]["uri"] = "kbs:///default/other-owner/value"
+    elif changed == "missing-endpoint":
+        del config["customInferenceURL"]
     elif changed == "runtime":
         runtime["scheduling"] = {}
     elif changed == "initdata":
@@ -175,7 +183,7 @@ def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, in
     observed = {api.base: api.objects[api.base]}
     if changed or intake not in ("git", "portal"):
         identity_conflict = intake not in ("git", "portal") or changed in (
-            "namespace", "subject", "registry", "unexpected-registry", "missing-registry", "empty-registry")
+            "namespace", "subject", "registry", "deleting", "unexpected-registry", "missing-registry", "empty-registry")
         reason = "IdentityConflict" if identity_conflict else "ConfidentialApprovalRejected"
         with pytest.raises(InputError, match=reason):
             controller._verify_confidential(config, identity, observed)
@@ -185,6 +193,20 @@ def test_mounted_aro_enrollment_is_bound_to_live_identity_and_launch(mounted, in
         if intake == "portal":
             expected_paths.add(registry_path)
         assert set(observed) == expected_paths
+        controller.config["compiler"] = config
+        check = lambda state: controller._running_approval("custom-inference", identity, observed, state)
+        initial = check({})
+        retained = {"plan": {"confidential": copy.deepcopy(config["confidential"])}, "approvalDigest": initial}
+        assert initial and check(retained) == initial
+        for stale in ({"plan": retained["plan"]}, dict(retained, plan={}), dict(retained, approvalDigest="old")):
+            with pytest.raises(InputError, match="ConfidentialApprovalRejected"):
+                check(stale)
+        launch["image"] = "quay.io/example/supervisor@sha256:" + "c" * 64
+        with pytest.raises(InputError, match="ConfidentialApprovalRejected"):
+            check(retained)
+        del controller.config["confidentialEnrollment"]
+        with pytest.raises(InputError, match="ConfidentialApprovalRejected"):
+            check(retained)
 
 
 def test_real_compiler_and_core_apply_without_enrollment(mounted):
@@ -395,6 +417,7 @@ def test_stop_uses_retained_plan_during_bom_or_boundary_outage(mounted, resoluti
     desired["metadata"]["resourceVersion"] = "next"
     del api.objects[api.base + "/configmaps/saw-bom-profiles"]
     del api.objects[api.base + "/persistentvolumeclaims/workspace-toolbox"]
+    api.objects[api.base]["metadata"]["labels"]["saw.redhat.com/workspace-confidential"] = "true"
     controller.verify_boundary = lambda _: pytest.fail("stop must not depend on Running checks")
 
     assert controller.run_once()["phase"] == "Pending"

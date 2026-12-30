@@ -110,14 +110,17 @@ def verify_launches(conf, launches, targets, owner, *, endpoint=None):
         import tomllib
     except ImportError:
         raise ConfidentialError("measured launch validation requires Python 3.11 or later") from None
-    if not isinstance(launches, dict) or set(launches) != set(targets):
+    if not isinstance(launches, dict) or not launches or set(launches) != set(targets):
         raise ConfidentialError("every supervisor slot needs an explicit launch approval")
     envs = {"nvidia": "NVIDIA_API_KEY", "openai": "OPENAI_API_KEY",
             "custom-inference": "CUSTOM_INFERENCE_API_KEY"}
+    if not isinstance(conf.get("bindings"), list) or len(conf["bindings"]) != 1:
+        raise ConfidentialError("a single confidential binding is required")
     binding, = conf["bindings"]
     for launch in launches.values():
         if (not isinstance(launch, dict) or set(launch) != {"image", "init_data", "bootstrap_json"}
-                or not re.fullmatch(r".+@sha256:[a-f0-9]{64}", launch["image"])
+                or not all(isinstance(value, str) for value in launch.values())
+                or not re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", launch["image"])
                 or len(launch["init_data"]) > 256 * 1024 or len(launch["bootstrap_json"]) > 64 * 1024):
             raise ConfidentialError("invalid supervisor launch approval")
         try:
@@ -147,7 +150,7 @@ def verify_launches(conf, launches, targets, owner, *, endpoint=None):
                         or not slot["endpoints"] or any((item["host"], item["port"]) != (url.hostname, 443)
                                                         for item in slot["endpoints"])):
                     raise ValueError()
-        except (ValueError, KeyError, TypeError, OSError, EOFError, zlib.error):
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, EOFError, zlib.error):
             raise ConfidentialError("supervisor launch bytes do not match the registration approval") from None
 
 

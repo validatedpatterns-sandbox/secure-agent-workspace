@@ -49,7 +49,9 @@ The chart has three explicit mode flags:
 Container and Kata modes install the optional `agent-sandbox` dependency; Kata
 mode also installs `saw-kata`. All modes install the common top-level charts
 listed above. The mode flags are intentionally per-mode and do not add any
-other feature switches.
+other feature switches. Explicit per-user modes can add the optional
+infrastructure even when `MODE` itself does not select it; see the install
+steps below.
 
 ## Operator-supplied prerequisites
 
@@ -127,6 +129,12 @@ The script:
    `MODE=container` and `MODE=kata`, the `saw-users` chart requires every user
    to set `values.deployment.mode` explicitly; the install fails validation
    otherwise. A user's own `values.deployment.mode` wins over `MODE`.
+8. Renders `saw-users` with the same values before installing anything and
+   installs the infrastructure required by the union of `MODE` and every
+   effective user mode. An explicit Container user therefore adds
+   `agent-sandbox`, and an explicit Kata user adds `agent-sandbox` and
+   `saw-kata`, even when `MODE=vm`. `MODE=kata` still installs the Kata
+   infrastructure when every user explicitly selects VM.
 
 The installer does not create generated per-user Applications; those are
 created by the `saw-users` and `openshell-rhdh` charts through Argo CD.
@@ -156,11 +164,12 @@ Qualification runs three times against the same package artifact: VM, then
 Container, then Kata. Each passing run dispatches the next mode and carries
 the completed modes' run, attempt, and artifact IDs. Only the Kata pass
 dispatches publication, with all three result sets. The shared
-`saw-pattern-e2e-cluster` concurrency group serializes the runs. A failed mode
-keeps its temporary source ref so re-running the failed jobs can resume the
-chain. A report-only retry after a dispatch failure is also safe: the ref
-deletion is idempotent and the execute job's artifact name is carried in its
-outputs.
+`saw-pattern-e2e-cluster` concurrency group serializes the runs. A failed
+execute job keeps its temporary source ref so re-running the failed jobs can
+resume the chain. If the execute job passed but dispatching the next mode
+failed, re-run the whole workflow: a report-only retry reuses the earlier
+attempt's artifact and fails the run/attempt check. Ref deletion is
+idempotent.
 
 On merge, the `qualify` job in `SAW installer publication` starts qualification
 of the PR package when its artifact is available, its tree matches the

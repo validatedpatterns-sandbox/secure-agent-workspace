@@ -268,6 +268,7 @@ rpc_crio_userdata := sprintf("/run/containers/storage/overlay-containers/%s/user
 rpc_crio_name := "k8s_os-supervisor-12345678-9abc-4def-8abc-123456789abc_fixture_23456789-abcd-4ef0-9abc-234567890abc_0"
 
 rpc_crio_annotations := object.union(rpc_crio_fixed_annotations, {
+    "io.kubernetes.cri-o.Created": "2026-12-23T04:05:06.123456789Z",
     "io.katacontainers.pkg.oci.bundle_path": rpc_crio_userdata,
     "io.kubernetes.cri-o.CgroupParent": rpc_crio_parent,
     "io.kubernetes.cri-o.ContainerID": sandbox_id,
@@ -306,7 +307,7 @@ rpc_crio_pause := object.union(rpc_pause, {"OCI": object.union(rpc_pause.OCI, {
 
 test_aro_rpc_constructs_exact_pause_identity_for_bound_replacement_hostname if {
     decision := CreateContainerRequest with input as rpc_crio_pause with data.pstate as rpc_crio_state with data.agent_policy.aro_rpc_profile as rpc_crio_profile
-    decision == {"allowed": true, "ops": [aro_rpc_op("aro_pause_bound", true)]}
+    decision == {"allowed": true, "ops": [aro_rpc_op("aro_pause_bound", {"pod_uid": rpc_crio_pod_uid})]}
     old_state := object.union(rpc_crio_state, {"aro_openshell_launch_id": "01234567-89ab-4cde-8fab-0123456789ab"})
     old_decision := CreateContainerRequest with input as rpc_crio_pause with data.pstate as old_state with data.agent_policy.aro_rpc_profile as rpc_crio_profile
     old_decision == false
@@ -314,6 +315,8 @@ test_aro_rpc_constructs_exact_pause_identity_for_bound_replacement_hostname if {
 
 test_aro_rpc_denies_changed_pause_aliases_and_opaque_annotations if {
     every mutation in [
+        {"io.kubernetes.cri-o.Created": "not-a-timestamp"},
+        {"io.kubernetes.cri-o.Created": "2026-12-23T04:05:06Z extra"},
         {"io.kubernetes.cri-o.ContainerID": supervisor_id},
         {"io.kubernetes.cri-o.HostnamePath": "/etc/hostname"},
         {"io.kubernetes.pod.uid": "655afd4e-8e41-4fab-8dee-f43e9cf3fc6b"},
@@ -330,6 +333,29 @@ test_aro_rpc_denies_changed_pause_aliases_and_opaque_annotations if {
         request := object.union(rpc_crio_pause, {"OCI": oci})
         decision := CreateContainerRequest with input as request with data.pstate as rpc_crio_state with data.agent_policy.aro_rpc_profile as rpc_crio_profile
         decision == false
+    }
+}
+
+test_aro_rpc_supervisor_requires_the_bound_pause_pod_uid if {
+    approved := object.union(rpc_test_profile, {"pause_crio": rpc_crio_profile.pause_crio})
+    state := object.union(rpc_copy_state, {"aro_pause_bound": {"pod_uid": rpc_crio_pod_uid}})
+    identity := {
+        "io.kubernetes.cri-o.ContainerID": supervisor_id,
+        "io.kubernetes.cri-o.Created": "2026-12-23T04:05:07Z",
+        "io.kubernetes.pod.uid": rpc_crio_pod_uid,
+    }
+    request := object.union(rpc_supervisor, {"OCI": {"Annotations": identity}})
+    allowed := CreateContainerRequest with input as request with data.pstate as state with data.agent_policy.aro_rpc_profile as approved
+    allowed.allowed
+    every mutation in [
+        {"io.kubernetes.pod.uid": rpc_crio_launch_id},
+        {"io.kubernetes.cri-o.ContainerID": sandbox_id},
+        {"io.kubernetes.cri-o.Created": "2026-12-23T27:05:07Z"},
+        {"unknown": "not-reviewed"},
+    ] {
+        changed := object.union(request, {"OCI": {"Annotations": mutation}})
+        denied := CreateContainerRequest with input as changed with data.pstate as state with data.agent_policy.aro_rpc_profile as approved
+        denied == false
     }
 }
 

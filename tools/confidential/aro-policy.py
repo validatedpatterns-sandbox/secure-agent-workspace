@@ -28,7 +28,7 @@ CRIO_ANNOTATIONS = "io.kubernetes.cri-o.Annotations"
 PAUSE_CGROUP_PREFIXES = ("kubepods", "kubepods-besteffort", "kubepods-burstable")
 PAUSE_GENERATED_ANNOTATIONS = {
     f"io.kubernetes.cri-o.{field}" for field in (
-        "CgroupParent", "ContainerID", "ContainerName", "HostName", "HostnamePath", "KubeName",
+        "CgroupParent", "ContainerID", "ContainerName", "Created", "HostName", "HostnamePath", "KubeName",
         "LogPath", "Metadata", "Name", "ResolvPath", "SandboxID", "SandboxName", "ShmPath",
     )
 } | {"io.katacontainers.pkg.oci.bundle_path", "io.kubernetes.pod.name", "io.kubernetes.pod.uid"}
@@ -196,6 +196,11 @@ def validate_profile(profile):
         validate_pause_crio(profile["pause_crio"], sandbox["hostname"], profile["pause_request"]["OCI"])
     validate_pause_files(profile["pause_files"], profile["pause_request"]["OCI"]["Mounts"])
     validate_container_template(profile["supervisor_request"], supervisor=True)
+    if "pause_crio" in profile:
+        annotations = profile["supervisor_request"]["OCI"]["Annotations"]
+        generated = {"io.kubernetes.cri-o.ContainerID", "io.kubernetes.cri-o.Created", "io.kubernetes.pod.uid"}
+        if generated & annotations.keys():
+            raise ValueError("expected supervisor identity to come from the bound CRI-O launch")
     guest_details = profile["guest_details_request"]
     if (not isinstance(guest_details, dict) or guest_details.keys() != {"mem_block_size", "mem_hotplug_probe"}
             or not all(type(flag) is bool for flag in guest_details.values())):

@@ -132,7 +132,7 @@ def test_assembler_only_accepts_reviewed_bound_pause_files(mutation):
             ARO.compile_policy(profile)
 
 
-@pytest.mark.parametrize("mutation", [None, "hostname", "qos", "namespace", "generated-key", "cgroups"])
+@pytest.mark.parametrize("mutation", [None, "hostname", "qos", "namespace", "generated-key", "cgroups", "timestamp", "stale-uid"])
 def test_assembler_requires_exact_crio_pause_template_outside_bound_identity(mutation):
     profile = fixture_profile()
     profile["pause_crio"] = {"cgroup_prefix": "kubepods-besteffort"}
@@ -147,6 +147,10 @@ def test_assembler_requires_exact_crio_pause_template_outside_bound_identity(mut
         oci["Annotations"]["io.kubernetes.cri-o.Namespace"] = "foreign"
     elif mutation == "generated-key":
         oci["Annotations"]["io.kubernetes.cri-o.SandboxID"] = "stale"
+    elif mutation == "timestamp":
+        oci["Annotations"]["io.kubernetes.cri-o.Created"] = "stale"
+    elif mutation == "stale-uid":
+        profile["supervisor_request"]["OCI"]["Annotations"]["io.kubernetes.pod.uid"] = "stale"
     elif mutation == "cgroups":
         oci["Linux"]["CgroupsPath"] = "stale"
     if mutation is None:

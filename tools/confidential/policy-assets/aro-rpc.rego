@@ -50,7 +50,7 @@ aro_rpc_sandbox_identity_ops(request, profile) := [aro_rpc_op("aro_openshell_lau
     regex.match(aro_launch_uuid_pattern, launch_id)
 }
 
-CreateContainerRequest := aro_rpc_allow([aro_rpc_op("aro_pause_bound", true)]) if {
+CreateContainerRequest := aro_rpc_allow([aro_rpc_op("aro_pause_bound", binding)]) if {
     not aro_rpc_state.aro_destroyed
     not aro_rpc_state.aro_pause_bound
     input.container_id == aro_rpc_state.aro_sandbox_id
@@ -58,6 +58,20 @@ CreateContainerRequest := aro_rpc_allow([aro_rpc_op("aro_pause_bound", true)]) i
     aro_rpc_container_envelope(input)
     aro_container_storage_matches(input, aro_rpc_profile_value.storage)
     aro_rpc_container_request(input, "sandbox", aro_rpc_profile_value) == aro_rpc_expected_pause(input, aro_rpc_profile_value)
+    binding := aro_rpc_pause_binding(input, aro_rpc_profile_value)
+}
+
+aro_rpc_pause_binding(_, profile) := true if {
+    not profile.pause_crio
+}
+
+aro_rpc_pause_binding(request, profile) := {"pod_uid": request.OCI.Annotations["io.kubernetes.pod.uid"]} if {
+    profile.pause_crio
+}
+
+aro_rpc_created(annotations) := created if {
+    created := annotations["io.kubernetes.cri-o.Created"]
+    regex.match(`^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z$`, created)
 }
 
 aro_rpc_expected_pause(_, profile) := profile.pause_request if {
@@ -82,6 +96,7 @@ aro_rpc_expected_pause(request, profile) := object.union(template, {"OCI": oci})
         "io.katacontainers.pkg.oci.bundle_path": userdata,
         "io.kubernetes.cri-o.CgroupParent": parent,
         "io.kubernetes.cri-o.ContainerID": sandbox_id,
+        "io.kubernetes.cri-o.Created": aro_rpc_created(request.OCI.Annotations),
         "io.kubernetes.cri-o.ContainerName": sprintf("k8s_POD_%s_%s_%s_0", [hostname, namespace, pod_uid]),
         "io.kubernetes.cri-o.HostName": hostname,
         "io.kubernetes.cri-o.HostnamePath": sprintf("%s/hostname", [userdata]),
@@ -150,7 +165,21 @@ CreateContainerRequest := aro_rpc_allow(ops) if {
     input.OCI.Annotations[aro_crio_role] == "container"
     aro_rpc_container_envelope(input)
     ops := aro_supervisor_launch_ops(input, aro_rpc_profile_value, aro_rpc_state)
-    aro_rpc_container_request(input, "container", aro_rpc_profile_value) == aro_rpc_profile_value.supervisor_request
+    aro_rpc_container_request(input, "container", aro_rpc_profile_value) == aro_rpc_expected_supervisor(input, aro_rpc_profile_value)
+}
+
+aro_rpc_expected_supervisor(_, profile) := profile.supervisor_request if {
+    not profile.pause_crio
+}
+
+aro_rpc_expected_supervisor(request, profile) := object.union(profile.supervisor_request, {"OCI": {"Annotations": generated}}) if {
+    profile.pause_crio
+    generated := {
+        "io.kubernetes.cri-o.ContainerID": request.container_id,
+        "io.kubernetes.cri-o.Created": aro_rpc_created(request.OCI.Annotations),
+        "io.kubernetes.pod.uid": aro_rpc_state.aro_pause_bound.pod_uid,
+    }
+    object.keys(profile.supervisor_request.OCI.Annotations) & object.keys(generated) == set()
 }
 
 StartContainerRequest := aro_rpc_allow([aro_rpc_op(key, true)]) if {

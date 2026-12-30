@@ -1,6 +1,91 @@
 # ARO confidential supervisor qualification record
 
-**Not ARO qualified.** Ordinary Kata and an Azure confidential Peer Pod ran
+**Not ARO qualified.** Keep the Jira open. The current branch supports
+site-owned approval checks, not automatic activation. No owner is approved
+on the lab. The measured supervisor has not booted or obtained a credential.
+
+## Existing lab — December 30, 2026
+
+Code revision `af42551724fe606c8eab65e41e0817e61c0bd53c` on
+`codex/aro-trustee-supervisor-qualification`, from `main` at
+`d9c73315e2e8a9d1a57b686888f8595da8492418` including foundation PR #252.
+The guest diagnostic used the launch code at `59bd578f`; subsequent enrollment
+and Trustee changes did not change those predicates. Eight existing GitOps
+Applications synced to the code revision and became Healthy. OSC and Trustee
+remained separately managed. The canary-only admission guard stayed in force.
+
+### Inputs and measurements
+
+- ARO `4.22.25`, OSC `1.14.1`, Trustee `1.3.0`, ESO `1.3.1`, Developer Hub
+  `1.10.10`. One Kata worker, one Peer Pod at a time. CRI-O
+  `1.35.12-1.rhaos4.22.gitbc34968.el9`, RHCOS `9.8.20261123-0`, kernel
+  `5.14.0-687.69.1.el9_8.x86_64`. Azure confidential guest image version
+  `593228621.0.1`, `Standard_DC2as_v5`, no public IP.
+- Live CAA `sha256:02021d723a71640c22eb36541e91f6523cb5d7dd66d6b751e40020b6604ab32a`;
+  KBS `sha256:0476a82b958b03ed2a67ec95dcd15b3f833fc3f8f6f9d6688d3faa040ec7f533`.
+  Default-deny resource policy SHA-256
+  `e9161b0e6fa9e27b2aeb7472a1ca4a48892fe06a63ec4d012a6c787f2dda926f`.
+- Placement SHA-256: `kata-remote`
+  `8e9def2db3b24635eca0de86999883a955f84585ee32bccde8a775e03e7aa1db`;
+  `saw-kata` `695f657317103090431790bff2399cbc9d07298cf136a8de36e68163bd4f96d5`.
+- Diagnostic Pod image pin `sha256:22a783173bfcfa630bcf3a02fd3a7433db0199873e732f50a7f0ea2c959f5f6d`.
+  Deny-only diagnostic policy SHA-256
+  `4b61cb238520b320212671867d32cfa71b6baba303b7199932ba3776f5b95c41`;
+  uncompressed diagnostic initdata SHA-256
+  `34a53064c6f38a696859cdaf9c34497b67b1c5681b15dcaeb936cf31449494a3`.
+  **Not reference inputs.** No qualified supervisor image, final initdata,
+  independently approved firmware references or appraised PCR03/08/09/11/12
+  values are available for this revision. Earlier image builds are not substitutes.
+
+### Results and retry conditions
+
+1. **Transport confirmed; measured launch blocked.** With no global `INITDATA`,
+   the signed guest enforced a per-Pod policy under `restricted-v2`. The
+   diagnostic denied every `CreateContainerRequest` and reported two booleans:
+   the generated pause identity matched, and a second initdata string was present
+   in `io.kubernetes.cri-o.Annotations`. This proves neither the entire OCI
+   envelope nor supervisor startup. The nested field cannot be pinned literally
+   in the policy it contains. No supported trusted comparison was identified in
+   the installed guest. The earlier global-only control removed the duplicate but
+   cannot separate owners. No unsigned shim, wildcard, global approval or relaxed
+   guest policy was used. Retry after a supported transport or trusted binding
+   change, then verify remaining CNI, storage and supervisor requests across
+   replacement. Support for the exact combined runtime placement remains unverified.
+2. **Boundaries.** The ordinary `saw-kata` diagnostic could not establish a
+   connection to either the private frontend or ClusterIP under canary isolation.
+   This is not a KBS denial or the final workspace-agent check. KBS remained
+   private, without a Route. Both candidate admission policies passed strict
+   server dry runs; neither grants a qualification exception. The owned Pod,
+   account and empty pull configuration were removed. CAA reported deletion,
+   with no PeerPods remaining. An independent cloud inventory was not verified.
+3. **Fixture only.** A deny-all namespace hosted the disposable HTTPS fixture
+   at image pin `sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c`.
+   A loopback client verified the service CA and hostname. The current and
+   alternate synthetic bearers returned 200/401, then 401/200 after changing
+   the expected digest. No bearer was echoed or logged. The namespace was
+   removed. This did not exercise the workspace, Vault, ESO or Trustee.
+4. **Not run, dependent on step 1.** Final gateway TLS, private guest KBS
+   access, SEV-SNP/vTPM appraisal, owner registrations and authorized releases,
+   both cross-owner denials, separate wrong-reference and wrong-initdata KBS
+   decisions, workspace inference, bridge rotation, stop/start with PVC and data
+   continuity, revocation and end-to-end credential containment. No provider
+   value was staged. Reuse the two registrations once created; repeat only
+   checks affected by changes to identities, runtime, images, policy or approvals.
+5. **Local checks.** 300 chart and Portal tests passed. 711 runtime, Trustee,
+   admission and confidential tests passed; the separately gated pinned SDK
+   suite passed all 357 tests including runtime coverage. These counts overlap.
+   OPA `1.4.2` and guest-matched Regorus `898643129e3652efd43e596f978d99f85e770235`
+   each passed 30 ARO cases. OPA passed Azure 38, SNP 42, TDX 31 and native
+   guest 60 cases. Pinned downstream Rust tests passed (resolver 14, Kubernetes
+   driver 347, supervisor confidential subset 15). Static lint, deployment
+   validation and both clustergroup source modes passed. These are not live
+   release decisions. See the draft PR for final CI status.
+
+**Qualification limitation:** All feasible live validation was performed on the existing ARO lab. A freshly provisioned supported ARO cluster was unavailable. Application-level isolation and redeployment do not substitute for fresh-cluster qualification. The Jira remains open pending that requirement.
+
+## Historical foundation evidence (PR #252)
+
+Ordinary Kata and an Azure confidential Peer Pod ran
 concurrently in the lab. The Azure guest NIC cannot route to the KBS ClusterIP,
 but the approved subnet-restricted internal frontend carried guest attestation
 and an observed KBS policy denial. This was a credential-free canary, not the
@@ -8,7 +93,7 @@ measured supervisor or an authorized release. ARO workspace enrollment is
 disabled in the foundation release. Keep the Jira ticket open until the
 supported measured launch and Trustee credential lifecycle pass qualification.
 
-## Tested inputs
+### Tested inputs
 
 - Branch: `codex/aro-confidential-supervisor`, started from refreshed fork
   `main` at `65c87eb70af6243873b0ece8579eafc87f46f0f5` and rebased onto

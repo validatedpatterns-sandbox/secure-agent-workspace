@@ -1,21 +1,24 @@
 # ARO confidential supervisor: install, qualify, and recover
 
-**Foundation only; ARO workspace enrollment is disabled.** Installing OSC,
-ordinary Kata, and Trustee does not enable confidential supervisors. Git and
-Developer Hub refuse pending and approved enrollments, and the companion and
-mounted reconciler refuse confidential launches. Do not stage a workspace
-provider value. A follow-up must qualify the supported measured launch and
-Trustee credential lifecycle before enabling enrollment.
+**Approval only; not ARO qualified.** Installing OSC, ordinary Kata and
+Trustee does not enroll any owner. A site registration without approval reserves
+only a namespace and deny policy; Developer Hub also records the owner request.
+The current signed runtime still duplicates the boot envelope in the pause
+request. Keep release default-deny and do not stage provider values until the
+credential-free measured supervisor boots and appraises. See the
+[current evidence and retry gate](aro-confidential-supervisor-qualification.md#existing-lab--december-30-2026).
 
 Before adopting this foundation from an experimental deployment, revoke and
 drain any confidential workspaces using the deployed release, then remove their
 active registrations from GitOps values. Preserve retained data and approval
-history. The foundation does not reconcile old confidential Portal blueprints.
+history. Do not adopt unsealed plans or reuse earlier registry identities.
 
 ## 1. Confirm the cluster and supported placements
 
-Use a dedicated, clean cluster and two disposable, verified owners (one Git,
-one Developer Hub). Confirm the API URL, API trust and cluster ID independently
+Use two disposable, verified owners (one Git, one Developer Hub). Develop on
+the existing cluster; run final qualification on a freshly provisioned supported
+cluster. New namespaces or reinstalled applications are not a substitute.
+Confirm the API URL, API trust and cluster ID independently
 against the supplied Azure resource and owner-approved inventory. For read-only
 checks, use `oc whoami --show-server`, `oc get clusterversion version`, and
 `oc get runtimeclass saw-kata kata-remote -o yaml` in the explicit context.
@@ -367,7 +370,12 @@ with the same name must not inherit the old UID's approval.
    denied the request. Allow time for any automatic sandbox retry to drain.
    This probe does not prove precedence over configured global initdata,
    positive supervisor startup, or Trustee appraisal. Keep the global
-   setting unchanged on the shared lab.
+   setting unchanged on the shared lab. When managing `peer-pods-cm` with
+   `saw-kata`, set `peerPods.perPodInitdata: true` and leave `peerPods.initdata`
+   empty to omit `INITDATA`. Explicit legacy global configuration still works
+   with `perPodInitdata: false`. Setting both or neither fails the Azure render.
+   Never use a shared measured policy as an owner-specific approval. Verify
+   the CAA rollout and actual Pod annotation, not just the rendered ConfigMap.
 
    If the first exact sandbox request is denied, compare the live worker's
    sandbox hostname and shared-memory size to the candidate. Do not infer
@@ -459,6 +467,19 @@ with the same name must not inherit the old UID's approval.
    binds, with exact mount options and ordering. At runtime the guest policy
    requires the actual path recorded for that sandbox. Do not infer the
    `hostname` size or the complete pause mount list from the resolver probe.
+
+   Select `pause_crio` only for a reviewed CRI-O layout. Set its `cgroup_prefix`
+   to the selected QoS prefix, omit only the generator's derived fields, and
+   retain the exact namespace, image, mount and other request fields. The
+   policy derives sandbox paths and names from the bound sandbox ID, hostname
+   and Pod UID. It carries the UID into the supervisor check, not into another
+   guest. Require and verify `restricted-v2` on the actual supervisor. If
+   `io.kubernetes.cri-o.Annotations` contains the initdata itself, stop. A
+   literal copy cannot be pinned inside its own policy. Do not strip it from
+   comparison, install an unsigned shim, or authorize a merely well-formed
+   value. Resume with a supported transport that omits the redundant copy or
+   binds it to trusted boot input; then verify the remaining network and
+   storage fields on the final image and again on replacement.
    Assemble the policy with:
 
    ```bash
@@ -490,9 +511,9 @@ with the same name must not inherit the old UID's approval.
 
 ## 3. Reserve, bind, and stage
 
-This section specifies the procedure to validate in the enablement follow-up.
-It is not an enrollment procedure for the foundation release. Do not remove or
-bypass the release guards to use it.
+Reservation does not grant release. Exercise approval and staging only after
+the credential-free launch gate above. Keep site inputs private; the examples
+are a schema, not measurements or approvals to deploy.
 
 Use `overrides/saw-container.yaml` (loaded by both intake charts) to set the
 site endpoint in `openshellWorkspace.profiles.custom-inference.customInferenceURL`
@@ -559,7 +580,12 @@ from the live handler, overhead and scheduling. `trusteeNamespace` defaults to
 `trustee-operator-system`; use the actual approved namespace. A recreated
 namespace or Portal registry entry requires a new registration and measured
 approval. Do not recycle the old binding, edit receipts, or drop the namespace
-confidential marker to force a launch.
+confidential marker to force a launch. The mounted controller checks the live
+namespace, registry (Portal only), runtime and launch before opening the gateway
+for a Running request. It records a digest of the compiler, approved images
+and enrollment alongside the plan. An unsealed or mismatched retained plan
+cannot start. For a changed registration, revoke and drain the old one before
+performing a fresh enrollment. Do not edit retained state to bypass this check.
 
 After the site has approved the registration and measured launch, hold
 workspace rollout while completing Trustee configuration. Using the same
@@ -613,6 +639,13 @@ If a carry changes, rerun the pinned downstream and resolver source checks.
   timeout or broken network does not count as an attestation denial.
 - After those checks pass, issue one authorized inference request to the
   site-owned static-bearer fixture. Record only the outcome, never the header.
+  For an isolated test endpoint, run `tests/fixtures/aro-inference.py` with
+  a site-trusted certificate and private key at `/tls/tls.crt` and `/tls/tls.key`.
+  Serve port 8443 behind private HTTPS port 443. Mount only the SHA-256 hex
+  digest of a high-entropy synthetic bearer at `/fixture/bearer.sha256` and
+  update it for rotation. The fixture checks `POST /v1/chat/completions` and
+  logs only `accepted` or `denied`. Restrict ingress to the qualified client;
+  its loopback self-test is not a workspace inference result.
 - Rotate naturally in Vault. Observe ESO, the bridge checkpoint and the
   serving KBS rollout. Stop and start the existing workspaces through Git
   `desiredState` or Developer Hub's state action; confirm stop status first.
@@ -636,7 +669,10 @@ approval, not reuse of an old measured binding.
    the configuration and KBS rollout. Follow the bridge retirement procedure
    when removing the final resource. Preserve policy history.
 2. Stop and drain the confidential workspaces using the named-workspace
-   lifecycle. Confirm absence of old supervisor Pods and verify refusal from
+   lifecycle. Use `desiredState: Stopped` for Git or the owner's stop action
+   for Developer Hub. Stop does not require a valid launch approval; the
+   Portal writer only updates the existing owned desired ConfigMap, never a
+   replacement registry's resources. Confirm absence of old supervisor Pods and verify refusal from
    a fresh guest with narrowly scoped test access, then close that access.
 3. Revert the scoped GitOps enrollments and network changes. Keep namespace
    and registry incarnation checks in place until removal is complete. Preserve

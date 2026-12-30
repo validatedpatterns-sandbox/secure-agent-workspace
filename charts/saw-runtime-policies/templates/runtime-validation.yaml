@@ -191,6 +191,11 @@ spec:
       message: Confidential supervisors require the exact measured launch contract.
 {{- if eq .Values.supervisorRuntimeClassName "kata-remote" }}
     - expression: >-
+        variables.role != 'supervisor' || (has(object.metadata.annotations) &&
+        'openshift.io/required-scc' in object.metadata.annotations && object.metadata.annotations['openshift.io/required-scc'] == 'restricted-v2' &&
+        'openshift.io/scc' in object.metadata.annotations && object.metadata.annotations['openshift.io/scc'] == 'restricted-v2')
+      message: ARO confidential supervisors must explicitly require and be admitted under restricted-v2.
+    - expression: >-
         variables.role != 'supervisor' || (has(object.spec.enableServiceLinks) && !object.spec.enableServiceLinks)
       message: ARO confidential supervisors must disable service-derived environment variables.
     - expression: >-

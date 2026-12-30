@@ -483,6 +483,13 @@ def test_astra_example_reaches_the_guest(tmp_path):
 
 
 @pytest.mark.ci_external
+def test_empty_sandbox_overrides_match_omission_with_shared_workspace_names(tmp_path):
+    user = dict(ALICE, profiles=["data-science", "ci-nvidia"])
+    expected = docs_from(render_file(tmp_path, [user]))
+    assert docs_from(render_file(tmp_path, [dict(user, sandboxOverrides=[])])) == expected
+
+
+@pytest.mark.ci_external
 def test_vm_overrides_are_scoped_and_only_ship_active_harnesses(tmp_path):
     image = "quay.io/example/tool@sha256:" + "1" * 64
     bundle = "quay.io/example/bundle@sha256:" + "2" * 64

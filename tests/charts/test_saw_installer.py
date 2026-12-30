@@ -46,7 +46,9 @@ def extracted(tmp_path):
 
 def use_real_chart(root, name):
     """Replace a stub child chart with the real one, including symlink targets."""
-    for chart in {name, "governance-interceptor", "saw-container-workspace"}:
+    # saw-users templates symlink into saw-bom (sandbox overrides).
+    for chart in {name, "governance-interceptor", "saw-container-workspace",
+                  "saw-bom"}:
         shutil.copytree(ROOT / "charts" / chart, root / "charts" / chart,
                         dirs_exist_ok=True, symlinks=True)
     return root

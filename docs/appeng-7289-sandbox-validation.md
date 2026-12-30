@@ -1007,3 +1007,42 @@ harness, OCSF, workspace evidence, VM chart, and portal lifecycle tests
 passed after the sync. The saved live results apply to their recorded
 deployed revisions: Container `88f894d5816bb36cd73de6c6d257af7a602d096f`
 and VM `65c87eb70af6243873b0ece8579eafc87f46f0f5`.
+
+
+### VM owner completion and retirement on 2026-12-30
+
+The first owner callback returned HTTP `500`. OAuth2 Proxy reported
+`invalid_grant` during code redemption. The evidence does not establish
+why the code was invalid. A fresh sign-in flow used the existing Keycloak
+session and recovered without another password entry. The normal UI
+showed the live identity `a7289-v` and a `Connected` state.
+
+The owner sent N1 through normal browser chat and received the exact case
+ID. The owner then read the synthetic F1 file through one normal read
+tool call. The 50-byte reply matched the seed SHA-256. The owner-window
+capture recorded two inference receipts and one file-read receipt.
+`N1`, `F1`, and `F1-OWNER-AUTH` pass. The generated F1 session title said
+"Fixture read unavailable"; the observed tool action and returned hash
+establish the result. The initial callback failure remains in the export.
+
+The VM matrix now has 11 `PASS`, 1 `FAIL`, and 6 `INCONCLUSIVE` cases.
+The native telemetry failure remains unchanged. The Container matrix has
+10 `PASS` and 8 `INCONCLUSIVE` cases. Its unavailable owner route does not
+prove non-owner denial.
+
+The documented `make saw-delete` VM path completed at
+`2026-12-30T08:41:00Z`. Its native cleanup Pod used a digest-pinned UBI
+Python image with non-root execution. No cleanup-hook fallback was
+needed. Checks at `2026-12-30T08:43:09Z` verified that the VM namespace,
+Helm release, test root PV, and temporary SSH Secret were absent. Later
+checks verified that the VM callback entries were absent. The temporary
+local SSH key and guest TLS private key were removed. The earlier run's
+cleanup-hook failure remains separate historical evidence.
+
+The sanitized records are `resume/vm-owner-*.evidence.json`,
+`resume/vm-owner.capture.json`, `resume/vm-retirement.evidence.json`,
+`resume/vm-retirement-verification.evidence.json`,
+`resume/vm-redirect-cleanup.evidence.json`, and
+`resume/vm-local-key-cleanup.evidence.json` in the resumed archive.
+The Container workspace and shared test fixtures still need retirement.
+The suite cleanup state remains `PENDING`.

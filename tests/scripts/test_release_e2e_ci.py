@@ -307,6 +307,61 @@ def test_release_qualification_verifies_argo_and_workload_evidence(monkeypatch, 
         assert "kataPlacement" not in evidence
 
 
+@pytest.mark.parametrize("fault_user,gateway_digest", [
+    (None, "sha256:" + "c" * 64),
+    ("ciowner", "sha256:" + "d" * 64),
+    ("cisecond", "sha256:" + "d" * 64),
+    ("ciowner", None),
+    ("cisecond", None),
+])
+def test_vm_qualification_checks_the_installed_gateway(monkeypatch, tmp_path, fault_user, gateway_digest):
+    result = runner(monkeypatch, tmp_path)
+    result.env["CI_INSTALL_MODE"] = "vm"
+    digest = "sha256:" + "c" * 64
+    names = {"saw-openclaw", "nemoclaw-cli", "saw-openshell-gateway"}
+    candidate = {
+        "candidateGitSha": SHA, "archiveSha256": digest, "installerVersion": "0.1.0",
+        "packageWorkflowRun": 456, "packageWorkflowAttempt": 1, "artifactId": "saw-installer-candidate",
+        "images": [{"name": name, "repository": f"ghcr.io/example/{name}", "digest": digest}
+                   for name in sorted(names)],
+    }
+    monkeypatch.setattr(pattern_e2e, "load_candidate", lambda *args, **kwargs: candidate)
+    applications = [{
+        "metadata": {"name": namespace, "namespace": "vp-gitops", "labels": {release_e2e.OWNER: "123"}},
+        "spec": {"destination": {"namespace": namespace},
+                 "source": {"repoURL": "https://github.com/example/repo.git", "targetRevision": SHA}},
+        "status": {"sync": {"status": "Synced", "revision": SHA}},
+    } for namespace in sorted(release_e2e.WORKSPACE_NAMESPACES)]
+    monkeypatch.setattr(result, "installer_applications", lambda: applications)
+    monkeypatch.setattr(release_e2e, "oc_documents", lambda *args, **kwargs: [])
+    monkeypatch.setattr(release_e2e, "live_evidence", lambda *args, **kwargs:
+                        ([], {namespace: {} for namespace in release_e2e.WORKSPACE_NAMESPACES}, {}))
+    monkeypatch.setattr(result, "verify_guest_install", lambda: None)
+    monkeypatch.setattr(result, "wait_for", lambda label, predicate, **kwargs: predicate())
+
+    def guest(args, **kwargs):
+        user = kwargs["env"]["VM_NAME"]
+        selected = gateway_digest if user == fault_user else digest
+        components = {"nemoclaw": {"image": f"ghcr.io/example/nemoclaw-cli@{digest}"}}
+        if selected:
+            components["gateway"] = {"image": f"ghcr.io/example/saw-openshell-gateway@{selected}"}
+        return SimpleNamespace(stdout=f"ghcr.io/example/saw-openclaw@{digest}\n" +
+                               json.dumps({"components": components}), returncode=0)
+
+    monkeypatch.setattr(result, "call", guest)
+    artifact = result.artifacts / "release-candidate-result.json"
+    if fault_user:
+        with pytest.raises(pattern_e2e.E2EError, match="guest images: .*saw-openshell-gateway"):
+            result.verify_release_images()
+        assert not artifact.exists()
+    else:
+        result.verify_release_images()
+        evidence = json.loads(artifact.read_text())["qualification"]["observedImages"]
+        for namespace in release_e2e.WORKSPACE_NAMESPACES:
+            assert evidence[namespace]["saw-openshell-gateway"] == [
+                f"ghcr.io/example/saw-openshell-gateway@{digest}"]
+
+
 def test_release_site_values_sets_each_requested_workspace_mode(monkeypatch, tmp_path):
     for mode in ("vm", "container", "kata"):
         result = runner(monkeypatch, tmp_path / mode)

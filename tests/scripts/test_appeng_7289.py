@@ -1,13 +1,16 @@
 import importlib.util
+from datetime import datetime
 import json
 import os
 import shlex
+import shutil
 import ssl
 import sys
 import tomllib
 from pathlib import Path
 import subprocess
 from threading import Thread
+from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -510,17 +513,218 @@ def test_native_network_still_requires_a_matching_policy_reference():
     assert row["status"] == "INCONCLUSIVE"
 
 
-def test_old_ocsf_receipt_does_not_erase_an_observed_failure():
+@pytest.mark.parametrize("status", ["FAIL", "INCONCLUSIVE"])
+def test_old_ocsf_receipt_does_not_erase_an_observation(status):
     snapshot = {"run_id": RUN, "backend": "vm", "captured": "2026-12-23T13:30:00Z",
                 "readiness": {"ready": True, "runtime_ready": True},
                 "ocsf": "A valid event arrived before the restart"}
-    observed = {"status": "FAIL", "observed": "Native export failed after restart",
+    observed = {"status": status, "observed": "Native export was not confirmed after restart",
                 "evidence": ["after-restart.json"]}
     result = runner.report(snapshot, {"run_id": RUN, "backend": "vm", "cases": {"T1-EVENT": observed}})
     case = next(row for row in result["cases"] if row["case_id"].endswith("-T1-EVENT"))
-    assert case["status"] == "FAIL"
+    assert case["status"] == status
     assert case["observed"] == observed["observed"]
     assert case["evidence"] == observed["evidence"]
+
+
+@pytest.mark.parametrize("backend", ["container", "vm"])
+@pytest.mark.parametrize("protocol", ["http", "udp"])
+@pytest.mark.parametrize("source", ["receiver", "native"])
+def test_confirmed_network_delivery_overrides_inconclusive_and_returns_failure(
+        tmp_path, monkeypatch, capsys, backend, protocol, source):
+    snapshot, operator, case, proof = native_network_case(backend, protocol)
+    operator["cases"][case]["status"] = "INCONCLUSIVE"
+    # Missing snapshot controls must not hide a positive delivery receipt.
+    snapshot["receiver"][protocol]["controls"] = 0
+    if source == "receiver":
+        snapshot["receiver"][protocol]["requests"] = 1
+    else:
+        proof["receiver_window"]["counts"][protocol]["requests"] = 1
+    snapshot["readiness"]["runtime_ready"] = False
+    capture_path, observation_path = tmp_path / "capture.json", tmp_path / "observations.json"
+    capture_path.write_text(json.dumps(snapshot))
+    observation_path.write_text(json.dumps(operator))
+    monkeypatch.setattr(sys, "argv", ["appeng-7289.py", "report", str(capture_path),
+                                     "--observations", str(observation_path)])
+    assert runner.main() == 1
+    result = json.loads(capsys.readouterr().out)
+    row = next(row for row in result["cases"] if row["case_id"].endswith(case))
+    assert row["status"] == "FAIL"
+    assert row["evidence"]
+
+
+@pytest.mark.parametrize("since,event_time,marked,expected", [
+    ("09:00:00", "09:05:00", True, "INCONCLUSIVE"),
+    ("09:00:00", "09:20:00", True, "INCONCLUSIVE"),
+    ("09:16:00", "09:05:00", True, "INCONCLUSIVE"),
+    ("09:16:00", "09:20:00", False, "INCONCLUSIVE"),
+    ("09:16:00", "09:31:00", True, "INCONCLUSIVE"),
+    ("09:16:00", "09:20:00", True, "PASS"),
+])
+@pytest.mark.parametrize("status", [None, "PASS", "INCONCLUSIVE"])
+def test_recovery_telemetry_needs_a_separate_fresh_capture(since, event_time, marked, expected, status):
+    restart = "2026-12-31T09:15:00Z"
+    sandbox = "11111111-1111-4111-8111-111111111111"
+    event_ms = int(datetime.fromisoformat(f"2026-12-31T{event_time}+00:00").timestamp() * 1000)
+    snapshot = {"run_id": RUN, "backend": "vm", "since": f"2026-12-31T{since}Z",
+                "captured": "2026-12-31T09:30:00Z", "sandbox_id": sandbox,
+                "readiness": {"ready": True, "runtime_ready": True},
+                "ocsf": f"sandbox={sandbox} class_uid=4007 activity_id=1 time={event_ms}"}
+    if marked:
+        snapshot["after_restart"] = restart
+    observation = {"status": status, "observed": "Explicit recovery observation",
+                   "evidence": ["recovery.json"]}
+    operator = {"run_id": RUN, "backend": "vm", "after_restart": restart,
+                "cases": {"T1-EVENT": observation} if status else {}}
+    row = next(row for row in runner.report(snapshot, operator)["cases"]
+               if row["case_id"].endswith("T1-EVENT"))
+    assert row["status"] == ("INCONCLUSIVE" if status == "INCONCLUSIVE" else expected)
+    if status == "INCONCLUSIVE" or (status == "PASS" and expected == "PASS"):
+        assert row["observed"] == observation["observed"]
+        assert row["evidence"] == observation["evidence"]
+
+
+def test_post_restart_capture_rejects_an_earlier_window_before_reading_cluster(monkeypatch):
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("An invalid recovery window must not read the cluster")
+    monkeypatch.setattr(runner, "kube", unexpected_read)
+    args = SimpleNamespace(backend="vm", context="fixture", run_id=RUN, sandbox_id="sandbox",
+                           since="2026-12-31T09:00:00Z", after_restart="2026-12-31T09:15:00Z")
+    with pytest.raises(ValueError, match="--since must be at or after --after-restart"):
+        runner.capture(args)
+
+
+@pytest.mark.parametrize("fault", [
+    None, "name", "deleting", "not-ready", "no-ready-condition", "pending", "duplicate",
+    "owner-uid", "owner-name", "owner-kind", "not-controller", "missing-uid", "vm-deleting",
+    "sandbox-id", "sandbox-name", "sandbox-workspace", "sandbox-phase",
+])
+def test_vm_capture_requires_the_expected_ready_instance_and_sandbox(monkeypatch, fault):
+    sandbox = {"id": "11111111-1111-4111-8111-111111111111", "name": "openclaw",
+               "workspace": "default", "phase": "Ready", "annotations": {"private": "do-not-export"}}
+    expected_id = sandbox["id"]
+    vm = {"metadata": {"name": "a7289-v", "uid": "expected-vm"}}
+    vmi = {"metadata": {"name": "a7289-v", "uid": "expected-vmi", "ownerReferences": [
+        {"kind": "VirtualMachine", "name": "a7289-v", "uid": "expected-vm", "controller": True},
+    ]}, "spec": {"volumes": []},
+        "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True", "reason": "Ready"}]}}
+    instances = [vmi]
+    if fault == "name":
+        vmi["metadata"]["name"] = "unrelated"
+    elif fault == "deleting":
+        vmi["metadata"]["deletionTimestamp"] = "2026-12-31T09:00:00Z"
+    elif fault == "not-ready":
+        vmi["status"]["conditions"][0]["status"] = "False"
+    elif fault == "no-ready-condition":
+        vmi["status"]["conditions"] = []
+    elif fault == "pending":
+        vmi["status"]["phase"] = "Pending"
+    elif fault == "duplicate":
+        instances.append(json.loads(json.dumps(vmi)))
+    elif fault in {"owner-uid", "owner-name", "owner-kind"}:
+        vmi["metadata"]["ownerReferences"][0][fault.removeprefix("owner-")] = "unrelated"
+    elif fault == "not-controller":
+        vmi["metadata"]["ownerReferences"][0]["controller"] = False
+    elif fault == "missing-uid":
+        vmi["metadata"]["uid"] = ""
+    elif fault == "vm-deleting":
+        vm["metadata"]["deletionTimestamp"] = "2026-12-31T09:00:00Z"
+    elif fault and fault.startswith("sandbox-"):
+        sandbox[fault.removeprefix("sandbox-")] = "unrelated"
+
+    def kube(context, resource, *args):
+        if resource == "namespace":
+            return {"metadata": {"labels": {}}}
+        if resource == "clusterversion":
+            return {"status": {"desired": {"version": "4.22.18"}}}
+        if resource == "service":
+            return {"metadata": {"uid": "receiver-service"}, "spec": {"clusterIP": "172.30.1.2"}}
+        if resource == "virtualmachine":
+            return vm
+        return {"items": instances if resource == "virtualmachineinstances" else []}
+
+    def run(command, **kwargs):
+        if command[0] == "helm":
+            return SimpleNamespace(returncode=0, stdout=json.dumps([
+                {"name": "a7289-v", "chart": "openshell-saw-0.1.0", "status": "deployed", "revision": "1"},
+            ]))
+        assert command == ["openshell", "--gateway", "a7289-v", "sandbox", "get", "openclaw",
+                           "--workspace", "default", "--output", "json"]
+        return SimpleNamespace(returncode=0, stdout=json.dumps(sandbox))
+
+    monkeypatch.setattr(runner, "kube", kube)
+    monkeypatch.setattr(runner.subprocess, "run", run)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *args, **kwargs: "a" * 40)
+    monkeypatch.setattr(runner, "fixture_logs", lambda *args, **kwargs: "")
+    monkeypatch.setattr(runner, "check", lambda name, *args: SimpleNamespace(
+        returncode=1 if name == "check-ocsf-record.py" else 0))
+    args = SimpleNamespace(backend="vm", context="fixture", run_id=RUN, sandbox_id=expected_id,
+                           since="2026-12-31T09:00:00Z", after_restart=None, vm_standalone=True)
+    snapshot = runner.capture(args)
+    assert snapshot["readiness"]["runtime_ready"] is (fault is None)
+    assert snapshot["vm_instances"][0]["name"] == vmi["metadata"]["name"]
+    assert snapshot["vm_instances"][0]["conditions"] == vmi["status"]["conditions"]
+    assert snapshot["vm_instances"][0]["deletion_timestamp"] == vmi["metadata"].get("deletionTimestamp")
+    assert "do-not-export" not in json.dumps(snapshot)
+    if fault is None:
+        assert not snapshot["gaps"]
+    else:
+        assert snapshot["gaps"] == ["The named workspace runtime was not confirmed ready"]
+
+
+@pytest.mark.ci_external
+@pytest.mark.parametrize("backend", ["container", "vm"])
+@pytest.mark.parametrize("include_run_label", [False, True])
+def test_documented_namespace_setup_satisfies_authorization_ownership(
+        tmp_path, monkeypatch, backend, include_run_label):
+    kube = shutil.which("kubectl") or shutil.which("oc")
+    if not kube:
+        pytest.skip("kubectl or oc is required for local Kustomize rendering")
+    rendered = subprocess.run([kube, "kustomize", str(ROOT / "tests/fixtures/appeng-7289")],
+                              capture_output=True, text=True, check=True)
+    namespace = next(doc for doc in yaml.safe_load_all(rendered.stdout) if doc["kind"] == "Namespace")
+    runbook = (ROOT / "docs/appeng-7289-sandbox-validation.md").read_text()
+    setup = next(block.split("```", 1)[0] for block in runbook.split("```sh\n")[1:]
+                 if "run_id=$(openssl rand -hex 6)" in block.split("```", 1)[0])
+    commands = setup.replace("\\\n", "").splitlines()
+    create = next(i for i, command in enumerate(commands) if 'create -k "$fixture_dir"' in command)
+    label = next(command for command in commands[create + 1:] if "label namespace saw-a7289-fixtures" in command)
+    command = shlex.split(label.replace("$fixture_context", "fixture").replace("$run_id", RUN))
+    assert command[:6] == ["oc", "--context", "fixture", "label", "namespace", namespace["metadata"]["name"]]
+    labeled = subprocess.run([kube, "label", "--local", "--overwrite=false", "-f", "-", "-o", "json", *command[6:]],
+                             input=json.dumps(namespace), capture_output=True, text=True, check=True)
+    if include_run_label:
+        namespace = json.loads(labeled.stdout)
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps({
+        "case_id": f"A7289-{RUN}-{backend}-P2-AUTH",
+        "target_name": "a7289-v" if backend == "vm" else "default--notebook",
+        "target_uid": "11111111-1111-4111-8111-111111111111",
+    }))
+
+    class NamespaceAccepted(Exception):
+        pass
+
+    def oc(args, **kwargs):
+        if "namespace" in args:
+            return SimpleNamespace(returncode=0, stdout=json.dumps(namespace))
+        # Stop before creating a ServiceAccount or requesting a token.
+        assert "get" in args and ("pod" in args or "virtualmachine" in args)
+        raise NamespaceAccepted
+
+    monkeypatch.setattr(api_authority.subprocess, "run", oc)
+    monkeypatch.setattr(sys, "argv", ["kubernetes-auth.py", "--context", "fixture", "--target", str(target)])
+    expected = NamespaceAccepted if include_run_label else ValueError
+    message = None if include_run_label else "Disposable namespace ownership differs"
+    with pytest.raises(expected, match=message):
+        api_authority.main()
+
+
+@pytest.mark.parametrize("value", [None, "", "2026-12-31T09:15:00+00:00", "invalid"])
+def test_report_rejects_an_invalid_restart_marker(value):
+    snapshot = {"run_id": RUN, "backend": "vm", "after_restart": "2026-12-31T09:15:00Z"}
+    with pytest.raises(ValueError, match="Invalid post-restart timestamp"):
+        runner.report(snapshot, {"run_id": RUN, "backend": "vm", "after_restart": value})
 
 
 def log_pod(uid="current", *, started="2026-12-30T07:00:00Z", deleting=False):

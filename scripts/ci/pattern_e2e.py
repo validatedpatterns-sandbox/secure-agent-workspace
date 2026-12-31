@@ -1837,11 +1837,13 @@ class Runner:
                 images, separator, installed = response.stdout.partition("{")
                 if not separator:
                     raise E2EError(f"{user} guest did not return installer state")
-                component = json.loads(separator + installed)["components"]["nemoclaw"]["image"]
-                guest_images.append((f"saw-{user}", [*images.splitlines(), component]))
+                components = json.loads(separator + installed)["components"]
+                component_images = [components.get(name, {}).get("image")
+                                    for name in ("nemoclaw", "gateway")]
+                guest_images.append((f"saw-{user}", [*images.splitlines(), *component_images]))
             for namespace, images in guest_images:
                 errors, absent = release_e2e.image_pin_errors(
-                    candidate, images, {"saw-openclaw", "nemoclaw-cli"}, mirrors,
+                    candidate, images, {"saw-openclaw", "nemoclaw-cli", "saw-openshell-gateway"}, mirrors,
                     evidence=qualification["observedImages"][namespace])
                 if errors or absent:
                     raise E2EError(f"{namespace} guest images: {'; '.join([*errors, *absent])}")

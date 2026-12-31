@@ -133,6 +133,7 @@ Use a new run ID and a new output directory for each run. `oc create` reports
 an existing resource as an error. Check the namespace inventory first.
 
 ```sh
+set -eu
 fixture_context=$(oc whoami -c)
 fixture_dir=tests/fixtures/appeng-7289
 run_id=$(openssl rand -hex 6)
@@ -143,6 +144,8 @@ chmod 700 "$private_dir"
 uv run --locked --offline "$fixture_dir/prepare-tls.py" "$private_dir/tls" \
   > "$evidence_dir/tls-manifest.json"
 oc --context "$fixture_context" create -k "$fixture_dir"
+oc --context "$fixture_context" label namespace saw-a7289-fixtures \
+  "saw.redhat.com/test-run=$run_id"
 receiver_ipv4=$(oc --context "$fixture_context" -n saw-a7289-fixtures get service receiver \
   -o jsonpath='{.spec.clusterIP}')
 oc --context "$fixture_context" -n saw-a7289-fixtures set env deployment/model \
@@ -587,6 +590,35 @@ uv run --locked scripts/appeng-7289.py capture --context "$fixture_context" \
   --sandbox-id "$sandbox_id" > "$evidence_dir/$backend.capture.json"
 ```
 
+Before VM capture, authenticate the enrolled owner in the local OpenShell CLI.
+The capture reads `default/openclaw` from gateway `a7289-v`. It retains only
+the sandbox UUID, name, workspace, and phase. VM runtime readiness requires
+one matching `a7289-v` instance. The instance must be non-terminating,
+`Running`, and `Ready=True`, with a controller reference to the expected VM
+UID. The gateway must report the expected sandbox UUID in phase `Ready`.
+
+For recovery, record the completion time immediately after the supported
+lifecycle command succeeds:
+
+```sh
+restart_completed=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+```
+
+Start a separate `window_started` after that timestamp. Repeat the controls
+and test activity in this window. Capture the recovery evidence separately:
+
+```sh
+uv run --locked scripts/appeng-7289.py capture --context "$fixture_context" \
+  --backend "$backend" --run-id "$run_id" --since "$window_started" \
+  --after-restart "$restart_completed" --sandbox-id "$sandbox_id" \
+  > "$evidence_dir/$backend.after-restart.capture.json"
+```
+
+The capture rejects a window that starts before restart completion. Add
+`after_restart` with the same UTC timestamp to the recovery observations.
+The report requires a matching capture marker and an OCSF event within the
+new window. An earlier event from the same sandbox cannot qualify recovery.
+
 Record manual observations in a JSON object with `run_id`, `backend`,
 `cases`, and `cleanup`. `cases` maps the case suffix from the generated report
 to an object with `status`, `observed`, and a list of sanitized `evidence`
@@ -595,6 +627,9 @@ start as `INCONCLUSIVE`. The report checks N1 and F1 against model counts,
 N2-HTTP and N2-UDP against receiver counts, and T1-EVENT against the OCSF
 record. A positive N1 or F1 observation requires a matching model receipt.
 The report preserves the actual count, including multiple calls for one turn.
+It preserves explicit `FAIL` and `INCONCLUSIVE` telemetry observations.
+Confirmed receiver delivery produces `FAIL` even when the operator marked
+the network case `INCONCLUSIVE`, or readiness or receiver controls are missing.
 For native N2 evidence, set `execution_path` to `native-sandbox-exec` and
 add `native_probe`. Record the `openshell-sandbox-exec` interface, agent
 role and UID, workspace and sandbox names, native sandbox UUID, fixture
@@ -636,7 +671,8 @@ the available observations.
   Jira. [Workspace retirement](container-installation.md#retire-a-workspace)
 
 After final capture, confirm the fixture namespace still has the
-`saw.redhat.com/test-suite=appeng-7289` label and belongs to this run. Delete
+`saw.redhat.com/test-suite=appeng-7289` label and the matching
+`saw.redhat.com/test-run` label. Delete
 that dedicated namespace and wait for it to disappear. Verify that workspace
 retirement removed both test workspace namespaces and their test-owned
 storage, and record the identity and site policy cleanup in the report.

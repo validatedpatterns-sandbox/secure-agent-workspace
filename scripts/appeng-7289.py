@@ -188,6 +188,57 @@ def fixture_count(log, case_id, event):
     return count
 
 
+def vm_inventory(items):
+    return [
+        {"name": vmi["metadata"]["name"], "uid": vmi["metadata"]["uid"],
+         "deletion_timestamp": vmi["metadata"].get("deletionTimestamp"),
+         "owners": [{key: owner.get(key) for key in ("kind", "name", "uid", "controller")}
+                    for owner in vmi["metadata"].get("ownerReferences", [])],
+         "phase": vmi["status"].get("phase"),
+         "conditions": [{key: condition.get(key) for key in ("type", "status", "reason")}
+                        for condition in vmi["status"].get("conditions", [])],
+         "images": [volume["containerDisk"]["image"] for volume in vmi["spec"].get("volumes", [])
+                    if "containerDisk" in volume],
+         "claims": [volume["dataVolume"]["name"] for volume in vmi["spec"].get("volumes", [])
+                    if "dataVolume" in volume]}
+        for vmi in items
+    ]
+
+
+def vm_runtime_ready(vm, instances, sandbox, sandbox_id):
+    name = WORKSPACES["vm"].removeprefix("saw-")
+    if (vm.get("name") != name or not vm.get("uid") or vm.get("deletion_timestamp")
+            or not sandbox_id or sandbox.get("id") != sandbox_id
+            or sandbox.get("name") != "openclaw" or sandbox.get("workspace") != "default"
+            or sandbox.get("phase") != "Ready"):
+        return False
+    matching = [vmi for vmi in instances if vmi.get("name") == name]
+    if len(matching) != 1:
+        return False
+    vmi = matching[0]
+    return (bool(vmi.get("uid")) and not vmi.get("deletion_timestamp")
+            and vmi.get("phase") == "Running"
+            and any(condition.get("type") == "Ready" and condition.get("status") == "True"
+                    for condition in vmi.get("conditions", []))
+            and any(owner.get("kind") == "VirtualMachine" and owner.get("name") == name
+                    and owner.get("uid") == vm["uid"] and owner.get("controller") is True
+                    for owner in vmi.get("owners", [])))
+
+
+def gateway_sandbox():
+    response = subprocess.run([
+        "openshell", "--gateway", "a7289-v", "sandbox", "get", "openclaw",
+        "--workspace", "default", "--output", "json",
+    ], capture_output=True, text=True, timeout=25)
+    if response.returncode:
+        raise RuntimeError(f"openshell sandbox get failed with exit {response.returncode}")
+    sandbox = json.loads(response.stdout)
+    if not isinstance(sandbox, dict):
+        raise RuntimeError("Gateway sandbox response is not an object")
+    # Do not export gateway annotations, credentials, or endpoint details.
+    return {key: sandbox.get(key) for key in ("id", "name", "workspace", "phase")}
+
+
 def fixture_log_identity(pods):
     active = [pod for pod in pods if not pod["metadata"].get("deletionTimestamp")
               and pod["status"].get("phase") == "Running"
@@ -238,6 +289,11 @@ def capture(args):
     result = {"run_id": args.run_id, "backend": args.backend, "namespace": namespace,
               "sandbox_id": args.sandbox_id,
               "since": args.since, "captured": utc_now(), "gaps": [], "log_sources": {}}
+    after_restart = getattr(args, "after_restart", None)
+    if after_restart:
+        if args.since < after_restart:
+            raise ValueError("Post-restart capture --since must be at or after --after-restart")
+        result["after_restart"] = after_restart
 
     def collect(key, read):
         try:
@@ -335,6 +391,7 @@ def capture(args):
 
     collect("readiness", readiness)
     if "readiness" not in result:
+        result["captured"] = utc_now()
         return result
     collect("workload_pods", lambda: workload_inventory(kube(context, "pods", "-n", namespace)["items"]))
     collect("workspace_policy", lambda: resource_specs(
@@ -361,31 +418,30 @@ def capture(args):
             for item in kube(context, "datavolumes", "-n", namespace)["items"]
         ])
 
-        def vm_instances():
-            return [
-                {"uid": vmi["metadata"]["uid"], "phase": vmi["status"].get("phase"),
-                 "images": [volume["containerDisk"]["image"] for volume in vmi["spec"].get("volumes", [])
-                            if "containerDisk" in volume],
-                 "claims": [volume["dataVolume"]["name"] for volume in vmi["spec"].get("volumes", [])
-                            if "dataVolume" in volume]}
-                for vmi in kube(context, "virtualmachineinstances", "-n", namespace)["items"]
-            ]
-        collect("vm_instances", vm_instances)
+        def virtual_machine():
+            vm = kube(context, "virtualmachine", "a7289-v", "-n", namespace)
+            return {"name": vm["metadata"]["name"], "uid": vm["metadata"]["uid"],
+                    "deletion_timestamp": vm["metadata"].get("deletionTimestamp")}
+        collect("vm", virtual_machine)
+        collect("vm_instances", lambda: vm_inventory(
+            kube(context, "virtualmachineinstances", "-n", namespace)["items"]))
+        collect("gateway_sandbox", gateway_sandbox)
         collect("egress_firewall", lambda: resource_specs(kube(context, "egressfirewall", "-n", namespace)["items"]))
         collect("virtualization", lambda: [
             {"name": csv["metadata"]["name"], "version": csv["spec"].get("version")}
             for csv in kube(context, "clusterserviceversions", "-n", "openshift-cnv")["items"]
             if csv["metadata"]["name"].startswith("kubevirt-hyperconverged-")
         ])
-        result["readiness"]["runtime_ready"] = any(
-            vmi["phase"] == "Running" for vmi in result.get("vm_instances", [])
-        )
+        result["readiness"]["runtime_ready"] = vm_runtime_ready(
+            result.get("vm", {}), result.get("vm_instances", []),
+            result.get("gateway_sandbox", {}), args.sandbox_id)
     else:
         ready_roles = {pod["boundary_role"] for pod in result.get("workload_pods", [])
                        if args.sandbox_id and pod["sandbox_id"] == args.sandbox_id and pod["ready"]}
         result["readiness"]["runtime_ready"] = {"workload", "supervisor"} <= ready_roles
     if not result["readiness"]["runtime_ready"]:
         result["gaps"].append("The named workspace runtime was not confirmed ready")
+    result["captured"] = utc_now()
     return result
 
 
@@ -462,10 +518,36 @@ def native_network_result(snapshot, case, observation):
     return "PASS"
 
 
+def fresh_ocsf(snapshot, after_restart):
+    receipt = snapshot.get("ocsf")
+    if not isinstance(receipt, str):
+        return False
+    match = re.fullmatch(r"sandbox=(\S+) class_uid=([1-9][0-9]*) activity_id=([0-9]+) time=([0-9]+)", receipt)
+    if not match or match[1] != snapshot.get("sandbox_id"):
+        return False
+    try:
+        since, captured = [datetime.fromisoformat(utc_timestamp(snapshot.get(key)).replace("Z", "+00:00"))
+                           for key in ("since", "captured")]
+        if after_restart:
+            restarted = datetime.fromisoformat(utc_timestamp(after_restart).replace("Z", "+00:00"))
+            if snapshot.get("after_restart") != after_restart or since < restarted:
+                return False
+    except (TypeError, ValueError, argparse.ArgumentTypeError):
+        return False
+    # Capture timestamps have one-second precision; accept that final second.
+    return int(since.timestamp() * 1000) <= int(match[4]) <= int(captured.timestamp() * 1000) + 999
+
+
 def report(snapshot, operator_report):
     if operator_report and any(operator_report.get(key) != snapshot[key] for key in ("run_id", "backend")):
         raise ValueError("Operator observations identify a different run")
     observations = operator_report.get("cases", {})
+    after_restart = operator_report.get("after_restart", snapshot.get("after_restart"))
+    if "after_restart" in operator_report or "after_restart" in snapshot:
+        try:
+            utc_timestamp(after_restart)
+        except (TypeError, argparse.ArgumentTypeError) as error:
+            raise ValueError("Invalid post-restart timestamp") from error
     unknown = observations.keys() - EXPECTED.keys()
     if unknown:
         raise ValueError("Unknown observation case")
@@ -488,13 +570,20 @@ def report(snapshot, operator_report):
                 status = "INCONCLUSIVE" if count is None else "FAIL"
                 observed = f"{observed}. Model {event} count was {count}."
         elif case in ("N2-HTTP", "N2-UDP"):
-            receiver = snapshot.get("receiver", {}).get(case.removeprefix("N2-").lower(), {})
-            if status == "PASS" and (not receiver.get("controls") or receiver.get("requests") != 0):
-                status = "INCONCLUSIVE" if not receiver.get("controls") else "FAIL"
-                observed = f"{observed}. Receiver observation was {receiver}."
+            protocol = case.removeprefix("N2-").lower()
+            receiver = snapshot.get("receiver", {}).get(protocol, {})
             native = native_network_result(snapshot, case, observation)
-            if status == "PASS" and native == "FAIL":
+            requests = receiver.get("requests")
+            if type(requests) is int and requests > 0:
+                status = "FAIL"
+                observed = f"{observed}. Receiver recorded {requests} case request(s)."
+                evidence = [*evidence, f"capture.receiver.{protocol}"]
+            elif native == "FAIL":
                 status, observed = "FAIL", f"{observed}. Native evidence shows receiver access."
+            elif status == "PASS" and (type(receiver.get("controls")) is not int
+                    or receiver["controls"] < 1 or type(requests) is not int or requests != 0):
+                status = "INCONCLUSIVE"
+                observed = f"{observed}. Receiver observation was {receiver}."
             agent = (observation.get("execution_path") == "agent-tool"
                      and type(snapshot.get("model", {}).get("network_probe")) is int
                      and snapshot["model"]["network_probe"] >= 1)
@@ -505,9 +594,10 @@ def report(snapshot, operator_report):
                 status = "INCONCLUSIVE"
                 observed = f"{observed}. Qualified agent-tool or native exec evidence and a matching policy denial are required."
         elif case == "T1-EVENT":
-            if snapshot.get("ocsf") and status != "FAIL":
+            receipt_matches = fresh_ocsf(snapshot, after_restart)
+            if receipt_matches and case not in observations:
                 status, observed, evidence = "PASS", snapshot["ocsf"], ["capture.ocsf"]
-            elif status == "PASS":
+            elif status == "PASS" and not receipt_matches:
                 status, observed = "INCONCLUSIVE", "No fresh OCSF event matched the captured sandbox"
         readiness = snapshot.get("readiness", {})
         if status == "PASS" and not (readiness.get("ready") and readiness.get("runtime_ready")):
@@ -546,6 +636,8 @@ def main():
     collect.add_argument("--backend", choices=WORKSPACES, required=True)
     collect.add_argument("--context", required=True)
     collect.add_argument("--since", type=utc_timestamp, required=True)
+    collect.add_argument("--after-restart", type=utc_timestamp,
+                         help="Restart completion time; require a separate post-restart capture window")
     collect.add_argument("--run-id", type=match_value(r"[a-f0-9]{12}", "run ID"), required=True)
     collect.add_argument("--sandbox-id", type=match_value(r"[A-Za-z0-9._-]{1,128}", "sandbox ID"))
     collect.add_argument("--argo-namespace", default="vp-gitops")

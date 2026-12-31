@@ -192,7 +192,7 @@ diff --git a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs b/crates/
 index 807a021f..3ba0d6fb 100644
 --- a/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
 +++ b/crates/openshell-driver-kubernetes/src/sandbox_runtime.rs
-@@ -645,6 +645,208 @@ pub fn supervisor_pod(
+@@ -645,6 +645,230 @@ pub fn supervisor_pod(
      })
  }
  
@@ -203,6 +203,15 @@ index 807a021f..3ba0d6fb 100644
 +        return Err("confidential supervisor spec missing".into());
 +    };
 +    if spec.runtime_class_name.as_deref() == Some("kata-remote") {
++        let required_scc = pod
++            .metadata
++            .annotations
++            .get_or_insert_default()
++            .entry("openshift.io/required-scc".into())
++            .or_insert_with(|| "restricted-v2".into());
++        if required_scc.as_str() != "restricted-v2" {
++            return Err("ARO confidential supervisor SCC is not approved".into());
++        }
 +        let security_context = spec.security_context.get_or_insert_default();
 +        if security_context
 +            .supplemental_groups
@@ -385,6 +394,11 @@ index 807a021f..3ba0d6fb 100644
 +            ..Default::default()
 +        };
 +        let mut expected = pod.clone();
++        expected
++            .metadata
++            .annotations
++            .get_or_insert_default()
++            .insert("openshift.io/required-scc".into(), "restricted-v2".into());
 +        let spec = expected.spec.as_mut().unwrap();
 +        spec.enable_service_links = Some(false);
 +        spec.security_context
@@ -392,6 +406,14 @@ index 807a021f..3ba0d6fb 100644
 +            .supplemental_groups_policy = Some("Strict".into());
 +        configure_confidential_memory(&mut pod).unwrap();
 +        assert_eq!(pod, expected);
++        let mut wrong_scc = pod.clone();
++        wrong_scc
++            .metadata
++            .annotations
++            .as_mut()
++            .unwrap()
++            .insert("openshift.io/required-scc".into(), "pipelines-scc".into());
++        assert!(configure_confidential_memory(&mut wrong_scc).is_err());
 +        let spec = pod.spec.as_mut().unwrap();
 +        spec.security_context.as_mut().unwrap().supplemental_groups = Some(vec![0]);
 +        assert!(configure_confidential_memory(&mut pod).is_err());

@@ -36,9 +36,9 @@ uses namespace `saw-<name>` and three Applications named `saw-<name>`,
    mode in an approved test workspace.
 
 The workspace chart accepts ordinary Container and Kata with local audit.
-Azure Peer Pod supervisor enrollment is disabled pending qualification; see the
-[fresh ARO runbook](aro-confidential-supervisor.md) for the foundation and
-follow-up gates. Signed audit receipts are not supported on this path.
+Azure Peer Pod supervisors additionally require a site-owned approval. See the
+[ARO runbook](aro-confidential-supervisor.md) for reservation and the outstanding
+qualification gates. Signed audit receipts are not supported on this path.
 
 ### Workspace resource budgets
 

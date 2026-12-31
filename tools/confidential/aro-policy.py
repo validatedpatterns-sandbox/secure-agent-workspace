@@ -22,6 +22,16 @@ BOUND_DESTINATIONS = {
 BOOTSTRAP_PREFIX = "SAW_CONFIDENTIAL_BOOTSTRAP_JSON="
 LAUNCH_ID_PREFIX = "OPENSHELL_SANDBOX_ID="
 LAUNCH_UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\Z")
+DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+INITDATA_ANNOTATION = "io.katacontainers.config.hypervisor.cc_init_data"
+CRIO_ANNOTATIONS = "io.kubernetes.cri-o.Annotations"
+PAUSE_CGROUP_PREFIXES = ("kubepods", "kubepods-besteffort", "kubepods-burstable")
+PAUSE_GENERATED_ANNOTATIONS = {
+    f"io.kubernetes.cri-o.{field}" for field in (
+        "CgroupParent", "ContainerID", "ContainerName", "Created", "HostName", "HostnamePath", "KubeName",
+        "LogPath", "Metadata", "Name", "ResolvPath", "SandboxID", "SandboxName", "ShmPath",
+    )
+} | {"io.katacontainers.pkg.oci.bundle_path", "io.kubernetes.pod.name", "io.kubernetes.pod.uid"}
 PINNED_IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[a-f0-9]{64}\Z")
 REQUIRED_PROJECTION_FILES = {
     "supervisor": {"auth.json", "runtime-descriptor.json"},
@@ -88,6 +98,17 @@ def validate_container_template(template, *, supervisor):
     role = "container" if supervisor else "sandbox"
     if not isinstance(annotations, dict) or annotations.get("io.kubernetes.cri-o.ContainerType") != role:
         raise ValueError("container request role does not match the template")
+    if INITDATA_ANNOTATION in annotations:
+        raise ValueError("boot initdata must not appear in the container RPC template")
+    if CRIO_ANNOTATIONS in annotations:
+        envelope = annotations[CRIO_ANNOTATIONS]
+        if not isinstance(envelope, str):
+            raise ValueError("expected the exact CRI-O annotation JSON string")
+        nested = decode(envelope)
+        if not isinstance(nested, dict) or not all(isinstance(value, str) for value in nested.values()):
+            raise ValueError("expected a CRI-O annotation string map")
+        if INITDATA_ANNOTATION in nested:
+            raise ValueError("boot initdata must not appear in the CRI-O annotation envelope")
     if supervisor and ("Process" in oci or "io.kubernetes.cri-o.SandboxID" in annotations):
         raise ValueError("supervisor process and sandbox identity are checked separately")
     mounts = oci.get("Mounts")
@@ -119,9 +140,23 @@ def validate_pause_files(files, mounts):
             raise ValueError("expected one bound OCI mount per reviewed pause file")
 
 
+def validate_pause_crio(identity, hostname, oci):
+    if (not isinstance(identity, dict) or identity.keys() != {"cgroup_prefix"}
+            or identity["cgroup_prefix"] not in PAUSE_CGROUP_PREFIXES):
+        raise ValueError("expected one reviewed CRI-O pause cgroup prefix")
+    annotations = oci["Annotations"]
+    namespace = annotations.get("io.kubernetes.pod.namespace")
+    if (not DNS_LABEL.fullmatch(hostname) or not isinstance(namespace, str) or not DNS_LABEL.fullmatch(namespace)
+            or annotations.get("io.kubernetes.cri-o.Namespace") != namespace):
+        raise ValueError("expected the exact CRI-O pause namespace and a DNS-label hostname")
+    if ("Hostname" in oci or not isinstance(oci.get("Linux"), dict) or "CgroupsPath" in oci["Linux"]
+            or PAUSE_GENERATED_ANNOTATIONS & annotations.keys()):
+        raise ValueError("expected the exact pause OCI template without generated CRI-O identity fields")
+
+
 def validate_profile(profile):
     if (not isinstance(profile, dict) or PROFILE_FIELDS - profile.keys()
-            or profile.keys() - PROFILE_FIELDS - {"launch_identity"}):
+            or profile.keys() - PROFILE_FIELDS - {"launch_identity", "pause_crio"}):
         raise ValueError("expected a complete ARO launch profile")
     if profile.get("launch_identity", "exact-pod") not in ("exact-pod", "openshell-sandbox-v4"):
         raise ValueError("unsupported ARO launch identity")
@@ -157,8 +192,15 @@ def validate_profile(profile):
                 or sandbox["hostname"] != f"os-supervisor-{launch_ids[0]}"):
             raise ValueError("expected the same sample OpenShell launch UUID in the sandbox and supervisor")
     validate_container_template(profile["pause_request"], supervisor=False)
+    if "pause_crio" in profile:
+        validate_pause_crio(profile["pause_crio"], sandbox["hostname"], profile["pause_request"]["OCI"])
     validate_pause_files(profile["pause_files"], profile["pause_request"]["OCI"]["Mounts"])
     validate_container_template(profile["supervisor_request"], supervisor=True)
+    if "pause_crio" in profile:
+        annotations = profile["supervisor_request"]["OCI"]["Annotations"]
+        generated = {"io.kubernetes.cri-o.ContainerID", "io.kubernetes.cri-o.Created", "io.kubernetes.pod.uid"}
+        if generated & annotations.keys():
+            raise ValueError("expected supervisor identity to come from the bound CRI-O launch")
     guest_details = profile["guest_details_request"]
     if (not isinstance(guest_details, dict) or guest_details.keys() != {"mem_block_size", "mem_hotplug_probe"}
             or not all(type(flag) is bool for flag in guest_details.values())):

@@ -863,14 +863,15 @@ class MountedController:
         return value, obj["metadata"]["resourceVersion"]
 
     def _verify_confidential(self, config, identity, observations):
-        from .confidential import ConfidentialError, verify_launches, verify_runtime
+        from .confidential import ConfidentialError, credential_bindings, verify_launches, verify_runtime
 
         approval = self.config["confidentialEnrollment"]
         confidential = config["confidential"]
         namespace = observations[self.base]["metadata"]
         labels = namespace.get("labels", {})
         intake = labels.get("saw.redhat.com/workspace-intake")
-        if (approval["namespaceUID"] != identity["namespace"]
+        if (namespace.get("deletionTimestamp") or namespace["uid"] != identity["namespace"]
+                or approval["namespaceUID"] != identity["namespace"]
                 or approval["ownerSubject"] != identity["subject"]
                 or confidential["ownerIssuer"] != identity["issuer"]
                 or confidential["hardware"] != "azure-peerpods"
@@ -879,7 +880,7 @@ class MountedController:
                 or labels.get("saw.redhat.com/workspace-confidential") != "true"
                 or intake not in ("git", "portal")):
             fail("IdentityConflict")
-        if intake == "git" and "registry" in approval:
+        if intake == "git" and ("registry" in approval or "saw.redhat.com/workspace-registry-uid" in namespace.get("annotations", {})):
             fail("IdentityConflict")
         if intake == "portal":
             registry = approval.get("registry")
@@ -891,7 +892,7 @@ class MountedController:
             metadata = entry["metadata"]
             public = load_unique_json(entry["data"]["user.json"])
             source_uid = namespace.get("annotations", {}).get("saw.redhat.com/workspace-registry-uid")
-            if (metadata["uid"] != registry["uid"] or source_uid != registry["uid"]
+            if (metadata.get("deletionTimestamp") or metadata["uid"] != registry["uid"] or source_uid != registry["uid"]
                     or metadata.get("labels", {}).get("saw.redhat.com/deleting") == "true"
                     or public.get("name") != owner or public.get("workspaceSource") != "portal"
                     or public.get("confidential") is not True or public.get("ownerSubject") != identity["subject"]
@@ -901,12 +902,36 @@ class MountedController:
         runtime_path = "/apis/node.k8s.io/v1/runtimeclasses/kata-remote"
         runtime = self._read(runtime_path)
         try:
+            bindings = credential_bindings(dict(config, ownerID=identity["namespace"], ownerSubject=identity["subject"]))
+            if set(bindings) != {("inference", "api_key", "custom-inference")} or not config.get("customInferenceURL"):
+                fail("ConfidentialApprovalRejected")
             verify_runtime(confidential["runtimeClass"], runtime, confidential["hardware"])
             verify_launches(confidential, approval["launches"], config["bindings"], self.namespace.removeprefix("saw-"),
                             endpoint=config["customInferenceURL"])
         except ConfidentialError:
             fail("ConfidentialApprovalRejected")
         observations[runtime_path] = runtime
+
+    def _running_approval(self, profile, identity, observations, state):
+        compiler = self.config["compiler"]
+        labels = observations[self.base]["metadata"].get("labels", {})
+        marker = "saw.redhat.com/workspace-confidential"
+        retained = state.get("plan")
+        if (marker not in labels and "confidential" not in compiler and "confidentialEnrollment" not in self.config
+                and "confidential" not in (retained or {}) and "approvalDigest" not in state):
+            return None
+        approval = self.config.get("confidentialEnrollment")
+        confidential = compiler.get("confidential")
+        if (labels.get(marker) != "true" or not isinstance(approval, dict) or not isinstance(confidential, dict)
+                or not approval or not confidential or profile != "custom-inference" or compiler.get("mode") != "kata"
+                or len(compiler["bindings"]) != 1 or compiler.get("credentialBindings") != [
+                    {"secret": "inference", "key": "api_key", "type": "custom-inference"}]):
+            fail("ConfidentialApprovalRejected")
+        approved = digest([compiler, approval, self.config.get("allowedImages")])
+        if retained is not None and (retained.get("confidential") != confidential or state.get("approvalDigest") != approved):
+            fail("ConfidentialApprovalRejected")
+        self._verify_confidential(compiler, identity, observations)
+        return approved
 
     def _observe(self, state):
         paths = [self.base, self._cm(OWNER_SOURCE), self._cm(DESIRED)]
@@ -958,14 +983,6 @@ class MountedController:
         config = copy.deepcopy(self.config["compiler"])
         config.update(ownerID=identity["namespace"], namespaceUID=identity["namespace"],
                       ownerSubject=identity["subject"], namespace=self.namespace)
-        labels = observations.get(self.base, {}).get("metadata", {}).get("labels", {})
-        marked = labels.get("saw.redhat.com/workspace-confidential") == "true"
-        if marked != ("confidential" in config) or marked != ("confidentialEnrollment" in self.config):
-            fail("ConfidentialApprovalRejected")
-        if "confidential" in config:
-            if profile != "custom-inference" or len(config["bindings"]) != 1:
-                fail("ConfidentialApprovalRejected")
-            self._verify_confidential(config, identity, observations)
         if model_inputs:
             config["modelInputs"] = model_inputs
         retained = state.get("resourceUIDs", {})
@@ -1076,11 +1093,7 @@ class MountedController:
             identity, request, observations = self._observe(state)
             desired = request["desiredState"]
             previous_plan = state.get("plan")
-            labels = observations[self.base]["metadata"].get("labels", {})
-            if desired == "Running" and ("saw.redhat.com/workspace-confidential" in labels
-                    or "confidential" in self.config["compiler"] or "confidentialEnrollment" in self.config
-                    or "confidential" in (previous_plan or {})):
-                fail("ConfidentialEnrollmentDisabled")
+            approval = self._running_approval(request["profile"], identity, observations, state) if desired == "Running" else None
             restart = request.get("restartGeneration", 0)
             applied_restart = state.get("restartGeneration", 0)
             if restart < applied_restart:
@@ -1145,6 +1158,8 @@ class MountedController:
                     self._publish_models(models, identity, restart, before_write=before_write)
                     state.update(modelGeneration=restart, models=digest(models))
                 state.update(plan=plan, wanted=wanted, revision=generation)
+                if effective == "Running" and approval:
+                    state["approvalDigest"] = approval
                 if previous_plan is None:
                     state["restartGeneration"] = restart
                 state.setdefault("resourceUIDs", {}).update({path: obj["metadata"]["uid"] for path, obj in observations.items()

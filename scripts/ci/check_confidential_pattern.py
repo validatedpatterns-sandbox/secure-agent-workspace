@@ -159,7 +159,7 @@ def check(chart, directory):
                     for key, value in {"resourceGroup":"example", "region":"westus", "subnetID":"/subscriptions/example/subnet",
                                        "nsgID":"/subscriptions/example/nsg", "imageID":"/subscriptions/example/image"}.items():
                         params.append({"name": "peerPods.azure." + key, "value": value, "forceString": True})
-                    params.append({"name":"peerPods.initdata", "value":"H4sIapproved", "forceString":True})
+                    params.append({"name": "peerPods.perPodInitdata", "value": "true", "forceString": False})
                 child = render_child(source, namespace)
                 if name == "saw-trustee":
                     assert next(x for x in child if x["kind"] == "TrusteeConfig")["spec"]["profileType"] == "Restricted"

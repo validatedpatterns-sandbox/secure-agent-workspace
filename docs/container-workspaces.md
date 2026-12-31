@@ -7,10 +7,9 @@ authenticated Developer Hub request to create it. VM workspaces use their
 existing path.
 [Install Container or Kata workspaces](container-installation.md#install-container-or-kata-workspaces)
 
-The ARO foundation does not enable confidential workspace enrollment. The
-[fresh ARO runbook](aro-confidential-supervisor.md) describes the follow-up
-qualification required before an attested Peer Pod supervisor can receive a
-provider credential.
+The ARO foundation alone does not enroll a workspace. The
+[ARO runbook](aro-confidential-supervisor.md) describes site-owned registration,
+approval and the outstanding tests required before releasing a credential.
 
 ## Architecture and ownership
 

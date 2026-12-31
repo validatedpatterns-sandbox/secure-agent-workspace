@@ -2,7 +2,7 @@
 
 For the current named-workspace architecture on ARO, see the separate
 [ARO foundation and qualification runbook](aro-confidential-supervisor.md).
-ARO enrollment is disabled pending qualification. Do not use this document's
+ARO enrollment requires a separate site approval and is not yet qualified. Do not use this document's
 legacy enrollment or lifecycle commands for that path.
 
 This path is for the OpenShell **supervisor**. Agent workloads continue using

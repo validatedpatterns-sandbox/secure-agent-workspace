@@ -65,6 +65,24 @@ def test_compile_assembles_all_verified_modules_with_unchanged_profile():
     assert policy == ARO.compile_policy(dict(reversed(list(profile.items()))))
 
 
+@pytest.mark.parametrize("role", ["pause_request", "supervisor_request"])
+def test_assembler_rejects_boot_initdata_inside_container_rpc(role):
+    profile = fixture_profile()
+    annotations = profile[role]["OCI"]["Annotations"]
+    public = {"io.kubernetes.pod.terminationGracePeriod": "30"}
+    annotations[ARO.CRIO_ANNOTATIONS] = json.dumps(public)
+    assert json.loads(ARO.compile_policy(profile).split("\n\naro_rpc_profile := ", 1)[1]) == profile
+
+    annotations[ARO.INITDATA_ANNOTATION] = "synthetic-initdata"
+    with pytest.raises(ValueError, match="boot initdata"):
+        ARO.compile_policy(profile)
+
+    public[ARO.INITDATA_ANNOTATION] = annotations.pop(ARO.INITDATA_ANNOTATION)
+    annotations[ARO.CRIO_ANNOTATIONS] = json.dumps(public)
+    with pytest.raises(ValueError, match="boot initdata"):
+        ARO.compile_policy(profile)
+
+
 @pytest.mark.parametrize("mutation", [None, "hostname", "duplicate-id", "wrong-version"])
 def test_assembler_requires_one_consistent_sample_openshell_launch_id(mutation):
     profile = fixture_profile()
@@ -111,6 +129,34 @@ def test_assembler_only_accepts_reviewed_bound_pause_files(mutation):
         assert json.loads(ARO.compile_policy(profile).split("\n\naro_rpc_profile := ", 1)[1]) == profile
     else:
         with pytest.raises(ValueError):
+            ARO.compile_policy(profile)
+
+
+@pytest.mark.parametrize("mutation", [None, "hostname", "qos", "namespace", "generated-key", "cgroups", "timestamp", "stale-uid"])
+def test_assembler_requires_exact_crio_pause_template_outside_bound_identity(mutation):
+    profile = fixture_profile()
+    profile["pause_crio"] = {"cgroup_prefix": "kubepods-besteffort"}
+    oci = profile["pause_request"]["OCI"]
+    oci["Linux"] = {"Namespaces": []}
+    oci["Annotations"].update({"io.kubernetes.pod.namespace": "fixture", "io.kubernetes.cri-o.Namespace": "fixture"})
+    if mutation == "hostname":
+        profile["sandbox_request"]["hostname"] = "../outside"
+    elif mutation == "qos":
+        profile["pause_crio"]["cgroup_prefix"] = "system"
+    elif mutation == "namespace":
+        oci["Annotations"]["io.kubernetes.cri-o.Namespace"] = "foreign"
+    elif mutation == "generated-key":
+        oci["Annotations"]["io.kubernetes.cri-o.SandboxID"] = "stale"
+    elif mutation == "timestamp":
+        oci["Annotations"]["io.kubernetes.cri-o.Created"] = "stale"
+    elif mutation == "stale-uid":
+        profile["supervisor_request"]["OCI"]["Annotations"]["io.kubernetes.pod.uid"] = "stale"
+    elif mutation == "cgroups":
+        oci["Linux"]["CgroupsPath"] = "stale"
+    if mutation is None:
+        assert json.loads(ARO.compile_policy(profile).split("\n\naro_rpc_profile := ", 1)[1]) == profile
+    else:
+        with pytest.raises(ValueError, match="CRI-O"):
             ARO.compile_policy(profile)
 
 

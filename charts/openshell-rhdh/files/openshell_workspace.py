@@ -74,8 +74,11 @@ def owned(obj, user, uid, allow_deleting=False):
 
 def resources(blueprint, user, uid, subject, desired):
     if blueprint.get("confidential"):
-        if blueprint["owner"] != user or (blueprint["registryUID"] and
-                (blueprint["registryUID"] != uid or blueprint["ownerSubject"] != subject)):
+        reserved = not any(blueprint.get(field) for field in ("namespaceUID", "registryUID", "ownerSubject"))
+        if reserved and {obj["kind"] for obj in blueprint["resources"]} != {"Namespace", "NetworkPolicy"}:
+            raise WorkspaceError("Pending enrollment can only reserve a namespace and deny network access.")
+        if blueprint["owner"] != user or (not reserved and (not blueprint.get("namespaceUID")
+                or blueprint.get("registryUID") != uid or blueprint.get("ownerSubject") != subject)):
             raise WorkspaceError("Confidential approval does not match the registry incarnation.")
         docs = json.loads(json.dumps(blueprint["resources"]))
         for obj in docs:
@@ -103,6 +106,20 @@ def resources(blueprint, user, uid, subject, desired):
                 if source["path"] == "charts/saw-container-workspace":
                     source["helm"]["valuesObject"]["ownerResolver"]["expectedSubject"] = subject
     return docs
+
+
+def stop_confidential(k8s, user, uid, still_current):
+    path = f"/api/v1/namespaces/saw-{user}/configmaps/saw-workspace-desired"
+    current = k8s.call("GET", path, ok404=True)
+    if not current:
+        return
+    if not owned(current, user, uid) or current["metadata"]["labels"].get("saw.redhat.com/workspace-confidential") != "true":
+        raise WorkspaceError("Cannot stop another workspace incarnation.")
+    request = json.loads(current["data"]["workspace.json"])
+    if request.get("desiredState") != "Stopped" and still_current():
+        request["desiredState"] = "Stopped"
+        current["data"]["workspace.json"] = json.dumps(request, sort_keys=True)
+        k8s.call("PUT", path, current)
 
 
 def publish(k8s, argo, user, uid, docs, still_current):

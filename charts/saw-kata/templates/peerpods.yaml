@@ -1,7 +1,9 @@
 {{- if and .Values.global.confidential.enabled (eq .Values.global.confidential.hardware "azure-peerpods") }}
 {{- $a := .Values.peerPods.azure }}
 {{- range $k := list "resourceGroup" "region" "subnetID" "nsgID" }}{{ if not (get $a $k) }}{{ fail (printf "peerPods.azure.%s is required (make peerpods-azure-network)" $k) }}{{ end }}{{ end }}
-{{- if not .Values.peerPods.initdata }}{{ fail "peerPods.initdata is required (make peerpods-initdata)" }}{{ end }}
+{{- if eq .Values.peerPods.perPodInitdata (not (empty .Values.peerPods.initdata)) }}
+{{- fail "select exactly one of peerPods.perPodInitdata=true or peerPods.initdata" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,5 +25,7 @@ data:
   TAGS: {{ $a.tags | quote }}
   PEERPODS_LIMIT_PER_NODE: {{ $a.limitPerNode | quote }}
   ROOT_VOLUME_SIZE: {{ $a.rootVolumeSize | quote }}
-  INITDATA: {{ .Values.peerPods.initdata | quote }}
+  {{- with .Values.peerPods.initdata }}
+  INITDATA: {{ . | quote }}
+  {{- end }}
 {{- end }}

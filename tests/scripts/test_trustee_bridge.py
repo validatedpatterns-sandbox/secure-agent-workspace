@@ -130,6 +130,24 @@ def test_rotation_requests_one_reload_and_checkpoints_only_public_metadata(world
     assert all(op["path"].startswith("/metadata/") for op in api.writes()[0][2])
 
 
+def test_rotating_then_retiring_one_owner_preserves_the_other(world):
+    config, api = world
+    config["resources"] = [entry for entry in config["resources"] if entry["purpose"] == "inference"]
+    first, second = config["resources"]
+    assert first["registrationID"] != second["registrationID"]
+    assert bridge.reconcile(config, api)["ready"] == 2
+    other = api.core + "/secrets/" + second["name"]
+    unchanged = deepcopy(api.objects[other])
+    api.objects[api.core + "/secrets/" + first["name"]]["metadata"]["resourceVersion"] = "2"
+    assert bridge.reconcile(config, api)["reloadRequested"]
+    assert not bridge.reconcile(config, api)["reloadRequested"]
+    config["resources"] = [second]
+    assert bridge.reconcile(config, api)["ready"] == 1
+    assert set(api.objects[api.kbs]["spec"]["kbsSecretResources"]) == {"attestation-status", "unrelated", second["name"]}
+    assert api.objects[other] == unchanged
+    assert all(metadata for _, path, _, metadata, _ in api.calls if "/secrets/" in path)
+
+
 @pytest.mark.parametrize("failure", ["missing-secret", "wrong-owner", "foreign-path", "unsafe-template", "stale-source", "deleting"])
 def test_failed_source_is_detached_without_deleting_the_retained_secret(world, failure):
     config, api = world

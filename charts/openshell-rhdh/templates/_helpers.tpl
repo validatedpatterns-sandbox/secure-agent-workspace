@@ -230,13 +230,14 @@ true
 {{- range $site.confidential.registrations -}}
 {{- if eq .intake "portal" -}}
 {{- include "saw-users.requireAROConfidentialEnrollment" $ -}}
+{{- if or (not (include "openshell-rhdh.directWorkspaces" $)) (not (has "kata" $.Values.portal.deploymentModes)) -}}
+{{- fail "confidential Developer Hub enrollment requires direct Kata workspaces" -}}
+{{- end -}}
 {{- $enabled = true -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if and (include "openshell-rhdh.directWorkspaces" .) (has "kata" .Values.portal.deploymentModes)
-      (dig "confidential" "enabled" false .Values.global) (eq (dig "confidential" "hardware" "" .Values.global) "azure-peerpods")
-      $enabled -}}true
+{{- if $enabled -}}true
 {{- end -}}
 {{- end -}}
 

@@ -360,9 +360,9 @@ def test_workspace_keeps_raw_vault_key_and_uses_projected_owner(objects):
 
 
 @pytest.mark.parametrize(("setting", "message"), [
-    ("workspace.confidential", "ARO confidential supervisor enrollment is disabled"),
-    ("reconciler.compiler.confidential.installationID", "ARO confidential supervisor enrollment is disabled"),
-    ("reconciler.confidentialEnrollment.namespaceUID", "ARO confidential supervisor enrollment is disabled"),
+    ("workspace.confidential", "confidential workspace requires matching enrollment"),
+    ("reconciler.compiler.confidential.installationID", "confidential workspace requires matching enrollment"),
+    ("reconciler.confidentialEnrollment.namespaceUID", "confidential workspace requires matching enrollment"),
     ("workspace.auditReceipts", "requires local audit"),
 ])
 def test_unapproved_workspace_modes_fail_closed(companion_command, setting, message):
@@ -384,4 +384,4 @@ def test_explicit_confidential_opt_out_cannot_enable_confidential_approval(compa
                             "--set-string", "reconciler.confidentialEnrollment.namespaceUID=test"],
                             capture_output=True, text=True)
     assert result.returncode != 0
-    assert "ARO confidential supervisor enrollment is disabled" in result.stderr
+    assert "confidential workspace requires matching enrollment" in result.stderr

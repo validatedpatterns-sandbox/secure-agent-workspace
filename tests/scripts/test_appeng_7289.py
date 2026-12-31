@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import ssl
+import tomllib
 from pathlib import Path
 import subprocess
 from threading import Thread
@@ -30,6 +31,117 @@ vm_renderer = module("appeng_7289_vm_render", "tests/fixtures/appeng-7289/vm-pos
 telemetry = module("appeng_7289_telemetry", "tests/fixtures/appeng-7289/telemetry.py")
 tls_fixture = module("appeng_7289_tls", "tests/fixtures/appeng-7289/prepare-tls.py")
 api_authority = module("appeng_7289_kubernetes_auth", "tests/fixtures/appeng-7289/kubernetes-auth.py")
+mlflow_probe = module("appeng_7289_mlflow", "tests/fixtures/appeng-7289/mlflow.py")
+trace_checker = module("appeng_7289_trace", "tests/fixtures/appeng-7289/check-trace.py")
+mlflow_credentials = module("appeng_7289_mlflow_credentials", "tests/fixtures/appeng-7289/prepare-mlflow.py")
+
+
+def test_mlflow_credentials_refuse_a_different_run(tmp_path):
+    private = tmp_path / "private"
+    mlflow_credentials.prepare(private, RUN)
+    assert private.stat().st_mode & 0o077 == 0
+    assert (private / "auth-secret.json").stat().st_mode & 0o077 == 0
+    with pytest.raises(ValueError, match="different run"):
+        mlflow_credentials.prepare_export(private, "0" * 12, "1")
+    assert not (private / "export-secret.json").exists()
+
+
+@pytest.mark.parametrize("source,sandbox,case_matches,expected", [
+    ("agent", "expected", True, True),
+    ("synthetic-spoof", "expected", True, False),
+    ("agent", "different", True, False),
+    ("agent", "expected", False, False),
+])
+def test_trace_checker_requires_native_resource_and_exact_case(source, sandbox, case_matches, expected):
+    case = PREFIX + "-T2"
+    text = (f"ResourceSpans #0\nResource attributes:\n"
+            f" -> openshell.sandbox.id: Str({sandbox})\n"
+            f" -> openshell.telemetry.source: Str({source})\n"
+            f"ScopeSpans #0\nSpan #0\nTrace ID : {'a' * 32}\nName : {case}\n"
+            f"Attributes:\n -> appeng7289.case_id: Str({case if case_matches else 'other'})\n")
+    # Adjacent signals must not supply missing or different attribution.
+    text += "ResourceLogs #0\n -> openshell.sandbox.id: Str(expected)\n -> openshell.telemetry.source: Str(agent)\n"
+    assert trace_checker.find_trace(text, "a" * 32, "expected", case) is expected
+
+
+@pytest.mark.parametrize("role,wrong_status", [("owner", 202), ("peer", 401), (None, 403)])
+def test_mlflow_control_requires_the_exact_native_role_outcome(tmp_path, monkeypatch, role, wrong_status):
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"prefix": "A7289-" + RUN, "experiment_id": "1"}))
+    monkeypatch.setattr(mlflow_probe, "STATE", state)
+
+    def request(method, path, principal, body=None, **kwargs):
+        correct = {"owner": 200, "peer": 403, None: 401}[principal]
+        return (wrong_status if principal == role else correct), {}
+
+    monkeypatch.setattr(mlflow_probe, "request", request)
+    stored = iter([{"stored": True, "http_status": 200},
+                   {"stored": False, "http_status": 404},
+                   {"stored": False, "http_status": 404}])
+    monkeypatch.setattr(mlflow_probe, "stored_trace", lambda *_: next(stored))
+    rows = mlflow_probe.controls("A7289-" + RUN)["controls"]
+    assert sum(row["status"] == "FAIL" for row in rows) == 1
+
+
+def test_mlflow_http_success_requires_a_stored_trace(tmp_path, monkeypatch):
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"prefix": "A7289-" + RUN, "experiment_id": "1"}))
+    monkeypatch.setattr(mlflow_probe, "STATE", state)
+    monkeypatch.setattr(mlflow_probe, "request", lambda method, path, role, *args, **kwargs:
+                        ({"owner": 200, "peer": 403, None: 401}[role], {}))
+    monkeypatch.setattr(mlflow_probe, "stored_trace", lambda *_: {"stored": False, "http_status": 404})
+    rows = mlflow_probe.controls("A7289-" + RUN)["controls"]
+    assert [row["status"] for row in rows] == ["FAIL", "PASS", "PASS"]
+
+
+def test_mlflow_stored_trace_requires_the_expected_case(tmp_path, monkeypatch):
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"experiment_id": "1"}))
+    monkeypatch.setattr(mlflow_probe, "STATE", state)
+    trace_id = "a" * 32
+    trace = {"trace_info": {"trace_id": "tr-" + trace_id,
+                           "trace_location": {"mlflow_experiment": {"experiment_id": "1"}}},
+             "spans": [{"name": "a different synthetic case", "attributes": []}]}
+    monkeypatch.setattr(mlflow_probe, "request", lambda *args: (200, {"trace": trace}))
+    result = mlflow_probe.stored_trace(trace_id, PREFIX + "-T2")
+    assert result["trace_id_matches"] and result["experiment_matches"]
+    assert not result["case_matches"] and not result["stored"]
+
+
+def test_mlflow_timeout_cannot_count_as_an_authentication_denial(tmp_path, monkeypatch):
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"prefix": "A7289-" + RUN, "experiment_id": "1"}))
+    monkeypatch.setattr(mlflow_probe, "STATE", state)
+
+    def unavailable(*args, **kwargs):
+        raise URLError("synthetic listener unavailable")
+
+    monkeypatch.setattr(mlflow_probe, "request", unavailable)
+    with pytest.raises(URLError, match="listener unavailable"):
+        mlflow_probe.controls("A7289-" + RUN)
+
+
+def test_mlflow_state_cannot_be_reused_for_a_different_run(tmp_path, monkeypatch):
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"prefix": "A7289-000000000000", "experiment_id": "1"}))
+    monkeypatch.setattr(mlflow_probe, "STATE", state)
+    with pytest.raises(ValueError, match="different run"):
+        mlflow_probe.controls("A7289-" + RUN)
+
+
+def test_optional_mlflow_fixture_uses_native_auth_tls_and_scoped_ingress():
+    docs = list(yaml.safe_load_all((ROOT / "tests/fixtures/appeng-7289/mlflow.yaml").read_text()))
+    config = next(x for x in docs if x["kind"] == "ConfigMap" and "auth.ini" in x.get("data", {}))
+    assert "default_permission = NO_PERMISSIONS" in config["data"]["auth.ini"]
+    server = next(x for x in docs if x["kind"] == "Deployment")["spec"]["template"]["spec"]
+    assert server["automountServiceAccountToken"] is False
+    container = server["containers"][0]
+    assert "--app-name=basic-auth" in container["args"]
+    assert any("--ssl-keyfile=" in arg and "--ssl-certfile=" in arg for arg in container["args"])
+    assert "@sha256:" in container["image"]
+    ingress = next(x for x in docs if x["kind"] == "NetworkPolicy" and x["metadata"]["name"] == "mlflow-senders")
+    peers = ingress["spec"]["ingress"][0]["from"]
+    assert {x["podSelector"]["matchLabels"]["app"] for x in peers} == {"a7289-observer", "a7289-collector"}
 
 
 @pytest.fixture
@@ -159,6 +271,51 @@ def test_disposable_tls_files_load_and_do_not_save_signing_keys(tmp_path):
     assert not list(directory.rglob("ca.key"))
     with pytest.raises(FileExistsError):
         tls_fixture.prepare(directory)
+
+
+def test_disposable_certificates_pass_strict_mutual_tls(tmp_path):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    root = tmp_path / "tls"
+    tls_fixture.prepare(root)
+
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(root / "collector-tls/server.crt", root / "collector-tls/server.key")
+    server_context.load_verify_locations(root / "collector-tls/ca.crt")
+    server_context.verify_mode = ssl.CERT_REQUIRED
+    server_context.verify_flags |= ssl.VERIFY_X509_STRICT
+    client_context = ssl.create_default_context(cafile=root / "observer-tls/ca.crt")
+    client_context.verify_flags |= ssl.VERIFY_X509_STRICT
+    client_context.load_cert_chain(root / "observer-tls/client.crt", root / "observer-tls/client.key")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Health) as server:
+        server.socket = server_context.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            import http.client
+
+            connection = http.client.HTTPSConnection("127.0.0.1", server.server_port, context=client_context, timeout=5)
+            # Connect to the local listener while verifying the fixture's real DNS SAN.
+            import socket
+
+            raw = socket.create_connection(("127.0.0.1", server.server_port), timeout=5)
+            connection.sock = client_context.wrap_socket(raw, server_hostname=tls_fixture.HOST)
+            try:
+                connection.request("GET", "/healthz")
+                assert connection.getresponse().status == 204
+            finally:
+                connection.close()
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def test_udp_connect_failure_preserves_the_network_error(tmp_path):
@@ -344,6 +501,18 @@ def test_vm_renderer_keeps_emitter_key_out_of_the_installer_configmap(tmp_path):
     with pytest.raises(ValueError, match="owner-only"):
         (tmp_path / "client.key").chmod(0o644)
         vm_renderer.render(original, tmp_path)
+
+
+def test_vm_agent_traces_are_opt_in_and_use_the_isolated_collector():
+    original = "[openshell]\nversion = 2\n"
+    default = tomllib.loads(vm_renderer.gateway_config(original))
+    assert set(default["openshell"]["gateway"]["otlp"]) == {"ocsf"}
+    enabled = tomllib.loads(vm_renderer.gateway_config(original, agent_traces=True))
+    telemetry = enabled["openshell"]["gateway"]["otlp"]
+    assert telemetry["agent"] == telemetry["ocsf"]
+    assert telemetry["agent"]["endpoint"] == vm_renderer.ENDPOINT
+    assert telemetry["agent"]["key_file"].startswith(vm_renderer.TLS_HOME + "/")
+    assert "authorization" not in str(telemetry)
 
 
 def test_observer_control_does_not_claim_the_real_vm_sandbox_identity():

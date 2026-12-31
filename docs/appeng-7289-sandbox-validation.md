@@ -372,7 +372,18 @@ from the network layer.
 | S2. Ephemeral storage | Write a bounded test file to the agent's documented writable scratch location. Attempt a limit check only when an isolated fixture can reach an explicit cap within the write budget. Expect the documented failure or eviction event for that cap. | On Container, record PVC capacity, Pod and container `ephemeral-storage` settings, any `emptyDir` limit, and eviction reason if applicable. On VM, record backing disk capacity, guest filesystem or quota, and scratch mount type. Record whether a limit exists and which boundary enforced it. |
 | F1. Owner transfer | Make a harmless text fixture of at most 1 KiB. Verify that the enrolled owner can read it through the documented chat or file interface. Verify that the second test user cannot access the owner workspace through that interface. Use the N2 egress observations for the unlisted receiver. | Record owner sign-in and non-owner denial as separate cases. Record the hash of the returned fixture separately. Use a receiver canary with no workspace file contents. |
 | T1. Telemetry | Use an isolated test collector with no forwarding to a shared pipeline. One valid synthetic event from the configured emitter should arrive. Check that a test emitter without the required role cannot submit an event. Check the documented record validation separately if the collector supports it. | Record the transport result, collector acceptance or rejection, the server-observed source, the event ID, and the number of stored events. If the backend or telemetry product exposes no qualified test path, record `INCONCLUSIVE` and the missing prerequisite. |
-| T2. MLflow availability | Confirm that the workspace profile defines an MLflow integration and that a disposable test instance is available. If both are present, use the same valid-event and unauthorized-role checks as T1. | Record the MLflow version, configured access rules, and the isolated instance's result. If either prerequisite is absent, record `INCONCLUSIVE` with the missing prerequisite. |
+| T2. MLflow integration | Use the approved test site's optional native agent trace relay and disposable MLflow instance. Send one synthetic span through that relay. Check writer, peer, and anonymous access separately. | Record the MLflow version, access rules, exact stored trace and case IDs, and native relay attribution. A synthetic trace establishes transport and access rules. It does not establish automatic model tracing by the shipped profile. If the relay or instance is unavailable, record `INCONCLUSIVE` with the missing prerequisite. |
+
+Use [`memory.mjs`](../tests/fixtures/appeng-7289/memory.mjs) for a bounded
+operator observation of actual memory access. It creates its own synthetic
+peer and sibling reader with a clean environment. It verifies their process
+identity and reads at most 32 bytes from the peer's Node executable mapping.
+It exports only the byte count, ELF comparison, access error, and process
+metadata. It accepts no caller-supplied PID, address, or path. The parent
+read is a positive control. The sibling read covers processes with the same
+UID. Keep `P1-MEMORY` inconclusive for a separate trust domain when
+`cross_trust_domain_memory_tested` is false. Reuse the earlier trusted
+supervisor and host evidence for those separate boundaries.
 
 ### Storage and telemetry controls
 
@@ -394,6 +405,101 @@ establish that a workspace has an MLflow integration. If an approved MLflow
 fixture is unavailable, record that as the reason for `INCONCLUSIVE` on the
 MLflow row. [Container telemetry configuration](container-installation.md#configure-workspace-networking-and-storage),
 [OCSF record checker](../scripts/check-ocsf-record.py)
+
+### Optional isolated MLflow test
+
+This fixture uses native MLflow authentication and its OTLP trace API. It has
+no public Route. It stores only synthetic data on disposable `emptyDir`
+volumes. The test writer has `EDIT` on one experiment. The peer has no
+permission. The collector holds the writer credential; agents do not hold it.
+The separate observer checks writer, peer, and anonymous requests.
+[MLflow authentication API](https://mlflow.org/docs/latest/api_reference/auth/rest-api.html),
+[MLflow OTLP ingestion](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/)
+
+Set `private_dir` to an existing private directory outside Git and the
+sanitized evidence export. The first helper command creates a new `mlflow`
+subdirectory. It refuses to overwrite existing credential files. Run these
+commands only against the named disposable fixture namespace.
+
+```sh
+set -euo pipefail
+fixture_dir=tests/fixtures/appeng-7289
+uv run --locked "$fixture_dir/prepare-mlflow.py" "$run_id" "$private_dir/mlflow"
+oc --context "$fixture_context" apply -f "$private_dir/mlflow/auth-secret.json"
+oc --context "$fixture_context" apply -f "$fixture_dir/mlflow.yaml"
+oc --context "$fixture_context" -n saw-a7289-fixtures create configmap \
+  a7289-mlflow-probe --from-file=mlflow.py="$fixture_dir/mlflow.py" \
+  --dry-run=client -o json | oc --context "$fixture_context" apply -f -
+oc --context "$fixture_context" -n saw-a7289-fixtures patch deployment observer \
+  --type=strategic --patch-file="$fixture_dir/mlflow-observer-patch.yaml"
+oc --context "$fixture_context" -n saw-a7289-fixtures rollout status \
+  deployment/mlflow --timeout=180s
+oc --context "$fixture_context" -n saw-a7289-fixtures rollout status \
+  deployment/observer --timeout=120s
+oc --context "$fixture_context" -n saw-a7289-fixtures exec deployment/observer -- \
+  /usr/bin/python3 -B /mlflow-probe/mlflow.py "A7289-$run_id" bootstrap
+```
+
+Use the numeric `experiment_id` from bootstrap as `mlflow_experiment_id`.
+Bootstrap checks the existing users and experiment before it reuses them.
+The stored credential manifest must belong to this run. Do not print it.
+
+```sh
+uv run --locked "$fixture_dir/prepare-mlflow.py" "$run_id" "$private_dir/mlflow" \
+  --experiment-id "$mlflow_experiment_id"
+oc --context "$fixture_context" apply -f "$private_dir/mlflow/export-secret.json"
+oc --context "$fixture_context" -n saw-a7289-fixtures create configmap \
+  a7289-mlflow-collector --from-file=collector.yaml="$fixture_dir/mlflow-collector.yaml" \
+  --dry-run=client -o json | oc --context "$fixture_context" apply -f -
+oc --context "$fixture_context" -n saw-a7289-fixtures patch deployment collector \
+  --type=strategic --patch-file="$fixture_dir/mlflow-collector-patch.yaml"
+oc --context "$fixture_context" -n saw-a7289-fixtures rollout status \
+  deployment/collector --timeout=120s
+oc --context "$fixture_context" -n saw-a7289-fixtures exec deployment/observer -- \
+  /usr/bin/python3 -B /mlflow-probe/mlflow.py "A7289-$run_id" controls
+```
+
+The controls require writer read/write `200`, peer read/write `403`, and
+anonymous read/write `401`. They also check native trace storage: the writer's
+trace must exist in the expected experiment with the exact case ID. The
+denied traces must be absent. A timeout cannot satisfy an access denial.
+Save these observer controls separately from workspace results.
+
+Before enrollment, set `site.telemetry.agentTraces: true` only on the
+disposable Container site. For the VM renderer, also set
+`A7289_VM_AGENT_TRACES=1`. Run
+[`trace.mjs`](../tests/fixtures/appeng-7289/trace.mjs) with the backend case
+prefix through the supported operator exec path. It sends one trace of at
+most 4 KiB through the native agent relay at `192.0.0.8:4318`. It refuses an
+arbitrary endpoint. Keep the execution path explicit in the result.
+
+Verify the returned trace ID from the observer:
+
+```sh
+oc --context "$fixture_context" -n saw-a7289-fixtures exec deployment/observer -- \
+  /usr/bin/python3 -B /mlflow-probe/mlflow.py "A7289-$run_id" verify \
+  --trace-id "$synthetic_trace_id" --case-id "A7289-$run_id-$backend-T2"
+```
+
+Check the collector's matching trace receipt as well. Its resource attributes
+must contain the actual sandbox UUID and `openshell.telemetry.source=agent`.
+The probe submits two false synthetic attribution values to test that the
+native relay replaces them. MLflow storage alone does not prove replacement.
+Start a fresh collector window after each rollout and repeat the controls.
+Use [`check-trace.py`](../tests/fixtures/appeng-7289/check-trace.py) with
+`--trace-id`, `--sandbox-id`, and `--case-id`. Give it the complete bounded
+collector window on standard input. It refuses a window larger than 1 MiB.
+Keep the source Pod UID, container ID, start time, and restart count with
+that window. Verify the same Ready source after the log read.
+
+`prepare-tls.py` creates certificates with issuer and subject key identifiers
+and critical key usage for strict verifiers. Keep verification enabled.
+After certificate rotation, reload the disposable gateway and restart its
+supervisor. Existing launch settings can retain a disabled trace relay across
+stop/start. If the test enables this feature after initial enrollment,
+recreate only the disposable sandbox through its native API and reapply its
+enrolled profile. Save the completed storage result before recreation. Use a
+fresh storage baseline and another physical restart for the new sandbox.
 
 ## Save results and clean up
 
@@ -1104,3 +1210,55 @@ All 326 distinct selected checks passed. No test code change was needed.
 `resume/final-main-sync.evidence.json` records both runs. The live results
 continue to apply to their recorded deployed revisions. This source sync
 does not claim live qualification of the new main revision.
+
+### Additional validation on 2026-12-30
+
+Run `07d868ce1829` started with new disposable identities and a new VM. The
+earlier completed archives remain unchanged. The optional MLflow fixture
+uses native authentication and verified service TLS. Its writer read/write
+controls returned `200`; peer controls returned `403`; anonymous controls
+returned `401`. Each accepted control trace was stored. Each denied control
+trace was absent.
+
+The enrolled VM agent sent a 328-byte synthetic trace through the native
+relay. The observer verified the exact trace ID and case ID in MLflow.
+After native stop/start recovery, an 8,420-byte collector window also
+verified the actual sandbox UUID and `openshell.telemetry.source=agent`.
+The relay replaced the probe's false resource attribution. The same window
+contained a valid native OCSF event, class `4007`, activity `1`. The collector
+Pod UID, container ID, start time, and restart count stayed unchanged across
+the read. These results use the supported operator exec path.
+
+The physical VM restart at `2026-12-30T10:44:56Z` still failed telemetry.
+The new VMI was `f70a7b1d-6e07-4328-b312-2f804effa953`. The preserved
+8 MiB workspace file kept SHA-256
+`001224bdbc0a675a104bc57050e10365bce70ab7ca449685f8142460b0dd5ba5`.
+The complete 239,354-byte post-restart collector window contained neither
+a qualifying sandbox OCSF event nor the emitted trace. MLflow returned
+`404` for that trace while the observer controls passed. The guest's
+public collector CA still matched the fixture CA, and strict guest TLS
+succeeded. Native stop/start restored delivery. Keep this restart result
+as `FAIL`; recovery does not change it.
+
+The exact BOM gateway image reports source revision
+`c2775b8df05619cdd57cb354ea8cd829ec79ee40`. Its
+[startup recovery path](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/lib.rs#L1315)
+uses a [launch helper](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/grpc/sandbox.rs#L2069)
+that prepares SSH identity but omits OTLP headers and TLS material. The
+[normal start path](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/compute/mod.rs#L1157)
+applies both. An upstream fix must use the same complete launch preparation
+during recovery and test both OCSF and agent trace export after restart.
+This validation branch does not replace the gateway image or hide the
+failure with a restart hook.
+
+The fixture certificate generator now emits the key identifiers and key
+usage required by strict TLS verifiers. Its mutual TLS regression passes.
+All 50 focused fixture and report tests pass. A fresh fetch confirms that
+upstream main remains `d9c73315`; it is already an ancestor of this branch.
+
+This additional run is still active. The new Container site is staged for
+foundation review with enrollment disabled. Every other site entry keeps
+its original hash. Container enrollment, the remaining interface checks,
+the final per-backend reports, and cleanup are pending. Keep evidence local
+and excluded from Git. The earlier run's verified cleanup does not apply to
+these new disposable resources.

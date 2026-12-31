@@ -1,0 +1,16 @@
+spec:
+  template:
+    spec:
+      containers:
+        - name: observer
+          volumeMounts:
+            - {name: mlflow-auth, mountPath: /mlflow-auth, readOnly: true}
+            - {name: mlflow-ca, mountPath: /mlflow-ca, readOnly: true}
+            - {name: mlflow-probe, mountPath: /mlflow-probe, readOnly: true}
+      volumes:
+        - name: mlflow-auth
+          secret: {secretName: a7289-mlflow-auth}
+        - name: mlflow-ca
+          configMap: {name: a7289-mlflow-ca}
+        - name: mlflow-probe
+          configMap: {name: a7289-mlflow-probe}

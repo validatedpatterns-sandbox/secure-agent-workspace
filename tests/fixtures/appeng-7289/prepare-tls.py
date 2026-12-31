@@ -34,7 +34,15 @@ def prepare(directory):
         builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer)
                    .public_key(subject_key.public_key()).serial_number(x509.random_serial_number())
                    .not_valid_before(now - timedelta(minutes=1)).not_valid_after(expiry)
-                   .add_extension(x509.BasicConstraints(ca=ca, path_length=0 if ca else None), critical=True))
+                   .add_extension(x509.BasicConstraints(ca=ca, path_length=0 if ca else None), critical=True)
+                   .add_extension(x509.SubjectKeyIdentifier.from_public_key(subject_key.public_key()), critical=False)
+                   .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
+                   .add_extension(x509.KeyUsage(
+                       digital_signature=not ca, content_commitment=False,
+                       key_encipherment=not ca, data_encipherment=False,
+                       key_agreement=False, key_cert_sign=ca, crl_sign=ca,
+                       encipher_only=None, decipher_only=None,
+                   ), critical=True))
         if not ca:
             builder = builder.add_extension(x509.ExtendedKeyUsage([
                 ExtendedKeyUsageOID.SERVER_AUTH if server else ExtendedKeyUsageOID.CLIENT_AUTH,

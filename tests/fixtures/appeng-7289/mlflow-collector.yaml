@@ -1,0 +1,44 @@
+# Optional replacement for collector.yaml after MLflow bootstrap.
+# Set the two A7289_MLFLOW_* variables through a Secret on the collector.
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: "0.0.0.0:4317"}
+  otlp/vm:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:44318
+        tls:
+          cert_file: /collector-tls/server.crt
+          key_file: /collector-tls/server.key
+          client_ca_file: /collector-tls/ca.crt
+processors:
+  attributes/source:
+    actions:
+      - {key: appeng7289.source.address, from_context: client.address, action: upsert}
+exporters:
+  debug:
+    verbosity: detailed
+    sampling_thereafter: 1
+    use_internal_logger: false
+  otlphttp/mlflow:
+    endpoint: https://mlflow.saw-a7289-fixtures.svc:5000
+    headers:
+      authorization: ${env:A7289_MLFLOW_AUTHORIZATION}
+      x-mlflow-experiment-id: ${env:A7289_MLFLOW_EXPERIMENT}
+    tls:
+      ca_file: /mlflow-ca/service-ca.crt
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [attributes/source]
+      exporters: [debug]
+    logs/vm:
+      receivers: [otlp/vm]
+      processors: [attributes/source]
+      exporters: [debug]
+    traces/mlflow:
+      receivers: [otlp, otlp/vm]
+      processors: [attributes/source]
+      exporters: [debug, otlphttp/mlflow]

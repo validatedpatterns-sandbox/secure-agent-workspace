@@ -1,0 +1,113 @@
+diff --git a/crates/openshell-server/src/grpc/sandbox.rs b/crates/openshell-server/src/grpc/sandbox.rs
+index 0ef3532..4e6a033 100644
+--- a/crates/openshell-server/src/grpc/sandbox.rs
++++ b/crates/openshell-server/src/grpc/sandbox.rs
+@@ -5438,6 +5438,108 @@ mod tests {
+         }
+     }
+
++    async fn startup_recovery_authentication(
++        configure_exports: bool,
++    ) -> openshell_core::jwt::SandboxLaunchAuthentication {
++        use openshell_core::jwt::{
++            OtlpClientIdentity, OtlpTlsMaterial, SecretOtlpHeaders, SecretPrivateKeyPem,
++        };
++
++        let mut state = test_server_state().await;
++        let key = openshell_bootstrap::jwt::generate_jwt_key().unwrap();
++        Arc::get_mut(&mut state)
++            .unwrap()
++            .sandbox_session_jwt_authority = Some(Arc::new(
++            crate::auth::sandbox_jwt::SandboxSessionJwtAuthority::from_pem(
++                key.signing_key_pem.as_bytes(),
++                key.public_key_pem.as_bytes(),
++                key.kid,
++                "startup-recovery-test",
++                Some(std::time::Duration::from_secs(900)),
++            )
++            .unwrap(),
++        ));
++        if configure_exports {
++            let headers = |signal| Some(SecretOtlpHeaders::new(format!("x-test-signal={signal}")));
++            state.compute.configure_supervisor_otlp_headers(
++                crate::otel_tracing::SupervisorOtlpHeaders {
++                    traces: headers("traces"),
++                    ocsf: headers("ocsf"),
++                    agent: headers("agent"),
++                },
++            );
++            state
++                .compute
++                .configure_supervisor_otlp_tls(crate::otel_tracing::SupervisorOtlpTls {
++                    materials: ["traces", "ocsf", "agent"]
++                        .map(|signal| OtlpTlsMaterial {
++                            ca_pem: Some(format!("{signal}-test-ca")),
++                            client: Some(OtlpClientIdentity {
++                                cert_pem: format!("{signal}-test-cert"),
++                                key_pem: SecretPrivateKeyPem::new(format!("{signal}-test-key")),
++                            }),
++                        })
++                        .into(),
++                    traces: Some(0),
++                    ocsf: Some(1),
++                    agent: Some(2),
++                });
++        }
++        let mut sandbox = test_sandbox("startup-otlp", Vec::new());
++        crate::auth::sandbox_session::PersistedSandboxIdentity::new()
++            .unwrap()
++            .write(&mut sandbox.metadata.as_mut().unwrap().annotations);
++        state.store.put_message(&sandbox).await.unwrap();
++        let authentication = mint_persisted_authentication(&state, &sandbox)
++            .await
++            .unwrap();
++        // Startup serializes this bundle before it passes it to the driver.
++        serde_json::from_slice(&serde_json::to_vec(&authentication).unwrap()).unwrap()
++    }
++
++    #[tokio::test]
++    async fn startup_recovery_preserves_each_exports_headers_and_tls() {
++        let authentication = startup_recovery_authentication(true).await;
++        let bundle = &authentication.supervisor;
++        for (signal, credentials) in [
++            ("traces", bundle.traces_otlp()),
++            ("ocsf", bundle.ocsf_otlp()),
++            ("agent", bundle.agent_otlp()),
++        ] {
++            assert_eq!(
++                credentials.headers.map(|headers| headers.expose_secret()),
++                Some(format!("x-test-signal={signal}").as_str()),
++                "startup recovery must carry exporter headers",
++            );
++            let tls = credentials
++                .tls
++                .expect("startup recovery must carry exporter TLS");
++            assert_eq!(
++                tls.ca_pem.as_deref(),
++                Some(format!("{signal}-test-ca").as_str())
++            );
++            let client = tls.client.as_ref().expect("exporter client identity");
++            assert_eq!(client.cert_pem, format!("{signal}-test-cert"));
++            assert_eq!(client.key_pem.expose_secret(), format!("{signal}-test-key"));
++        }
++        assert_eq!(bundle.otlp_tls.len(), 3);
++    }
++
++    #[tokio::test]
++    async fn startup_recovery_keeps_unconfigured_exports_empty() {
++        let authentication = startup_recovery_authentication(false).await;
++        let bundle = &authentication.supervisor;
++        assert!(bundle.otlp_tls.is_empty());
++        for credentials in [
++            bundle.traces_otlp(),
++            bundle.ocsf_otlp(),
++            bundle.agent_otlp(),
++        ] {
++            assert!(credentials.headers.is_none());
++            assert!(credentials.tls.is_none());
++        }
++    }
++
+     fn test_sandbox(name: &str, providers: Vec<String>) -> Sandbox {
+         let mut sandbox = Sandbox {
+             metadata: Some(ObjectMeta {

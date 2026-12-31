@@ -187,7 +187,7 @@ def test_new_workspace_renders_one_namespace_and_exactly_three_owned_apps(tmp_pa
 
 @pytest.mark.ci_external
 @pytest.mark.parametrize("mode", ["container", "kata"])
-def test_stock_workspace_openshell_pins_match_vm_bom(tmp_path, mode):
+def test_stock_workspace_openshell_pins_match_backend_boms(tmp_path, mode):
     vm_values = yaml.safe_load((ROOT / "charts/openshell-saw/values.yaml").read_text())
     vm_openshell = vm_values["bom"]["spec"]["openshell"]
 
@@ -198,10 +198,20 @@ def test_stock_workspace_openshell_pins_match_vm_bom(tmp_path, mode):
     companion = next(source for source in sources if source["path"] == "charts/saw-container-workspace")
     compiler = companion["helm"]["valuesObject"]["reconciler"]["compiler"]
 
-    # The VM installer checks each binary's reported version against its BOM entry.
+    # The Podman carry replaces the VM gateway. Kubernetes keeps its pinned base.
+    carry = (ROOT / "openshell-gateway-carry/Dockerfile.podman").read_text()
+    base = next(line.removeprefix("ARG BASE_IMAGE=") for line in carry.splitlines()
+                if line.startswith("ARG BASE_IMAGE="))
+    gateway_image = "{registry}/{repository}@{digest}".format(**gateway_values["gateway"]["image"])
+    assert gateway_image == base
+    assert vm_openshell["gateway"]["image"].startswith(
+        "ghcr.io/validatedpatterns-sandbox/saw-openshell-gateway@sha256:")
+    assert gateway_image != vm_openshell["gateway"]["image"]
+
+    supervisor = gateway_values["supervisor"]["image"]
+    assert "{registry}/{repository}@{digest}".format(**supervisor) == vm_openshell["supervisor"]["image"]
+    # Both backends use the same protocol version and supervisor binary.
     for component in ("gateway", "supervisor"):
-        image = gateway_values[component]["image"]
-        assert "{registry}/{repository}@{digest}".format(**image) == vm_openshell[component]["image"], component
         assert compiler["gatewayVersion"] == vm_openshell[component]["version"], component
 
 

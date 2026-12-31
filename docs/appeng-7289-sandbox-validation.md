@@ -9,10 +9,12 @@ Record the expected result for each backend before the run. The deliverables
 are the versioned fixture and policy inputs, a result for each case and backend,
 and a cleanup record. [APPENG-7289](https://redhat.atlassian.net/browse/APPENG-7289)
 
-The completed run on `2026-12-31` recorded 16 passes and two inconclusive
+The baseline run on `2026-12-31` recorded 16 passes and two inconclusive
 results for Container. VM recorded 15 passes, one failure, and two
-inconclusive results. Cleanup is verified. The VM restart telemetry defect
-still needs a gateway fix and retest. See the [latest results](#native-execution-follow-up-on-2026-12-31).
+inconclusive results. A qualified gateway carry now fixes the VM restart
+telemetry failure. Its focused live retest passed inference, persistent
+storage, native OCSF, and native agent trace export before and after a
+physical restart. See the [repair results](#vm-startup-exporter-repair-on-2026-12-31).
 
 ## Reuse prior evidence
 
@@ -1393,7 +1395,7 @@ fresh sign-in recovered the owner session. Keep that diagnostic separate
 from the verified peer denial. The generated file-chat title still says
 `Fixture read unavailable`; its normal read tool and returned hash passed.
 
-Both final captures have no gaps. The current matrix has these results:
+Both baseline captures have no gaps. The baseline matrix has these results:
 
 | Backend | PASS | FAIL | INCONCLUSIVE |
 | --- | ---: | ---: | ---: |
@@ -1405,7 +1407,7 @@ enforcement on both backends. No cross-trust-domain memory check was made.
 No configured storage cap could be reached within the approved write budget.
 Isolated MLflow access and transport checks passed on both backends.
 
-The VM `T1-EVENT` failure remains open. The complete post-restart collector
+The VM `T1-EVENT` failed in this baseline. The complete post-restart collector
 window has no qualifying native event. At gateway source `c2775b8d`, startup
 calls `mint_persisted_authentication`. That helper prepares SSH identity but
 omits the supervisor OTLP headers and TLS applied by the normal launch path.
@@ -1414,8 +1416,8 @@ See the [startup call](https://github.com/opendatahub-io/openshell/blob/c2775b8d
 and [normal launch path](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/compute/mod.rs#L1157).
 Local evidence `vm-restart-export-defect.evidence.json` links the restart,
 complete collector window, controls, and source hashes. Native stop/start
-restored export. That recovery does not clear the failure. A gateway fix and
-physical restart retest are still required. This change does not fix it.
+restored export. That recovery does not clear the failure. This baseline
+did not contain the gateway repair qualified in the next section.
 
 All 158 final selected Python tests passed. The branch includes upstream main
 `79189186`. Evidence remains local and excluded from Git, as requested.
@@ -1426,3 +1428,73 @@ credential scan has no findings. Cleanup is `VERIFIED`. The approved shared
 monitoring retention remains `15d` / `20GB`. Local evidence contains the full
 case matrix, expected and observed results, failure references, and cleanup
 records. It is excluded from Git.
+
+## VM startup exporter repair on 2026-12-31
+
+The Podman gateway carry restores exporter credentials when it starts saved
+sandboxes. Recovery and normal launch now use the same preparation method.
+It applies the existing SSH identity and each signal's OTLP headers and TLS
+material before serialization. The upstream protocol version remains
+`0.1.10-rhaiv.0`. See the [patch and regression tests](../openshell-gateway-carry/README.md).
+
+The [image publisher, run 29](https://github.com/validatedpatterns-sandbox/secure-agent-workspace/actions/runs/52943451578)
+passed for source `b4b0f7afbfff767135bd4703f9575051a126c927`.
+Both Linux amd64 and arm64 builds passed three startup recovery tests and
+the normal-launch exporter test. The startup test failed with the unpatched
+helper and passed with the repair. All 33 targeted local Rust tests passed.
+Anonymous manifest and configuration reads verified both architectures,
+the source labels, and the final index digest. The qualified digest is now
+the [VM gateway default](../charts/openshell-saw/values.yaml). The release
+tool tracks this binary separately from the VM boot appliance. All 228
+selected chart, network policy, and release image tests passed.
+
+The focused live run used `A7289-277935d8efb5-vm` on OpenShift `4.22.18`.
+It enrolled a new standalone VM through `make saw-create` with the shipped
+`custom-inference` profile, a keyed synthetic HTTPS model, an isolated mTLS
+collector, and isolated MLflow. The VM pulled the qualified gateway index
+and its amd64 manifest. The test recorded admitted policy, native policy,
+image IDs, installer status, and the 40 GiB PVC separately from the guest
+filesystem measurements. The first enrollment attempt stopped before
+namespace creation because local LibreSSL rejected duplicate CA entries.
+A task-local deduplicated CA bundle passed issuer discovery. Certificate
+verification stayed enabled, and global trust settings stayed unchanged.
+
+Both installer steps completed before the baseline. The documented
+`make saw-restart` procedure completed from `2026-12-31T11:03:16Z` to
+`2026-12-31T11:03:58Z`. A task-local SSH transport checked the pinned host
+key. The VM object stayed the same. Its VMI changed from
+`2f3bff39-2f27-4be9-97a3-0a4ec11023ab` to
+`97db41c6-4b0c-4c33-94d4-d09f3c716cfd`.
+
+| Check | Expected result | Observed result | Status |
+| --- | --- | --- | --- |
+| Native OCSF after restart | A fresh valid record from the restored sandbox | The existing checker found class `5019` during boot and class `4007` in the final window. Both name sandbox `129dcbaf-5281-4103-a340-17786304cc4c`. | PASS |
+| Native agent trace after restart | The relay preserves sandbox attribution and exports the exact trace to MLflow | The collector verified `source=agent` and the same sandbox UUID. MLflow stored trace `549af3f0052504bcd0766f559f2d3560` with the exact T2 case ID. | PASS |
+| Normal inference | A fresh normal OpenClaw request reaches the approved model | Both phases returned the exact N1 case ID and had matching model receipts. The driver used normal OpenClaw CLI through native exec. | PASS |
+| Persistent file | An 8 MiB file keeps its hash across restart | The sandbox UUID and file hash stayed the same. | PASS |
+| Collector and MLflow access | Approved senders succeed; denied senders fail | Fresh mTLS, writer, peer, and anonymous controls passed. The collector Pod and container did not restart. | PASS |
+
+The final post-restart window ran from `2026-12-31T11:08:32Z` to
+`2026-12-31T11:08:52Z`. Its complete collector log was 15,901 bytes.
+No manual sandbox stop/start or recovery service restart preceded this
+result. Local evidence `physical-restart.evidence.json`,
+`before-native.evidence.json`, `after-native.evidence.json`, and
+`post-restart-sender-controls.evidence.json` records the expectations,
+observations, and source continuity. The failed baseline remains available.
+
+This focused retest closes the confirmed VM restart export failure. It does
+not repeat the full owner browser and authorization matrix. The earlier
+full matrices retain their own case IDs and source revisions. Four results
+remain `INCONCLUSIVE` within the plan's limits: protected process memory
+and storage-cap enforcement on each backend. The MLflow result proves
+synthetic native transport and access rules. It does not establish automatic
+model tracing by the shipped profile.
+
+Cleanup is `VERIFIED` for this focused run. The normal VM retirement path
+removed the VM namespace and root volume. The test file, guest SSH key,
+two test identities, callbacks, password Secret, image pull grant, and VM
+cluster policy are absent. The fixture and redundant build namespaces are
+removed. The final credential scan checked 105 evidence and branch files
+without a finding. The private task directory and its credentials are
+removed. Evidence remains local and excluded from Git. The temporary
+upstream publication branch was deleted; the local and fork branches remain.

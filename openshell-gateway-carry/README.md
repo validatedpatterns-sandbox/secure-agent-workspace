@@ -26,6 +26,10 @@ public pull and source labels before use. Set
 `bom.spec.openshell.gateway.image` to that digest in the reviewed VM inputs.
 Keep the failed baseline and its source revision in the test record.
 
+The VM chart uses the qualified Podman carry by digest. The release image
+tool pins this gateway binary separately from the VM boot appliance.
+An existing VM installs the selected binary on its next documented restart.
+
 The APPENG-7289 retest must capture a native sandbox OCSF event and agent
 trace before and after the documented physical VM restart. Use a fresh
 collector window and verify collector sender controls. Confirm the native

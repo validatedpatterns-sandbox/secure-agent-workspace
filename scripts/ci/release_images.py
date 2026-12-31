@@ -71,6 +71,7 @@ def installer_images(registry_owner: str = DEFAULT_REGISTRY_OWNER) -> tuple[Imag
     repo = f"ghcr.io/{registry_owner}"
     credential = f"{repo}/saw-credential-proxy"
     gateway = f"{repo}/openshell-gateway"
+    podman_gateway = f"{repo}/saw-openshell-gateway"
     nemoclaw_cli = f"{repo}/nemoclaw-cli"
     nemoclaw_sandbox = f"{repo}/nemoclaw-sandbox"
     openclaw = f"{repo}/saw-openclaw"
@@ -92,6 +93,12 @@ def installer_images(registry_owner: str = DEFAULT_REGISTRY_OWNER) -> tuple[Imag
                 + re.escape(gateway) + rf"@{DIGEST})?[\"']?(?P<suffix>[ \t]*(?:#[^\n]*)?$)",
                 f'"docker://{gateway}@{{digest}}"',
             ),),
+        ),
+        ImageSpec(
+            "saw-openshell-gateway",
+            ".github/workflows/build-openshell-supervisor-carry.yml",
+            ("openshell-gateway-carry", "openshell-confidential-carry/install-rust.sh", public_verify),
+            (reference_consumer("charts/openshell-saw/values.yaml", podman_gateway),),
         ),
         ImageSpec(
             "nemoclaw-cli",

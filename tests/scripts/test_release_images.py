@@ -164,6 +164,35 @@ def test_gateway_pin_keeps_cdi_transport_and_preserves_examples(tmp_path):
     assert yaml.safe_load(once)["source"]["releaseGatewayImage"] == f"docker://{repository}@{record.digest}"
 
 
+def test_podman_gateway_pin_preserves_the_appliance_and_peer_binaries(tmp_path):
+    values = tmp_path / "charts/openshell-saw/values.yaml"
+    values.parent.mkdir(parents=True)
+    repository = "ghcr.io/validatedpatterns-sandbox/saw-openshell-gateway"
+    document = {
+        "source": {"releaseGatewayImage": f"docker://ghcr.io/validatedpatterns-sandbox/openshell-gateway@sha256:{OLD_DIGEST}"},
+        "bom": {"spec": {"openshell": {
+            "cli": {"image": f"quay.io/opendatahub/odh-openshell-cli@sha256:{OLD_DIGEST}"},
+            "gateway": {"image": f"{repository}@sha256:{OLD_DIGEST}"},
+            "supervisor": {"image": f"quay.io/opendatahub/odh-openshell-supervisor@sha256:{OLD_DIGEST}"},
+        }}},
+    }
+    values.write_text(yaml.safe_dump(document))
+    record = release_images.ReleaseRecord(
+        "saw-openshell-gateway", repository, f"sha256:{NEW_DIGEST}", SHA, 1, 1, ())
+    spec = resolver().image("saw-openshell-gateway")
+
+    release_images.apply_consumers(tmp_path, spec, record)
+    once = values.read_bytes()
+    release_images.apply_consumers(tmp_path, spec, record)
+    result = yaml.safe_load(values.read_text())
+
+    assert values.read_bytes() == once
+    assert result["bom"]["spec"]["openshell"]["gateway"]["image"] == f"{repository}@{record.digest}"
+    assert result["source"] == document["source"]
+    for binary in ("cli", "supervisor"):
+        assert result["bom"]["spec"]["openshell"][binary] == document["bom"]["spec"]["openshell"][binary]
+
+
 def test_credential_proxy_consumer_updates_source_and_digest_together(tmp_path):
     values = tmp_path / "charts/openshell-saw/values.yaml"
     values.parent.mkdir(parents=True)

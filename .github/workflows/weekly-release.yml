@@ -44,7 +44,7 @@ jobs:
             echo "::error::RELEASE_PUSH_TOKEN is required for non-dry runs"
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Runs trusted default-branch workflow code; the candidate changes are
           # committed to the dedicated release branch by this job.

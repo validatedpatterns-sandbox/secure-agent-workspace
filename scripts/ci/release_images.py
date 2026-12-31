@@ -98,7 +98,10 @@ def installer_images(registry_owner: str = DEFAULT_REGISTRY_OWNER) -> tuple[Imag
             "saw-openshell-gateway",
             ".github/workflows/build-openshell-supervisor-carry.yml",
             ("openshell-gateway-carry", "openshell-confidential-carry/install-rust.sh", public_verify),
-            (reference_consumer("charts/openshell-saw/values.yaml", podman_gateway),),
+            (
+                reference_consumer("charts/openshell-saw/values.yaml", podman_gateway),
+                reference_consumer("examples/saw/installer-bom.yaml", podman_gateway),
+            ),
         ),
         ImageSpec(
             "nemoclaw-cli",

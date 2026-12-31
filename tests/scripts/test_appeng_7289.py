@@ -1,7 +1,9 @@
 import importlib.util
 import json
 import os
+import shlex
 import ssl
+import sys
 import tomllib
 from pathlib import Path
 import subprocess
@@ -584,14 +586,23 @@ def test_vm_renderer_keeps_emitter_key_out_of_the_installer_configmap(tmp_path):
     version = subprocess.run(["helm", "version", "--short"], capture_output=True, text=True, check=True).stdout
     env = os.environ | {"A7289_VM_TLS_DIR": str(tmp_path)}
     renderer_path = ROOT / "tests/fixtures/appeng-7289/vm-postrenderer"
+    # Use the active interpreter that supplies the installed test dependencies.
+    launcher = tmp_path / "render"
+    launcher.write_text("#!/bin/sh\nexec " + shlex.join([
+        sys.executable, str(renderer_path / "render.py"),
+    ]) + "\n")
+    launcher.chmod(0o700)
     if version.startswith("v4."):
         plugins = tmp_path / "plugins"
         plugins.mkdir()
-        (plugins / "appeng-7289-vm").symlink_to(renderer_path, target_is_directory=True)
+        plugin = plugins / "appeng-7289-vm"
+        plugin.mkdir()
+        (plugin / "plugin.yaml").write_text((renderer_path / "plugin.yaml").read_text())
+        (plugin / "render.py").symlink_to(launcher)
         env["HELM_PLUGINS"] = str(plugins)
         renderer_arg = "appeng-7289-vm"
     else:
-        renderer_arg = str(renderer_path / "render.py")
+        renderer_arg = str(launcher)
     actual = subprocess.run([
         "helm", "template", "a7289-v", "charts/openshell-saw", "-n", "saw-a7289-v",
         "--set", "sandboxName=a7289-v,global.clusterDomain=fixture.example.com,"

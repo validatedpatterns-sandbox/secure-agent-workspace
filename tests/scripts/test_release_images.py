@@ -177,17 +177,21 @@ def test_podman_gateway_pin_preserves_the_appliance_and_peer_binaries(tmp_path):
         }}},
     }
     values.write_text(yaml.safe_dump(document))
+    example = tmp_path / "examples/saw/installer-bom.yaml"
+    example.parent.mkdir(parents=True)
+    example.write_text(yaml.safe_dump(document["bom"]))
     record = release_images.ReleaseRecord(
         "saw-openshell-gateway", repository, f"sha256:{NEW_DIGEST}", SHA, 1, 1, ())
     spec = resolver().image("saw-openshell-gateway")
 
     release_images.apply_consumers(tmp_path, spec, record)
-    once = values.read_bytes()
+    once = {path: path.read_bytes() for path in (values, example)}
     release_images.apply_consumers(tmp_path, spec, record)
     result = yaml.safe_load(values.read_text())
 
-    assert values.read_bytes() == once
+    assert {path: path.read_bytes() for path in once} == once
     assert result["bom"]["spec"]["openshell"]["gateway"]["image"] == f"{repository}@{record.digest}"
+    assert yaml.safe_load(example.read_text()) == result["bom"]
     assert result["source"] == document["source"]
     for binary in ("cli", "supervisor"):
         assert result["bom"]["spec"]["openshell"][binary] == document["bom"]["spec"]["openshell"][binary]

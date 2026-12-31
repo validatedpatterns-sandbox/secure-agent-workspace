@@ -37,7 +37,7 @@ def actions_workflow(name):
 def prepare_package(tmp_path, monkeypatch):
     repo = tmp_path / "candidate"
     repo.mkdir()
-    for directory in ("charts", "overrides"):
+    for directory in ("charts", "overrides", "examples"):
         shutil.copytree(ROOT / directory, repo / directory, symlinks=True,
                         ignore=shutil.ignore_patterns("*.tgz", "__pycache__", "release-inventory.json"))
     (repo / "scripts").mkdir()

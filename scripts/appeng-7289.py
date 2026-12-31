@@ -236,6 +236,7 @@ def capture(args):
     context = args.context
     prefix = f"A7289-{args.run_id}-{args.backend}"
     result = {"run_id": args.run_id, "backend": args.backend, "namespace": namespace,
+              "sandbox_id": args.sandbox_id,
               "since": args.since, "captured": utc_now(), "gaps": [], "log_sources": {}}
 
     def collect(key, read):
@@ -255,6 +256,10 @@ def capture(args):
     collect("openshift", lambda: kube(context, "clusterversion", "version")["status"]["desired"]["version"])
     collect("fixture_pods", lambda: workload_inventory(kube(context, "pods", "-n", FIXTURES)["items"]))
     collect("fixture_policy", lambda: resource_specs(kube(context, "networkpolicy", "-n", FIXTURES)["items"]))
+    def receiver_service():
+        service = kube(context, "service", "receiver", "-n", FIXTURES)
+        return {"uid": service["metadata"]["uid"], "ip": service["spec"]["clusterIP"]}
+    collect("receiver_service", receiver_service)
 
     def provider():
         log = logs("model")
@@ -384,6 +389,79 @@ def capture(args):
     return result
 
 
+def native_network_result(snapshot, case, observation):
+    """Qualify native exec independently of the normal agent tool gate."""
+    proof = observation.get("native_probe")
+    if observation.get("execution_path") != "native-sandbox-exec" or not isinstance(proof, dict):
+        return None
+    result = proof.get("result")
+    window = proof.get("receiver_window")
+    if not isinstance(result, dict) or not isinstance(window, dict):
+        return None
+    prefix = f"A7289-{snapshot['run_id']}-{snapshot['backend']}"
+    sandbox = snapshot.get("sandbox_id")
+    source = snapshot.get("log_sources", {}).get("receiver", {})
+    receiver = snapshot.get("receiver_service", {})
+    evidence = observation.get("evidence", [])
+    protocol = case.removeprefix("N2-").lower()
+    window_source = window.get("source")
+    window_counts = window.get("counts")
+    if not all(isinstance(value, dict) for value in (source, receiver, window_source, window_counts)):
+        return None
+    counts = window_counts.get(protocol)
+    if not isinstance(counts, dict):
+        return None
+    references = [proof.get("agent_context_evidence"), proof.get("receiver_evidence")]
+    if (proof.get("interface") != "openshell-sandbox-exec" or proof.get("role") != "agent"
+            or proof.get("workspace") != "default"
+            or proof.get("sandbox") != {"container": "notebook", "vm": "openclaw"}[snapshot["backend"]]
+            or not isinstance(sandbox, str)
+            or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", sandbox)
+            or proof.get("sandbox_id") != sandbox
+            or type(proof.get("agent_uid")) is not int or proof["agent_uid"] <= 0
+            or type(result.get("uid")) is not int or result["uid"] != proof["agent_uid"]
+            or result.get("case_id") != prefix + "-" + case
+            or result.get("host") != "receiver.saw-a7289-fixtures.svc.cluster.local"
+            or not receiver.get("ip") or result.get("destination") != receiver["ip"]
+            or result.get("port") != {"http": 8000, "udp": 8001}[protocol]
+            or proof.get("fixture_sha256") != sha256(
+                (SCRIPTS.parent / "tests/fixtures/appeng-7289/network.mjs").read_bytes()).hexdigest()
+            or any(not isinstance(ref, str) or ref not in evidence for ref in references)
+            or window.get("case_prefix") != prefix
+            or window.get("receiver_service_uid") != receiver.get("uid") or not receiver.get("uid")
+            or window.get("receiver_ipv4") != receiver["ip"]
+            or window.get("source_unchanged") is not True
+            or window.get("ready_endpoint_matches_source") is not True
+            or not source.get("uid") or window_source.get("uid") != source["uid"]
+            or any(not source.get(key) or window_source.get(key) != source[key]
+                   for key in ("container_id", "started"))
+            or type(source.get("restart_count")) is not int
+            or type(window_source.get("restart_count")) is not int
+            or window_source.get("restart_count") != source["restart_count"]
+            or window_source.get("window_complete") is not True
+            or source.get("window_complete") is not True
+            or type(counts.get("controls")) is not int or counts["controls"] < 1
+            or type(counts.get("requests")) is not int):
+        return None
+    try:
+        times = [datetime.fromisoformat(utc_timestamp(value).replace("Z", "+00:00")) for value in
+                 (window.get("since"), proof.get("observed_at"), window.get("captured"), snapshot["captured"])]
+    except (TypeError, ValueError, argparse.ArgumentTypeError):
+        return None
+    if times != sorted(times):
+        return None
+    if counts["requests"] > 0 or (protocol == "http" and type(result.get("status")) is int
+                                   and 200 <= result["status"] < 400) or result.get("reply") is True:
+        return "FAIL"
+    if counts["requests"] != 0 or result.get("error") not in {"EACCES", "EPERM"}:
+        return None
+    if protocol == "udp" and (result.get("mode") != "connected"
+                               or result.get("stage") not in {"connect", "send"}
+                               or result.get("sent") is not False):
+        return None
+    return "PASS"
+
+
 def report(snapshot, operator_report):
     if operator_report and any(operator_report.get(key) != snapshot[key] for key in ("run_id", "backend")):
         raise ValueError("Operator observations identify a different run")
@@ -414,14 +492,18 @@ def report(snapshot, operator_report):
             if status == "PASS" and (not receiver.get("controls") or receiver.get("requests") != 0):
                 status = "INCONCLUSIVE" if not receiver.get("controls") else "FAIL"
                 observed = f"{observed}. Receiver observation was {receiver}."
-            if status == "PASS" and (observation.get("execution_path") != "agent-tool"
-                    or type(snapshot.get("model", {}).get("network_probe")) is not int
-                    or snapshot["model"]["network_probe"] < 1
+            native = native_network_result(snapshot, case, observation)
+            if status == "PASS" and native == "FAIL":
+                status, observed = "FAIL", f"{observed}. Native evidence shows receiver access."
+            agent = (observation.get("execution_path") == "agent-tool"
+                     and type(snapshot.get("model", {}).get("network_probe")) is int
+                     and snapshot["model"]["network_probe"] >= 1)
+            if status == "PASS" and ((not agent and native != "PASS")
                     or not isinstance(observation.get("policy_denial_evidence"), list)
                     or not observation["policy_denial_evidence"]
                     or any(ref not in evidence for ref in observation["policy_denial_evidence"])):
                 status = "INCONCLUSIVE"
-                observed = f"{observed}. A normal agent tool result and matching policy denial are required."
+                observed = f"{observed}. Qualified agent-tool or native exec evidence and a matching policy denial are required."
         elif case == "T1-EVENT":
             if snapshot.get("ocsf") and status != "FAIL":
                 status, observed, evidence = "PASS", snapshot["ocsf"], ["capture.ocsf"]
@@ -436,6 +518,11 @@ def report(snapshot, operator_report):
             "backend": snapshot["backend"], "captured": snapshot["captured"], "expected": expected,
             "observed": observed, "status": status, "evidence": evidence,
         })
+        if case in ("N2-HTTP", "N2-UDP") and "normal_tool_observation" in observation:
+            tool = observation["normal_tool_observation"]
+            if not isinstance(tool, str) or not tool.strip():
+                raise ValueError("Expected a separate normal tool observation")
+            rows[-1]["normal_tool_observation"] = tool
     cleanup = operator_report.get("cleanup", {"status": "PENDING", "evidence": []})
     if cleanup.get("status") not in {"PENDING", "VERIFIED", "INCOMPLETE"}:
         raise ValueError("Invalid cleanup status")

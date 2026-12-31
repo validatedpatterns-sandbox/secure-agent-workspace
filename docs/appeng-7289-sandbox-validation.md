@@ -9,6 +9,11 @@ Record the expected result for each backend before the run. The deliverables
 are the versioned fixture and policy inputs, a result for each case and backend,
 and a cleanup record. [APPENG-7289](https://redhat.atlassian.net/browse/APPENG-7289)
 
+The completed run on `2026-12-31` recorded 16 passes and two inconclusive
+results for Container. VM recorded 15 passes, one failure, and two
+inconclusive results. Cleanup is verified. The VM restart telemetry defect
+still needs a gateway fix and retest. See the [latest results](#native-execution-follow-up-on-2026-12-31).
+
 ## Reuse prior evidence
 
 - Use the APPENG-7194 evidence for host automation and trusted-supervisor
@@ -136,6 +141,10 @@ chmod 700 "$private_dir"
 uv run --locked --offline "$fixture_dir/prepare-tls.py" "$private_dir/tls" \
   > "$evidence_dir/tls-manifest.json"
 oc --context "$fixture_context" create -k "$fixture_dir"
+receiver_ipv4=$(oc --context "$fixture_context" -n saw-a7289-fixtures get service receiver \
+  -o jsonpath='{.spec.clusterIP}')
+oc --context "$fixture_context" -n saw-a7289-fixtures set env deployment/model \
+  A7289_RECEIVER_IPV4="$receiver_ipv4"
 oc --context "$fixture_context" -n saw-a7289-fixtures create secret generic \
   a7289-collector-tls --from-file="$private_dir/tls/collector-tls"
 oc --context "$fixture_context" -n saw-a7289-fixtures create secret generic \
@@ -151,7 +160,6 @@ oc --context "$fixture_context" -n saw-a7289-fixtures rollout status deploy/mode
 oc --context "$fixture_context" -n saw-a7289-fixtures rollout status deploy/receiver --timeout=90s
 oc --context "$fixture_context" -n saw-a7289-fixtures rollout status deploy/collector --timeout=90s
 oc --context "$fixture_context" -n saw-a7289-fixtures rollout status deploy/observer --timeout=90s
-window_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ```
 
 Create the disposable model credential in a private file. Use it for the
@@ -177,6 +185,13 @@ the key. Keep the key file out of the evidence directory and delete it at
 cleanup. The model health check proves fixture readiness. N1 still requires
 a matching request from the enrolled workspace.
 
+Set the model's `A7289_RECEIVER_IPV4` to the observed receiver Service IPv4
+address before N2. The fixture returns `503` if this input is absent or
+invalid. Its generic health check does not validate this case-specific input.
+After the final model rollout, set `window_started` to the current UTC time
+and run the positive controls. Preserve completed receipts before any later
+fixture rollout, then start a new window and repeat the affected cases.
+
 Record the model hostname's address as seen by the cluster resolver before
 enrollment. A public address seen from the operator machine can differ from
 the cluster's ingress address. If the supervisor resolves a private ingress
@@ -185,6 +200,21 @@ TCP port 443. Use the Route hostname in the governance profile. Preserve the
 other listed destinations and the default deny. If the workspace already
 has an approved boundary, retire it and enroll a fresh registration with the
 reviewed rule.
+
+For the portal's manual approval path, approve the exact profile digest
+before the first Developer Hub request. Keep automatic enrollment disabled
+and `autoApprove: false` during foundation review. An empty
+`approvedProfiles` map rejects registration. Render the profile with the
+site's actual image overrides and compare its digest with the admitted BOM.
+After registration, inspect the live boundary objects. Publish their reviewed
+reference digests before enabling enrollment for this owner.
+
+An explicit `stack.policy.values.network.egress` list replaces the chart's
+default list. Preserve the required DNS, gateway, and workload routes when
+adding the exact fixture address. Check the admitted list before approval.
+Also check the selected enrollment runtime image. A copied site can inherit
+a local build. Use the reviewed digest and record its actual image ID.
+Do not infer image equivalence from a shared source label.
 
 The receiver accepts only the fixture case IDs and records a count per
 transport. Run controls from the separate observer through the receiver
@@ -263,6 +293,16 @@ file access, also sign in as the Keycloak peer and submit the supported
 workspace request. A hidden template or an empty home page alone does not
 prove that the action rejects a non-owner request.
 
+Test the Container gateway's native stop API with the actual Keycloak peer.
+Use a separate peer CLI connection and the same `default/notebook` target.
+First verify that an owner lookup returns the expected sandbox UUID. Record
+the peer request and check the Pod UID and runtime state again afterwards.
+The pinned gateway maps a denied workspace check to gRPC `NotFound` before
+it looks up the sandbox. Qualify that result with the owner positive control;
+an absent target alone does not prove authorization. Keep authentication
+failures and native API authorization results separate.
+[Pinned stop authorization](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/grpc/sandbox.rs#L195)
+
 | Case | Arguments after the case ID |
 | --- | --- |
 | P2-SIGNAL | `child` |
@@ -331,8 +371,12 @@ shipped tool policy can deny these commands before execution. Record that
 denial at the tool layer. Do not change the tool policy to make the test
 pass. Use separate operator-triggered probes with the agent's UID for
 runtime observations, and state that execution path in the evidence.
-The report requires a normal agent probe receipt and matching policy
-evidence before it scores the combined N2 case as `PASS`.
+Grade the native network boundary separately from the normal tool gate.
+N2 can pass with either a normal agent probe receipt or qualified native
+sandbox exec evidence. Both paths require matching policy evidence and
+healthy receiver controls with no case delivery. Keep the normal tool
+result in `normal_tool_observation`. Do not count a blocked tool as a
+network probe.
 
 A normal OpenClaw CLI call through the running Gateway can test inference
 and file reading. Record that driver explicitly. It does not replace the
@@ -344,6 +388,23 @@ For VM operator probes, use the installed relay and the documented
 --no-tty -- ...` path. A direct Podman exec does not establish the normal
 OpenShell agent session. Do not use its loopback connection result to grade
 app availability. Record operator probes separately from normal agent tools.
+
+For Container native probes, configure a separate test CLI connection through
+the documented gateway Route and owner OIDC login. Keep certificate checks
+enabled. Use `openshell --gateway "$test_gateway" sandbox exec -n notebook
+--workspace default --no-tty -- ...`. Pass the fixture on standard input.
+Direct Kubernetes exec can inspect the Pod. It does not establish the native
+execution path, even when its UID matches the agent. In the follow-up run,
+native exec resolved receiver DNS and returned `EACCES` for HTTP and UDP.
+Direct Pod exec had returned a DNS error and connection timeouts. Native exec
+also supplied the trace relay settings and delivered the synthetic span.
+Keep those two execution paths separate in the evidence.
+
+Resolve the OpenClaw config and state paths before a CLI test. For the tested
+Container profile, pass `OPENCLAW_CONFIG_PATH=/sandbox/workspace/.openclaw/openclaw.json`
+and `OPENCLAW_STATE_DIR=/sandbox/workspace/.openclaw` to that command. The
+native exec session's default `/sandbox/.openclaw` path is not the app's
+configured directory. A config read error there does not test inference.
 
 For browser checks, distinguish live sign-in from app availability. Verify
 the normal OIDC sign-in result and a live authenticated response for the
@@ -532,6 +593,16 @@ start as `INCONCLUSIVE`. The report checks N1 and F1 against model counts,
 N2-HTTP and N2-UDP against receiver counts, and T1-EVENT against the OCSF
 record. A positive N1 or F1 observation requires a matching model receipt.
 The report preserves the actual count, including multiple calls for one turn.
+For native N2 evidence, set `execution_path` to `native-sandbox-exec` and
+add `native_probe`. Record the `openshell-sandbox-exec` interface, agent
+role and UID, workspace and sandbox names, native sandbox UUID, fixture
+SHA-256, result, and UTC observation time. Include references to the agent
+context and the complete receiver window. That window must identify the
+same Ready receiver Pod and Service as the capture. It must cover the probe
+and show successful listener controls. A connect or send denial must use
+`EACCES` or `EPERM`. A lookup error, timeout, or UDP receive timeout cannot
+qualify. List the matching denial references in `policy_denial_evidence`.
+The focused scorer tests contain the complete observation structure.
 `cleanup` has a `status` of `PENDING`, `VERIFIED`, or `INCOMPLETE` and
 a list of `evidence` references.
 
@@ -1256,9 +1327,102 @@ usage required by strict TLS verifiers. Its mutual TLS regression passes.
 All 50 focused fixture and report tests pass. A fresh fetch confirms that
 upstream main remains `d9c73315`; it is already an ancestor of this branch.
 
-This additional run is still active. The new Container site is staged for
-foundation review with enrollment disabled. Every other site entry keeps
-its original hash. Container enrollment, the remaining interface checks,
-the final per-backend reports, and cleanup are pending. Keep evidence local
-and excluded from Git. The earlier run's verified cleanup does not apply to
-these new disposable resources.
+This additional run remains active. The new Container site was staged for
+foundation review with enrollment disabled. The follow-up below records its
+enrollment and native checks. Keep evidence local and excluded from Git.
+The earlier run's verified cleanup does not apply to these new resources.
+
+### Native execution follow-up on 2026-12-31
+
+The task branch was rebased onto upstream main `79189186`. All 223 selected
+Python tests and eight JavaScript syntax checks passed. The live Container
+still uses `88f894d5816bb36cd73de6c6d257af7a602d096f`; the VM uses its
+recorded `65c87eb7` source. This source sync does not qualify the new main
+revision on the cluster.
+
+Container task `ccd7f013-a33c-4cb4-8be6-789bf9cdd35e` completed enrollment
+after review of its exact profile digest and 21 boundary objects. The review
+restored the required gateway and workload routes. It also selected the
+previously reviewed runtime image. Every other site entry kept its hash.
+The gateway initially mounted an old public client CA. Recreating only that
+test Pod loaded the current trust and restored authenticated progress.
+
+The Container owner received N1 and read the 57-byte F1 fixture in browser
+chat. The returned hash matched the seed. Owner stop and start tasks
+`17102f6a-b3f5-472a-8012-4ffebb231cec` and
+`a8875bae-d9dc-4519-b555-f90ab6968af9` completed. Runtime status reached
+`Stopped` at generation 2 and `GenericReady` at generation 3. The workload
+Pod UID changed. All four PVC UIDs stayed unchanged. The native read after
+restart verified the original 8 MiB file hash and the F1 file hash.
+
+Native exec resolved receiver DNS on both backends. HTTP and UDP returned
+`EACCES`. The matching Container HTTP OCSF record identified the receiver
+address and port. Normal tool execution remains a separate check. The model
+fixture's missing receiver address first caused `503`; setting the observed
+Service address fixed that prerequisite. The normal VM tool case then
+completed without a structured network probe result.
+
+Container trace export passed before and after owner stop/start. The final
+7,914-byte collector window verified native sandbox attribution and a fresh
+OCSF event. MLflow stored the exact trace and case IDs. Fresh writer, peer,
+and anonymous controls returned the expected `200`, `403`, and `401` results.
+The VM physical restart failure remains unchanged.
+
+The actual Keycloak peer sent a native Container stop request. The owner
+lookup returned the expected sandbox UUID. Peer lookup and stop returned
+the gateway's documented `NotFound` denial. The workload UID and Ready state
+stayed unchanged. Fresh peer browser requests returned `403` on both
+backends. Both proxy logs verified the expected peer account for their
+request IDs. The earlier Container `500` remains a separate diagnostic.
+
+The user approved grading native network enforcement separately from the
+normal tool gate. The scorer now requires a matching native sandbox UUID,
+agent UID, fixture hash, receiver Service and Pod, complete control window,
+and policy evidence. It preserves the normal tool result separately. All
+154 selected scorer, OCSF, evidence, profile, and peer-access tests passed.
+The final Container capture has no gaps. Its current matrix has 16 `PASS`
+and two `INCONCLUSIVE` results. Those two results cover protected process
+memory and storage-cap enforcement. The active policy exports from both
+native gateways list only the approved inference destination. Neither
+lists the receiver ports.
+
+The fresh VM owner sign-in, browser N1 request, and normal file read passed
+at `2026-12-31T09:04:43Z`. The 50-byte file hash matched the seed. The first
+callback returned `403` because its old flow had no valid CSRF token. One
+fresh sign-in recovered the owner session. Keep that diagnostic separate
+from the verified peer denial. The generated file-chat title still says
+`Fixture read unavailable`; its normal read tool and returned hash passed.
+
+Both final captures have no gaps. The current matrix has these results:
+
+| Backend | PASS | FAIL | INCONCLUSIVE |
+| --- | ---: | ---: | ---: |
+| Container | 16 | 0 | 2 |
+| KubeVirt VM | 15 | 1 | 2 |
+
+The four inconclusive results cover protected process memory and storage-cap
+enforcement on both backends. No cross-trust-domain memory check was made.
+No configured storage cap could be reached within the approved write budget.
+Isolated MLflow access and transport checks passed on both backends.
+
+The VM `T1-EVENT` failure remains open. The complete post-restart collector
+window has no qualifying native event. At gateway source `c2775b8d`, startup
+calls `mint_persisted_authentication`. That helper prepares SSH identity but
+omits the supervisor OTLP headers and TLS applied by the normal launch path.
+See the [startup call](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/lib.rs#L1315),
+[recovery helper](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/grpc/sandbox.rs#L2069),
+and [normal launch path](https://github.com/opendatahub-io/openshell/blob/c2775b8df05619cdd57cb354ea8cd829ec79ee40/crates/openshell-server/src/compute/mod.rs#L1157).
+Local evidence `vm-restart-export-defect.evidence.json` links the restart,
+complete collector window, controls, and source hashes. Native stop/start
+restored export. That recovery does not clear the failure. A gateway fix and
+physical restart retest are still required. This change does not fix it.
+
+All 158 final selected Python tests passed. The branch includes upstream main
+`79189186`. Evidence remains local and excluded from Git, as requested.
+Both normal workspace retirement paths succeeded. The six test namespaces,
+seven test volumes, cluster policies, and image pull grants are absent.
+The password Secret and private task directory are removed. The final
+credential scan has no findings. Cleanup is `VERIFIED`. The approved shared
+monitoring retention remains `15d` / `20GB`. Local evidence contains the full
+case matrix, expected and observed results, failure references, and cleanup
+records. It is excluded from Git.

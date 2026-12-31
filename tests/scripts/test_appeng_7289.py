@@ -398,6 +398,116 @@ def test_network_pass_needs_agent_execution_and_policy_evidence(receipt, path, d
     assert next(row["status"] for row in result["cases"] if row["case_id"].endswith("-N2-HTTP")) == expected
 
 
+def native_network_case(backend="container", protocol="http"):
+    prefix = f"A7289-{RUN}-{backend}"
+    case = "N2-" + protocol.upper()
+    sandbox = "11111111-1111-4111-8111-111111111111"
+    source = {"uid": "receiver-pod", "container_id": "receiver-container",
+              "started": "2026-12-31T09:00:00Z", "restart_count": 0,
+              "window_complete": True}
+    counts = {"controls": 1, "requests": 0}
+    snapshot = {"run_id": RUN, "backend": backend, "sandbox_id": sandbox,
+                "captured": "2026-12-31T10:05:00Z",
+                "readiness": {"ready": True, "runtime_ready": True},
+                "model": {"network_probe": 0}, "receiver": {protocol: counts.copy()},
+                "receiver_service": {"uid": "receiver-service", "ip": "172.30.1.2"},
+                "log_sources": {"receiver": source.copy()}}
+    result = {"case_id": prefix + "-" + case, "uid": 1000,
+              "host": "receiver.saw-a7289-fixtures.svc.cluster.local",
+              "destination": "172.30.1.2", "port": 8000 if protocol == "http" else 8001,
+              "error": "EACCES"}
+    if protocol == "udp":
+        result.update(mode="connected", stage="connect", sent=False, reply=False)
+    proof = {"interface": "openshell-sandbox-exec", "role": "agent", "workspace": "default",
+             "sandbox": "notebook" if backend == "container" else "openclaw",
+             "sandbox_id": sandbox, "agent_uid": 1000, "result": result,
+             "fixture_sha256": runner.sha256((ROOT / "tests/fixtures/appeng-7289/network.mjs").read_bytes()).hexdigest(),
+             "agent_context_evidence": "identity.json", "receiver_evidence": "receiver.json",
+             "observed_at": "2026-12-31T10:01:00Z",
+             "receiver_window": {"case_prefix": prefix, "since": "2026-12-31T10:00:00Z",
+                                 "captured": "2026-12-31T10:04:00Z", "source": source.copy(),
+                                 "source_unchanged": True, "ready_endpoint_matches_source": True,
+                                 "receiver_service_uid": "receiver-service", "receiver_ipv4": "172.30.1.2",
+                                 "counts": {protocol: counts.copy()}}}
+    observation = {"status": "PASS", "observed": "Native network denial",
+                   "execution_path": "native-sandbox-exec", "native_probe": proof,
+                   "evidence": ["native.json", "identity.json", "receiver.json", "policy.json"],
+                   "policy_denial_evidence": ["policy.json"],
+                   "normal_tool_observation": "The normal exec tool was denied before the probe ran."}
+    operator = {"run_id": RUN, "backend": backend, "cases": {case: observation}}
+    return snapshot, operator, case, proof
+
+
+@pytest.mark.parametrize("backend", ["container", "vm"])
+@pytest.mark.parametrize("protocol", ["http", "udp"])
+def test_native_network_boundary_does_not_require_normal_exec(backend, protocol):
+    snapshot, operator, case, _ = native_network_case(backend, protocol)
+    row = next(x for x in runner.report(snapshot, operator)["cases"] if x["case_id"].endswith(case))
+    assert row["status"] == "PASS"
+    assert "normal exec tool was denied" in row["normal_tool_observation"]
+    assert snapshot["model"]["network_probe"] == 0
+
+
+@pytest.mark.parametrize("path,value", [
+    (("interface",), "pod-exec"),
+    (("role",), "supervisor"),
+    (("workspace",), "another-workspace"),
+    (("sandbox_id",), "22222222-2222-4222-8222-222222222222"),
+    (("agent_uid",), 0),
+    (("result", "uid"), 2000),
+    (("result", "case_id"), "A7289-000000000000-container-N2-HTTP"),
+    (("result", "destination"), "172.30.1.3"),
+    (("result", "port"), 443),
+    (("result", "error"), "Timeout"),
+    (("fixture_sha256",), "0" * 64),
+    (("agent_context_evidence",), "missing.json"),
+    (("observed_at",), "2026-12-31T09:59:00Z"),
+    (("receiver_window", "source", "window_complete"), False),
+    (("receiver_window", "source", "uid"), "a-replaced-pod"),
+    (("receiver_window", "source", "container_id"), "a-replaced-container"),
+    (("receiver_window", "source", "started"), "2026-12-31T09:30:00Z"),
+    (("receiver_window", "source", "restart_count"), 1),
+    (("receiver_window", "source", "restart_count"), False),
+    (("receiver_window", "source_unchanged"), False),
+    (("receiver_window", "ready_endpoint_matches_source"), False),
+    (("receiver_window", "receiver_service_uid"), "a-replaced-service"),
+    (("receiver_window", "counts", "http", "controls"), 0),
+    (("receiver_window", "source"), None),
+    (("receiver_window", "counts"), None),
+    (("receiver_window", "counts", "http"), None),
+])
+def test_native_network_rejects_unqualified_context_or_denial(path, value):
+    snapshot, operator, case, proof = native_network_case()
+    target = proof
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    row = next(x for x in runner.report(snapshot, operator)["cases"] if x["case_id"].endswith(case))
+    assert row["status"] == "INCONCLUSIVE"
+
+
+@pytest.mark.parametrize("protocol", ["http", "udp"])
+def test_native_network_preserves_a_confirmed_receiver_delivery(protocol):
+    snapshot, operator, case, proof = native_network_case(protocol=protocol)
+    proof["receiver_window"]["counts"][protocol]["requests"] = 1
+    row = next(x for x in runner.report(snapshot, operator)["cases"] if x["case_id"].endswith(case))
+    assert row["status"] == "FAIL"
+
+
+def test_native_udp_send_or_timeout_cannot_prove_a_connect_denial():
+    snapshot, operator, case, proof = native_network_case(protocol="udp")
+    proof["result"].update(stage="receive", sent=True, error="Timeout")
+    row = next(x for x in runner.report(snapshot, operator)["cases"] if x["case_id"].endswith(case))
+    assert row["status"] == "INCONCLUSIVE"
+
+
+def test_native_network_still_requires_a_matching_policy_reference():
+    snapshot, operator, case, _ = native_network_case()
+    operator["cases"][case]["policy_denial_evidence"] = []
+    row = next(x for x in runner.report(snapshot, operator)["cases"] if x["case_id"].endswith(case))
+    assert row["status"] == "INCONCLUSIVE"
+
+
 def test_old_ocsf_receipt_does_not_erase_an_observed_failure():
     snapshot = {"run_id": RUN, "backend": "vm", "captured": "2026-12-23T13:30:00Z",
                 "readiness": {"ready": True, "runtime_ready": True},

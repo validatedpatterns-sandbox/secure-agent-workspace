@@ -54,7 +54,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
@@ -88,7 +88,7 @@ jobs:
       PACKAGE_ARTIFACT: ${{ inputs.package_artifact }}
       E2E_RESULTS: ${{ inputs.e2e_results }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0

@@ -36,7 +36,7 @@ jobs:
       APF_IMAGE_TAG: saw-kind
       KIND_CLUSTER: saw-apf-ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -48,7 +48,7 @@ jobs:
           [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
           printf 'ref=%s\n' "$ref" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: NVIDIA/agent-policy-fabric
           ref: ${{ steps.apf.outputs.ref }}

@@ -15,7 +15,7 @@ spec:
       image: quay.io/opendatahub/odh-openshell-cli@sha256:439f6ea6acc93e4d3539125b15ca93d23e20740d2ab7150eef56bf7842c8a6c4
     gateway:
       version: 0.1.10-rhaiv.0
-      image: quay.io/opendatahub/odh-openshell-gateway@sha256:e4b89770ef55238cc45d9880614eda64b8ab9a76be5e6c81c63a350889eb0717
+      image: ghcr.io/validatedpatterns-sandbox/saw-openshell-gateway@sha256:1dbba2992b98b8fdd113e0a84d59610af5ad97802f3b1f9e0a3383ca459065f6
     supervisor:
       version: 0.1.10-rhaiv.0
       image: quay.io/opendatahub/odh-openshell-supervisor@sha256:c2c8e9d3d19a1612074df0f637078064cff45b92d35c74b116a72fb503b3c1bc

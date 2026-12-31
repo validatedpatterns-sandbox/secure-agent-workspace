@@ -1,0 +1,31 @@
+# Merge after overrides/saw-container.yaml on a dedicated test installation.
+# Add the reviewed HTTPS model URL and its exact supervisor egress rule before
+# enrolling either backend. The keyless HTTP listener is diagnostic only.
+openshellWorkspace:
+  governanceNamespace: saw-a7289-fixtures
+  telemetry:
+    ocsfEndpoint: http://collector.saw-a7289-fixtures.svc.cluster.local:4317
+    agentTraces: false
+    collector:
+      namespace: saw-a7289-fixtures
+      podLabels:
+        app: a7289-collector
+        app.kubernetes.io/name: a7289-collector
+        app.kubernetes.io/component: opentelemetry-collector
+      port: 4317
+  network:
+    publicHTTPS: false
+    egress:
+      - name: dns
+        to:
+          - pods:
+              namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+              podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+        ports:
+          - portNumber: {protocol: UDP, port: 53}
+          - portNumber: {protocol: TCP, port: 53}
+          - portNumber: {protocol: UDP, port: 5353}
+          - portNumber: {protocol: TCP, port: 5353}
+  profiles:
+    custom-inference:
+      customInferenceURL: ""

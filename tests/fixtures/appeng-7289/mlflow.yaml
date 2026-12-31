@@ -1,0 +1,145 @@
+# Optional fixture. Create a7289-mlflow-auth before applying this file.
+# All data is synthetic and lives in disposable emptyDir volumes.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: a7289-mlflow-config
+  namespace: saw-a7289-fixtures
+data:
+  auth.ini: |
+    [mlflow]
+    default_permission = NO_PERMISSIONS
+    database_uri = sqlite:////data/auth.db
+    grant_default_workspace_access = false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: a7289-mlflow-ca
+  namespace: saw-a7289-fixtures
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: saw-a7289-fixtures
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: a7289-mlflow-tls
+spec:
+  selector: {app: a7289-mlflow}
+  ports: [{name: https, port: 5000, targetPort: https}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: saw-a7289-fixtures
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: a7289-mlflow}
+  template:
+    metadata:
+      labels: {app: a7289-mlflow}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mlflow
+          # Official v3.19.0-full, including the native auth extra.
+          image: ghcr.io/mlflow/mlflow@sha256:12f5b73739987707dd1aad93c2d8b7d6cac0a12afd3562d183ecfc38ac4b216b
+          command: [mlflow, server]
+          args:
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers=1
+            - --app-name=basic-auth
+            - --backend-store-uri=sqlite:////data/tracking.db
+            - --default-artifact-root=file:///data/artifacts
+            - --allowed-hosts=mlflow.saw-a7289-fixtures.svc:5000
+            - --uvicorn-opts=--ssl-keyfile=/tls/tls.key --ssl-certfile=/tls/tls.crt
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: MLFLOW_AUTH_CONFIG_PATH, value: /config/auth.ini}
+            - {name: MLFLOW_SERVER_ENABLE_MCP, value: "false"}
+            - name: MLFLOW_AUTH_ADMIN_USERNAME
+              valueFrom: {secretKeyRef: {name: a7289-mlflow-auth, key: admin-username}}
+            - name: MLFLOW_AUTH_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: a7289-mlflow-auth, key: admin-password}}
+            - name: MLFLOW_FLASK_SERVER_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: a7289-mlflow-auth, key: server-secret}}
+          ports: [{name: https, containerPort: 5000}]
+          readinessProbe:
+            tcpSocket: {port: https}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 4Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: a7289-mlflow-config}
+        - name: tls
+          secret: {secretName: a7289-mlflow-tls}
+        - name: data
+          emptyDir: {sizeLimit: 64Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow-senders
+  namespace: saw-a7289-fixtures
+spec:
+  podSelector: {matchLabels: {app: a7289-mlflow}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: a7289-observer}}
+        - podSelector: {matchLabels: {app: a7289-collector}}
+      ports: [{protocol: TCP, port: 5000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow-collector-egress
+  namespace: saw-a7289-fixtures
+spec:
+  podSelector: {matchLabels: {app: a7289-collector}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app: a7289-mlflow}}
+      ports: [{protocol: TCP, port: 5000}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+          podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+        - {protocol: UDP, port: 5353}
+        - {protocol: TCP, port: 5353}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow-observer-egress
+  namespace: saw-a7289-fixtures
+spec:
+  podSelector: {matchLabels: {app: a7289-observer}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app: a7289-mlflow}}
+      ports: [{protocol: TCP, port: 5000}]

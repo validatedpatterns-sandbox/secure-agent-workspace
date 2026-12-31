@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -19,6 +20,7 @@ DIGEST = "sha256:" + "c" * 64
 IMAGE = {"name": "saw-openclaw", "repository": "ghcr.io/example/saw-openclaw", "digest": DIGEST}
 RUNTIME_DIGEST = "sha256:" + "d" * 64
 RUNTIME_IMAGE = {"name": "saw-kubernetes-runtime", "repository": "ghcr.io/example/saw-kubernetes-runtime", "digest": RUNTIME_DIGEST}
+GATEWAY_IMAGE = {"name": "saw-openshell-gateway", "repository": "ghcr.io/example/saw-openshell-gateway", "digest": DIGEST}
 
 
 def write_archive(path: Path) -> None:
@@ -37,7 +39,7 @@ def write_archive(path: Path) -> None:
     path.write_bytes(payload.getvalue())
 
 
-def fake_helm(monkeypatch, root: Path):
+def fake_helm(monkeypatch, root: Path, *, gateway_digest=DIGEST):
     def run(command, cwd):
         if command[:2] == ["helm", "package"]:
             write_archive(root / "dist/saw-installer-0.1.0.tgz")
@@ -48,6 +50,14 @@ def fake_helm(monkeypatch, root: Path):
                 'kind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n'
                 f'        - image: ghcr.io/example/saw-openclaw@{DIGEST}\n'
                 f'        - image: ghcr.io/example/saw-kubernetes-runtime@{RUNTIME_DIGEST}\n'
+                '---\n' + yaml.safe_dump({
+                    'kind': 'ConfigMap', 'data': {'installer-bom.yaml': yaml.safe_dump({
+                        'spec': {'openshell': {'gateway': {
+                            'image': f"{GATEWAY_IMAGE['repository']}@{gateway_digest}"
+                            if gateway_digest else None,
+                        }}},
+                    })},
+                })
             ), stderr="")
         raise AssertionError(command)
 
@@ -66,7 +76,7 @@ def repo(tmp_path, monkeypatch):
         "schemaVersion": 1,
         "installerVersion": "0.1.0",
         "baseGitSha": BASE_SHA,
-        "images": [IMAGE, RUNTIME_IMAGE],
+        "images": [IMAGE, RUNTIME_IMAGE, GATEWAY_IMAGE],
     }))
     monkeypatch.setattr(package_installer, "head_sha", lambda root: CANDIDATE_SHA)
     fake_helm(monkeypatch, tmp_path)
@@ -97,7 +107,14 @@ def test_package_renders_modes_binds_head_and_base_and_verifies_pins(repo):
     assert metadata["candidateGitSha"] == CANDIDATE_SHA
     assert metadata["baseGitSha"] == BASE_SHA
     assert metadata["archiveSha256"] == "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
-    assert metadata["images"] == [IMAGE, RUNTIME_IMAGE]
+    assert metadata["images"] == [IMAGE, RUNTIME_IMAGE, GATEWAY_IMAGE]
+
+
+@pytest.mark.parametrize("digest", ["sha256:" + "e" * 64, None])
+def test_package_rejects_wrong_or_missing_podman_gateway_digest(repo, monkeypatch, digest):
+    fake_helm(monkeypatch, repo[0], gateway_digest=digest)
+    with pytest.raises(package_installer.PackageError, match="saw-openshell-gateway"):
+        package(repo)
 
 
 def test_package_rejects_a_chart_version_that_drifted_from_inventory(repo):

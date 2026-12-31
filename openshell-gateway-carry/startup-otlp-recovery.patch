@@ -1,0 +1,51 @@
+--- a/crates/openshell-server/src/compute/mod.rs
++++ b/crates/openshell-server/src/compute/mod.rs
+@@ -1136,7 +1136,7 @@
+         let _ = self.supervisor_otlp_tls.set(tls);
+     }
+
+-    pub(crate) async fn prepare_ssh_identity(
++    pub(crate) async fn prepare_launch_authentication(
+         &self,
+         sandbox: &mut Sandbox,
+         authentication: &mut openshell_core::jwt::SandboxLaunchAuthentication,
+@@ -1144,6 +1144,12 @@
+         if let Some(identities) = self.ssh_identities.get() {
+             identities.prepare(sandbox, authentication).await?;
+         }
++        if let Some(headers) = self.supervisor_otlp_headers.get() {
++            headers.apply(&mut authentication.supervisor);
++        }
++        if let Some(tls) = self.supervisor_otlp_tls.get() {
++            tls.apply(&mut authentication.supervisor);
++        }
+         Ok(())
+     }
+
+@@ -1160,14 +1166,8 @@
+         mut authentication: openshell_core::jwt::SandboxLaunchAuthentication,
+     ) -> Result<Vec<u8>, Status> {
+         let mut with_identity = sandbox.clone();
+-        self.prepare_ssh_identity(&mut with_identity, &mut authentication)
++        self.prepare_launch_authentication(&mut with_identity, &mut authentication)
+             .await?;
+-        if let Some(headers) = self.supervisor_otlp_headers.get() {
+-            headers.apply(&mut authentication.supervisor);
+-        }
+-        if let Some(tls) = self.supervisor_otlp_tls.get() {
+-            tls.apply(&mut authentication.supervisor);
+-        }
+         serialize_launch_authentication(authentication)
+     }
+
+--- a/crates/openshell-server/src/grpc/sandbox.rs
++++ b/crates/openshell-server/src/grpc/sandbox.rs
+@@ -2085,7 +2085,7 @@
+     let mut with_identity = sandbox.clone();
+     state
+         .compute
+-        .prepare_ssh_identity(&mut with_identity, &mut authentication)
++        .prepare_launch_authentication(&mut with_identity, &mut authentication)
+         .await?;
+     Ok(authentication)
+ }

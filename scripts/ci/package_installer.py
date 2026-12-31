@@ -174,6 +174,7 @@ def profile_images(document):
     if "installer-bom.yaml" in data:
         spec = yaml.safe_load(data["installer-bom.yaml"])["spec"]
         yield spec.get("nemoclaw", {}).get("cliImage")
+        yield spec.get("openshell", {}).get("gateway", {}).get("image")
 
 
 def render_checks(root: Path, archive: Path, inventory: dict[str, Any],
@@ -187,7 +188,7 @@ def render_checks(root: Path, archive: Path, inventory: dict[str, Any],
     global_args = [*render_git_args(candidate_sha),
                    "--set", "keycloak.userPasswords.externalSecret.enabled=true"]
     all_images = {item["name"] for item in inventory["images"]}
-    vm = {"openshell-gateway", "saw-credential-proxy", "nemoclaw-cli"}
+    vm = {"openshell-gateway", "saw-openshell-gateway", "saw-credential-proxy", "nemoclaw-cli"}
     common = {"saw-openclaw", "governance-interceptor"}
     upstream = {"saw-kubernetes-runtime", "saw-openshell-sandbox"}
     with tempfile.TemporaryDirectory(prefix="saw-package-render-") as temporary:

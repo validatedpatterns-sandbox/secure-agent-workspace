@@ -1,8 +1,8 @@
-name: Build confidential supervisor and gateway images
+name: Build supervisor and gateway carry images
 
-# Build the CDH supervisor and its Kubernetes gateway from the same revision.
-# The gateway package is separate from the stock VM gateway appliance.
-# Defaults remain on the qualified stock image until hardware validation passes.
+# Build the CDH supervisor, Kubernetes gateway, and Podman gateway from one revision.
+# Gateway packages are separate from the VM gateway appliance.
+# Select new digests after the relevant runtime qualification passes.
 
 on:
   push:
@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish both confidential images with immutable sha-<commit> tags
+        description: Publish the carry images with immutable sha-<commit> tags
         type: boolean
         default: false
 
@@ -45,7 +45,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux/amd64, linux/arm64]
-        component: [supervisor, gateway]
+        component: [supervisor, gateway, podman-gateway]
         include:
           - platform: linux/amd64
             runner: ubuntu-latest
@@ -57,6 +57,9 @@ jobs:
           - component: gateway
             image_name: saw-openshell-gateway-confidential
             dockerfile: openshell-gateway-carry/Dockerfile
+          - component: podman-gateway
+            image_name: saw-openshell-gateway
+            dockerfile: openshell-gateway-carry/Dockerfile.podman
     runs-on: ${{ matrix.runner }}
     steps: &build_steps
       - uses: actions/checkout@v6
@@ -94,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image_name: [saw-openshell-supervisor, saw-openshell-gateway-confidential]
+        image_name: [saw-openshell-supervisor, saw-openshell-gateway-confidential, saw-openshell-gateway]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/merge-image

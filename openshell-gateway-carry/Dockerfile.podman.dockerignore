@@ -1,0 +1,7 @@
+**
+!openshell-confidential-carry
+!openshell-confidential-carry/install-rust.sh
+!openshell-gateway-carry
+!openshell-gateway-carry/Dockerfile.podman
+!openshell-gateway-carry/startup-otlp-recovery.patch
+!openshell-gateway-carry/startup-otlp-regression.patch

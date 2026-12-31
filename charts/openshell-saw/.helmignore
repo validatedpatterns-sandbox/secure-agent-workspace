@@ -1,4 +1,6 @@
 *.tgz
 .git
 .gitignore
+__pycache__/
+*.pyc
 

@@ -35,9 +35,9 @@ reboot. An earlier maintenance approval does not cover future node changes.
 ## Select published project artifacts
 
 Use `.github/workflows/build-openshell-supervisor-carry.yml`, named **Build
-confidential supervisor and gateway images**. It builds both architectures,
+supervisor and gateway carry images**. It builds both architectures,
 publishes only on main or explicit `publish=true`, and verifies anonymous pulls
-after assembling each multi-architecture image. The output repositories are:
+after assembling each multi-architecture image. For confidential qualification, use:
 
 - `ghcr.io/<project-owner>/saw-openshell-supervisor`
 - `ghcr.io/<project-owner>/saw-openshell-gateway-confidential`
